@@ -8,7 +8,7 @@ import Key01Icon from "@hugeicons/core-free-icons/Key01Icon"
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon"
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
-import { KEY_PROVIDER_PAYERS } from "@repo/utils/inference"
+import { groupModelsByPayer, modelPayerLabel } from "@repo/utils/inference"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
@@ -65,6 +65,8 @@ export function ModelPicker({
   const [open, setOpen] = useState(false)
   const { option, harness } = choice
   const showsEffort = Boolean(option && option.efforts.length > 0)
+  const payer =
+    harness === "pi" && option ? modelPayerLabel(option.keyProvider) : null
 
   return (
     // One box for the chip and its sheet, so the sheet's own wrapper never
@@ -74,6 +76,7 @@ export function ModelPicker({
         accessibilityHint="Chooses the model, thinking effort and fast mode for your messages"
         accessibilityLabel={[
           `${HARNESS_LABELS[harness]} model: ${option?.name ?? "default"}`,
+          payer ? `paid by ${payer}` : null,
           showsEffort
             ? `effort: ${choice.effort ? effortLabel(choice.effort) : "default"}`
             : null,
@@ -92,6 +95,11 @@ export function ModelPicker({
         >
           {option?.name ?? "Model"}
         </Text>
+        {payer ? (
+          <Text className="shrink text-[13px] text-muted" numberOfLines={1}>
+            {payer}
+          </Text>
+        ) : null}
         {showsEffort ? (
           <Text className="text-[13px] text-muted">
             {choice.effort ? effortLabel(choice.effort) : "Default"}
@@ -120,18 +128,16 @@ export function ModelPicker({
 
 type ModelGroup = { label: string | null; models: AgentModelOption[] }
 
-// A harness's models by who pays, as on web: Lor's list splits into a group
-// per workspace key and one on Lor credits; a single group has no label.
-function modelGroups(models: AgentModelOption[]): ModelGroup[] {
-  const payers = [...new Set(models.map((model) => model.keyProvider))]
-  return payers.map((payer) => ({
-    label:
-      payers.length < 2
-        ? null
-        : payer
-          ? KEY_PROVIDER_PAYERS[payer]
-          : "Lor credits",
-    models: models.filter((model) => model.keyProvider === payer),
+// A harness's models by who pays, as on web: Lor's list always splits into
+// a labelled group per workspace key and one on Lor credits (LOR-182);
+// Claude Code and Codex have one payer and no label.
+function modelGroups(
+  harness: SessionHarness,
+  models: AgentModelOption[]
+): ModelGroup[] {
+  return groupModelsByPayer(models).map((group) => ({
+    label: harness === "pi" ? group.label : null,
+    models: group.models,
   }))
 }
 
@@ -163,12 +169,18 @@ function ModelSheet({
   const models = (catalog?.models ?? []).filter(
     (model) =>
       !needle ||
-      [model.name, model.id, model.description, model.provider]
+      [
+        model.name,
+        model.id,
+        model.description,
+        model.provider,
+        harness === "pi" ? modelPayerLabel(model.keyProvider) : "",
+      ]
         .join(" ")
         .toLowerCase()
         .includes(needle)
   )
-  const groups = modelGroups(models)
+  const groups = modelGroups(harness, models)
   const efforts = option?.efforts ?? []
   const harnessDefault = catalog?.defaultEffort == null
   const effortChoices: { value: string | null; label: string }[] = [
