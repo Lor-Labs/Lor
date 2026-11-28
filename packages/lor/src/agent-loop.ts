@@ -28,6 +28,7 @@ import {
   tool,
 } from "ai"
 import { z } from "zod"
+import { durableMessage, repairHistory } from "./agent-history"
 import { addJournalEntry } from "./agent-memory"
 import { aiRuntimeContext, aiTelemetry } from "./ai-observability"
 import { AGENT_SECTION_HEADING, type RunAgentContext } from "./channel-agent"
@@ -430,18 +431,34 @@ function gatewaySession(conversationId: string, epoch: number): string {
 // Reasoning signed under an earlier tool set or model is dropped from the
 // front of the history, which the provider accepts; the rest replays as is.
 function promptMessages(
+  conversationId: string,
   steps: StoredStep[],
   cutSeq: number | null
 ): ModelMessage[] {
-  return steps.map((step) => {
+  const loaded = steps.map((step) => {
     if (cutSeq === null || step.seq > cutSeq || step.kind !== "model") {
-      return step.message as ModelMessage
+      return step.message
     }
     const parts = partsOf(step.message).filter(
       (part) => part.type !== "reasoning"
     )
-    return { ...step.message, content: parts } as ModelMessage
+    return { ...step.message, content: parts }
   })
+  // One step that fails the ModelMessage schema would fail every later turn.
+  const { messages, repairs } = repairHistory(loaded)
+  if (repairs.length > 0) {
+    logger.warn(
+      {
+        conversationId,
+        repairs: repairs.map((repair) => ({
+          ...repair,
+          seq: steps[repair.index]?.seq,
+        })),
+      },
+      "Agent history repaired before replay"
+    )
+  }
+  return messages
 }
 
 function gatewayCostOf(metadata: unknown): number | undefined {
@@ -693,7 +710,7 @@ async function turnLoop(
       runId: run.runId,
       steps: messages.map((message) => ({
         kind: kindOf(message),
-        message: message as AgentStepMessage,
+        message: durableMessage(message) as AgentStepMessage,
       })),
     })
   }
@@ -782,7 +799,7 @@ async function turnLoop(
     steps = await loadEpochSteps(conversationId, context.epoch)
   }
 
-  let messages = promptMessages(steps, context.reasoningCutSeq)
+  let messages = promptMessages(conversationId, steps, context.reasoningCutSeq)
   // This turn's own messages, kept apart from the prompt, which compaction
   // replaces mid-turn.
   const before = messages.at(-1)
@@ -895,7 +912,11 @@ async function turnLoop(
         context = await loadAgentContext(workspaceId, conversationId)
         await freeze()
         steps = await loadEpochSteps(conversationId, context.epoch)
-        messages = promptMessages(steps, context.reasoningCutSeq)
+        messages = promptMessages(
+          conversationId,
+          steps,
+          context.reasoningCutSeq
+        )
         promptTokens = 0
         expectWarm = false
         // Compaction spent: the limits are checked again before the call.
@@ -1199,7 +1220,7 @@ export async function compactAgentConversation(args: {
     ])
   ) as ToolSet
   const messages: ModelMessage[] = [
-    ...promptMessages(steps, context.reasoningCutSeq),
+    ...promptMessages(args.conversationId, steps, context.reasoningCutSeq),
     { role: "user", content: SUMMARY_REQUEST },
   ]
   const result = await generateText({
@@ -1354,7 +1375,7 @@ export async function agentMemoryPass(args: {
     ])
   ) as ToolSet
   const messages: ModelMessage[] = [
-    ...promptMessages(history, context.reasoningCutSeq),
+    ...promptMessages(args.conversationId, history, context.reasoningCutSeq),
     { role: "user", content: memoryPassRequest(shown.text) },
   ]
 
