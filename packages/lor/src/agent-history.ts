@@ -85,12 +85,15 @@ export function repairHistory(messages: readonly unknown[]): {
   repairs: HistoryRepair[]
 } {
   const out: ModelMessage[] = []
+  // The input index of each message in out, for the repair log.
+  const origin: number[] = []
   const repairs: HistoryRepair[] = []
   // Where a tool message lost results: the calls before it are closed there.
   const unpaired: { at: number; repair: HistoryRepair }[] = []
   messages.forEach((raw, index) => {
     if (modelMessageSchema.safeParse(raw).success) {
       out.push(raw as ModelMessage)
+      origin.push(index)
       return
     }
     const role = isRecord(raw) ? String(raw.role) : "unknown"
@@ -135,14 +138,15 @@ export function repairHistory(messages: readonly unknown[]): {
       return
     }
     out.push(repaired as ModelMessage)
+    origin.push(index)
     const repair = { index, role, dropped, replacedResults }
     repairs.push(repair)
     if (role === "tool" && dropped.length > 0) {
       unpaired.push({ at: out.length, repair })
     }
   })
-  closeUnpairedCalls(out, unpaired)
-  return { messages: out, repairs }
+  closeUnpairedCalls(out, origin, unpaired)
+  return { messages: dropOrphanResults(out, origin, repairs), repairs }
 }
 
 // A dropped tool result leaves its call in the assistant step before it with
@@ -150,6 +154,7 @@ export function repairHistory(messages: readonly unknown[]): {
 // an error result where the dropped one was; complete pairs are untouched.
 function closeUnpairedCalls(
   out: ModelMessage[],
+  origin: number[],
   unpaired: { at: number; repair: HistoryRepair }[]
 ): void {
   const answered = new Set(
@@ -189,5 +194,47 @@ function closeUnpairedCalls(
     for (const result of results) answered.add(result.toolCallId)
     repair.replacedResults += results.length
     out.splice(at, 0, { role: "tool", content: results })
+    origin.splice(at, 0, repair.index)
   }
+}
+
+// A tool result whose call is in no earlier assistant step (that step was
+// dropped above) is refused by providers, so it is removed too.
+function dropOrphanResults(
+  out: ModelMessage[],
+  origin: number[],
+  repairs: HistoryRepair[]
+): ModelMessage[] {
+  const called = new Set<string>()
+  const kept: ModelMessage[] = []
+  out.forEach((message, at) => {
+    if (message.role === "assistant" && typeof message.content !== "string") {
+      for (const part of message.content) {
+        if (part.type === "tool-call") called.add(part.toolCallId)
+      }
+    }
+    if (message.role !== "tool") {
+      kept.push(message)
+      return
+    }
+    const content = message.content.filter(
+      (part) => part.type !== "tool-result" || called.has(part.toolCallId)
+    )
+    const removed = message.content.length - content.length
+    if (removed === 0) {
+      kept.push(message)
+      return
+    }
+    repairs.push({
+      index: origin[at] ?? at,
+      role: "tool",
+      dropped: [
+        ...Array<string>(removed).fill("tool-result without a call"),
+        ...(content.length === 0 ? ["message"] : []),
+      ],
+      replacedResults: 0,
+    })
+    if (content.length > 0) kept.push({ ...message, content })
+  })
+  return kept
 }
