@@ -86,6 +86,8 @@ export function repairHistory(messages: readonly unknown[]): {
 } {
   const out: ModelMessage[] = []
   const repairs: HistoryRepair[] = []
+  // Where a tool message lost results: the calls before it are closed there.
+  const unpaired: { at: number; repair: HistoryRepair }[] = []
   messages.forEach((raw, index) => {
     if (modelMessageSchema.safeParse(raw).success) {
       out.push(raw as ModelMessage)
@@ -99,7 +101,9 @@ export function repairHistory(messages: readonly unknown[]): {
     }
     const candidate = durableMessage(raw as { role: string; content: unknown })
     if (!Array.isArray(candidate.content)) {
-      repairs.push({ index, role, dropped: ["message"], replacedResults: 0 })
+      const repair = { index, role, dropped: ["message"], replacedResults: 0 }
+      repairs.push(repair)
+      if (role === "tool") unpaired.push({ at: out.length, repair })
       return
     }
     const fits = (part: unknown) =>
@@ -125,11 +129,65 @@ export function repairHistory(messages: readonly unknown[]): {
     })
     const repaired = { ...candidate, content }
     if (content.length === 0 || !schema.safeParse(repaired).success) {
-      repairs.push({ index, role, dropped: ["message"], replacedResults: 0 })
+      const repair = { index, role, dropped: ["message"], replacedResults: 0 }
+      repairs.push(repair)
+      if (role === "tool") unpaired.push({ at: out.length, repair })
       return
     }
     out.push(repaired as ModelMessage)
-    repairs.push({ index, role, dropped, replacedResults })
+    const repair = { index, role, dropped, replacedResults }
+    repairs.push(repair)
+    if (role === "tool" && dropped.length > 0) {
+      unpaired.push({ at: out.length, repair })
+    }
   })
+  closeUnpairedCalls(out, unpaired)
   return { messages: out, repairs }
+}
+
+// A dropped tool result leaves its call in the assistant step before it with
+// no result (MissingToolResultsError on the next call). Each such call gets
+// an error result where the dropped one was; complete pairs are untouched.
+function closeUnpairedCalls(
+  out: ModelMessage[],
+  unpaired: { at: number; repair: HistoryRepair }[]
+): void {
+  const answered = new Set(
+    out.flatMap((message) =>
+      message.role === "tool"
+        ? message.content.flatMap((part) =>
+            part.type === "tool-result" ? [part.toolCallId] : []
+          )
+        : []
+    )
+  )
+  // From the end, so earlier insert positions stay valid.
+  for (const { at, repair } of [...unpaired].reverse()) {
+    let call: ModelMessage | undefined
+    for (let i = at - 1; i >= 0 && !call; i--) {
+      if (out[i]?.role === "assistant") call = out[i]
+    }
+    if (!call || typeof call.content === "string") continue
+    const results = call.content.flatMap((part) =>
+      part.type === "tool-call" &&
+      !part.providerExecuted &&
+      !answered.has(part.toolCallId)
+        ? [
+            {
+              type: "tool-result" as const,
+              toolCallId: part.toolCallId,
+              toolName: part.toolName,
+              output: {
+                type: "error-text" as const,
+                value: UNREPLAYABLE_RESULT,
+              },
+            },
+          ]
+        : []
+    )
+    if (results.length === 0) continue
+    for (const result of results) answered.add(result.toolCallId)
+    repair.replacedResults += results.length
+    out.splice(at, 0, { role: "tool", content: results })
+  }
 }
