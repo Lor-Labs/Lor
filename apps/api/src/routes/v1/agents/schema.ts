@@ -53,6 +53,22 @@ export const listAgentsResponseSchema = z.object({
   agents: z.array(agentSchema),
 })
 
+// Workspace settings' Agents tab: what each agent runs on and what wakes it,
+// in one request.
+export const agentOverviewSchema = z.object({
+  agentId: z.string().uuid(),
+  // Active Loops it runs, in chats this person can see or in no chat.
+  activeLoops: z.number().int(),
+  // Enabled connector listeners, in chats this person can see.
+  listeners: z.number().int(),
+  // What the code sessions it starts on its own run on ("pi": none set).
+  sessionHarness: z.enum(["pi", "claude_code", "codex"]),
+})
+
+export const listAgentOverviewResponseSchema = z.object({
+  agents: z.array(agentOverviewSchema),
+})
+
 const agentFieldsSchema = z.object({
   name: z.string().trim().min(1).max(100),
   creature: creatureSchema,

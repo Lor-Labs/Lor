@@ -4,6 +4,7 @@ import * as routes from "@/routes/v1/agents/routes"
 
 const agentsRouter = createRouter()
   .openapi(routes.listAgents, handlers.listAgents)
+  .openapi(routes.listAgentOverview, handlers.listAgentOverview)
   .openapi(routes.createAgent, handlers.createAgent)
   .openapi(routes.updateAgent, handlers.updateAgent)
   .openapi(routes.deleteAgent, handlers.deleteAgent)

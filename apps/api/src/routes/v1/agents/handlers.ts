@@ -28,6 +28,7 @@ import type {
   DeleteAgentRoute,
   ListAgentFactsRoute,
   ListAgentJournalRoute,
+  ListAgentOverviewRoute,
   ListAgentsRoute,
   UpdateAgentFactRoute,
   UpdateAgentRoute,
@@ -140,6 +141,77 @@ export const listAgents: AppRouteHandler<ListAgentsRoute> = async (c) => {
             .map((row) => row.id)
         )
       ),
+    },
+    HttpStatusCodes.OK
+  )
+}
+
+export const listAgentOverview: AppRouteHandler<
+  ListAgentOverviewRoute
+> = async (c) => {
+  const workspace = c.var.workspace
+  const [agents, accessible] = await Promise.all([
+    db
+      .select({
+        id: schema.agent.id,
+        sessionHarness: schema.agentHarnessSettings.defaultHarness,
+      })
+      .from(schema.agent)
+      .leftJoin(
+        schema.agentHarnessSettings,
+        eq(schema.agentHarnessSettings.agentId, schema.agent.id)
+      )
+      .where(eq(schema.agent.workspaceId, workspace.id)),
+    listAccessibleChannelIds(c.var.user.id, workspace.id),
+  ])
+  const agentIds = agents.map((agent) => agent.id)
+  const [loops, listeners] =
+    agentIds.length > 0
+      ? await Promise.all([
+          db
+            .select({
+              agentId: schema.loop.agentId,
+              channelId: schema.loop.channelId,
+            })
+            .from(schema.loop)
+            .where(
+              and(
+                inArray(schema.loop.agentId, agentIds),
+                eq(schema.loop.status, "active"),
+                eq(schema.loop.kind, "custom")
+              )
+            ),
+          db
+            .select({
+              agentId: schema.connectorTrigger.agentId,
+              channelId: schema.connectorTrigger.channelId,
+            })
+            .from(schema.connectorTrigger)
+            .where(
+              and(
+                inArray(schema.connectorTrigger.agentId, agentIds),
+                eq(schema.connectorTrigger.enabled, true)
+              )
+            ),
+        ])
+      : [[], []]
+  const count = (
+    rows: { agentId: string | null; channelId: string | null }[],
+    agentId: string
+  ) =>
+    rows.filter(
+      (row) =>
+        row.agentId === agentId &&
+        (row.channelId === null || accessible.has(row.channelId))
+    ).length
+  return c.json(
+    {
+      agents: agents.map((agent) => ({
+        agentId: agent.id,
+        activeLoops: count(loops, agent.id),
+        listeners: count(listeners, agent.id),
+        sessionHarness: agent.sessionHarness ?? "pi",
+      })),
     },
     HttpStatusCodes.OK
   )
