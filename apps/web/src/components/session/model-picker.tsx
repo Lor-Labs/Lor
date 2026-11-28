@@ -20,15 +20,21 @@ import {
   DropdownMenuTrigger,
 } from "@repo/ui/components/menu"
 import { cn } from "@repo/ui/lib/utils"
-import { KEY_PROVIDER_PAYERS, type KeyProvider } from "@repo/utils/inference"
+import {
+  groupModelsByPayer,
+  KEY_PROVIDER_PAYERS,
+  type KeyProvider,
+  modelPayerLabel,
+} from "@repo/utils/inference"
 import { useQueries } from "@tanstack/react-query"
-import { type ReactNode, useRef, useState } from "react"
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
 import { HarnessLogo } from "@/components/session/harness-logo"
 import {
   HARNESS_LABELS,
   HARNESS_TOOLTIPS,
   type SessionHarness,
 } from "@/components/session/harness-picker"
+import { PayerHeader } from "@/components/session/model-payer"
 import {
   type AgentModelOption,
   agentModelsQueryOptions,
@@ -55,9 +61,10 @@ type ModelItem = {
   search: string
 }
 
-// One harness's models with one payer. Lor's list splits into a group per
-// workspace key and one on Lor credits, each under its own label, so the
-// person sees who pays before picking; a single group has no label.
+// One harness's models with one payer. Lor's list always splits into a group
+// per workspace key and one on Lor credits, each labelled, also while
+// searching, so the person sees who pays before picking (LOR-182). Claude
+// Code and Codex lists have one payer and no label.
 type ModelGroup = {
   value: string
   label: string | null
@@ -99,6 +106,11 @@ export function ModelPicker({
   const [query, setQuery] = useState("")
   const [shown, setShown] = useState(choice.harness)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  // A new search starts at the top, so the first payer header stays in view.
+  useLayoutEffect(() => {
+    listRef.current?.scrollTo(0, 0)
+  }, [query])
   const catalogs = useQueries({
     queries: harnesses.map((harness) =>
       agentModelsQueryOptions(harness, choice.workspaceSlug)
@@ -108,21 +120,14 @@ export function ModelPicker({
   const groupsOf = new Map<SessionHarness, ModelGroup[]>()
   harnesses.forEach((harness, index) => {
     const models = catalogs[index]?.data?.models ?? []
-    const payers = [...new Set(models.map((model) => model.keyProvider))]
     groupsOf.set(
       harness,
-      payers.map((payer) => ({
-        value: `${harness}:${payer ?? "lor"}`,
-        label:
-          payers.length < 2
-            ? null
-            : payer
-              ? KEY_PROVIDER_PAYERS[payer]
-              : "Lor credits",
-        keyProvider: payer,
-        items: models
-          .filter((model) => model.keyProvider === payer)
-          .map((model) => {
+      groupModelsByPayer(models).map(
+        ({ keyProvider: payer, label, models: paid }) => ({
+          value: `${harness}:${payer ?? "lor"}`,
+          label: harness === "pi" ? label : null,
+          keyProvider: payer,
+          items: paid.map((model) => {
             const key = itemKey(harness, model.id)
             byKey.set(key, {
               harness,
@@ -135,14 +140,15 @@ export function ModelPicker({
                 model.description,
                 model.provider,
                 HARNESS_LABELS[harness],
-                payer ? "key" : "",
+                harness === "pi" ? label : "",
               ]
                 .join(" ")
                 .toLowerCase(),
             })
             return key
           }),
-      }))
+        })
+      )
     )
   })
   const sidebar = harnesses.length > 1
@@ -190,7 +196,9 @@ export function ModelPicker({
         title={
           keyProvider
             ? `Runs on your team's ${KEY_PROVIDER_PAYERS[keyProvider]}`
-            : `${HARNESS_LABELS[choice.harness]} model`
+            : choice.harness === "pi"
+              ? "Runs on Lor credits"
+              : `${HARNESS_LABELS[choice.harness]} model`
         }
         className={TRIGGER_CLASS}
       >
@@ -205,6 +213,11 @@ export function ModelPicker({
             className="size-3.5 shrink-0"
             strokeWidth={2}
           />
+        )}
+        {choice.harness === "pi" && choice.option && (
+          <span className="max-w-32 truncate text-muted-foreground/70">
+            {modelPayerLabel(keyProvider)}
+          </span>
         )}
         <HugeiconsIcon
           icon={ArrowDown01Icon}
@@ -266,8 +279,9 @@ export function ModelPicker({
                 {searching ? "No models match" : "Loading models…"}
               </ComboboxPrimitive.Empty>
               <ComboboxPrimitive.List
+                ref={listRef}
                 className={cn(
-                  "overflow-y-auto p-1 empty:hidden",
+                  "overflow-y-auto px-1 pb-1 empty:hidden",
                   sidebar ? "min-h-0 flex-1" : "max-h-80"
                 )}
               >
@@ -275,19 +289,15 @@ export function ModelPicker({
                   <ComboboxPrimitive.Group
                     key={group.value}
                     items={group.items}
-                    className="not-first:mt-1 not-first:border-border/70 not-first:border-t not-first:pt-1"
+                    className={cn(
+                      "not-first:mt-1 not-first:border-border/70 not-first:border-t",
+                      !group.label && "pt-1"
+                    )}
                   >
                     {group.label && (
-                      <ComboboxPrimitive.GroupLabel className="flex items-center gap-1.5 px-2 py-1.5 font-medium text-muted-foreground text-xs">
-                        {group.keyProvider && (
-                          <HugeiconsIcon
-                            icon={Key01Icon}
-                            className="size-3 shrink-0"
-                            strokeWidth={2}
-                          />
-                        )}
-                        {group.label}
-                      </ComboboxPrimitive.GroupLabel>
+                      <ComboboxPrimitive.GroupLabel
+                        render={<PayerHeader keyProvider={group.keyProvider} />}
+                      />
                     )}
                     <ComboboxPrimitive.Collection>
                       {(key: string) => {

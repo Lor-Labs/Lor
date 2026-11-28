@@ -9,7 +9,7 @@ import type { Agent } from "@repo/db/schema"
 import { keyFunding } from "@repo/lor/byok"
 import { agentProfileLock } from "@repo/lor/channel-profile"
 import { syncAgentRoles } from "@repo/lor/discord"
-import { isLorCreditModel } from "@repo/lor/model-catalog"
+import { isLorCreditModel, isTextChatModel } from "@repo/lor/model-catalog"
 import { normalizeAgentName } from "@repo/utils/bestiary"
 import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm"
 import { emitAgentsUpdated } from "@/lib/agents"
@@ -76,7 +76,8 @@ async function workspaceAgent(
 // key pays for (`key:provider/model`, as the composer writes it).
 async function modelAvailable(workspaceId: string, model: string) {
   return (
-    isLorCreditModel(model) || Boolean(await keyFunding(workspaceId, model))
+    isLorCreditModel(model) ||
+    (isTextChatModel(model) && Boolean(await keyFunding(workspaceId, model)))
   )
 }
 
