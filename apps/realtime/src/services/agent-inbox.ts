@@ -1,5 +1,9 @@
 import { asc, db, eq, schema } from "@repo/db"
-import { addInboxMessage, agentsInThread } from "@repo/lor/channel-agent"
+import {
+  addInboxMessage,
+  agentsInThread,
+  soloAgentFor,
+} from "@repo/lor/channel-agent"
 import type { RealtimeMessage } from "@repo/realtime-types"
 import {
   AGENT_INBOX_BATCH_MS,
@@ -24,7 +28,8 @@ import { agentsNamed } from "@/services/lor-routing"
 // chat's other agents get nothing. What wakes an agent goes to its request's
 // conversation, so two people asking at once don't share a queue; what waits
 // goes to the agent's own conversation, for its check-in (decisions 26 and
-// 28). A chat with no agent is plain human chat: nothing is queued.
+// 28). A chat with no agent is plain human chat: nothing is queued. With one
+// person and one agent the message is for it (soloAgentFor): no classifier.
 // Returns the agents the message named, for the typing signal.
 export async function addChatMessageToAgentInbox(args: {
   workspaceId: string
@@ -49,6 +54,16 @@ export async function addChatMessageToAgentInbox(args: {
     agentIds,
   })
   const threadRootId = args.message.threadRootId
+  if (named.size === 0) {
+    const solo = await soloAgentFor({
+      channelId: args.channelId,
+      authorId: args.message.author.id,
+      content: args.message.content,
+      threadRootId: threadRootId ?? null,
+      referencedAuthorId: args.message.referencedMessage?.author.id ?? null,
+    })
+    if (solo && agentIds.includes(solo)) named.add(solo)
+  }
   const inThread =
     threadRootId && named.size === 0
       ? await agentsInThread(threadRootId, agentIds)

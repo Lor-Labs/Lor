@@ -963,6 +963,9 @@ importers:
       '@repo/env':
         specifier: workspace:*
         version: link:../env
+      '@repo/realtime-types':
+        specifier: workspace:*
+        version: link:../realtime-types
       '@repo/utils':
         specifier: workspace:*
         version: link:../utils

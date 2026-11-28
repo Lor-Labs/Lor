@@ -53,6 +53,7 @@ import {
   markInboxRead,
   type RunAgentContext,
   StaleInboxBatchError,
+  soloAgentFor,
 } from "@repo/lor/channel-agent"
 import { openBlock, profileChangeNotes } from "@repo/lor/channel-profile"
 import { CHECK_IN_MINUTES, CHECK_IN_NOTE } from "@repo/lor/check-in"
@@ -1547,10 +1548,21 @@ export async function runAgentTurnJob(
         run?.triggerReplyAuthorId === id
     )
     // A message the classifier woke it for may get no answer: no typing.
+    // A thread of one person and the agent is a conversation with it.
     const addressed =
       Boolean(userId) &&
       !run?.triggerInferred &&
-      (explicit || !turnPlace.threadRootId)
+      (explicit ||
+        !turnPlace.threadRootId ||
+        (userId && channelId
+          ? (await soloAgentFor({
+              channelId,
+              authorId: userId,
+              content: run?.triggerContent ?? null,
+              threadRootId: run?.triggerThreadRootId ?? null,
+              referencedAuthorId: run?.triggerReplyAuthorId ?? null,
+            }).catch(() => null)) !== null
+          : false))
     // Before the typing and working timers start, so a failed lookup can't
     // leave them running.
     turnPlace.planUserId = userId ?? (await setUpBy(runId))

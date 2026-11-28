@@ -6,6 +6,7 @@ import {
 } from "@repo/db/queries/agent-conversations"
 import { channelAgentId } from "@repo/db/queries/agents"
 import type { AgentInboxLane } from "@repo/db/schema"
+import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
 import { tool } from "ai"
 import { z } from "zod"
 import type { DbTransaction } from "./retrieval"
@@ -685,6 +686,67 @@ export async function agentInThread(threadRootId: string): Promise<boolean> {
     )
     .limit(1)
   return Boolean(row)
+}
+
+// One person and one agent, in the chat or in a thread: the message is for
+// the agent, so it wakes without the classifier and shows typing, unless it
+// brings someone else in by a mention or a reply. The agent's id, or null.
+export async function soloAgentFor(input: {
+  channelId: string
+  authorId: string
+  content: string | null
+  threadRootId: string | null
+  referencedAuthorId: string | null
+}): Promise<string | null> {
+  const agents = await db
+    .select({ id: schema.channelAgent.agentId })
+    .from(schema.channelAgent)
+    .innerJoin(
+      schema.channel,
+      eq(schema.channel.id, schema.channelAgent.channelId)
+    )
+    .where(
+      and(
+        eq(schema.channelAgent.channelId, input.channelId),
+        // A place's people are not its members.
+        sql`${schema.channel.kind} <> 'place'`
+      )
+    )
+  const agentId = agents.length === 1 ? agents[0]?.id : undefined
+  if (!agentId) return null
+  const brought = [
+    ...extractDirectMentionUserIds(input.content ?? ""),
+    ...(input.referencedAuthorId ? [input.referencedAuthorId] : []),
+  ].filter((id) => id !== agentId && id !== LOR_USER_ID)
+  const [row] = await db.execute<{ solo: boolean }>(sql`
+    select
+      exists (select 1 from "user" u where u.id = ${input.authorId}::uuid and not u.is_bot)
+      and not exists (
+        select 1 from "user" u
+        where u.id::text = any(${`{${brought.join(",")}}`}::text[])
+          and u.id <> ${input.authorId}::uuid and not u.is_bot
+      )
+      and (
+        not exists (
+          select 1 from channel_member m join "user" u on u.id = m.user_id
+          where m.channel_id = ${input.channelId}::uuid
+            and m.user_id <> ${input.authorId}::uuid and not u.is_bot
+        )
+        or (
+          ${input.threadRootId}::uuid is not null
+          and exists (
+            select 1 from message t
+            where (t.id = ${input.threadRootId}::uuid or t.thread_root_id = ${input.threadRootId}::uuid)
+              and t.author_id in (${LOR_USER_ID}::uuid, ${agentId}::uuid)
+          )
+          and not exists (
+            select 1 from message t join "user" u on u.id = t.author_id
+            where (t.id = ${input.threadRootId}::uuid or t.thread_root_id = ${input.threadRootId}::uuid)
+              and t.author_id <> ${input.authorId}::uuid and not u.is_bot
+          )
+        )
+      ) as solo`)
+  return row?.solo ? agentId : null
 }
 
 // A chat message for one of the channel's agents. In the wake lane it was
