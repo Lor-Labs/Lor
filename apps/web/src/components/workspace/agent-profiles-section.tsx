@@ -45,7 +45,7 @@ import {
 } from "@/components/workspace/settings-group"
 import {
   agentCreature,
-  useAgents,
+  agentsQueryOptions,
   type WorkspaceAgent,
 } from "@/hooks/use-agents"
 import { apiClient } from "@/lib/api-client"
@@ -125,9 +125,9 @@ export function GrantedChips({
 function agentsOn(
   profile: AgentProfile,
   profiles: AgentProfile[],
-  agents: WorkspaceAgent[]
+  agents: WorkspaceAgent[] | undefined
 ) {
-  return agents.filter((agent) =>
+  return agents?.filter((agent) =>
     profile.isDefault
       ? !agent.agentProfileId ||
         !profiles.some(
@@ -137,7 +137,20 @@ function agentsOn(
   )
 }
 
-function ProfileAgents({ agents }: { agents: WorkspaceAgent[] }) {
+function ProfileAgents({
+  agents,
+  failed,
+}: {
+  agents: WorkspaceAgent[] | undefined
+  failed: boolean
+}) {
+  if (!agents) {
+    return failed ? (
+      <span className="block text-xs text-muted-foreground">
+        Couldn't load which agents use it
+      </span>
+    ) : null
+  }
   if (agents.length === 0) {
     return (
       <span className="block text-xs text-muted-foreground">
@@ -169,13 +182,15 @@ function ProfileList({
   profiles,
   groups,
   agents,
+  agentsFailed,
   focusId,
   onOpen,
   onOpenAgents,
 }: {
   profiles: AgentProfile[]
   groups: ProfileToolGroup[]
-  agents: WorkspaceAgent[]
+  agents: WorkspaceAgent[] | undefined
+  agentsFailed: boolean
   focusId: string | null
   onOpen: (id: string) => void
   onOpenAgents: () => void
@@ -236,7 +251,10 @@ function ProfileList({
                   {p.isDefault && <Badge variant="outline">Default</Badge>}
                 </span>
                 <GrantedChips profile={p} groups={groups} />
-                <ProfileAgents agents={agentsOn(p, profiles, agents)} />
+                <ProfileAgents
+                  agents={agentsOn(p, profiles, agents)}
+                  failed={agentsFailed}
+                />
               </span>
               <HugeiconsIcon
                 icon={ArrowRight01Icon}
@@ -362,7 +380,7 @@ export function AgentProfilesSection({
   onOpenAgents: () => void
 }) {
   const queryClient = useQueryClient()
-  const agents = useAgents(workspaceSlug)
+  const agents = useQuery(agentsQueryOptions(workspaceSlug))
   // A profile id, NEW_PROFILE, or null for the list.
   const [editingId, setEditingId] = useState<string | null>(null)
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null)
@@ -490,7 +508,8 @@ export function AgentProfilesSection({
         <ProfileList
           profiles={data.profiles}
           groups={data.availableToolGroups}
-          agents={agents}
+          agents={agents.data}
+          agentsFailed={agents.isError}
           focusId={returnFocusId}
           onOpen={(id) => {
             setReturnFocusId(id)

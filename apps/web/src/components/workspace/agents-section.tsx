@@ -163,6 +163,18 @@ export function AgentsSection({
         </>
       }
     >
+      {overview.isError && agents.data.length > 0 && (
+        <p className="flex items-center gap-2 px-4 text-xs text-muted-foreground">
+          Couldn't load loops and listeners.
+          <button
+            type="button"
+            className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+            onClick={() => overview.refetch()}
+          >
+            Try again
+          </button>
+        </p>
+      )}
       {agents.data.length === 0 ? (
         <p
           className={cn(
@@ -182,6 +194,8 @@ export function AgentsSection({
               agent={agent}
               overview={overviewById.get(agent.id)}
               profiles={profiles.data?.profiles}
+              profilesError={profiles.isError}
+              onRetryProfiles={() => profiles.refetch()}
               models={models.data?.models}
               chatNames={chatNames}
               canManage={canManage}
@@ -200,10 +214,12 @@ function modelSummary(
 ) {
   const id = agent.model ?? CHANNEL_AGENT_DEFAULT_MODEL
   const model = models?.find((item) => item.id === id)
-  const payer = model?.keyProvider
+  // Unknown until the catalog lists the model.
+  if (!model) return id
+  const payer = model.keyProvider
     ? `your ${KEY_PROVIDER_PAYERS[model.keyProvider]}`
     : "Lor credits"
-  return `${model?.name ?? id} · ${payer}`
+  return `${model.name} · ${payer}`
 }
 
 function AgentRow({
@@ -212,6 +228,8 @@ function AgentRow({
   agent,
   overview,
   profiles,
+  profilesError,
+  onRetryProfiles,
   models,
   chatNames,
   canManage,
@@ -222,6 +240,8 @@ function AgentRow({
   agent: WorkspaceAgent
   overview: Overview | undefined
   profiles: AgentProfile[] | undefined
+  profilesError: boolean
+  onRetryProfiles: () => void
   models: AgentModelOption[] | undefined
   chatNames: Map<string, string | null>
   canManage: boolean
@@ -308,12 +328,27 @@ function AgentRow({
           </span>
         </span>
       </button>
-      <ProfilePicker
-        workspaceSlug={workspaceSlug}
-        agent={agent}
-        profiles={profiles}
-        canManage={canManage}
-      />
+      {profiles ? (
+        <ProfilePicker
+          workspaceSlug={workspaceSlug}
+          agent={agent}
+          profiles={profiles}
+          canManage={canManage}
+        />
+      ) : profilesError ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-40 shrink-0"
+          onClick={onRetryProfiles}
+        >
+          Profiles failed · Retry
+        </Button>
+      ) : (
+        <span className="w-40 shrink-0 px-3 text-xs text-muted-foreground">
+          Loading profiles…
+        </span>
+      )}
       <HugeiconsIcon
         icon={ArrowRight01Icon}
         className="size-4 shrink-0 text-muted-foreground"
@@ -333,7 +368,7 @@ function ProfilePicker({
 }: {
   workspaceSlug: string
   agent: WorkspaceAgent
-  profiles: AgentProfile[] | undefined
+  profiles: AgentProfile[]
   canManage: boolean
 }) {
   const queryClient = useQueryClient()
@@ -345,7 +380,7 @@ function ProfilePicker({
     onSuccess: () => refreshAgents(queryClient, workspaceSlug),
     onError: (error) => toast.error(error.message),
   })
-  const custom = profiles?.filter((profile) => !profile.isDefault) ?? []
+  const custom = profiles.filter((profile) => !profile.isDefault)
   const value =
     agent.agentProfileId &&
     custom.some((profile) => profile.id === agent.agentProfileId)
@@ -359,7 +394,7 @@ function ProfilePicker({
     <Select
       items={items}
       value={value}
-      disabled={!canManage || !profiles || pick.isPending}
+      disabled={!canManage || pick.isPending}
       onValueChange={(next) => next && next !== value && pick.mutate(next)}
     >
       <SelectTrigger
