@@ -76,7 +76,8 @@ async function workspaceAgent(
 // key pays for (`key:provider/model`, as the composer writes it).
 async function modelAvailable(workspaceId: string, model: string) {
   return (
-    isLorCreditModel(model) || Boolean(await keyFunding(workspaceId, model))
+    (await isLorCreditModel(model)) ||
+    Boolean(await keyFunding(workspaceId, model))
   )
 }
 

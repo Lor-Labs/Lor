@@ -1,5 +1,5 @@
 // Workspace AI providers (BYOK). IDs match Pi's provider catalog names, so a
-// saved provider's models come straight from `getBuiltinModels(provider)`.
+// saved provider's models come from Lor's catalog (`catalogModels` in @repo/lor).
 export const KEY_PROVIDERS = [
   "anthropic",
   "openai",

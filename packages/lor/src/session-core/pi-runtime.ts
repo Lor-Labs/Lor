@@ -17,7 +17,6 @@ import {
   type PiHarnessSettings,
 } from "@ai-sdk/harness-pi"
 import type { Usage } from "@earendil-works/pi-ai"
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all"
 import {
   CURRENT_SESSION_VERSION,
   compact,
@@ -40,6 +39,7 @@ import {
   type UserModelMessage,
 } from "ai"
 import { aiRuntimeContext, aiTelemetry } from "../ai-observability"
+import { catalogModel } from "../live-models"
 import {
   checkCompatibility,
   type HarnessBinding,
@@ -111,10 +111,7 @@ async function restoreLog(
   await sandbox.writeTextFile({ path, content: saved.log })
 }
 
-// Whether Pi's AI Gateway catalog has the model, so a turn can run on it.
-export function inGatewayCatalog(id: string): boolean {
-  return getBuiltinModels(GATEWAY_PROVIDER).some((entry) => entry.id === id)
-}
+export { inGatewayCatalog } from "../live-models"
 
 type PiThinkingLevel = NonNullable<PiHarnessSettings["thinkingLevel"]>
 // Pi's thinking level names; Pi clamps a level to what the model supports.
@@ -140,10 +137,9 @@ function providerModels(
   ids: string[],
   contextWindow: number
 ) {
-  const catalog = getBuiltinModels(provider)
   return ids.map((id) => {
-    const model = catalog.find((entry) => entry.id === id)
-    if (!model) throw new Error(`Model ${id} is not in Pi's provider catalog`)
+    const model = catalogModel(provider, id)
+    if (!model) throw new Error(`Model ${id} is not in Lor's model catalog`)
     return {
       ...model,
       contextWindow: Math.min(model.contextWindow, contextWindow),

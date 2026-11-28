@@ -457,7 +457,7 @@ const router = createRouter()
     if (
       values.apiModel &&
       (values.apiModel !== previous.apiModel || activated("pi")) &&
-      !isLorCreditModel(values.apiModel) &&
+      !(await isLorCreditModel(values.apiModel)) &&
       !(await keyFunding(c.var.workspace.id, values.apiModel))
     )
       throw new HTTPException(400, {
