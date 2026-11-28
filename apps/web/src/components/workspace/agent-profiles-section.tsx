@@ -35,6 +35,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { AgentCreature } from "@/components/agent/agent-creature"
 import {
   PILL_BUTTON,
   SettingsBackButton,
@@ -42,6 +43,11 @@ import {
   SettingsFooter,
   SettingsSection,
 } from "@/components/workspace/settings-group"
+import {
+  agentCreature,
+  agentsQueryOptions,
+  type WorkspaceAgent,
+} from "@/hooks/use-agents"
 import { apiClient } from "@/lib/api-client"
 import type { AgentProfile } from "@/lib/api-types"
 import {
@@ -114,16 +120,80 @@ export function GrantedChips({
   )
 }
 
+// The agents on a profile. An agent with no profile, or one that was
+// deleted, runs on the default (decision 53).
+function agentsOn(
+  profile: AgentProfile,
+  profiles: AgentProfile[],
+  agents: WorkspaceAgent[] | undefined
+) {
+  return agents?.filter((agent) =>
+    profile.isDefault
+      ? !agent.agentProfileId ||
+        !profiles.some(
+          (other) => !other.isDefault && other.id === agent.agentProfileId
+        )
+      : agent.agentProfileId === profile.id
+  )
+}
+
+function ProfileAgents({
+  agents,
+  failed,
+}: {
+  agents: WorkspaceAgent[] | undefined
+  failed: boolean
+}) {
+  if (!agents) {
+    return failed ? (
+      <span className="block text-xs text-muted-foreground">
+        Couldn't load which agents use it
+      </span>
+    ) : null
+  }
+  if (agents.length === 0) {
+    return (
+      <span className="block text-xs text-muted-foreground">
+        No agents use it
+      </span>
+    )
+  }
+  const shown = agents.slice(0, 4)
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      <span>Used by</span>
+      {shown.map((agent) => (
+        <span
+          key={agent.id}
+          className="inline-flex items-center gap-1 rounded-md bg-background py-0.5 pr-2 pl-1 text-foreground"
+        >
+          <AgentCreature creature={agentCreature(agent)} size={16} still />
+          {agent.name}
+        </span>
+      ))}
+      {agents.length > shown.length && (
+        <span>+{agents.length - shown.length}</span>
+      )}
+    </span>
+  )
+}
+
 function ProfileList({
   profiles,
   groups,
+  agents,
+  agentsFailed,
   focusId,
   onOpen,
+  onOpenAgents,
 }: {
   profiles: AgentProfile[]
   groups: ProfileToolGroup[]
+  agents: WorkspaceAgent[] | undefined
+  agentsFailed: boolean
   focusId: string | null
   onOpen: (id: string) => void
+  onOpenAgents: () => void
 }) {
   const listRef = useRef<HTMLDivElement>(null)
   // Back from the editor: return focus to what opened it, or to "New profile"
@@ -154,7 +224,18 @@ function ProfileList({
             New profile
           </Button>
         }
-        caption="Agents use the default profile unless you pick another on the agent's Tools tab."
+        caption={
+          <>
+            Agents use the default profile unless you pick another for them.{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={onOpenAgents}
+            >
+              Pick agents' profiles
+            </button>
+          </>
+        }
       >
         <div className="space-y-3">
           {profiles.map((p) => (
@@ -170,6 +251,10 @@ function ProfileList({
                   {p.isDefault && <Badge variant="outline">Default</Badge>}
                 </span>
                 <GrantedChips profile={p} groups={groups} />
+                <ProfileAgents
+                  agents={agentsOn(p, profiles, agents)}
+                  failed={agentsFailed}
+                />
               </span>
               <HugeiconsIcon
                 icon={ArrowRight01Icon}
@@ -288,11 +373,14 @@ function ProfileEditor({
 export function AgentProfilesSection({
   workspaceSlug,
   onOpenTools,
+  onOpenAgents,
 }: {
   workspaceSlug: string
   onOpenTools: () => void
+  onOpenAgents: () => void
 }) {
   const queryClient = useQueryClient()
+  const agents = useQuery(agentsQueryOptions(workspaceSlug))
   // A profile id, NEW_PROFILE, or null for the list.
   const [editingId, setEditingId] = useState<string | null>(null)
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null)
@@ -420,11 +508,14 @@ export function AgentProfilesSection({
         <ProfileList
           profiles={data.profiles}
           groups={data.availableToolGroups}
+          agents={agents.data}
+          agentsFailed={agents.isError}
           focusId={returnFocusId}
           onOpen={(id) => {
             setReturnFocusId(id)
             setEditingId(id)
           }}
+          onOpenAgents={onOpenAgents}
         />
       )}
 
@@ -439,9 +530,9 @@ export function AgentProfilesSection({
             <AlertDialogTitle>Delete Profile</AlertDialogTitle>
             <AlertDialogDescription>
               Are you sure you want to delete{" "}
-              <span className="font-semibold">{deleteTarget?.name}</span>? Chats
-              using it fall back to the workspace default profile. This action
-              cannot be undone.
+              <span className="font-semibold">{deleteTarget?.name}</span>?
+              Agents using it fall back to the workspace default profile. This
+              action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
