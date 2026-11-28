@@ -62,7 +62,7 @@ export async function addChatMessageToAgentInbox(args: {
       threadRootId: threadRootId ?? null,
       referencedAuthorId: args.message.referencedMessage?.author.id ?? null,
     })
-    if (solo) named.add(solo)
+    if (solo && agentIds.includes(solo)) named.add(solo)
   }
   const inThread =
     threadRootId && named.size === 0
