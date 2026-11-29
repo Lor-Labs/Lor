@@ -89,9 +89,12 @@ type RailwayTokens = {
   scope: string | null
 }
 
+// "rejected": Railway answered and refused (the refresh token was not spent).
+// "unknown": no usable answer (timeout, 5xx, unreadable body), so Railway may
+// have rotated the refresh token anyway.
 type TokenResult =
   | { ok: true; tokens: RailwayTokens }
-  | { ok: false; error: string | null }
+  | { ok: false; kind: "rejected" | "unknown"; error: string | null }
 
 // Confidential client: HTTP Basic client_id:client_secret.
 async function requestTokens(
@@ -99,9 +102,12 @@ async function requestTokens(
 ): Promise<TokenResult> {
   const id = env.RAILWAY_OAUTH_CLIENT_ID
   const secret = env.RAILWAY_OAUTH_CLIENT_SECRET
-  if (!(id && secret)) return { ok: false, error: "not_configured" }
+  if (!(id && secret)) {
+    return { ok: false, kind: "rejected", error: "not_configured" }
+  }
+  let res: Response
   try {
-    const res = await fetch(TOKEN_URL, {
+    res = await fetch(TOKEN_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -112,20 +118,18 @@ async function requestTokens(
       body: new URLSearchParams(body).toString(),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
-    const data = (await res.json().catch(() => null)) as {
-      access_token?: string
-      refresh_token?: string
-      expires_in?: number
-      scope?: string
-      error?: string
-    } | null
-    if (!(res.ok && data?.access_token)) {
-      logger.error(
-        { status: res.status, error: data?.error },
-        "Railway token request failed"
-      )
-      return { ok: false, error: data?.error ?? null }
-    }
+  } catch (err) {
+    logger.error({ err }, "Railway token request got no answer")
+    return { ok: false, kind: "unknown", error: null }
+  }
+  const data = (await res.json().catch(() => null)) as {
+    access_token?: string
+    refresh_token?: string
+    expires_in?: number
+    scope?: string
+    error?: string
+  } | null
+  if (res.ok && data?.access_token) {
     return {
       ok: true,
       tokens: {
@@ -135,9 +139,16 @@ async function requestTokens(
         scope: data.scope ?? null,
       },
     }
-  } catch (err) {
-    logger.error({ err }, "Railway token request error")
-    return { ok: false, error: null }
+  }
+  logger.error(
+    { status: res.status, error: data?.error },
+    "Railway token request failed"
+  )
+  const definite = res.status >= 400 && res.status < 500 && res.status !== 408
+  return {
+    ok: false,
+    kind: definite ? "rejected" : "unknown",
+    error: data?.error ?? null,
   }
 }
 
@@ -185,6 +196,8 @@ export async function connectRailway(input: {
   tokenExpiresAt: Date
   scope: string | null
   webhookSecret: string
+  // Unencrypted, for reconciling project webhooks before it is stored.
+  plainAccessToken: string
 } | null> {
   const result = await requestTokens({
     grant_type: "authorization_code",
@@ -208,6 +221,7 @@ export async function connectRailway(input: {
     scope: tokens.scope,
     // Sent by Railway as RAILWAY_WEBHOOK_HEADER on every delivery.
     webhookSecret: encryptSecret(randomBytes(32).toString("base64url"), key),
+    plainAccessToken: tokens.accessToken,
   }
 }
 
@@ -237,12 +251,28 @@ function decrypt(value: string, key: string): string | null {
   }
 }
 
+// A refresh token that may already be spent is dropped, never resent:
+// reusing a rotated one revokes the whole authorization on Railway's side.
+// The connection then asks for a reconnect.
+async function quarantineRefreshToken(externalId: string) {
+  await db
+    .update(schema.integrationConnection)
+    .set({ refreshToken: null })
+    .where(activeRailway(externalId))
+    .catch((err) =>
+      logger.error(
+        { err, externalId },
+        "Railway refresh token could not be quarantined"
+      )
+    )
+}
+
 // A usable access token, refreshed and re-persisted near expiry. `rejected`
 // is a token Railway just refused: it forces a refresh unless another caller
 // already replaced it. Railway rotates refresh tokens and revokes the whole
 // authorization when a rotated one is reused, so refreshes are serialized per
-// connection with an advisory lock and the newest refresh_token is always
-// stored.
+// connection with an advisory lock, the newest refresh_token is always
+// stored, and a refresh with an unknown outcome quarantines the old one.
 export async function getRailwayAccessToken(
   externalId: string,
   rejected?: string
@@ -259,66 +289,100 @@ export async function getRailwayAccessToken(
     return decrypt(row.accessToken, key)
   }
 
-  return db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`railway-refresh:${externalId}`}, 0))`
-    )
-    const current = await tx
-      .select(connectionColumns)
-      .from(schema.integrationConnection)
-      .where(activeRailway(externalId))
-      .limit(1)
-      .then((r) => r[0])
-    if (!current?.accessToken) return null
-    const currentToken = decrypt(current.accessToken, key)
-    if (
-      currentToken &&
-      isFresh(current.tokenExpiresAt) &&
-      currentToken !== rejected
-    ) {
-      return currentToken
-    }
-    const refreshToken = current.refreshToken
-      ? decrypt(current.refreshToken, key)
-      : null
-    if (!refreshToken) return null
-    const result = await requestTokens({
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-    })
-    if (!result.ok) {
-      logger.warn(
-        { externalId, error: result.error },
-        "Railway token refresh failed; the connection needs a reconnect"
+  // Set once Railway has answered with rotated tokens: from then on a failed
+  // save means the stored refresh token is spent.
+  const progress = { rotated: false }
+  try {
+    return await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`railway-refresh:${externalId}`}, 0))`
       )
-      return null
-    }
-    const { tokens } = result
-    await tx
-      .update(schema.integrationConnection)
-      .set({
-        accessToken: encryptSecret(tokens.accessToken, key),
-        refreshToken: tokens.refreshToken
-          ? encryptSecret(tokens.refreshToken, key)
-          : current.refreshToken,
-        tokenExpiresAt: tokens.expiresAt,
-        scope: tokens.scope,
+      const current = await tx
+        .select(connectionColumns)
+        .from(schema.integrationConnection)
+        .where(activeRailway(externalId))
+        .limit(1)
+        .then((r) => r[0])
+      if (!current?.accessToken) return null
+      const currentToken = decrypt(current.accessToken, key)
+      if (
+        currentToken &&
+        isFresh(current.tokenExpiresAt) &&
+        currentToken !== rejected
+      ) {
+        return currentToken
+      }
+      const refreshToken = current.refreshToken
+        ? decrypt(current.refreshToken, key)
+        : null
+      if (!refreshToken) return null
+      const result = await requestTokens({
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
       })
-      .where(eq(schema.integrationConnection.id, current.id))
-    return tokens.accessToken
-  })
+      if (!result.ok) {
+        // invalid_grant: the token is dead anyway.
+        if (result.kind === "unknown" || result.error === "invalid_grant") {
+          await tx
+            .update(schema.integrationConnection)
+            .set({ refreshToken: null })
+            .where(eq(schema.integrationConnection.id, current.id))
+        }
+        logger.warn(
+          { externalId, kind: result.kind, error: result.error },
+          "Railway token refresh failed"
+        )
+        return null
+      }
+      progress.rotated = true
+      const { tokens } = result
+      await tx
+        .update(schema.integrationConnection)
+        .set({
+          accessToken: encryptSecret(tokens.accessToken, key),
+          refreshToken: tokens.refreshToken
+            ? encryptSecret(tokens.refreshToken, key)
+            : current.refreshToken,
+          tokenExpiresAt: tokens.expiresAt,
+          scope: tokens.scope,
+        })
+        .where(eq(schema.integrationConnection.id, current.id))
+      return tokens.accessToken
+    })
+  } catch (err) {
+    logger.error({ err, externalId }, "Railway token refresh not saved")
+    if (progress.rotated) await quarantineRefreshToken(externalId)
+    return null
+  }
 }
 
 export class RailwayApiError extends Error {
+  readonly traceId: string | null
+  readonly unauthorized: boolean
+  // The request may have reached Railway and applied: a timeout, a 5xx, or
+  // an unreadable answer.
+  readonly unknownOutcome: boolean
   constructor(
     message: string,
-    readonly traceId: string | null = null,
-    readonly unauthorized = false
+    opts: {
+      traceId?: string | null
+      unauthorized?: boolean
+      unknownOutcome?: boolean
+    } = {}
   ) {
-    super(traceId ? `${message} (Railway trace ${traceId})` : message)
+    super(opts.traceId ? `${message} (Railway trace ${opts.traceId})` : message)
     this.name = "RailwayApiError"
+    this.traceId = opts.traceId ?? null
+    this.unauthorized = opts.unauthorized ?? false
+    this.unknownOutcome = opts.unknownOutcome ?? false
   }
 }
+
+const RECONNECT_MESSAGE =
+  "Railway's authorization has ended or needs renewing. A workspace admin can reconnect Railway in Settings → Connectors."
+
+const NOT_AUTHORIZED_MESSAGE =
+  "Railway refused this request (Not Authorized). The connected person may lack access to that project, or it wasn't shared with Lor on Railway's consent screen."
 
 type GraphqlError = { message?: string; traceId?: string }
 
@@ -326,87 +390,146 @@ const isAuthError = (message: string | undefined) =>
   !!message &&
   /not authori[sz]ed|unauthori[sz]ed|unauthenticated/i.test(message)
 
-async function postGraphql<T>(
+type GraphqlResult<T> =
+  | { kind: "data"; data: T }
+  | { kind: "auth"; error: RailwayApiError }
+  | { kind: "error"; error: RailwayApiError }
+
+// One request, classified. Railway answers HTTP 200 with an `errors` array,
+// auth failures included ("Not Authorized"), so errors are always checked.
+async function sendGraphql<T>(
   token: string,
   query: string,
   variables: Record<string, unknown>
-): Promise<{ data: T | null; errors: GraphqlError[]; status: number }> {
-  const res = await fetch(GRAPHQL_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  })
+): Promise<GraphqlResult<T>> {
+  let res: Response
+  try {
+    res = await fetch(GRAPHQL_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+  } catch {
+    return {
+      kind: "error",
+      error: new RailwayApiError("Railway didn't answer in time.", {
+        unknownOutcome: true,
+      }),
+    }
+  }
   const body = (await res.json().catch(() => null)) as {
     data?: T | null
     errors?: GraphqlError[]
   } | null
-  return {
-    data: body?.data ?? null,
-    errors: body?.errors ?? [],
-    status: res.status,
+  const errors = Array.isArray(body?.errors) ? body.errors : []
+  const traceId = errors[0]?.traceId ?? null
+  const serverError = res.status >= 500
+  if (
+    res.status === 401 ||
+    res.status === 403 ||
+    (errors.length > 0 && errors.every((e) => isAuthError(e.message)))
+  ) {
+    return {
+      kind: "auth",
+      error: new RailwayApiError(NOT_AUTHORIZED_MESSAGE, {
+        traceId,
+        unauthorized: true,
+      }),
+    }
   }
+  if (errors.length > 0) {
+    return {
+      kind: "error",
+      error: new RailwayApiError(
+        errors[0]?.message ?? "Railway request failed",
+        { traceId, unknownOutcome: serverError }
+      ),
+    }
+  }
+  if (!res.ok || !body?.data) {
+    return {
+      kind: "error",
+      error: new RailwayApiError(
+        `Railway request failed (HTTP ${res.status})`,
+        {
+          unknownOutcome: res.ok || serverError || res.status === 408,
+        }
+      ),
+    }
+  }
+  return { kind: "data", data: body.data }
 }
 
-// Railway answers HTTP 200 with an `errors` array, including for auth
-// failures ("Not Authorized"), so errors are always checked. An expired
-// token is refreshed once and the request retried.
+// Whether the token itself still works: false only when Railway says so,
+// null when the probe is inconclusive (timeout, 5xx, other errors).
+async function tokenStillValid(token: string): Promise<boolean | null> {
+  const probe = await sendGraphql<{ me: { id: string } | null }>(
+    token,
+    "query LorRailwayProbe { me { id } }",
+    {}
+  )
+  if (probe.kind === "auth") return false
+  if (probe.kind === "data" && probe.data.me?.id) return true
+  return null
+}
+
+// "Not Authorized" also means a plain permission denial; the token is
+// refreshed (and the request retried once) only when a probe confirms the
+// token itself was refused, so denials don't rotate the refresh token. An
+// inconclusive probe keeps the original error.
 export async function railwayGraphql<T>(
   externalId: string,
   query: string,
   variables: Record<string, unknown> = {}
 ): Promise<T> {
-  let token = await getRailwayAccessToken(externalId)
+  const token = await getRailwayAccessToken(externalId)
   if (!token) {
-    throw new RailwayApiError(
-      "Railway isn't connected or its authorization expired. A workspace admin can reconnect Railway in Settings → Connectors.",
-      null,
-      true
-    )
+    throw new RailwayApiError(RECONNECT_MESSAGE, { unauthorized: true })
   }
-  for (let attempt = 0; ; attempt++) {
-    const { data, errors, status } = await postGraphql<T>(
-      token,
-      query,
-      variables
-    )
-    const authFailed =
-      status === 401 ||
-      (errors.length > 0 && errors.every((e) => isAuthError(e.message)))
-    // "Not Authorized" also means a plain permission denial; refresh only
-    // when the token itself no longer reads `me`, so denials don't rotate
-    // the refresh token.
-    if (
-      authFailed &&
-      attempt === 0 &&
-      (await postGraphql(token, "query LorRailwayProbe { me { id } }", {}))
-        .errors.length > 0
-    ) {
-      const refreshed = await getRailwayAccessToken(externalId, token)
-      if (refreshed && refreshed !== token) {
-        token = refreshed
-        continue
-      }
+  let result = await sendGraphql<T>(token, query, variables)
+  if (result.kind === "auth" && (await tokenStillValid(token)) === false) {
+    const refreshed = await getRailwayAccessToken(externalId, token)
+    if (!refreshed) {
+      throw new RailwayApiError(RECONNECT_MESSAGE, { unauthorized: true })
     }
-    if (errors.length > 0) {
-      const first = errors[0]
-      throw new RailwayApiError(
-        authFailed
-          ? "Railway refused this request (Not Authorized). The connected person may lack access to that project, or it wasn't shared with Lor on Railway's consent screen."
-          : (first?.message ?? "Railway request failed"),
-        first?.traceId ?? null,
-        authFailed
-      )
+    if (refreshed !== token) {
+      result = await sendGraphql<T>(refreshed, query, variables)
     }
-    if (status >= 400 || !data) {
-      throw new RailwayApiError(`Railway request failed (HTTP ${status})`)
-    }
-    return data
   }
+  if (result.kind === "data") return result.data
+  throw result.error
 }
+
+// For a token that isn't (or is no longer) stored on a connection: connect
+// reconciliation and cleanup on disconnect or an account switch.
+export async function railwayGraphqlWithToken<T>(
+  token: string,
+  query: string,
+  variables: Record<string, unknown> = {}
+): Promise<T> {
+  const result = await sendGraphql<T>(token, query, variables)
+  if (result.kind === "data") return result.data
+  throw result.error
+}
+
+type GraphqlRunner = <T>(
+  query: string,
+  variables?: Record<string, unknown>
+) => Promise<T>
+
+const runnerFor =
+  (externalId: string): GraphqlRunner =>
+  (query, variables) =>
+    railwayGraphql(externalId, query, variables)
+
+const runnerWithToken =
+  (token: string): GraphqlRunner =>
+  (query, variables) =>
+    railwayGraphqlWithToken(token, query, variables)
 
 export function railwayProjectUrl(projectId: string): string {
   return `${DASHBOARD_URL}/project/${projectId}`
@@ -439,84 +562,142 @@ export type RailwayProjectSummary = {
   workspaceName: string
 }
 
+// `truncated`: a bound below was hit, so some projects are missing.
+export type RailwayProjectList = {
+  projects: RailwayProjectSummary[]
+  truncated: boolean
+}
+
 type ProjectNode = { id: string; name: string; deletedAt: string | null }
 
+type PageInfo = { hasNextPage: boolean; endCursor: string | null }
+
+const PROJECT_PAGE = 100
+const PROJECT_PAGES_MAX = 10
+const WORKSPACES_MAX = 50
+
 // Workspace scopes reach `me.workspaces`, project scopes `externalWorkspaces`;
-// a person may have granted either or both on the consent screen.
-export async function listRailwayProjects(
-  externalId: string
-): Promise<RailwayProjectSummary[]> {
-  const [viaWorkspaces, viaProjects] = await Promise.allSettled([
-    railwayGraphql<{
-      me: {
-        workspaces: {
-          id: string
-          name: string
-          projects: { edges: { node: ProjectNode }[] }
-        }[]
+// a person may have granted either or both on the consent screen. Each
+// workspace's projects are paged up to PROJECT_PAGES_MAX pages.
+async function listProjectsWith(
+  run: GraphqlRunner
+): Promise<RailwayProjectList> {
+  let truncated = false
+  const viaWorkspaces = async () => {
+    const { me } = await run<{
+      me: { workspaces: { id: string; name: string }[] }
+    }>("query LorRailwayWorkspaces { me { workspaces { id name } } }")
+    if (me.workspaces.length > WORKSPACES_MAX) truncated = true
+    const found: [{ id: string; name: string }, ProjectNode][] = []
+    for (const workspace of me.workspaces.slice(0, WORKSPACES_MAX)) {
+      let after: string | null = null
+      for (let page = 0; ; page++) {
+        if (page === PROJECT_PAGES_MAX) {
+          truncated = true
+          break
+        }
+        const data: {
+          workspace: {
+            projects: {
+              edges: { node: ProjectNode }[]
+              pageInfo: PageInfo
+            }
+          }
+        } = await run(
+          `query LorRailwayWorkspaceProjects($workspaceId: String!, $first: Int, $after: String) {
+            workspace(workspaceId: $workspaceId) {
+              projects(first: $first, after: $after) {
+                edges { node { id name deletedAt } }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }`,
+          { workspaceId: workspace.id, first: PROJECT_PAGE, after }
+        )
+        const { edges, pageInfo } = data.workspace.projects
+        for (const edge of edges) found.push([workspace, edge.node])
+        if (!(pageInfo.hasNextPage && pageInfo.endCursor)) break
+        after = pageInfo.endCursor
       }
-    }>(
-      externalId,
-      `query LorRailwayWorkspaces {
-        me { workspaces { id name projects(first: 100) { edges { node { id name deletedAt } } } } }
-      }`
-    ),
-    railwayGraphql<{
+    }
+    return found
+  }
+  const viaProjects = async () => {
+    const data = await run<{
       externalWorkspaces: {
         id: string
         name: string
         projects: ProjectNode[]
       }[]
     }>(
-      externalId,
       `query LorRailwayExternalWorkspaces {
         externalWorkspaces { id name projects { id name deletedAt } }
       }`
-    ),
+    )
+    return data.externalWorkspaces.flatMap((workspace) =>
+      workspace.projects.map(
+        (project): [{ id: string; name: string }, ProjectNode] => [
+          workspace,
+          project,
+        ]
+      )
+    )
+  }
+  const [fromWorkspaces, fromProjects] = await Promise.allSettled([
+    viaWorkspaces(),
+    viaProjects(),
   ])
   if (
-    viaWorkspaces.status === "rejected" &&
-    viaProjects.status === "rejected"
+    fromWorkspaces.status === "rejected" &&
+    fromProjects.status === "rejected"
   ) {
-    throw viaWorkspaces.reason
+    throw fromWorkspaces.reason
   }
   const projects = new Map<string, RailwayProjectSummary>()
-  const add = (
-    workspace: { id: string; name: string },
-    project: ProjectNode
-  ) => {
-    if (project.deletedAt || projects.has(project.id)) return
-    projects.set(project.id, {
-      id: project.id,
-      name: project.name,
-      workspaceId: workspace.id,
-      workspaceName: workspace.name,
-    })
-  }
-  if (viaWorkspaces.status === "fulfilled") {
-    for (const workspace of viaWorkspaces.value.me.workspaces) {
-      for (const edge of workspace.projects.edges) add(workspace, edge.node)
+  for (const result of [fromWorkspaces, fromProjects]) {
+    if (result.status !== "fulfilled") continue
+    for (const [workspace, project] of result.value) {
+      if (project.deletedAt || projects.has(project.id)) continue
+      projects.set(project.id, {
+        id: project.id,
+        name: project.name,
+        workspaceId: workspace.id,
+        workspaceName: workspace.name,
+      })
     }
   }
-  if (viaProjects.status === "fulfilled") {
-    for (const workspace of viaProjects.value.externalWorkspaces) {
-      for (const project of workspace.projects) add(workspace, project)
-    }
+  return {
+    projects: [...projects.values()].sort(
+      (a, b) =>
+        a.workspaceName.localeCompare(b.workspaceName) ||
+        a.name.localeCompare(b.name)
+    ),
+    // One of the two sources failed: what was listed may be incomplete.
+    truncated:
+      truncated ||
+      fromWorkspaces.status === "rejected" ||
+      fromProjects.status === "rejected",
   }
-  return [...projects.values()].sort(
-    (a, b) =>
-      a.workspaceName.localeCompare(b.workspaceName) ||
-      a.name.localeCompare(b.name)
-  )
+}
+
+export function listRailwayProjects(
+  externalId: string
+): Promise<RailwayProjectList> {
+  return listProjectsWith(runnerFor(externalId))
+}
+
+export function listRailwayProjectsWithToken(
+  token: string
+): Promise<RailwayProjectList> {
+  return listProjectsWith(runnerWithToken(token))
 }
 
 const RULE_CREATE = `mutation LorRailwayWebhookCreate($input: CreateNotificationRuleInput!) {
   notificationRuleCreate(input: $input) { id }
 }`
 
-// The webhook channel config is an untyped JSON scalar. Railway's MCP tools
-// take headers as a name-to-value map; if Railway refuses that shape, the
-// GraphQL WebhookHeaderInput list form is tried once.
+// The webhook channel config is an untyped JSON scalar; its `headers` are a
+// name-to-value map, as Railway's own dashboard sends them.
 export async function createRailwayWebhook(
   externalId: string,
   input: {
@@ -527,35 +708,30 @@ export async function createRailwayWebhook(
     includePreview: boolean
   }
 ): Promise<string> {
-  const ruleInput = (headers: unknown) => ({
-    workspaceId: input.workspaceId,
-    projectId: input.projectId,
-    eventTypes: [...RAILWAY_WEBHOOK_EVENT_TYPES],
-    ephemeralEnvironments: input.includePreview,
-    channelConfigs: [{ type: "webhook", url: input.url, headers }],
+  const data = await railwayGraphql<{
+    notificationRuleCreate: { id: string } | null
+  }>(externalId, RULE_CREATE, {
+    input: {
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      eventTypes: [...RAILWAY_WEBHOOK_EVENT_TYPES],
+      ephemeralEnvironments: input.includePreview,
+      channelConfigs: [
+        {
+          type: "webhook",
+          url: input.url,
+          headers: { [RAILWAY_WEBHOOK_HEADER]: input.secret },
+        },
+      ],
+    },
   })
-  try {
-    const data = await railwayGraphql<{
-      notificationRuleCreate: { id: string }
-    }>(externalId, RULE_CREATE, {
-      input: ruleInput({ [RAILWAY_WEBHOOK_HEADER]: input.secret }),
+  const id = data.notificationRuleCreate?.id
+  if (!id) {
+    throw new RailwayApiError("Railway didn't return the webhook's id.", {
+      unknownOutcome: true,
     })
-    return data.notificationRuleCreate.id
-  } catch (err) {
-    if (
-      !(err instanceof RailwayApiError) ||
-      err.unauthorized ||
-      !/header/i.test(err.message)
-    ) {
-      throw err
-    }
-    const data = await railwayGraphql<{
-      notificationRuleCreate: { id: string }
-    }>(externalId, RULE_CREATE, {
-      input: ruleInput([{ name: RAILWAY_WEBHOOK_HEADER, value: input.secret }]),
-    })
-    return data.notificationRuleCreate.id
   }
+  return id
 }
 
 export async function updateRailwayWebhook(
@@ -563,51 +739,71 @@ export async function updateRailwayWebhook(
   ruleId: string,
   includePreview: boolean
 ): Promise<void> {
-  await railwayGraphql(
+  const data = await railwayGraphql<{
+    notificationRuleUpdate: { id: string } | null
+  }>(
     externalId,
     `mutation LorRailwayWebhookUpdate($id: String!, $input: UpdateNotificationRuleInput!) {
       notificationRuleUpdate(id: $id, input: $input) { id }
     }`,
     { id: ruleId, input: { ephemeralEnvironments: includePreview } }
   )
+  if (!data.notificationRuleUpdate?.id) {
+    throw new RailwayApiError("Railway didn't confirm the webhook change.", {
+      unknownOutcome: true,
+    })
+  }
 }
 
-export async function deleteRailwayWebhook(
+const RULE_DELETE = `mutation LorRailwayWebhookDelete($id: String!) { notificationRuleDelete(id: $id) }`
+
+// A rule Railway no longer has counts as deleted.
+async function deleteRuleWith(run: GraphqlRunner, ruleId: string) {
+  try {
+    const data = await run<{ notificationRuleDelete: boolean | null }>(
+      RULE_DELETE,
+      { id: ruleId }
+    )
+    if (data.notificationRuleDelete !== true) {
+      throw new RailwayApiError("Railway didn't confirm the webhook removal.")
+    }
+  } catch (err) {
+    if (
+      err instanceof RailwayApiError &&
+      !err.unauthorized &&
+      /not found/i.test(err.message)
+    ) {
+      return
+    }
+    throw err
+  }
+}
+
+export function deleteRailwayWebhook(
   externalId: string,
   ruleId: string
 ): Promise<void> {
-  await railwayGraphql(
-    externalId,
-    `mutation LorRailwayWebhookDelete($id: String!) { notificationRuleDelete(id: $id) }`,
-    { id: ruleId }
-  )
+  return deleteRuleWith(runnerFor(externalId), ruleId)
 }
 
-// Disconnect and account switches wipe the connection's tokens, so they take
-// a token first and clean Railway up with it afterwards. Best effort.
+// Deletes each rule with an explicit token; returns the rule ids Railway did
+// not confirm removing, so callers can keep or report them.
 export async function deleteRailwayWebhooksWithToken(
   token: string,
   ruleIds: readonly string[]
-): Promise<void> {
-  await Promise.allSettled(
-    ruleIds.map(async (id) => {
-      const { errors } = await postGraphql(
-        token,
-        `mutation LorRailwayWebhookDelete($id: String!) { notificationRuleDelete(id: $id) }`,
-        { id }
-      )
-      if (errors.length > 0) {
-        logger.warn(
-          {
-            ruleId: id,
-            error: errors[0]?.message,
-            traceId: errors[0]?.traceId,
-          },
-          "Railway webhook left registered"
-        )
-      }
-    })
+): Promise<string[]> {
+  const results = await Promise.allSettled(
+    ruleIds.map((id) => deleteRuleWith(runnerWithToken(token), id))
   )
+  return ruleIds.filter((id, i) => {
+    const result = results[i]
+    if (result?.status !== "rejected") return false
+    logger.warn(
+      { ruleId: id, err: result.reason },
+      "Railway webhook left registered"
+    )
+    return true
+  })
 }
 
 export function decryptRailwayWebhookSecret(stored: string): string {

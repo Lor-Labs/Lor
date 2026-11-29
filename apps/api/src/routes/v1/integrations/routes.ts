@@ -48,6 +48,7 @@ import {
   setCirclebackWebhookSecretRequestSchema,
   setCirclebackWebhookSecretResponseSchema,
   setRailwayProjectWebhookRequestSchema,
+  setRailwayProjectWebhookResponseSchema,
   startGithubConnectResponseSchema,
   updateIntegrationToolsRequestSchema,
   updateListenerRequestSchema,
@@ -627,7 +628,7 @@ export const setRailwayProjectWebhook = createRoute({
   },
   responses: {
     [HttpStatusCodes.OK]: jsonContent({
-      schema: integrationOkResponseSchema,
+      schema: setRailwayProjectWebhookResponseSchema,
       description: "Saved",
     }),
     [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,

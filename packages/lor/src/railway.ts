@@ -3,6 +3,7 @@ import { tool } from "ai"
 import { z } from "zod"
 import {
   listRailwayProjects,
+  RailwayApiError,
   railwayDeploymentUrl,
   railwayGraphql,
   railwayProjectUrl,
@@ -12,7 +13,11 @@ import {
 // Railway projects, deployments and logs through Login with Railway, plus the
 // restart / redeploy / rollback write tools. reference/railway-connector.md.
 
-const PROJECTS_MAX = 50
+const PROJECT_DETAILS_BATCH = 50
+const PAGE = 100
+// Bounds on paging through environments, services and volumes; past them a
+// result says it is incomplete.
+const PAGES_MAX = 5
 const DEPLOYMENTS_DEFAULT = 10
 const DEPLOYMENTS_MAX = 50
 const LOGS_DEFAULT = 100
@@ -20,10 +25,10 @@ const LOGS_MAX = 500
 const LOG_LINE_MAX = 2_000
 const LOGS_OUTPUT_MAX = 60_000
 
-// Services Lor must not restart without the person's go-ahead: databases by
-// image, and anything with a volume attached.
-const DATABASE_IMAGE =
-  /postgres|postgis|pgvector|timescale|mysql|mariadb|redis|valkey|mongo|clickhouse|minio|elasticsearch|opensearch|rabbitmq|kafka/i
+// Services Lor must not restart without the person's go-ahead: databases
+// (by image, repo, template or name) and anything with a volume attached.
+const DATABASE_HINT =
+  /postgres|postgis|pgvector|timescale|mysql|mariadb|redis|valkey|dragonfly|keydb|mongo|clickhouse|minio|elasticsearch|opensearch|rabbitmq|kafka|cockroach|surrealdb|neo4j|cassandra|scylla|influx|qdrant|weaviate|meilisearch|typesense|\bdb\b|database/i
 
 const railwayContext = z.object({ externalId: z.string() })
 
@@ -55,12 +60,17 @@ const errorOf = (err: unknown) => ({
 const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max)}…` : text
 
+type PageInfo = { hasNextPage: boolean; endCursor: string | null }
+const PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+
 type DeploymentMeta = {
   commitHash?: string
   commitMessage?: string
   commitAuthor?: string
   branch?: string
   repo?: string
+  image?: string
+  serviceManifest?: { source?: { image?: string; repo?: string } }
 }
 
 const DEPLOYMENT_FIELDS = `id status createdAt updatedAt statusUpdatedAt staticUrl
@@ -138,9 +148,6 @@ async function getServiceInstance(
   const data = await railwayGraphql<{
     serviceInstance: ServiceInstanceInfo
     service: { projectId: string }
-    environment: {
-      volumeInstances: { edges: { node: { serviceId: string | null } }[] }
-    }
   }>(
     externalId,
     `query LorRailwayServiceInstance($serviceId: String!, $environmentId: String!) {
@@ -149,35 +156,86 @@ async function getServiceInstance(
         latestDeployment { ${DEPLOYMENT_FIELDS} }
       }
       service(id: $serviceId) { projectId }
-      environment(id: $environmentId) {
-        volumeInstances(first: 100) { edges { node { serviceId } } }
-      }
     }`,
     { serviceId, environmentId }
   )
-  const hasVolume = data.environment.volumeInstances.edges.some(
-    (e) => e.node.serviceId === serviceId
-  )
-  const image = data.serviceInstance.source?.image ?? null
-  return {
-    ...data.serviceInstance,
-    projectId: data.service.projectId,
-    // Why this service needs the person's explicit go-ahead, if it does.
-    guard: hasVolume
-      ? "it has a volume attached"
-      : image && DATABASE_IMAGE.test(image)
-        ? `it runs a database image (${image})`
-        : null,
-  }
+  return { ...data.serviceInstance, projectId: data.service.projectId }
 }
 
-function needsConfirmation(service: string, guard: string | null) {
-  return guard
-    ? {
-        error: `Not done: ${service} looks stateful (${guard}). Restarting or redeploying it can drop connections or lose in-flight writes. Ask the person to confirm, then call again with confirmDatabase: true.`,
-        needsConfirmation: true,
+// Whether any volume in the environment is mounted on the service. null when
+// the volumes couldn't all be read (more than the page bound).
+async function hasVolume(
+  externalId: string,
+  serviceId: string,
+  environmentId: string
+): Promise<boolean | null> {
+  let after: string | null = null
+  for (let page = 0; page < PAGES_MAX; page++) {
+    const data: {
+      environment: {
+        volumeInstances: {
+          edges: { node: { serviceId: string | null } }[]
+          pageInfo: PageInfo
+        }
       }
-    : null
+    } = await railwayGraphql(
+      externalId,
+      `query LorRailwayVolumes($environmentId: String!, $first: Int, $after: String) {
+        environment(id: $environmentId) {
+          volumeInstances(first: $first, after: $after) { edges { node { serviceId } } ${PAGE_INFO} }
+        }
+      }`,
+      { environmentId, first: PAGE, after }
+    )
+    const { edges, pageInfo } = data.environment.volumeInstances
+    if (edges.some((e) => e.node.serviceId === serviceId)) return true
+    if (!(pageInfo.hasNextPage && pageInfo.endCursor)) return false
+    after = pageInfo.endCursor
+  }
+  return null
+}
+
+// Why acting on this service needs the person's explicit go-ahead, or null.
+// Fails safe: anything that can't be established counts as stateful. The
+// target deployment's own metadata is checked too, for restarts and rollbacks
+// of a deployment other than the current config.
+async function statefulReason(
+  externalId: string,
+  instance: ServiceInstanceInfo,
+  serviceId: string,
+  environmentId: string,
+  target: DeploymentNode | null
+): Promise<string | null> {
+  let volume: boolean | null
+  try {
+    volume = await hasVolume(externalId, serviceId, environmentId)
+  } catch {
+    volume = null
+  }
+  if (volume === true) return "it has a volume attached"
+  if (volume === null) {
+    return "Lor couldn't check all of the environment's volumes"
+  }
+  const meta = target?.meta ?? instance.latestDeployment?.meta ?? null
+  const candidates = [
+    instance.source?.image,
+    instance.source?.repo,
+    instance.serviceName,
+    meta?.image,
+    meta?.repo,
+    meta?.serviceManifest?.source?.image,
+    meta?.serviceManifest?.source?.repo,
+  ].filter((value): value is string => typeof value === "string")
+  const hit = candidates.find((value) => DATABASE_HINT.test(value))
+  return hit ? `it looks like a database (${clip(hit, 80)})` : null
+}
+
+function needsConfirmation(service: string, reason: string) {
+  return {
+    error: `Not done: ${service} may be stateful (${reason}). Restarting, redeploying or rolling it back can drop connections or lose in-flight writes. Ask the person to confirm, then call again with confirmDatabase: true.`,
+    outcome: "failed" as const,
+    needsConfirmation: true,
+  }
 }
 
 const confirmDatabaseInput = z
@@ -187,7 +245,42 @@ const confirmDatabaseInput = z
     "true only after the person explicitly confirmed acting on a database or a service with a volume"
   )
 
+// One write mutation, never retried automatically: a timeout or 5xx may
+// follow an applied change. Railway returns true when it accepted it.
+async function runWrite(
+  externalId: string,
+  query: string,
+  variables: Record<string, unknown>,
+  field: string
+): Promise<{ ok: true } | { error: string; outcome: "failed" | "unknown" }> {
+  try {
+    const data = await railwayGraphql<Record<string, unknown>>(
+      externalId,
+      query,
+      variables
+    )
+    if (data[field] === true) return { ok: true }
+    if (data[field] === false) {
+      return { error: "Railway declined the change.", outcome: "failed" }
+    }
+    return {
+      error:
+        "Railway didn't confirm whether the change applied. Check the service's latest deployment with list_railway_deployments before doing anything else; do not automatically repeat this action.",
+      outcome: "unknown",
+    }
+  } catch (err) {
+    if (err instanceof RailwayApiError && err.unknownOutcome) {
+      return {
+        error: `${err.message} The change may or may not have applied. Check the service's latest deployment with list_railway_deployments before doing anything else; do not automatically repeat this action.`,
+        outcome: "unknown",
+      }
+    }
+    return { ...errorOf(err), outcome: "failed" }
+  }
+}
+
 // Same windowing as the Railway CLI's anchored logs (http, environment).
+// Callers validate start <= end first.
 function anchoredWindow(limit: number, start?: string, end?: string) {
   if (!(start || end)) return { beforeLimit: limit }
   const anchor = end ?? new Date().toISOString()
@@ -198,6 +291,18 @@ function anchoredWindow(limit: number, start?: string, end?: string) {
     afterDate: anchor,
     afterLimit: 0,
   }
+}
+
+function invalidWindow(start?: string, end?: string): string | null {
+  const from = start ? Date.parse(start) : null
+  const to = end ? Date.parse(end) : null
+  if (from !== null && to !== null && from > to) {
+    return "startDate is after endDate. Swap them or pick a window where startDate comes first."
+  }
+  if (from !== null && to === null && from > Date.now()) {
+    return "startDate is in the future. Pick a startDate in the past, or pass an endDate."
+  }
+  return null
 }
 
 const LOG_FIELDS = "timestamp message severity attributes { key value }"
@@ -235,10 +340,81 @@ function fitLogs<T>(lines: T[]): { lines: T[]; truncated: boolean } {
   return { lines: kept.reverse(), truncated: false }
 }
 
+type EnvironmentNode = { id: string; name: string; isEphemeral: boolean }
+
+type ServiceInstanceNode = {
+  serviceId: string
+  serviceName: string
+  source: { image: string | null; repo: string | null } | null
+  latestDeployment: DeploymentNode | null
+}
+
+const SERVICE_INSTANCE_FIELDS = `serviceId serviceName source { image repo }
+  latestDeployment { ${DEPLOYMENT_FIELDS} }`
+
+// A project's environments, paged within PAGES_MAX.
+async function projectEnvironments(externalId: string, projectId: string) {
+  const environments: EnvironmentNode[] = []
+  let after: string | null = null
+  for (let page = 0; page < PAGES_MAX; page++) {
+    const data: {
+      environments: { edges: { node: EnvironmentNode }[]; pageInfo: PageInfo }
+    } = await railwayGraphql(
+      externalId,
+      `query LorRailwayEnvironments($projectId: String!, $first: Int, $after: String) {
+        environments(projectId: $projectId, first: $first, after: $after) {
+          edges { node { id name isEphemeral } } ${PAGE_INFO}
+        }
+      }`,
+      { projectId, first: PAGE, after }
+    )
+    environments.push(...data.environments.edges.map((e) => e.node))
+    const { pageInfo } = data.environments
+    if (!(pageInfo.hasNextPage && pageInfo.endCursor)) {
+      return { environments, truncated: false }
+    }
+    after = pageInfo.endCursor
+  }
+  return { environments, truncated: true }
+}
+
+// One environment's services, paged within PAGES_MAX.
+async function environmentServices(externalId: string, environmentId: string) {
+  const services: ServiceInstanceNode[] = []
+  let after: string | null = null
+  for (let page = 0; page < PAGES_MAX; page++) {
+    const data: {
+      environment: {
+        serviceInstances: {
+          edges: { node: ServiceInstanceNode }[]
+          pageInfo: PageInfo
+        }
+      }
+    } = await railwayGraphql(
+      externalId,
+      `query LorRailwayEnvironmentServices($environmentId: String!, $first: Int, $after: String) {
+        environment(id: $environmentId) {
+          serviceInstances(first: $first, after: $after) {
+            edges { node { ${SERVICE_INSTANCE_FIELDS} } } ${PAGE_INFO}
+          }
+        }
+      }`,
+      { environmentId, first: PAGE, after }
+    )
+    const { edges, pageInfo } = data.environment.serviceInstances
+    services.push(...edges.map((e) => e.node))
+    if (!(pageInfo.hasNextPage && pageInfo.endCursor)) {
+      return { services, truncated: false }
+    }
+    after = pageInfo.endCursor
+  }
+  return { services, truncated: true }
+}
+
 export const railwayTools = {
   list_railway_projects: tool({
     description:
-      "List the Railway projects the connected Railway account shared with Lor, with each project's workspace, environments and services. Start here to find project, environment and service ids. PR (ephemeral) environments are left out unless includePreview is true.",
+      "List the Railway projects the connected Railway account shared with Lor, with each project's workspace, environments and services. Start here to find project, environment and service ids. PR (ephemeral) environments are left out unless includePreview is true. When truncated is true some projects, environments or services are missing; use list_railway_services for one project's full list.",
     inputSchema: z.object({
       includePreview: z
         .boolean()
@@ -248,53 +424,69 @@ export const railwayTools = {
     contextSchema: railwayContext,
     execute: async ({ includePreview }, { context }) => {
       try {
-        const projects = (await listRailwayProjects(context.externalId)).slice(
-          0,
-          PROJECTS_MAX
-        )
-        if (projects.length === 0) return { projects: [] }
-        const data = await railwayGraphql<{
-          projectsByIds: {
-            id: string
-            environments: {
-              edges: {
-                node: { id: string; name: string; isEphemeral: boolean }
-              }[]
-            }
-            services: { edges: { node: { id: string; name: string } }[] }
-          }[]
-        }>(
-          context.externalId,
-          `query LorRailwayProjects($ids: [String!]!) {
-            projectsByIds(ids: $ids) {
-              id
-              environments(first: 50) { edges { node { id name isEphemeral } } }
-              services(first: 100) { edges { node { id name } } }
-            }
-          }`,
-          { ids: projects.map((p) => p.id) }
-        )
-        const details = new Map(data.projectsByIds.map((p) => [p.id, p]))
-        return {
-          projects: projects.map((p) => {
-            const detail = details.get(p.id)
-            return {
-              id: p.id,
-              name: p.name,
-              workspace: p.workspaceName,
-              url: railwayProjectUrl(p.id),
-              environments: (detail?.environments.edges ?? [])
-                .map((e) => e.node)
-                .filter((e) => includePreview || !e.isEphemeral)
-                .map((e) => ({
-                  id: e.id,
-                  name: e.name,
-                  ...(e.isEphemeral ? { preview: true } : {}),
-                })),
-              services: (detail?.services.edges ?? []).map((e) => e.node),
-            }
-          }),
+        const listed = await listRailwayProjects(context.externalId)
+        if (listed.projects.length === 0) {
+          return { projects: [], truncated: listed.truncated }
         }
+        type Detail = {
+          id: string
+          environments: {
+            edges: { node: EnvironmentNode }[]
+            pageInfo: PageInfo
+          }
+          services: {
+            edges: { node: { id: string; name: string } }[]
+            pageInfo: PageInfo
+          }
+        }
+        const details = new Map<string, Detail>()
+        for (
+          let i = 0;
+          i < listed.projects.length;
+          i += PROJECT_DETAILS_BATCH
+        ) {
+          const batch = listed.projects.slice(i, i + PROJECT_DETAILS_BATCH)
+          const data = await railwayGraphql<{ projectsByIds: Detail[] }>(
+            context.externalId,
+            `query LorRailwayProjects($ids: [String!]!) {
+              projectsByIds(ids: $ids) {
+                id
+                environments(first: ${PAGE}) { edges { node { id name isEphemeral } } ${PAGE_INFO} }
+                services(first: ${PAGE}) { edges { node { id name } } ${PAGE_INFO} }
+              }
+            }`,
+            { ids: batch.map((p) => p.id) }
+          )
+          for (const detail of data.projectsByIds) {
+            details.set(detail.id, detail)
+          }
+        }
+        let truncated = listed.truncated
+        const projects = listed.projects.map((p) => {
+          const detail = details.get(p.id)
+          const moreEnvironments = detail?.environments.pageInfo.hasNextPage
+          const moreServices = detail?.services.pageInfo.hasNextPage
+          if (moreEnvironments || moreServices) truncated = true
+          return {
+            id: p.id,
+            name: p.name,
+            workspace: p.workspaceName,
+            url: railwayProjectUrl(p.id),
+            environments: (detail?.environments.edges ?? [])
+              .map((e) => e.node)
+              .filter((e) => includePreview || !e.isEphemeral)
+              .map((e) => ({
+                id: e.id,
+                name: e.name,
+                ...(e.isEphemeral ? { preview: true } : {}),
+              })),
+            services: (detail?.services.edges ?? []).map((e) => e.node),
+            ...(moreEnvironments || moreServices
+              ? { moreInListRailwayServices: true }
+              : {}),
+          }
+        })
+        return { projects, truncated }
       } catch (err) {
         return errorOf(err)
       }
@@ -303,7 +495,7 @@ export const railwayTools = {
 
   list_railway_services: tool({
     description:
-      "List a Railway project's services per environment with each one's latest deployment (status, commit, branch, time) and source image or repo. Use it to check what is up, crashed or failing before acting.",
+      "List a Railway project's services per environment with each one's latest deployment (status, commit, branch, time) and source image or repo. Use it to check what is up, crashed or failing before acting. When truncated is true some environments or services are missing; narrow with environmentId.",
     inputSchema: z.object({
       projectId: idInput("the project's id from list_railway_projects"),
       environmentId: idInput("only this environment").optional(),
@@ -318,72 +510,46 @@ export const railwayTools = {
       { context }
     ) => {
       try {
-        const data = await railwayGraphql<{
-          project: {
-            id: string
-            name: string
-            environments: {
-              edges: {
-                node: {
-                  id: string
-                  name: string
-                  isEphemeral: boolean
-                  serviceInstances: {
-                    edges: {
-                      node: {
-                        serviceId: string
-                        serviceName: string
-                        source: {
-                          image: string | null
-                          repo: string | null
-                        } | null
-                        latestDeployment: DeploymentNode | null
-                      }
-                    }[]
-                  }
-                }
-              }[]
-            }
-          }
-        }>(
-          context.externalId,
-          `query LorRailwayServices($projectId: String!) {
-            project(id: $projectId) {
-              id name
-              environments(first: 50) { edges { node {
-                id name isEphemeral
-                serviceInstances(first: 100) { edges { node {
-                  serviceId serviceName source { image repo }
-                  latestDeployment { ${DEPLOYMENT_FIELDS} }
-                } } }
-              } } }
-            }
-          }`,
-          { projectId }
+        const listed = await projectEnvironments(context.externalId, projectId)
+        const environments = listed.environments.filter((e) =>
+          environmentId
+            ? e.id === environmentId
+            : includePreview || !e.isEphemeral
         )
-        const environments = data.project.environments.edges
-          .map((e) => e.node)
-          .filter((e) =>
-            environmentId
-              ? e.id === environmentId
-              : includePreview || !e.isEphemeral
+        if (environmentId && environments.length === 0) {
+          return {
+            error: listed.truncated
+              ? "That environment wasn't among the project's first environments Lor read."
+              : "That environment isn't in this project.",
+          }
+        }
+        let truncated = listed.truncated && !environmentId
+        const result = []
+        for (const env of environments) {
+          const { services, truncated: more } = await environmentServices(
+            context.externalId,
+            env.id
           )
-        return {
-          project: data.project.name,
-          url: railwayProjectUrl(data.project.id),
-          environments: environments.map((env) => ({
+          if (more) truncated = true
+          result.push({
             id: env.id,
             name: env.name,
-            services: env.serviceInstances.edges.map(({ node }) => ({
+            ...(more ? { servicesTruncated: true } : {}),
+            services: services.map((node) => ({
               id: node.serviceId,
               name: node.serviceName,
               source: node.source?.image ?? node.source?.repo ?? null,
-              url: railwayServiceUrl(data.project.id, node.serviceId, env.id),
+              url: railwayServiceUrl(projectId, node.serviceId, env.id),
               latestDeployment: node.latestDeployment
                 ? deploymentSummary(node.latestDeployment)
                 : null,
             })),
-          })),
+          })
+        }
+        return {
+          url: railwayProjectUrl(projectId),
+          environments: result,
+          truncated,
         }
       } catch (err) {
         return errorOf(err)
@@ -393,7 +559,7 @@ export const railwayTools = {
 
   list_railway_deployments: tool({
     description:
-      "List recent Railway deployments, newest first, for a project, service and/or environment, optionally by status. Each has its status, commit, branch, times, whether it can be rolled back to (canRollback) and a dashboard link.",
+      "List recent Railway deployments, newest first, for a project, service and/or environment, optionally by status. Each has its status, commit, branch, times, whether it can be rolled back to (canRollback) and a dashboard link. When nextCursor is set there are more; pass it as cursor for the next page.",
     inputSchema: z.object({
       projectId: idInput("the project's id").optional(),
       serviceId: idInput("the service's id").optional(),
@@ -426,6 +592,11 @@ export const railwayTools = {
         .max(DEPLOYMENTS_MAX)
         .optional()
         .describe(`how many (default ${DEPLOYMENTS_DEFAULT})`),
+      cursor: z
+        .string()
+        .max(500)
+        .optional()
+        .describe("nextCursor from a previous call"),
     }),
     contextSchema: railwayContext,
     execute: async (input, { context }) => {
@@ -434,14 +605,20 @@ export const railwayTools = {
       }
       try {
         const data = await railwayGraphql<{
-          deployments: { edges: { node: DeploymentNode }[] }
+          deployments: {
+            edges: { node: DeploymentNode }[]
+            pageInfo: PageInfo
+          }
         }>(
           context.externalId,
-          `query LorRailwayDeployments($input: DeploymentListInput!, $first: Int) {
-            deployments(input: $input, first: $first) { edges { node { ${DEPLOYMENT_FIELDS} } } }
+          `query LorRailwayDeployments($input: DeploymentListInput!, $first: Int, $after: String) {
+            deployments(input: $input, first: $first, after: $after) {
+              edges { node { ${DEPLOYMENT_FIELDS} } } ${PAGE_INFO}
+            }
           }`,
           {
             first: input.limit ?? DEPLOYMENTS_DEFAULT,
+            after: input.cursor,
             input: {
               projectId: input.projectId,
               serviceId: input.serviceId,
@@ -450,10 +627,12 @@ export const railwayTools = {
             },
           }
         )
+        const { pageInfo } = data.deployments
         return {
           deployments: data.deployments.edges.map((e) =>
             deploymentSummary(e.node)
           ),
+          nextCursor: pageInfo.hasNextPage ? pageInfo.endCursor : null,
         }
       } catch (err) {
         return errorOf(err)
@@ -463,7 +642,7 @@ export const railwayTools = {
 
   get_railway_logs: tool({
     description:
-      "Read Railway logs. type runtime (a deployment's app output, the default), build (its build), http (its HTTP requests) or environment (every service in an environment). Pass a deploymentId, or a serviceId with an environmentId for its latest deployment; environment logs need an environmentId. filter takes Railway's log syntax, e.g. `@level:error`, `\"timeout\"`, `@httpStatus:>=500`, `@path:/api` with AND / OR / -. Bound the window with startDate/endDate (ISO) and keep limit small.",
+      "Read Railway logs. type runtime (a deployment's app output, the default), build (its build), http (its HTTP requests) or environment (every service in an environment). Pass a deploymentId, or a serviceId with an environmentId for its latest deployment; environment logs need an environmentId. filter takes Railway's log syntax, e.g. `@level:error`, `\"timeout\"`, `@httpStatus:>=500`, `@path:/api` with AND / OR / -. Bound the window with startDate/endDate (ISO, startDate first) and keep limit small.",
     inputSchema: z.object({
       type: z
         .enum(["runtime", "build", "http", "environment"])
@@ -500,6 +679,8 @@ export const railwayTools = {
     execute: async (input, { context }) => {
       const type = input.type ?? "runtime"
       const limit = input.limit ?? LOGS_DEFAULT
+      const badWindow = invalidWindow(input.startDate, input.endDate)
+      if (badWindow) return { error: badWindow }
       try {
         if (type === "environment") {
           if (!input.environmentId) {
@@ -593,7 +774,7 @@ export const railwayTools = {
 
   restart_railway_service: tool({
     description:
-      "Restart a Railway deployment in place, without rebuilding (deploymentRestart). Pass a deploymentId, or a serviceId with an environmentId to restart its latest deployment. Read its status and logs first. A database or a service with a volume is refused until the person explicitly confirms (confirmDatabase).",
+      "Restart a Railway deployment in place, without rebuilding (deploymentRestart). Pass a deploymentId, or a serviceId with an environmentId to restart its latest deployment. Read its status and logs first. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person explicitly confirms (confirmDatabase). Never automatically repeat after an unknown outcome.",
     inputSchema: z.object({
       deploymentId: idInput("the deployment to restart").optional(),
       serviceId: idInput("the service, with environmentId").optional(),
@@ -602,6 +783,13 @@ export const railwayTools = {
     }),
     contextSchema: railwayContext,
     execute: async (input, { context }) => {
+      let target: {
+        deployment: DeploymentNode
+        instance: Awaited<ReturnType<typeof getServiceInstance>>
+        serviceId: string
+        environmentId: string
+        reason: string | null
+      }
       try {
         let deployment: DeploymentNode | null = null
         if (input.deploymentId) {
@@ -623,41 +811,56 @@ export const railwayTools = {
           environmentId
         )
         deployment ??= instance.latestDeployment
-        if (!deployment) return { error: "That service has no deployment yet." }
-        if (!input.confirmDatabase) {
-          const refused = needsConfirmation(
-            instance.serviceName,
-            instance.guard
-          )
-          if (refused) return refused
+        if (!deployment) {
+          return { error: "That service has no deployment yet." }
         }
-        await railwayGraphql(
-          context.externalId,
-          "mutation LorRailwayRestart($id: String!) { deploymentRestart(id: $id) }",
-          { id: deployment.id }
-        )
-        return {
-          restarted: true,
-          service: instance.serviceName,
+        target = {
+          deployment,
+          instance,
           serviceId,
-          environment: deployment.environment?.name ?? null,
-          deploymentId: deployment.id,
-          url: railwayDeploymentUrl({
-            projectId: instance.projectId,
-            serviceId,
-            environmentId,
-            deploymentId: deployment.id,
-          }),
+          environmentId,
+          reason: input.confirmDatabase
+            ? null
+            : await statefulReason(
+                context.externalId,
+                instance,
+                serviceId,
+                environmentId,
+                deployment
+              ),
         }
       } catch (err) {
-        return errorOf(err)
+        return { ...errorOf(err), outcome: "failed" as const }
+      }
+      if (target.reason) {
+        return needsConfirmation(target.instance.serviceName, target.reason)
+      }
+      const written = await runWrite(
+        context.externalId,
+        "mutation LorRailwayRestart($id: String!) { deploymentRestart(id: $id) }",
+        { id: target.deployment.id },
+        "deploymentRestart"
+      )
+      if (!("ok" in written)) return written
+      return {
+        restarted: true,
+        service: target.instance.serviceName,
+        serviceId: target.serviceId,
+        environment: target.deployment.environment?.name ?? null,
+        deploymentId: target.deployment.id,
+        url: railwayDeploymentUrl({
+          projectId: target.instance.projectId,
+          serviceId: target.serviceId,
+          environmentId: target.environmentId,
+          deploymentId: target.deployment.id,
+        }),
       }
     },
   }),
 
   redeploy_railway_service: tool({
     description:
-      "Redeploy a Railway service's latest deployment in one environment (serviceInstanceRedeploy): Railway builds and deploys it again with the current variables. Read status and logs first. A database or a service with a volume is refused until the person explicitly confirms (confirmDatabase).",
+      "Redeploy a Railway service's latest deployment in one environment (serviceInstanceRedeploy): Railway builds and deploys it again with the current variables. Read status and logs first. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person explicitly confirms (confirmDatabase). Never automatically repeat after an unknown outcome.",
     inputSchema: z.object({
       serviceId: idInput("the service to redeploy"),
       environmentId: idInput("the environment"),
@@ -665,96 +868,115 @@ export const railwayTools = {
     }),
     contextSchema: railwayContext,
     execute: async (input, { context }) => {
+      let instance: Awaited<ReturnType<typeof getServiceInstance>>
+      let reason: string | null
       try {
-        const instance = await getServiceInstance(
+        instance = await getServiceInstance(
           context.externalId,
           input.serviceId,
           input.environmentId
         )
-        if (!input.confirmDatabase) {
-          const refused = needsConfirmation(
-            instance.serviceName,
-            instance.guard
-          )
-          if (refused) return refused
-        }
-        await railwayGraphql(
-          context.externalId,
-          `mutation LorRailwayRedeploy($serviceId: String!, $environmentId: String!) {
-            serviceInstanceRedeploy(serviceId: $serviceId, environmentId: $environmentId)
-          }`,
-          { serviceId: input.serviceId, environmentId: input.environmentId }
-        )
-        return {
-          redeployed: true,
-          service: instance.serviceName,
-          serviceId: input.serviceId,
-          environment: instance.latestDeployment?.environment?.name ?? null,
-          previousDeploymentId: instance.latestDeployment?.id ?? null,
-          url: railwayServiceUrl(
-            instance.projectId,
-            input.serviceId,
-            input.environmentId
-          ),
-        }
+        reason = input.confirmDatabase
+          ? null
+          : await statefulReason(
+              context.externalId,
+              instance,
+              input.serviceId,
+              input.environmentId,
+              instance.latestDeployment
+            )
       } catch (err) {
-        return errorOf(err)
+        return { ...errorOf(err), outcome: "failed" as const }
+      }
+      if (reason) return needsConfirmation(instance.serviceName, reason)
+      const written = await runWrite(
+        context.externalId,
+        `mutation LorRailwayRedeploy($serviceId: String!, $environmentId: String!) {
+          serviceInstanceRedeploy(serviceId: $serviceId, environmentId: $environmentId)
+        }`,
+        { serviceId: input.serviceId, environmentId: input.environmentId },
+        "serviceInstanceRedeploy"
+      )
+      if (!("ok" in written)) return written
+      return {
+        redeployed: true,
+        service: instance.serviceName,
+        serviceId: input.serviceId,
+        environment: instance.latestDeployment?.environment?.name ?? null,
+        previousDeploymentId: instance.latestDeployment?.id ?? null,
+        url: railwayServiceUrl(
+          instance.projectId,
+          input.serviceId,
+          input.environmentId
+        ),
       }
     },
   }),
 
   rollback_railway_deployment: tool({
     description:
-      "Roll a Railway service back to an earlier deployment (deploymentRollback): pass the id of the deployment to go back to, from list_railway_deployments, where canRollback must be true. A database or a service with a volume is refused until the person explicitly confirms (confirmDatabase).",
+      "Roll a Railway service back to an earlier deployment (deploymentRollback): pass the id of the deployment to go back to, from list_railway_deployments, where canRollback must be true. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person explicitly confirms (confirmDatabase). Never automatically repeat after an unknown outcome.",
     inputSchema: z.object({
       deploymentId: idInput("the earlier deployment to roll back to"),
       confirmDatabase: confirmDatabaseInput,
     }),
     contextSchema: railwayContext,
     execute: async (input, { context }) => {
+      let deployment: DeploymentNode
+      let instance: Awaited<ReturnType<typeof getServiceInstance>>
+      let reason: string | null
       try {
-        const target = await getDeployment(
-          context.externalId,
-          input.deploymentId
-        )
-        if (!target.canRollback) {
+        deployment = await getDeployment(context.externalId, input.deploymentId)
+        if (!deployment.canRollback) {
           return {
-            error: `Railway can't roll back to deployment ${target.id} (status ${target.status}). Pick one with canRollback: true from list_railway_deployments.`,
+            error: `Railway can't roll back to deployment ${deployment.id} (status ${deployment.status}). Pick one with canRollback: true from list_railway_deployments.`,
+            outcome: "failed" as const,
           }
         }
-        if (!target.serviceId)
-          return { error: "That deployment has no service." }
-        const instance = await getServiceInstance(
-          context.externalId,
-          target.serviceId,
-          target.environmentId
-        )
-        if (!input.confirmDatabase) {
-          const refused = needsConfirmation(
-            instance.serviceName,
-            instance.guard
-          )
-          if (refused) return refused
+        if (!deployment.serviceId) {
+          return {
+            error: "That deployment has no service.",
+            outcome: "failed" as const,
+          }
         }
-        await railwayGraphql(
+        instance = await getServiceInstance(
           context.externalId,
-          "mutation LorRailwayRollback($id: String!) { deploymentRollback(id: $id) }",
-          { id: target.id }
+          deployment.serviceId,
+          deployment.environmentId
         )
-        return {
-          rolledBack: true,
-          service: instance.serviceName,
-          serviceId: target.serviceId,
-          environment: target.environment?.name ?? null,
-          toDeployment: deploymentSummary(target),
-          url: railwayServiceUrl(
-            target.projectId,
-            target.serviceId,
-            target.environmentId
-          ),
-        }
+        reason = input.confirmDatabase
+          ? null
+          : await statefulReason(
+              context.externalId,
+              instance,
+              deployment.serviceId,
+              deployment.environmentId,
+              deployment
+            )
       } catch (err) {
-        return errorOf(err)
+        return { ...errorOf(err), outcome: "failed" as const }
+      }
+      if (reason) return needsConfirmation(instance.serviceName, reason)
+      const serviceId = deployment.serviceId
+      if (!serviceId) return { error: "That deployment has no service." }
+      const written = await runWrite(
+        context.externalId,
+        "mutation LorRailwayRollback($id: String!) { deploymentRollback(id: $id) }",
+        { id: deployment.id },
+        "deploymentRollback"
+      )
+      if (!("ok" in written)) return written
+      return {
+        rolledBack: true,
+        service: instance.serviceName,
+        serviceId,
+        environment: deployment.environment?.name ?? null,
+        toDeployment: deploymentSummary(deployment),
+        url: railwayServiceUrl(
+          deployment.projectId,
+          serviceId,
+          deployment.environmentId
+        ),
       }
     },
   }),

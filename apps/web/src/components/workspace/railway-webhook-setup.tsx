@@ -64,6 +64,10 @@ export function RailwayWebhookSetup({
       if (!res.ok) {
         throw new Error(await errorMessage(res, "Couldn't save the change"))
       }
+      return res.json()
+    },
+    onSuccess: (result) => {
+      if ("warning" in result && result.warning) toast.warning(result.warning)
     },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: projectsKey(workspaceSlug) }),
@@ -71,7 +75,8 @@ export function RailwayWebhookSetup({
   })
 
   const webhook = data?.webhook
-  const enabledCount = data?.projects.filter((p) => p.webhook).length ?? 0
+  const enabledCount =
+    data?.projects.filter((p) => p.webhook && !p.webhook.removing).length ?? 0
   const status = webhook?.receivedAt
     ? `Last event ${formatDateTime(webhook.receivedAt)}`
     : enabledCount > 0
@@ -115,8 +120,14 @@ export function RailwayWebhookSetup({
           {!data.webhook.autoRegister && (
             <p className="text-sm text-muted-foreground">
               Railway can only reach a public HTTPS address, and this server's
-              API URL isn't one, so Lor can't add webhooks here. Set one up by
-              hand below, or use a tunnel.
+              API URL isn't one, so Lor can't add webhooks here. Turn a project
+              on, then set its webhook up by hand below, or use a tunnel.
+            </p>
+          )}
+          {data.truncated && (
+            <p className="text-sm text-muted-foreground">
+              Some projects may be missing: Railway listed more than Lor reads
+              at once, or one of its project lists didn't load.
             </p>
           )}
           {data.projects.length > 0 ? (
@@ -131,13 +142,22 @@ export function RailwayWebhookSetup({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium">{project.name}</div>
-                      {project.workspaceName && (
+                      {(project.workspaceName || project.webhook) && (
                         <div className="truncate text-xs text-muted-foreground">
-                          {project.workspaceName}
+                          {[
+                            project.workspaceName,
+                            project.webhook?.removing
+                              ? "Removing the webhook…"
+                              : project.webhook?.manual
+                                ? "Webhook set up by hand"
+                                : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </div>
                       )}
                     </div>
-                    {project.webhook && (
+                    {project.webhook && !project.webhook.removing && (
                       <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
                         PR environments
                         <Switch
@@ -157,10 +177,10 @@ export function RailwayWebhookSetup({
                     {busy && <Spinner className="size-3.5" />}
                     <Switch
                       aria-label={`Send events from ${project.name}`}
-                      checked={project.webhook !== null}
-                      disabled={
-                        busy || (!project.webhook && !data.webhook.autoRegister)
+                      checked={
+                        project.webhook !== null && !project.webhook.removing
                       }
+                      disabled={busy}
                       onCheckedChange={(enabled) =>
                         toggle.mutate({
                           projectId: project.id,

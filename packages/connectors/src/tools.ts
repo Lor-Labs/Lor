@@ -505,14 +505,14 @@ const CONNECTOR_TOOL_CATALOG = {
       label: "Restart service",
       description: "Restart a deployment in place, without rebuilding.",
       readOnlyHint: false,
-      defaultEnabled: true,
+      defaultEnabled: false,
     },
     {
       name: "redeploy_railway_service",
       label: "Redeploy service",
       description: "Redeploy a service's latest deployment.",
       readOnlyHint: false,
-      defaultEnabled: true,
+      defaultEnabled: false,
     },
     {
       name: "rollback_railway_deployment",

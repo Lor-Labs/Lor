@@ -57,6 +57,11 @@ export type DispatchOutcome = {
   posted: string | null
   // The Act run id, when the Act effect started.
   acted: string | null
+  // Listeners (trigger ids) that have the event: delivered, or turned away
+  // by their filter. A caller that retries can skip these (skipTriggerIds).
+  delivered: string[]
+  // Listeners whose card, delivery log, inbox or Act run failed.
+  failed: string[]
 }
 
 // The Act run's user turn: everything the event gave us, most readable first.
@@ -105,6 +110,8 @@ type DispatchInput = {
   ingested?: boolean
   // Raw inbound payload for the delivery log (BYO webhooks only).
   payload?: string
+  // Listeners that already have this event, from an earlier attempt.
+  skipTriggerIds?: ReadonlySet<string>
 }
 
 async function listListeners(input: DispatchInput) {
@@ -271,7 +278,7 @@ async function deliverToListener(
   target: Listener,
   input: DispatchInput,
   card: TriggerSourceMessage | null
-): Promise<DispatchOutcome> {
+): Promise<{ posted: string | null; acted: string | null; ok: boolean }> {
   const postedMessageId = card?.id ?? null
   const sourceMessage: TriggerSourceMessage = card ?? {
     id: randomUUID(),
@@ -375,7 +382,16 @@ async function deliverToListener(
     },
     "Dispatched connector event"
   )
-  return { posted: postedMessageId, acted }
+  return {
+    posted: postedMessageId,
+    acted,
+    // A listener that posts but got no card, or whose log, inbox or Act run
+    // failed, does not have the event yet.
+    ok:
+      delivery !== null &&
+      actOutcome !== "error" &&
+      !(target.trigger.post && postedMessageId === null),
+  }
 }
 
 // Fan one connector event out to everyone who listens to it, and log each
@@ -386,7 +402,9 @@ async function deliverToListener(
 export async function dispatchConnectorEvent(
   input: DispatchInput
 ): Promise<DispatchOutcome | null> {
-  const listeners = await listListeners(input)
+  const listeners = (await listListeners(input)).filter(
+    (target) => !input.skipTriggerIds?.has(target.trigger.id)
+  )
   const first = listeners[0]
   if (!first) return null
   if (
@@ -394,11 +412,19 @@ export async function dispatchConnectorEvent(
   )
     return null
 
+  const outcome: DispatchOutcome = {
+    posted: null,
+    acted: null,
+    delivered: [],
+    failed: [],
+  }
   const heard = (
     await Promise.all(
-      listeners.map(async (target) =>
-        (await passesFilter(target, input)) ? target : null
-      )
+      listeners.map(async (target) => {
+        if (await passesFilter(target, input)) return target
+        outcome.delivered.push(target.trigger.id)
+        return null
+      })
     )
   ).filter((target) => target !== null)
 
@@ -417,7 +443,6 @@ export async function dispatchConnectorEvent(
     cards.set(chatId, await postEventCard(target, input, !notify))
   }
 
-  const outcome: DispatchOutcome = { posted: null, acted: null }
   for (const target of heard) {
     const card = target.trigger.post
       ? (cards.get(target.channel.id) ?? null)
@@ -425,6 +450,7 @@ export async function dispatchConnectorEvent(
     const delivered = await deliverToListener(target, input, card)
     outcome.posted ??= delivered.posted
     outcome.acted ??= delivered.acted
+    ;(delivered.ok ? outcome.delivered : outcome.failed).push(target.trigger.id)
   }
   return outcome
 }

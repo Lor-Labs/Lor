@@ -54,16 +54,16 @@ function RailwayCallback() {
           json: { code, state },
         })
         connected = res.ok
-        const body = res.ok
-          ? null
-          : ((await res.json().catch(() => null)) as {
-              message?: string
-            } | null)
+        const body = (await res.json().catch(() => null)) as {
+          message?: string
+          warning?: string
+        } | null
         toast[res.ok ? "success" : "error"](
           res.ok
             ? "Railway connected"
             : (body?.message ?? "Couldn't connect Railway")
         )
+        if (res.ok && body?.warning) toast.warning(body.warning)
       } catch {
         toast.error("Couldn't connect Railway")
       }

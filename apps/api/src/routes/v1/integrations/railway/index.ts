@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto"
-import { and, db, eq, schema } from "@repo/db"
+import { and, db, eq, isNull, schema } from "@repo/db"
 import { env } from "@repo/env/server"
 import {
   decryptRailwayWebhookSecret,
@@ -8,6 +8,7 @@ import {
   railwayProjectUrl,
   railwayServiceUrl,
 } from "@repo/lor/providers"
+import { z } from "zod"
 import { railwayNotificationEmbed } from "@/lib/connector-notification-embeds"
 import {
   dispatchConnectorEvent,
@@ -18,42 +19,61 @@ import { logger } from "@/lib/logger"
 import { getRedisClient } from "@/lib/redis"
 
 // Railway project webhooks (reference/railway-connector.md). Deliveries are
-// not signed: each rule Lor registers carries the connection's secret in
-// X-Webhook-Secret, compared in constant time. Delivery is best-effort and
-// unordered, retried up to 3 times; the "On Failure" restart policy can send
-// a burst of crashes for one deployment, so events are claimed in Redis.
-// Always classify from the top-level `type`, never `details.status`.
+// not signed: each rule carries the connection's secret in X-Webhook-Secret,
+// compared in constant time. Only projects tracked in `railway_webhook` for
+// the connection are heard. Delivery is best-effort and unordered, retried up
+// to 3 times; the "On Failure" restart policy can send a burst of crashes for
+// one deployment. Classify from the top-level `type`, never `details.status`.
+//
+// An event is acknowledged only once every listener has it: listeners that
+// got it are remembered in Redis and skipped on Railway's retry, and the
+// dedupe marker that silences repeats is set only after all of them did.
 
 const railwayRouter = createRouter()
 
 const MAX_WEBHOOK_BYTES = 256 * 1024
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// Holds one in-flight delivery of an event; a crash mid-delivery frees it.
+const IN_FLIGHT_SECONDS = 120
 
 type RailwayEventKey =
   | "deployment_crashed"
   | "deployment_failed"
   | "resource_alert"
 
-const EVENT_BY_TYPE: Record<string, { event: RailwayEventKey; label: string }> =
-  {
-    "Deployment.crashed": {
+const EVENT_BY_TYPE = new Map<
+  string,
+  { event: RailwayEventKey; label: string; deployment: boolean }
+>([
+  [
+    "Deployment.crashed",
+    {
       event: "deployment_crashed",
       label: "Deployment crashed",
+      deployment: true,
     },
-    "Deployment.oom_killed": {
-      event: "deployment_crashed",
-      label: "Out of memory",
-    },
-    "Deployment.failed": {
+  ],
+  [
+    "Deployment.oom_killed",
+    { event: "deployment_crashed", label: "Out of memory", deployment: true },
+  ],
+  [
+    "Deployment.failed",
+    {
       event: "deployment_failed",
       label: "Deployment failed",
+      deployment: true,
     },
-    "Monitor.triggered": { event: "resource_alert", label: "Resource alert" },
-    "VolumeAlert.triggered": {
-      event: "resource_alert",
-      label: "Volume usage alert",
-    },
-  }
+  ],
+  [
+    "Monitor.triggered",
+    { event: "resource_alert", label: "Resource alert", deployment: false },
+  ],
+  [
+    "VolumeAlert.triggered",
+    { event: "resource_alert", label: "Volume usage alert", deployment: false },
+  ],
+])
 
 // How long one event for the same thing stays quiet. A crash loop restarts
 // the same deployment over and over; a failed deployment fails once.
@@ -63,25 +83,43 @@ const DEDUP_TTL_SECONDS: Record<RailwayEventKey, number> = {
   resource_alert: 30 * 60,
 }
 
-type Named = { id?: string; name?: string }
+const text = (max: number) => z.string().trim().max(max)
+const named = z
+  .object({ id: text(200).optional(), name: text(500).optional() })
+  .nullish()
 
-type RailwayEvent = {
-  type?: string
-  details?: Record<string, unknown> | null
-  resource?: {
-    workspace?: Named
-    project?: Named
-    environment?: Named & { isEphemeral?: boolean }
-    service?: Named
-    deployment?: { id?: string }
-    volume?: Named
-  } | null
-  severity?: string
-  timestamp?: string
-}
+const payloadSchema = z.object({
+  type: text(100),
+  severity: text(50).nullish(),
+  timestamp: text(100).nullish(),
+  details: z.record(z.string(), z.unknown()).nullish(),
+  resource: z
+    .object({
+      workspace: named,
+      project: named,
+      environment: z
+        .object({
+          id: text(200).optional(),
+          name: text(500).optional(),
+          isEphemeral: z.boolean().nullish(),
+        })
+        .nullish(),
+      service: named,
+      deployment: z.object({ id: text(200).optional() }).nullish(),
+      volume: named,
+    })
+    .nullish(),
+})
+
+type RailwayEvent = z.infer<typeof payloadSchema>
 
 const str = (value: unknown): string | null =>
   typeof value === "string" && value.trim() ? value.trim() : null
+
+const uuid = (value: unknown): string | null => {
+  const s = str(value)
+  return s && UUID.test(s) ? s : null
+}
 
 function secretMatches(given: string, expected: string): boolean {
   const a = Buffer.from(given)
@@ -89,23 +127,12 @@ function secretMatches(given: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-// Redis trouble → proceed: a duplicate beats a dropped event.
-async function claim(key: string, ttl: number): Promise<boolean> {
+async function redisOrNull() {
   try {
-    const redis = await getRedisClient()
-    return (await redis.set(key, "1", { NX: true, EX: ttl })) === "OK"
+    return await getRedisClient()
   } catch (err) {
-    logger.warn({ err, key }, "Railway webhook dedup unavailable")
-    return true
-  }
-}
-
-async function release(key: string): Promise<void> {
-  try {
-    const redis = await getRedisClient()
-    await redis.del(key)
-  } catch (err) {
-    logger.warn({ err, key }, "Failed to release Railway claim")
+    logger.warn({ err }, "Railway webhook dedup unavailable")
+    return null
   }
 }
 
@@ -128,25 +155,30 @@ async function hasEnabledListener(
   return !!row
 }
 
-// PR environments are skipped unless the project's rule opted in. Railway
-// filters them itself for rules Lor made; this covers hand-made webhooks.
-async function previewAllowed(
-  connectionId: string,
-  projectId: string | null
-): Promise<boolean> {
-  if (!projectId) return false
-  const row = await db
+// The project's registration for this connection, unless it is being removed.
+async function trackedProject(connectionId: string, projectId: string) {
+  return db
     .select({ includePreview: schema.railwayWebhook.includePreview })
     .from(schema.railwayWebhook)
     .where(
       and(
         eq(schema.railwayWebhook.connectionId, connectionId),
-        eq(schema.railwayWebhook.projectId, projectId)
+        eq(schema.railwayWebhook.projectId, projectId),
+        isNull(schema.railwayWebhook.removingSince)
       )
     )
     .limit(1)
-    .then((rows) => rows[0])
-  return row?.includePreview ?? false
+    .then((rows) => rows[0] ?? null)
+}
+
+// Railway's Test Webhook button sends a sample: environment "env-sample" in
+// "Sample Workspace", with no service or deployment.
+function isTestPayload(payload: RailwayEvent): boolean {
+  const resource = payload.resource
+  return (
+    resource?.environment?.id === "env-sample" ||
+    resource?.workspace?.name === "Sample Workspace"
+  )
 }
 
 // Monitor and volume alert details vary; keep their plain values.
@@ -162,37 +194,53 @@ function detailLines(details: Record<string, unknown>): string[] {
     .map(([key, value]) => `${key}: ${value}`)
 }
 
-function describe(payload: RailwayEvent, label: string) {
+type Ids = {
+  projectId: string
+  environmentId: string
+  serviceId: string | null
+  deploymentId: string | null
+}
+
+// Real ids, or null for a payload that names no project and environment (or,
+// for a deployment event, no service and deployment).
+function idsOf(payload: RailwayEvent, deployment: boolean): Ids | null {
+  const resource = payload.resource
+  const projectId = uuid(resource?.project?.id)
+  const environmentId = uuid(resource?.environment?.id)
+  const serviceId = uuid(resource?.service?.id)
+  const deploymentId =
+    uuid(resource?.deployment?.id) ?? uuid(payload.details?.id)
+  if (!(projectId && environmentId)) return null
+  if (deployment && !(serviceId && deploymentId)) return null
+  return { projectId, environmentId, serviceId, deploymentId }
+}
+
+function describe(
+  payload: RailwayEvent,
+  kind: { label: string; deployment: boolean },
+  ids: Ids
+) {
   const resource = payload.resource ?? {}
   const details = payload.details ?? {}
-  const project = resource.project
+  const { projectId, environmentId, serviceId, deploymentId } = ids
   const environment = resource.environment
-  const service = resource.service
-  const projectId = str(project?.id)
-  const serviceId = str(service?.id)
-  const environmentId = str(environment?.id)
-  const deploymentId = str(resource.deployment?.id) ?? str(details.id)
-  const isDeployment = payload.type?.startsWith("Deployment.") ?? false
-
   const url =
-    projectId && serviceId && deploymentId && isDeployment
+    serviceId && deploymentId && kind.deployment
       ? railwayDeploymentUrl({
           projectId,
           serviceId,
           environmentId,
           deploymentId,
         })
-      : projectId && serviceId
+      : serviceId
         ? railwayServiceUrl(projectId, serviceId, environmentId)
-        : projectId
-          ? railwayProjectUrl(projectId)
-          : null
+        : railwayProjectUrl(projectId)
 
   const subjectName =
-    str(service?.name) ??
+    str(resource.service?.name) ??
     str(resource.volume?.name) ??
     str(details.resourceName) ??
-    str(project?.name) ??
+    str(resource.project?.name) ??
     "Railway"
   const title = [subjectName, str(environment?.name)]
     .filter(Boolean)
@@ -203,72 +251,57 @@ function describe(payload: RailwayEvent, label: string) {
   const author = str(details.commitAuthor)
   // Monitor alerts name what crossed its threshold.
   const measurement = str(details.measurement)
-  const alertLabel =
+  const label =
     payload.type === "Monitor.triggered" && measurement
       ? /cpu/i.test(measurement)
         ? "High CPU usage"
         : /mem/i.test(measurement)
           ? "High memory usage"
           : `High ${measurement} usage`
-      : label
+      : kind.label
 
+  const projectName = str(resource.project?.name)
+  const severity = str(payload.severity)
   const fields = [
-    str(project?.name) && {
-      name: "Project",
-      value: String(project?.name),
-      inline: true,
-    },
-    commit && {
-      name: "Commit",
-      value: branch ? `\`${commit}\` on ${branch}` : `\`${commit}\``,
-      inline: true,
-    },
-    str(payload.severity) && {
-      name: "Severity",
-      value: String(payload.severity).toLowerCase(),
-      inline: true,
-    },
-  ].filter((field): field is { name: string; value: string; inline: boolean } =>
-    Boolean(field)
-  )
+    projectName ? { name: "Project", value: projectName, inline: true } : null,
+    commit
+      ? {
+          name: "Commit",
+          value: branch ? `\`${commit}\` on ${branch}` : `\`${commit}\``,
+          inline: true,
+        }
+      : null,
+    severity
+      ? { name: "Severity", value: severity.toLowerCase(), inline: true }
+      : null,
+  ].filter((field) => field !== null)
 
   const content = [
-    `Railway event ${payload.type} (severity ${payload.severity ?? "unknown"}) at ${payload.timestamp ?? "unknown time"}.`,
+    `Railway event ${payload.type} (severity ${severity ?? "unknown"}) at ${payload.timestamp ?? "unknown time"}.`,
     `Workspace: ${resource.workspace?.name ?? "?"}`,
-    `Project: ${project?.name ?? "?"} (projectId ${projectId ?? "?"})`,
-    `Environment: ${environment?.name ?? "?"} (environmentId ${environmentId ?? "?"})${environment?.isEphemeral ? ", a PR environment" : ""}`,
-    service
-      ? `Service: ${service.name ?? "?"} (serviceId ${serviceId ?? "?"})`
+    `Project: ${projectName ?? "?"} (projectId ${projectId})`,
+    `Environment: ${environment?.name ?? "?"} (environmentId ${environmentId})${environment?.isEphemeral ? ", a PR environment" : ""}`,
+    serviceId
+      ? `Service: ${resource.service?.name ?? "?"} (serviceId ${serviceId})`
       : null,
-    deploymentId && isDeployment ? `Deployment: ${deploymentId}` : null,
+    deploymentId && kind.deployment ? `Deployment: ${deploymentId}` : null,
     commit
       ? `Commit ${commit}${branch ? ` on ${branch}` : ""}${author ? ` by ${author}` : ""}${commitMessage ? `: ${commitMessage}` : ""}`
       : null,
-    isDeployment ? null : detailLines(details).join("\n") || null,
-    url ? `Dashboard: ${url}` : null,
+    kind.deployment ? null : detailLines(details).join("\n") || null,
+    `Dashboard: ${url}`,
   ]
     .filter(Boolean)
     .join("\n")
 
-  return {
-    label: alertLabel,
-    title,
-    url,
-    projectId,
-    serviceId,
-    environmentId,
-    deploymentId,
-    commitMessage,
-    fields,
-    content,
-  }
+  return { label, title, url, commitMessage, fields, content }
 }
 
 function dedupKey(
   connectionId: string,
   event: RailwayEventKey,
   payload: RailwayEvent,
-  info: ReturnType<typeof describe>
+  ids: Ids
 ): string {
   const details = payload.details ?? {}
   const subject =
@@ -278,10 +311,10 @@ function dedupKey(
           str(details.monitorId) ??
             str(details.volumeId) ??
             str(payload.resource?.volume?.id) ??
-            info.serviceId,
-          info.environmentId,
+            ids.serviceId,
+          ids.environmentId,
         ].join(":")
-      : (info.deploymentId ?? `${info.serviceId}:${info.environmentId}`)
+      : (ids.deploymentId ?? `${ids.serviceId}:${ids.environmentId}`)
   return `lor:railway:event:${connectionId}:${event}:${subject}`
 }
 
@@ -328,47 +361,80 @@ railwayRouter.post("/integrations/railway/webhook/:connectionId", async (c) => {
   }
 
   const raw = await c.req.text()
-  if (Buffer.byteLength(raw) > MAX_WEBHOOK_BYTES)
+  if (Buffer.byteLength(raw) > MAX_WEBHOOK_BYTES) {
     return c.json({ ok: false }, 413)
-  let payload: RailwayEvent
+  }
+  let json: unknown
   try {
-    payload = JSON.parse(raw) as RailwayEvent
+    json = JSON.parse(raw)
   } catch {
     return c.json({ ok: false }, 400)
   }
-  if (!payload || typeof payload !== "object") return c.json({ ok: false }, 400)
+  const parsed = payloadSchema.safeParse(json)
+  if (!parsed.success) return c.json({ ok: false }, 400)
+  const payload = parsed.data
 
-  // Shown on the connector page, so people can tell the webhook works
-  // (Railway's Test Webhook counts too).
+  // Shown on the connector page, so people can tell the webhook works.
   await db
     .update(schema.integrationConnection)
     .set({ webhookReceivedAt: new Date() })
     .where(eq(schema.integrationConnection.id, connection.id))
 
-  const kind = payload.type ? EVENT_BY_TYPE[payload.type] : undefined
-  if (!kind) return c.json({ ok: true })
-  const info = describe(payload, kind.label)
-  if (
-    payload.resource?.environment?.isEphemeral &&
-    !(await previewAllowed(connection.id, info.projectId))
-  ) {
+  // A connectivity check (Railway's Test Webhook, or a payload without real
+  // ids) reaches no listener and sets no dedupe key.
+  const kind = EVENT_BY_TYPE.get(payload.type)
+  if (!kind || isTestPayload(payload)) return c.json({ ok: true })
+  const ids = idsOf(payload, kind.deployment)
+  if (!ids) return c.json({ ok: true })
+
+  // Only projects this connection tracks; one turned off (or no longer
+  // shared) is ignored even if its Railway rule still delivers.
+  const tracked = await trackedProject(connection.id, ids.projectId)
+  if (!tracked) return c.json({ ok: true })
+  if (payload.resource?.environment?.isEphemeral && !tracked.includePreview) {
     return c.json({ ok: true })
   }
   if (!(await hasEnabledListener(connection.id, kind.event))) {
     return c.json({ ok: true })
   }
-  const key = dedupKey(connection.id, kind.event, payload, info)
-  if (!(await claim(key, DEDUP_TTL_SECONDS[kind.event]))) {
-    return c.json({ ok: true })
+
+  const key = dedupKey(connection.id, kind.event, payload, ids)
+  const doneKey = `${key}:done`
+  const heardKey = `${key}:heard`
+  const lockKey = `${key}:lock`
+  const ttl = DEDUP_TTL_SECONDS[kind.event]
+  // Redis trouble → deliver anyway: a duplicate beats a dropped event.
+  const redis = await redisOrNull()
+  if (redis) {
+    try {
+      if (await redis.exists(doneKey)) return c.json({ ok: true })
+      const locked = await redis.set(lockKey, "1", {
+        NX: true,
+        EX: IN_FLIGHT_SECONDS,
+      })
+      // Another delivery of this event is in flight; Railway retries later.
+      if (locked !== "OK") return c.json({ ok: false, retry: true }, 503)
+    } catch (err) {
+      logger.warn({ err, key }, "Railway webhook dedup unavailable")
+    }
+  }
+  const unlock = async () => {
+    await redis?.del(lockKey).catch(() => {})
+  }
+  let heard: string[] = []
+  if (redis) {
+    heard = await redis.sMembers(heardKey).catch(() => [])
   }
 
+  const info = describe(payload, kind, ids)
+  let outcome: Awaited<ReturnType<typeof dispatchConnectorEvent>>
   try {
-    await dispatchConnectorEvent({
+    outcome = await dispatchConnectorEvent({
       provider: "railway",
       externalId: connection.externalId,
       event: kind.event,
       label: "Railway",
-      text: `**${info.label}** ${info.url ? `[${info.title}](${info.url})` : info.title}`,
+      text: `**${info.label}** [${info.title}](${info.url})`,
       embeds: [
         railwayNotificationEmbed({
           event: info.label,
@@ -386,16 +452,41 @@ railwayRouter.post("/integrations/railway/webhook/:connectionId", async (c) => {
         content: info.content,
       } satisfies EventItem,
       // One Act session per service and environment, not per deployment.
-      subject:
-        info.serviceId && info.environmentId
-          ? `railway:${info.serviceId}:${info.environmentId}`
-          : (info.url ?? undefined),
+      subject: ids.serviceId
+        ? `railway:${ids.serviceId}:${ids.environmentId}`
+        : info.url,
+      skipTriggerIds: new Set(heard),
     })
   } catch (err) {
     logger.error({ err }, "Railway webhook dispatch failed")
-    await release(key)
+    await unlock()
     return c.json({ ok: false, retry: true }, 503)
   }
+
+  if (redis && outcome?.delivered.length) {
+    await redis
+      .multi()
+      .sAdd(heardKey, outcome.delivered)
+      .expire(heardKey, ttl)
+      .exec()
+      .catch((err) =>
+        logger.warn({ err, key }, "Railway delivered listeners not saved")
+      )
+  }
+  if (outcome?.failed.length) {
+    logger.warn(
+      { key, failed: outcome.failed.length },
+      "Railway event not delivered to every listener; asking Railway to retry"
+    )
+    await unlock()
+    return c.json({ ok: false, retry: true }, 503)
+  }
+  if (redis) {
+    await redis
+      .set(doneKey, "1", { EX: ttl })
+      .catch((err) => logger.warn({ err, key }, "Railway dedupe not saved"))
+  }
+  await unlock()
   return c.json({ ok: true })
 })
 

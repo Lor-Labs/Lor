@@ -276,6 +276,8 @@ export const listenerActivityResponseSchema = z.object({
 
 export const disconnectResponseSchema = z.object({
   success: z.literal(true),
+  // Something the provider didn't clean up (Railway webhooks), for a toast.
+  warning: z.string().optional(),
 })
 
 export const updateIntegrationToolsRequestSchema = z.object({
@@ -350,6 +352,8 @@ export const connectRailwayRequestSchema = z.object({
 export const connectRailwayResponseSchema = z.object({
   success: z.literal(true),
   accountLogin: z.string().nullable(),
+  // Project webhooks Railway didn't confirm removing.
+  warning: z.string().optional(),
 })
 
 export const railwayProjectParamsSchema =
@@ -361,6 +365,20 @@ export const railwayProjectParamsSchema =
       .openapi({ param: { name: "projectId", in: "path", required: true } }),
   })
 
+// Lor's webhook on one Railway project. `manual`: set up by hand in Railway
+// (no rule Lor registered). `removing`: turned off, Railway hasn't confirmed.
+export const railwayProjectWebhookSchema = z.object({
+  includePreview: z.boolean(),
+  manual: z.boolean(),
+  removing: z.boolean(),
+})
+
+export const setRailwayProjectWebhookResponseSchema = z.object({
+  success: z.literal(true),
+  webhook: railwayProjectWebhookSchema.nullable(),
+  warning: z.string().optional(),
+})
+
 // The Railway projects a connection reaches, each with Lor's webhook on it
 // (reference/railway-connector.md). `autoRegister` is false when Railway can't
 // reach this server (no public HTTPS API URL): the manual setup is shown.
@@ -370,9 +388,12 @@ export const railwayProjectsResponseSchema = z.object({
       id: z.string(),
       name: z.string(),
       workspaceName: z.string(),
-      webhook: z.object({ includePreview: z.boolean() }).nullable(),
+      webhook: railwayProjectWebhookSchema.nullable(),
     })
   ),
+  // Some projects may be missing (a paging bound, or one of Railway's two
+  // project lists failed).
+  truncated: z.boolean(),
   // Set when Railway couldn't list the projects (expired authorization).
   error: z.string().nullable(),
   webhook: z.object({

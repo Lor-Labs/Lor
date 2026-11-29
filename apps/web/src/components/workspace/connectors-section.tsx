@@ -136,12 +136,15 @@ export function ConnectorsSection({
         ":connectionId"
       ].$delete({ param: { workspaceSlug, connectionId } })
       if (!res.ok) throw new Error("Failed to disconnect")
+      return res.json()
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({
         queryKey: ["integrations", workspaceSlug],
       })
       toast.success("Disconnected")
+      // Railway webhooks the provider didn't confirm removing.
+      if (result.warning) toast.warning(result.warning)
     },
     onError: () => toast.error("Failed to disconnect"),
   })
