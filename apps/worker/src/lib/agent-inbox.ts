@@ -530,31 +530,13 @@ async function turnChannel(
   if (!channelId) {
     return { id: null, name: null, workspaceId, archivedAt: null }
   }
-  const [row] = await db
+  // A code session's conversation: an archived session takes no more turns,
+  // whether or not the agent is in the session's chat.
+  const [session] = await db
     .select({
-      id: schema.channel.id,
-      name: schema.channel.name,
-      workspaceId: schema.channel.workspaceId,
-      archivedAt: schema.channel.archivedAt,
-    })
-    .from(schema.channel)
-    .innerJoin(
-      schema.channelAgent,
-      and(
-        eq(schema.channelAgent.channelId, schema.channel.id),
-        eq(schema.channelAgent.agentId, agentId)
-      )
-    )
-    .where(
-      and(eq(schema.channel.id, channelId), eq(schema.channel.type, "text"))
-    )
-  if (row) return row.archivedAt ? null : row
-  const [inSession] = await db
-    .select({
-      id: schema.channel.id,
-      name: schema.channel.name,
-      workspaceId: schema.channel.workspaceId,
       archivedAt: schema.agentSession.archivedAt,
+      channelId: schema.agentSession.channelId,
+      following: sql<boolean>`exists (select 1 from thread_subscription t where t.thread_root_id = ${schema.agentSession.threadRootId} and t.user_id = ${agentId}::uuid)`,
     })
     .from(schema.agentConversation)
     .innerJoin(
@@ -564,27 +546,32 @@ async function turnChannel(
         schema.agentConversation.rootMessageId
       )
     )
-    .innerJoin(
-      schema.channel,
-      eq(schema.channel.id, schema.agentSession.channelId)
-    )
-    .innerJoin(
-      schema.threadSubscription,
-      and(
-        eq(
-          schema.threadSubscription.threadRootId,
-          schema.agentSession.threadRootId
-        ),
-        eq(schema.threadSubscription.userId, agentId)
-      )
-    )
+    .where(eq(schema.agentConversation.id, conversationId))
+  if (session?.archivedAt) return null
+  const placed = await db
+    .select({ agentId: schema.channelAgent.agentId })
+    .from(schema.channelAgent)
     .where(
       and(
-        eq(schema.agentConversation.id, conversationId),
-        eq(schema.agentSession.channelId, channelId)
+        eq(schema.channelAgent.channelId, channelId),
+        eq(schema.channelAgent.agentId, agentId)
       )
     )
-  return inSession && !inSession.archivedAt ? inSession : null
+    .then((rows) => rows.length > 0)
+  const inSession = session?.following && session.channelId === channelId
+  if (!placed && !inSession) return null
+  const [row] = await db
+    .select({
+      id: schema.channel.id,
+      name: schema.channel.name,
+      workspaceId: schema.channel.workspaceId,
+      archivedAt: schema.channel.archivedAt,
+    })
+    .from(schema.channel)
+    .where(
+      and(eq(schema.channel.id, channelId), eq(schema.channel.type, "text"))
+    )
+  return row && !row.archivedAt ? row : null
 }
 
 const LEFT_CHAT_REASON =

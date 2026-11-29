@@ -1051,6 +1051,9 @@ export async function wakeSessionAgents(
     args.threadRootId,
     agents.map((agent) => agent.id)
   )
+  // Every inbox row before any wake is queued, so one failed enqueue can't
+  // keep the others from the reply; the stranded-inbox sweep flushes it.
+  const conversations: string[] = []
   for (const agent of agents) {
     const conversationId = await addInboxMessage({
       workspaceId: args.workspaceId,
@@ -1059,12 +1062,22 @@ export async function wakeSessionAgents(
       messageId: args.replyMessageId,
       lane: "wake",
     })
-    if (!conversationId) continue
-    await queue.add(
-      AGENT_INBOX_FLUSH_JOB,
-      { conversationId },
-      { delay: AGENT_INBOX_BATCH_MS, removeOnComplete: true, removeOnFail: 100 }
-    )
+    if (conversationId) conversations.push(conversationId)
+  }
+  for (const conversationId of conversations) {
+    await queue
+      .add(
+        AGENT_INBOX_FLUSH_JOB,
+        { conversationId },
+        {
+          delay: AGENT_INBOX_BATCH_MS,
+          removeOnComplete: true,
+          removeOnFail: 100,
+        }
+      )
+      .catch((err: unknown) =>
+        logger.warn({ err, conversationId }, "Session agent wake failed")
+      )
   }
 }
 

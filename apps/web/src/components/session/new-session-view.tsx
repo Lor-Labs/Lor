@@ -71,9 +71,11 @@ export function NewSessionView({
   draft?: string
 }) {
   const home = useSessionsHome(workspaceSlug)
-  const { data: channels } = useQuery(
-    workspaceChannelsQueryOptions(workspaceSlug)
-  )
+  const {
+    data: channels,
+    isError: channelsFailed,
+    refetch: refetchChannels,
+  } = useQuery(workspaceChannelsQueryOptions(workspaceSlug))
   const homeId = home.data?.channelId
   const continuedId = continueFromSessionId ? sourceChannelId : undefined
   const channel: SessionChannel | undefined = !homeId
@@ -107,9 +109,25 @@ export function NewSessionView({
         />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center pb-24">
-          <p className="px-4 text-center text-sm text-muted-foreground">
-            {home.isError ? "Couldn't load. Reload to try again." : "Loading…"}
-          </p>
+          {home.isError || (continuedId && channelsFailed) ? (
+            <div className="flex flex-col items-center gap-2 px-4 text-center text-sm text-muted-foreground">
+              Couldn't load.
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  if (home.isError) void home.refetch()
+                  if (channelsFailed) void refetchChannels()
+                }}
+              >
+                Try again
+              </Button>
+            </div>
+          ) : (
+            <p className="px-4 text-center text-sm text-muted-foreground">
+              Loading…
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -348,7 +366,13 @@ function NewSessionComposer({
           notice={composerNotice}
           leadingTools={composerLeadingTools}
           placeholder={`Ask ${HARNESS_LABELS[harness]} for changes, or attach screenshots`}
-          sendBlocked={!code.target || needsClaude || needsChatgpt}
+          sendBlocked={
+            !code.target ||
+            needsClaude ||
+            needsChatgpt ||
+            toolProfile.loading ||
+            toolProfile.failed
+          }
           tools={composerTools}
           onShiftTab={claudeCode ? claudeMode.cycle : undefined}
           onSend={onComposerSend}

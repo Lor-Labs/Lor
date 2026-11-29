@@ -33,7 +33,7 @@ function useAgentProfiles(workspaceSlug: string) {
 // profiles, the default unless the person picks another. The pick is kept per
 // workspace on this device.
 export function useSessionToolProfile(workspaceSlug: string) {
-  const { data } = useAgentProfiles(workspaceSlug)
+  const { data, isPending, isError, refetch } = useAgentProfiles(workspaceSlug)
   const [picked, setPicked] = useState(() => {
     try {
       return localStorage.getItem(profileKey(workspaceSlug))
@@ -47,16 +47,26 @@ export function useSessionToolProfile(workspaceSlug: string) {
     profiles.find((profile) => profile.id === picked) ??
     profiles.find((profile) => profile.isDefault) ??
     null
+  // Picking the default saves no id, so the pick follows the workspace
+  // default if it changes.
   const select = (profileId: string) => {
-    setPicked(profileId)
+    const isDefault = profiles.some(
+      (profile) => profile.id === profileId && profile.isDefault
+    )
+    setPicked(isDefault ? null : profileId)
     try {
-      localStorage.setItem(profileKey(workspaceSlug), profileId)
+      if (isDefault) localStorage.removeItem(profileKey(workspaceSlug))
+      else localStorage.setItem(profileKey(workspaceSlug), profileId)
     } catch {}
   }
   return {
     profiles,
     selected,
     select,
+    // A start waits for the list: until then a saved pick can't apply.
+    loading: isPending,
+    failed: isError && !data,
+    retry: () => void refetch(),
     // What the session start sends: nothing for the default, so the session
     // follows the workspace default if that changes.
     agentProfileId: selected && !selected.isDefault ? selected.id : undefined,
@@ -72,6 +82,22 @@ export function ToolProfilePicker({
   profile: SessionToolProfile
 }) {
   const { profiles, selected, select } = profile
+  if (profile.failed) {
+    return (
+      <button
+        type="button"
+        onClick={profile.retry}
+        className="ml-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground"
+      >
+        <HugeiconsIcon
+          icon={Wrench01Icon}
+          className="size-3.5 shrink-0"
+          strokeWidth={2}
+        />
+        Tools didn't load · Retry
+      </button>
+    )
+  }
   if (!selected) return null
   return (
     <DropdownMenu modal={false}>

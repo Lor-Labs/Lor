@@ -29,7 +29,7 @@ const profileKey = (workspaceSlug: string) =>
 // the workspace default unless the person picks another, kept per workspace
 // on the device. Mirrors web's useSessionToolProfile.
 export function useSessionToolProfile(workspaceSlug: string) {
-  const { data } = useQuery({
+  const { data, isPending, isError, refetch } = useQuery({
     queryKey: ["agent-profiles", workspaceSlug],
     queryFn: async () => {
       const res = await api.v1.workspaces[":workspaceSlug"][
@@ -53,16 +53,26 @@ export function useSessionToolProfile(workspaceSlug: string) {
     profiles.find((profile) => profile.id === picked) ??
     profiles.find((profile) => profile.isDefault) ??
     null
+  // Picking the default saves no id, so the pick follows the workspace
+  // default if it changes.
   const select = (profileId: string) => {
-    setPicked(profileId)
+    const isDefault = profiles.some(
+      (profile) => profile.id === profileId && profile.isDefault
+    )
+    setPicked(isDefault ? null : profileId)
     try {
-      SecureStore.setItem(profileKey(workspaceSlug), profileId)
+      if (isDefault) void SecureStore.deleteItemAsync(profileKey(workspaceSlug))
+      else SecureStore.setItem(profileKey(workspaceSlug), profileId)
     } catch {}
   }
   return {
     profiles,
     selected,
     select,
+    // A start waits for the list: until then a saved pick can't apply.
+    loading: isPending,
+    failed: isError && !data,
+    retry: () => void refetch(),
     // Nothing for the default, so the session follows the workspace default.
     agentProfileId: selected && !selected.isDefault ? selected.id : undefined,
   }

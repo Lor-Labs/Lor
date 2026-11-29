@@ -89,7 +89,12 @@ export default function NewSessionScreen() {
         </Text>
       </View>
       {channel ? (
-        <NewSessionComposer channel={channel} draft={params.draft} />
+        <NewSessionComposer
+          channel={channel}
+          draft={params.draft}
+          // The tool profile pick is per workspace.
+          key={workspace?.slug}
+        />
       ) : home.isError ? (
         <StatePanel
           className="flex-1"
@@ -252,7 +257,14 @@ function NewSessionComposer({
           onHarness={setHarness}
         />
         {claudeCode ? <ClaudeCodeModePicker /> : null}
-        {toolProfile.selected ? (
+        {toolProfile.failed ? (
+          <TargetChip
+            hint="Loads the workspace's tool profiles again"
+            icon={Wrench01Icon}
+            label="Tools didn't load · Retry"
+            onPress={toolProfile.retry}
+          />
+        ) : toolProfile.selected ? (
           <TargetChip
             hint="Chooses the tool profile the session works with"
             icon={Wrench01Icon}
@@ -334,7 +346,9 @@ function NewSessionComposer({
               environment.loading ||
               (environment.failed && !environment.selected) ||
               needsClaude ||
-              needsChatgpt
+              needsChatgpt ||
+              toolProfile.loading ||
+              toolProfile.failed
             }
             topAccessory={accessory}
           />

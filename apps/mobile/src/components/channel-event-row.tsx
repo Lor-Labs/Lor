@@ -529,11 +529,17 @@ function AgentTaskMessage({ message }: { message: Message }) {
   const payload = message.eventPayload as {
     channelName?: string | null
     agentId?: string
+    agentName?: string
   } | null
-  // An agent brought into the session writes as itself (decision 57).
+  // An agent brought into the session writes as itself (decision 57); one
+  // not loaded (or since deleted) goes by its saved name, with no face.
   const joined = payload?.agentId ? agentsById.get(payload.agentId) : undefined
-  const agent = joined
-    ? { name: joined.name, creature: agentCreature(joined) }
+  const agent = payload?.agentId
+    ? joined
+      ? { name: joined.name, creature: agentCreature(joined) }
+      : payload.agentName
+        ? { name: payload.agentName, creature: null }
+        : null
     : channelAgent
   const name =
     agent?.name ??
@@ -543,7 +549,7 @@ function AgentTaskMessage({ message }: { message: Message }) {
   return (
     <View className="mt-three flex-row gap-three px-four">
       <View className="w-7 pt-px">
-        {agent ? (
+        {agent?.creature ? (
           <AgentCreature creature={agent.creature} size={28} still />
         ) : null}
       </View>

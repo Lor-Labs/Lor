@@ -224,7 +224,12 @@ export function useSessionStart({
     }
     patchSidebarSession(
       queryClient,
-      { workspaceId: wsId, channelId: channel.id, sessionId: start.id },
+      {
+        workspaceId: wsId,
+        channelId: channel.id,
+        sessionId: start.id,
+        noChat: channel.noChat,
+      },
       { hide: true }
     )
     if (router.state.location.pathname.endsWith(`/session/${start.id}`)) {

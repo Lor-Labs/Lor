@@ -239,6 +239,7 @@ export function useSessionStart(
           workspaceId: workspace.id,
           channelId: channel.id,
           sessionId: start.id,
+          noChat: channel.noChat,
         },
         { hide: true }
       )
