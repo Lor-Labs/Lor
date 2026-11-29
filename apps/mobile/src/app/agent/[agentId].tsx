@@ -5,8 +5,9 @@ import { HugeiconsIcon } from "@hugeicons/react-native"
 import { describeLoopSchedule } from "@repo/realtime-types/loops"
 import {
   AGENT_NAME_MAX,
-  CREATURES,
   type CreatureId,
+  colorCarried,
+  creaturesOffered,
 } from "@repo/utils/bestiary"
 import { FACE_COLORS, FACES, faceRef } from "@repo/utils/faces"
 import { CHANNEL_AGENT_DEFAULT_MODEL } from "@repo/utils/inference"
@@ -317,8 +318,10 @@ function AgentSettings({
             <View className="gap-two">
               <SectionLabel>Creature</SectionLabel>
               <View className="flex-row flex-wrap">
-                {CREATURES.map((option) => {
+                {creaturesOffered(agentCreatureId(agent)).map((option) => {
                   const picked = identity.creature === option.id
+                  // Colour is picked apart from the face, so it follows.
+                  const carried = colorCarried(creature, color, option.id)
                   return (
                     <View className="w-1/4 p-[3px]" key={option.id}>
                       <Pressable
@@ -334,15 +337,17 @@ function AgentSettings({
                         onPress={() => {
                           if (picked) return
                           triggerHaptic("selection")
-                          // A creature arrives in its own colour.
                           setCreature(option.id)
-                          setColor(null)
+                          setColor(carried)
                           edit("creature")
                           edit("color")
                         }}
                       >
                         <AgentCreature
-                          creature={faceRef(option.id, picked ? color : null)}
+                          creature={faceRef(
+                            option.id,
+                            picked ? color : carried
+                          )}
                           size={44}
                           still
                         />

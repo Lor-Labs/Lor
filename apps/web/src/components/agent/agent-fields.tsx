@@ -4,8 +4,9 @@ import { Textarea } from "@repo/ui/components/textarea"
 import { cn } from "@repo/ui/lib/utils"
 import {
   AGENT_NAME_MAX,
-  CREATURES,
   type CreatureId,
+  colorCarried,
+  creaturesOffered,
 } from "@repo/utils/bestiary"
 import { FACE_COLORS, FACES, faceRef } from "@repo/utils/faces"
 import { AgentCreature } from "@/components/agent/agent-creature"
@@ -65,6 +66,7 @@ export function AgentProfileFields({
   onChange,
   disabled = false,
   briefDisabled = disabled,
+  saved,
   idPrefix,
 }: {
   draft: AgentDraft
@@ -72,9 +74,12 @@ export function AgentProfileFields({
   disabled?: boolean
   // The brief takes channel:update; a name and a face, also their maker.
   briefDisabled?: boolean
+  // The face the agent has saved: listed even when it is no longer offered.
+  saved?: CreatureId
   idPrefix: string
 }) {
   const shownName = draft.name.trim() || "it"
+  const faces = creaturesOffered(saved)
   // A creature comes in its own colour; the palette recolours it. Its own
   // colour leads the row when the palette doesn't hold it (the owl's brown).
   const own = FACES[draft.creature].color
@@ -113,11 +118,16 @@ export function AgentProfileFields({
       <SettingsSection title="Face">
         <fieldset
           disabled={disabled}
-          className="grid grid-cols-4 gap-1 rounded-xl bg-muted p-2 sm:grid-cols-6 dark:bg-muted/60"
+          className={cn(
+            "grid gap-1 rounded-xl bg-muted p-2 dark:bg-muted/60",
+            faces.length > 4 ? "grid-cols-5" : "grid-cols-4"
+          )}
         >
           <legend className="sr-only">Face</legend>
-          {CREATURES.map((creature) => {
+          {faces.map((creature) => {
             const picked = draft.creature === creature.id
+            // Colour is picked apart from the face, so it follows a change.
+            const color = colorCarried(draft.creature, draft.color, creature.id)
             return (
               <button
                 key={creature.id}
@@ -126,7 +136,7 @@ export function AgentProfileFields({
                 aria-pressed={picked}
                 onClick={() => {
                   if (!picked) {
-                    onChange({ ...draft, creature: creature.id, color: null })
+                    onChange({ ...draft, creature: creature.id, color })
                   }
                 }}
                 className={cn(
@@ -137,7 +147,7 @@ export function AgentProfileFields({
                 )}
               >
                 <AgentCreature
-                  creature={faceRef(creature.id, picked ? draft.color : null)}
+                  creature={faceRef(creature.id, picked ? draft.color : color)}
                   size={40}
                   still
                 />

@@ -1,4 +1,4 @@
-import { FACE_COLORS, isFaceColor } from "./faces"
+import { FACE_COLORS, FACES, isFaceColor, leastWornColor } from "./faces"
 
 // The bestiary: the creatures a channel's agent can be, with their names
 // (reference/always-on-agents.md, decisions 33 and 39). The app draws them
@@ -933,6 +933,50 @@ export function creatureById(id: CreatureId): Creature {
   return BY_ID.get(id) ?? (CREATURES[0] as Creature)
 }
 
+// The faces a person can pick for an agent (LOR-179): Lor's little guy and
+// three that are one body in one colour, so any of them takes any colour.
+// The rest still draw, for agents that already wear one.
+const OFFERED_CREATURES: ReadonlySet<CreatureId> = new Set([
+  "lor",
+  "ghost",
+  "automaton",
+  "kraken",
+])
+
+// What a face picker lists: the offered faces, and the one this agent
+// already wears when it is no longer offered.
+export function creaturesOffered(worn?: CreatureId | null) {
+  return CREATURES.filter(
+    (creature) => OFFERED_CREATURES.has(creature.id) || creature.id === worn
+  )
+}
+
+// The colour an agent is drawn in: the one it wears, else its creature's
+// own. Null for a creature this code doesn't know.
+export function wornColor(agent: {
+  creature: string
+  color?: string | null
+}): string | null {
+  if (isFaceColor(agent.color)) return agent.color
+  return isCreatureId(agent.creature) ? FACES[agent.creature].color : null
+}
+
+// The colour an agent keeps when its face changes: colour is picked apart
+// from the face, so an offered colour follows it to another offered face.
+// A face that is no longer offered comes in its own, and a colour outside
+// the palette (the owl's brown) follows it nowhere. Null is the new
+// creature's own.
+export function colorCarried(
+  from: CreatureId,
+  color: string | null | undefined,
+  to: CreatureId
+): string | null {
+  if (!OFFERED_CREATURES.has(to)) return null
+  const worn = wornColor({ creature: from, color })
+  if (!FACE_COLORS.some((item) => item.color === worn)) return null
+  return worn === FACES[to].color ? null : worn
+}
+
 function hash(text: string, seed: number) {
   let h = seed >>> 0
   for (let i = 0; i < text.length; i++) {
@@ -990,17 +1034,18 @@ export function seededCreature(seed: string): CreatureId {
 }
 
 // A name, creature and colour for an agent. What a person picked wins. An
-// agent nobody gave a face starts as Lor's little guy (LOR-179) in a colour
-// derived from the seed, so several new agents in one chat tell apart; the
-// same seed always gives the same look. A picked creature with no colour
-// keeps its own.
+// agent nobody gave a face starts as Lor's little guy (LOR-179), in the
+// offered colour the fewest of the workspace's other agents wear (`worn`,
+// their colours), so new agents tell apart; with no `worn` the colour comes
+// from the seed. A picked creature with no colour keeps its own.
 export function agentIdentityFor(
   seed: string,
   picked: {
     name?: string | null
     creature?: string | null
     color?: string | null
-  } = {}
+  } = {},
+  worn?: readonly (string | null | undefined)[]
 ): { name: string; creature: CreatureId; color: string | null } {
   const wanted =
     REPLACED_CREATURES.get(picked.creature ?? "") ?? picked.creature
@@ -1010,8 +1055,10 @@ export function agentIdentityFor(
     ? picked.color
     : chosen
       ? null
-      : (FACE_COLORS[hash(seed, 2166136261) % FACE_COLORS.length]?.color ??
-        null)
+      : worn
+        ? leastWornColor(worn)
+        : (FACE_COLORS[hash(seed, 2166136261) % FACE_COLORS.length]?.color ??
+          null)
   const names = creatureById(creature).names
   const name =
     picked.name?.trim() || names[hash(seed, 374761393) % names.length] || "Lor"

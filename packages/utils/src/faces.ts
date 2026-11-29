@@ -493,6 +493,28 @@ export const FACE_COLORS: readonly { label: string; color: string }[] = [
   { label: "Pale", color: "#e9e6f4" },
 ]
 
+// The order new agents take the offered colours in: Lor's violet first,
+// then each far from the ones before it (orange, teal, pink, blue, amber,
+// green, red, pale, indigo), so the first few agents tell apart.
+const COLOR_TURNS = [0, 4, 7, 2, 8, 5, 6, 3, 9, 1]
+
+// The offered colour the fewest of these agents wear: a new agent's, so
+// two little guys in one workspace don't start out looking the same.
+export function leastWornColor(worn: readonly (string | null | undefined)[]) {
+  let best: string | null = null
+  let fewest = Number.POSITIVE_INFINITY
+  for (const turn of COLOR_TURNS) {
+    const color = FACE_COLORS[turn]?.color
+    if (!color) continue
+    const count = worn.filter((item) => item === color).length
+    if (count < fewest) {
+      best = color
+      fewest = count
+    }
+  }
+  return best
+}
+
 // A stored face colour: lowercase `#rrggbb`. Any such colour draws, not
 // only the ones offered.
 export function isFaceColor(value: unknown): value is string {

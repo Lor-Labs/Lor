@@ -8,6 +8,9 @@
 //   brand/huddle.svg      the three with no tile: beside Lor's name, on
 //                         sign-in and splash screens
 //
+// Not read here: brand/icon-white.svg and brand/huddle-white.svg, the same art
+// for white backgrounds (print and marketing).
+//
 // Not written here: the macOS Liquid Glass icon. Its source is
 // apps/desktop/src-tauri/icons/AppIcon.icon (the layer is copied from the
 // masters below), compiled on a Mac with `pnpm --filter desktop icon:mac`.

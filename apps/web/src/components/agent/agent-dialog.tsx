@@ -21,7 +21,11 @@ import {
 } from "@repo/ui/components/alert-dialog"
 import { Button } from "@repo/ui/components/button"
 import { toast } from "@repo/ui/components/toast"
-import { agentIdentityFor, type CreatureState } from "@repo/utils/bestiary"
+import {
+  agentIdentityFor,
+  type CreatureState,
+  wornColor,
+} from "@repo/utils/bestiary"
 import { faceRef } from "@repo/utils/faces"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
@@ -55,6 +59,7 @@ import { type AgentDialogTab, useAgentDialog } from "@/hooks/use-agent-dialog"
 import { useAgentState } from "@/hooks/use-agent-state"
 import {
   agentCreature,
+  agentCreatureId,
   useAgents,
   type WorkspaceAgent,
 } from "@/hooks/use-agents"
@@ -258,6 +263,7 @@ function AgentDialog({
                 onChange={setDraft}
                 disabled={!canEditIdentity}
                 briefDisabled={!canManage}
+                saved={agentCreatureId(agent)}
                 idPrefix={`agent-${agent.id}`}
               />
             </PaneBody>
@@ -588,9 +594,15 @@ const NEW_TABS: PaneTab<"profile">[] = [
   { id: "profile", label: "Profile", icon: UserCircleIcon },
 ]
 
-// A name and a face to start from, new each time the dialog opens.
-function newDraft(): AgentDraft {
-  return { ...agentIdentityFor(crypto.randomUUID()), role: "", brief: "" }
+// A name and a face to start from, new each time the dialog opens: the
+// little guy, in the colour the workspace's other agents wear least.
+function newDraft(agents: WorkspaceAgent[]): AgentDraft {
+  const worn = agents.map(wornColor)
+  return {
+    ...agentIdentityFor(crypto.randomUUID(), {}, worn),
+    role: "",
+    brief: "",
+  }
 }
 
 // Nothing is made until Create: the draft is only a suggestion.
@@ -605,9 +617,12 @@ function NewAgentDialog({
 }) {
   const queryClient = useQueryClient()
   const dialog = useAgentDialog()
-  const [draft, setDraft] = useState<AgentDraft>(newDraft)
+  const agents = useAgents(workspaceSlug)
+  const [draft, setDraft] = useState<AgentDraft>(() => newDraft(agents))
+  // Only when it opens: an agents refetch under an open dialog must not
+  // replace what the person is typing.
   useEffect(() => {
-    if (open) setDraft(newDraft())
+    if (open) setDraft(newDraft(agents))
   }, [open])
   const valid = draft.name.trim().length > 0
   const create = useMutation({
