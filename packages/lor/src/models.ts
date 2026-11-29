@@ -2,6 +2,7 @@ import { createGateway } from "@ai-sdk/gateway"
 import { LOR_EMBED_DIMENSIONS } from "@repo/db/constants"
 import { env } from "@repo/env/server"
 import { type LanguageModel, wrapLanguageModel } from "ai"
+import { providerToolLimitsMiddleware } from "./provider-tool-limits"
 
 function parseList(value: string): string[] {
   return value
@@ -71,24 +72,33 @@ export const lorGatewayModel = (id: string) =>
 
 // Notification hooks swallow errors. Guard the transport so every retry and
 // subsequent step rechecks permission before sending a provider request.
+// Every tool-bearing call passes here, so per-provider tool limits apply here too.
 export function withInferenceGuard(
   model: LanguageModel,
   assertCanInfer?: () => Promise<void>
 ): LanguageModel {
-  if (!assertCanInfer) return model
+  const base = typeof model === "string" ? lorGatewayModel(model) : model
+  if (!assertCanInfer)
+    return wrapLanguageModel({
+      model: base,
+      middleware: providerToolLimitsMiddleware,
+    })
   return wrapLanguageModel({
-    model: typeof model === "string" ? lorGatewayModel(model) : model,
-    middleware: {
-      specificationVersion: "v4",
-      async wrapGenerate({ doGenerate }) {
-        await assertCanInfer()
-        return doGenerate()
+    model: base,
+    middleware: [
+      {
+        specificationVersion: "v4",
+        async wrapGenerate({ doGenerate }) {
+          await assertCanInfer()
+          return doGenerate()
+        },
+        async wrapStream({ doStream }) {
+          await assertCanInfer()
+          return doStream()
+        },
       },
-      async wrapStream({ doStream }) {
-        await assertCanInfer()
-        return doStream()
-      },
-    },
+      providerToolLimitsMiddleware,
+    ],
   })
 }
 export const lorEmbeddingModel =
