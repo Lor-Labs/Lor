@@ -11,7 +11,7 @@
 //   pnpm --filter @repo/db exec tsx src/scripts/agent-faces.ts
 import { creaturesOffered } from "@repo/utils/bestiary"
 import { FACE_COLORS } from "@repo/utils/faces"
-import { eq, notInArray } from "drizzle-orm"
+import { and, eq, isNull, notInArray } from "drizzle-orm"
 import { closeDb, db } from "../index"
 import { agent } from "../schemas/agents"
 
@@ -42,7 +42,14 @@ for (const row of rows) {
       creature: "lor",
       color: row.color ?? COLOR_OF[row.creature] ?? null,
     })
-    .where(eq(agent.id, row.id))
+    // Only as read: an identity saved meanwhile is left alone.
+    .where(
+      and(
+        eq(agent.id, row.id),
+        eq(agent.creature, row.creature),
+        row.color === null ? isNull(agent.color) : eq(agent.color, row.color)
+      )
+    )
 }
 console.log(`Agent faces: ${rows.length} moved to the little guy.`)
 await closeDb()

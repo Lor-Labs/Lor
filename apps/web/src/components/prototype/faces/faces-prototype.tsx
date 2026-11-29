@@ -63,7 +63,7 @@ function SidebarMock({ draw, state }: { draw: Draw; state: CreatureState }) {
               creature: creature.id,
               // A mix, as a real sidebar has.
               state:
-                index % 4 === 1 ? "working" : index === 4 ? "needs_you" : state,
+                index % 4 === 1 ? "working" : index === 3 ? "needs_you" : state,
               size: 24,
             })}
           </span>

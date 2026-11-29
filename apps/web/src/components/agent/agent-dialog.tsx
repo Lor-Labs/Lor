@@ -26,9 +26,9 @@ import {
   type CreatureState,
   wornColor,
 } from "@repo/utils/bestiary"
-import { faceRef } from "@repo/utils/faces"
+import { faceRef, leastWornColor } from "@repo/utils/faces"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
   type AgentDraft,
@@ -60,6 +60,7 @@ import { useAgentState } from "@/hooks/use-agent-state"
 import {
   agentCreature,
   agentCreatureId,
+  agentsQueryOptions,
   useAgents,
   type WorkspaceAgent,
 } from "@/hooks/use-agents"
@@ -618,12 +619,29 @@ function NewAgentDialog({
   const queryClient = useQueryClient()
   const dialog = useAgentDialog()
   const agents = useAgents(workspaceSlug)
+  const { isSuccess: loaded } = useQuery(agentsQueryOptions(workspaceSlug))
   const [draft, setDraft] = useState<AgentDraft>(() => newDraft(agents))
+  // The colour last suggested, to tell it from one the person picked.
+  const suggested = useRef(draft.color)
   // Only when it opens: an agents refetch under an open dialog must not
   // replace what the person is typing.
   useEffect(() => {
-    if (open) setDraft(newDraft(agents))
+    if (!open) return
+    const next = newDraft(agents)
+    suggested.current = next.color
+    setDraft(next)
   }, [open])
+  // Opened from a link before the agents loaded: the least-worn colour is
+  // only known now. Once, and only over a colour nobody picked.
+  useEffect(() => {
+    if (!open || !loaded) return
+    const color = leastWornColor(agents.map(wornColor))
+    const before = suggested.current
+    suggested.current = color
+    setDraft((now) =>
+      now.creature === "lor" && now.color === before ? { ...now, color } : now
+    )
+  }, [loaded])
   const valid = draft.name.trim().length > 0
   const create = useMutation({
     mutationFn: () =>

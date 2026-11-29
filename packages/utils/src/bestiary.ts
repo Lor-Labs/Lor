@@ -1037,7 +1037,8 @@ export function seededCreature(seed: string): CreatureId {
 // agent nobody gave a face starts as Lor's little guy (LOR-179), in the
 // offered colour the fewest of the workspace's other agents wear (`worn`,
 // their colours), so new agents tell apart; with no `worn` the colour comes
-// from the seed. A picked creature with no colour keeps its own.
+// from the seed. A picked creature with no colour keeps its own, and so does
+// a colour given as null.
 export function agentIdentityFor(
   seed: string,
   picked: {
@@ -1053,7 +1054,7 @@ export function agentIdentityFor(
   const creature = chosen ?? "lor"
   const color = isFaceColor(picked.color)
     ? picked.color
-    : chosen
+    : chosen || picked.color === null
       ? null
       : worn
         ? leastWornColor(worn)

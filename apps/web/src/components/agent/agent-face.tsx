@@ -141,6 +141,9 @@ function step(rig: Rig, now: number, dt: number) {
     rig.awakeUntil = now + LINGER_MS
     rig.glance = null
   } else {
+    // Frames stop while a pointer rests beside it, so the linger starts
+    // when the pointer leaves.
+    if (rig.attending) rig.awakeUntil = now + LINGER_MS
     rig.attending = false
     if (rig.working) {
       // Darts from spot to spot, as eyes do over work.
