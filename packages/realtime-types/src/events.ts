@@ -23,6 +23,10 @@ export type SidebarSession = {
   state: SidebarSessionState
   loop: boolean
   code: boolean
+  // How it started and who started it: a session of the caller's own is
+  // listed apart from its chat (isOwnSession).
+  origin: RealtimeAgentSessionOrigin
+  creatorId: string | null
   // Code sessions: lines not committed yet. Null until first counted.
   uncommitted: UncommittedLines | null
   lastActivityAt: string

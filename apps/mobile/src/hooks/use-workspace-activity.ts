@@ -158,6 +158,8 @@ export function sidebarRowFor(session: RealtimeAgentSession): SidebarSession {
     state: "idle",
     loop: session.loopId !== null,
     code: session.mode === "code",
+    origin: session.origin,
+    creatorId: session.creatorId,
     uncommitted: uncommittedLinesOf(session),
     lastActivityAt: session.lastActivityAt,
   }

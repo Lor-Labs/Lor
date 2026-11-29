@@ -274,7 +274,10 @@ tools all stay.
   Slack or Discord thread (Jacob, 11-25).
 - **A session of your own,** one you sit in yourself with no agent watching
   and no chat around it. The mock lists them in a Sessions section between
-  Pinned and Recent.
+  Pinned and Recent. The section is built (§9, "Your own sessions") for the
+  sessions a person started themselves. A session with no chat is not:
+  every session still belongs to one (`agent_session.channel_id`), which
+  decides who can open it, and New session still asks for it.
 - **The agent's own computer** (`always-on-agents.md`, decision 36). One
   watchable computer assumes one thing happening at a time. With chats side by
   side it needs a computer per chat, or a queue for the one.
@@ -857,6 +860,21 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   right click pins, hides, mutes, edits or deletes. Other people's messages
   move a chat up from the unread notification; the person's own send
   refetches. The default width went from 240 to 296.
+- **Your own sessions** (LOR-177, built 2026-11-29): a Sessions section
+  between Pinned and Recent, as in the mock, with a plus that opens New
+  session. It lists the sessions the person started themselves, from every
+  chat (`isOwnSession` in `packages/realtime-types/src/sessions.ts`: origin
+  `new`, which is New session and a fork, and the person as creator), the
+  newest three and the rest behind "N more". They are no longer under their
+  chat. A session an agent, a Loop or an event started stays under its
+  chat, as does someone else's that the person follows. The section is
+  hidden while it is empty. The activity snapshot's session rows carry
+  `origin` and `creatorId` for it (`workspace-activity.ts`); mobile is
+  unchanged. Checked live on the dev database: the snapshot carrying both
+  fields, agent-started sessions staying under their chat, and the section
+  hidden with none of the person's own. The section itself (order, fold,
+  opening a row, the plus) was looked at with rows put into the browser's
+  cache. Not run: a session started from New session landing in it.
 - **Notifications** follow the people in a chat since 2026-11-26 (see
   "Listeners and notifications" below).
   Categories, projects and voice channels are no longer in the web sidebar

@@ -1,5 +1,16 @@
-import type { UncommittedLines } from "./events"
+import type { RealtimeAgentSessionOrigin, UncommittedLines } from "./events"
 import { MARKDOWN_USER_MENTION_REGEX, USER_MENTION_REGEX } from "./mentions"
+
+// A session of the person's own: one they started themselves (New session,
+// a fork), which no agent started or watches. The sidebar lists these in its
+// Sessions section and the rest under their chat
+// (reference/agents-and-chats.md, "Your own sessions").
+export function isOwnSession(
+  session: { origin: RealtimeAgentSessionOrigin; creatorId: string | null },
+  userId: string | undefined
+) {
+  return session.origin === "new" && session.creatorId === userId
+}
 
 // A session row's sidebar +/−; null until first counted.
 export function uncommittedLinesOf(row: {

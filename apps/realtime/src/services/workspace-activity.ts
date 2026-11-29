@@ -151,6 +151,8 @@ export async function getWorkspaceActivity(
         titleEditedAt: schema.agentSession.titleEditedAt,
         loopId: schema.agentSession.loopId,
         mode: schema.agentSession.mode,
+        origin: schema.agentSession.origin,
+        creatorId: schema.agentSession.creatorId,
         uncommittedAdditions: schema.agentSession.uncommittedAdditions,
         uncommittedDeletions: schema.agentSession.uncommittedDeletions,
         lastActivityAt,
@@ -324,6 +326,8 @@ export async function getWorkspaceActivity(
       state,
       loop: session.loopId !== null,
       code: session.mode === "code",
+      origin: session.origin,
+      creatorId: session.creatorId,
       uncommitted: uncommittedLinesOf(session),
       lastActivityAt: session.lastActivityAt.toISOString(),
     })

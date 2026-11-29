@@ -51,9 +51,11 @@ import {
 } from "@/hooks/use-agent-session"
 import { sessionTabLink } from "@/hooks/use-session-tabs"
 
-// Each channel lists at most this many of your sessions; a "N more" row
-// expands the rest in place.
+// Each chat, and the Sessions section, lists at most this many of your
+// sessions; a "N more" row expands the rest in place.
 const SESSION_CAP = 3
+// Under a chat, rows sit in from its face.
+const SESSION_INDENT = "ml-6 w-[calc(100%-1.5rem)]"
 const COLLAPSED_KEY = "lor-collapsed-session-channels"
 
 function readCollapsedIds(): Set<string> {
@@ -129,14 +131,18 @@ export function SessionCollapseToggle({
   )
 }
 
-export function ChannelSessionRows({
-  channelId,
-  sessions,
-  collapsed,
+// A session row and the chat it belongs to: the Sessions section lists rows
+// from several chats.
+export type SidebarSessionItem = { session: SidebarSession; channelId: string }
+
+// Session rows under a chat, or, with `own`, the sidebar's Sessions section:
+// the person's own sessions from every chat, flush with the section label.
+export function SessionRows({
+  items,
+  own = false,
 }: {
-  channelId: string
-  sessions: SidebarSession[]
-  collapsed: boolean
+  items: SidebarSessionItem[]
+  own?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
   const workspaceId = useActivityWorkspaceId()
@@ -145,15 +151,28 @@ export function ChannelSessionRows({
   const { workspaceSlug, sessionId: openSessionId } = useParams({
     strict: false,
   })
-  const rename = (sessionId: string, title: string) => {
+  const rename = (
+    { session, channelId }: SidebarSessionItem,
+    title: string
+  ) => {
     if (!workspaceId) return
-    updateSession.mutate({ workspaceId, channelId, sessionId, title })
+    updateSession.mutate({
+      workspaceId,
+      channelId,
+      sessionId: session.id,
+      title,
+    })
   }
-  const archive = (sessionId: string) => {
+  const archive = ({ session, channelId }: SidebarSessionItem) => {
     if (!workspaceId) return
-    updateSession.mutate({ workspaceId, channelId, sessionId, archived: true })
-    // Archiving the session you're in leaves it for the channel's chat.
-    if (sessionId === openSessionId && workspaceSlug) {
+    updateSession.mutate({
+      workspaceId,
+      channelId,
+      sessionId: session.id,
+      archived: true,
+    })
+    // Archiving the session you're in leaves it for its chat.
+    if (session.id === openSessionId && workspaceSlug) {
       void navigate({
         to: "/$workspaceSlug/$channelId",
         params: { workspaceSlug, channelId },
@@ -165,24 +184,20 @@ export function ChannelSessionRows({
   // an optimistic row lands in place before the server's order arrives.
   const ordered = useMemo(
     () =>
-      [...sessions].sort((a, b) =>
-        b.lastActivityAt.localeCompare(a.lastActivityAt)
+      [...items].sort((a, b) =>
+        b.session.lastActivityAt.localeCompare(a.session.lastActivityAt)
       ),
-    [sessions]
+    [items]
   )
-  const visible = collapsed
-    ? []
-    : expanded
-      ? ordered
-      : ordered.slice(0, SESSION_CAP)
+  const visible = expanded ? ordered : ordered.slice(0, SESSION_CAP)
   const hidden = expanded ? [] : ordered.slice(SESSION_CAP)
 
   return (
     <>
       <AnimatePresence initial={false}>
-        {visible.map((session) => (
+        {visible.map((item) => (
           <motion.div
-            key={session.id}
+            key={item.session.id}
             layout="position"
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
@@ -191,28 +206,32 @@ export function ChannelSessionRows({
             className="overflow-hidden"
           >
             <SessionRow
-              session={session}
-              channelId={channelId}
-              onRename={(title) => rename(session.id, title)}
-              onArchive={() => archive(session.id)}
+              session={item.session}
+              channelId={item.channelId}
+              own={own}
+              onRename={(title) => rename(item, title)}
+              onArchive={() => archive(item)}
             />
           </motion.div>
         ))}
       </AnimatePresence>
-      {!collapsed && ordered.length > SESSION_CAP && (
+      {ordered.length > SESSION_CAP && (
         <button
           type="button"
           onClick={() => setExpanded(!expanded)}
           className={cn(
             sidebarRow,
             sidebarRowHover,
-            "ml-6 flex w-[calc(100%-1.5rem)] cursor-pointer items-center gap-2 rounded-md px-2 py-[5px] text-left text-[13px] text-muted-foreground hover:text-foreground"
+            own ? "w-full" : SESSION_INDENT,
+            "flex cursor-pointer items-center gap-2 rounded-md px-2 py-[5px] text-left text-[13px] text-muted-foreground hover:text-foreground"
           )}
         >
           <span className="min-w-0 flex-1 truncate">
             {expanded ? "Show less" : `${hidden.length} more`}
           </span>
-          {!expanded && <RollupIndicator sessions={hidden} />}
+          {!expanded && (
+            <RollupIndicator sessions={hidden.map((item) => item.session)} />
+          )}
         </button>
       )}
     </>
@@ -229,11 +248,13 @@ function RollupIndicator({ sessions }: { sessions: SidebarSession[] }) {
 function SessionRow({
   session,
   channelId,
+  own,
   onRename,
   onArchive,
 }: {
   session: SidebarSession
   channelId: string
+  own: boolean
   onRename: (title: string) => void
   onArchive: () => void
 }) {
@@ -297,7 +318,10 @@ function SessionRow({
     <ContextMenu disabled={renaming} onOpenChange={setMenuOpen}>
       <ContextMenuTrigger
         ref={rowRef}
-        className="group/session relative ml-6 w-[calc(100%-1.5rem)]"
+        className={cn(
+          "group/session relative",
+          own ? "w-full" : SESSION_INDENT
+        )}
       >
         <HintPopover
           open={sessionsHint.show}
@@ -305,8 +329,9 @@ function SessionRow({
           side="right"
           onDismiss={sessionsHint.dismiss}
         >
-          Sessions for longer work, like code, are listed under their chat.
-          Anyone in the chat can open one and join in.
+          {own
+            ? "Sessions you start are listed here. Ones an agent starts sit under their chat."
+            : "Sessions for longer work, like code, are listed under their chat. Anyone in the chat can open one and join in."}
         </HintPopover>
         {renaming ? (
           <div

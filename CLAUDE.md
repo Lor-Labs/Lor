@@ -288,7 +288,9 @@ is its own `channel_member` rows, each with that person's pin and hide
 (`packages/db/src/queries/chat-members.ts`, `apps/api/src/routes/v1/chats`,
 `apps/web/src/components/sidebar/chat-panel`); `db:push` moves an earlier
 `chat_member` table over (`chat-member-table.ts`) and, after the push, fills
-chats nobody is in (`chat-members.ts`). Listeners are built (decisions 40
+chats nobody is in (`chat-members.ts`). Between Pinned and Recent the
+sidebar lists the sessions a person started themselves (`isOwnSession`,
+LOR-177); the rest stay under their chat. Listeners are built (decisions 40
 to 42): an incoming connector event or webhook is heard by one or several
 agents (`connector_trigger.agent_id`, each with a Jev `filter` and a
 `notify` switch), set up on the connector's page with a suggested agent
