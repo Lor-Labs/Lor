@@ -3030,7 +3030,7 @@ async function respondImpl(
         const pick = policy?.apiModel ?? ctx.turn?.model
         funding = (await keyFunding(ctx.workspaceId, pick)) ?? {
           source: "lor",
-          model: pick && inGatewayCatalog(pick) ? pick : LOR_MODEL,
+          model: pick && (await inGatewayCatalog(pick)) ? pick : LOR_MODEL,
         }
         if (pick?.startsWith("key:") && funding.source !== "byok")
           throw new InferenceConfigError(
