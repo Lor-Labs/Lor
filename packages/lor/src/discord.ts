@@ -617,6 +617,10 @@ export async function editAgentDiscordMessage(input: {
 // with no plain content (decision 51's cards).
 export const DISCORD_COMPONENTS_V2 = 1 << 15
 
+// No link previews under agent posts (a Lor link only previews as the
+// app's generic title). Edits keep the flag.
+const DISCORD_SUPPRESS_EMBEDS = 1 << 2
+
 const faceUrls = new Map<string, string>()
 
 // The agent's face as an image URL Discord can show (a card's thumbnail):
@@ -728,6 +732,7 @@ export async function postAgentToDiscord(input: {
       files: last ? input.files : undefined,
       body: {
         content: part,
+        flags: DISCORD_SUPPRESS_EMBEDS,
         username: webhookSafeName(identity.name),
         allowed_mentions: { parse: [], users: allowedUserIds },
         ...(last && input.buttons?.length
