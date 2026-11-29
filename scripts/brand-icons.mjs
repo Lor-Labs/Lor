@@ -1,7 +1,7 @@
 // Writes every logo and app icon file from the masters in brand/ (LOR-179),
 // so the art is edited in one place: `pnpm brand:icons`.
 //
-//   brand/icon.svg        the app icon: three of them on night, full bleed
+//   brand/icon.svg        the app icon: three of them on black, full bleed
 //   brand/icon-small.svg  the same for 48 px and under (larger heads)
 //   brand/icon-mono.svg   one colour, for themed and tinted icons
 //   brand/mark.svg        one of them: the inline mark beside Lor's name
@@ -39,14 +39,14 @@ const tile = (svg) =>
   svg
     .replace("</defs>", `  ${TILE}\n</defs>`)
     .replace('<g id="art">', '<g id="art" clip-path="url(#tile)">')
-const noSky = (svg) => svg.replace(/\s*<rect id="sky"[^>]*\/>/, "")
+const noGround = (svg) => svg.replace(/\s*<rect id="ground"[^>]*\/>/, "")
+// The colour behind the three, where a platform takes it apart from the art.
+const GROUND = icon.match(/<rect id="ground"[^>]*fill="(#[0-9a-f]{6})"/)?.[1]
+if (!GROUND) throw new Error("brand/icon.svg has no ground colour")
 // Android's adaptive icon shows the middle two thirds of its layers, so the
 // scene sits there and the bodies run on past it.
 const padded = (svg) =>
   svg.replace('viewBox="0 0 1024 1024"', 'viewBox="-256 -256 1536 1536"')
-const sky = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><defs>${
-  icon.match(/<linearGradient id="night".*?<\/linearGradient>/s)?.[0]
-}</defs><rect width="1" height="1" fill="url(#night)"/></svg>`
 
 const CLEAR = { r: 0, g: 0, b: 0, alpha: 0 }
 
@@ -118,16 +118,16 @@ write("apps/www/public/lor-icon.png", await tileAt(1024))
 // Mobile (Expo): iOS masks the icon itself, so these are full bleed.
 const images = "apps/mobile/assets/images"
 const fullBleed = await sharp(await png(icon, 1024))
-  .flatten({ background: "#050c20" })
+  .flatten({ background: GROUND })
   .png()
   .toBuffer()
 write(`${images}/icon.png`, fullBleed)
 write(`${images}/icon-light.png`, fullBleed)
 // iOS draws its own dark background behind this one, and tints the grey one.
-write(`${images}/icon-dark.png`, await png(noSky(icon), 1024))
+write(`${images}/icon-dark.png`, await png(noGround(icon), 1024))
 write(
   `${images}/icon-tinted.png`,
-  await sharp(await png(noSky(icon), 1024))
+  await sharp(await png(noGround(icon), 1024))
     .grayscale()
     .linear(1.25, 24)
     .png()
@@ -135,11 +135,15 @@ write(
 )
 write(
   `${images}/android-icon-foreground.png`,
-  await png(padded(noSky(icon)), 512)
+  await png(padded(noGround(icon)), 512)
 )
 write(
   `${images}/android-icon-background.png`,
-  await sharp(Buffer.from(sky)).resize(512, 512).removeAlpha().png().toBuffer()
+  await sharp({
+    create: { width: 512, height: 512, channels: 3, background: GROUND },
+  })
+    .png()
+    .toBuffer()
 )
 write(`${images}/android-icon-monochrome.png`, await png(padded(mono), 432))
 write(`${images}/favicon.png`, await tileAt(48))
@@ -160,7 +164,7 @@ execFileSync(
     "icon",
     source,
     "--ios-color",
-    "#050c20",
+    GROUND,
   ],
   { cwd: root, stdio: "inherit" }
 )
@@ -173,12 +177,12 @@ for (const [name, size] of [
   write(`${icons}/${name}`, await tileAt(size))
 }
 write(`${icons}/icon.ico`, await icoOf([16, 24, 32, 48, 64, 256]))
-// The Liquid Glass source: the three and the stars as its one layer, as
+// The Liquid Glass source: the three as its one layer, as
 // plain paths in case Icon Composer's SVG import does not follow <use>.
 const body = icon.match(/<path id="body" d="([^"]+)"\/>/)?.[1]
 write(
   `${icons}/AppIcon.icon/Assets/lor-three.svg`,
-  noSky(icon)
+  noGround(icon)
     .replace(/\s*<path id="body"[^>]*\/>/, "")
     .replace(
       /<use href="#body" fill="([^"]+)"\/>/g,

@@ -889,6 +889,7 @@ export {
   type SteeredMessage,
 } from "./run"
 export { SandboxStartingError } from "./sandbox/blaxel"
+export { SandboxUnavailableError } from "./sandbox/boat"
 export {
   deleteSessionSandbox,
   SandboxCapacityError,
@@ -3029,7 +3030,7 @@ async function respondImpl(
         const pick = policy?.apiModel ?? ctx.turn?.model
         funding = (await keyFunding(ctx.workspaceId, pick)) ?? {
           source: "lor",
-          model: pick && inGatewayCatalog(pick) ? pick : LOR_MODEL,
+          model: pick && (await inGatewayCatalog(pick)) ? pick : LOR_MODEL,
         }
         if (pick?.startsWith("key:") && funding.source !== "byok")
           throw new InferenceConfigError(
@@ -3758,6 +3759,9 @@ async function respondImpl(
             assertCanInfer: run.assertCanInfer,
             byok: funding?.source === "byok",
             tools: agentTools,
+            // Compaction renders the same tool definitions as the turn, so it
+            // needs the same per-tool context (the GitHub repo list among it).
+            toolsContext,
             record: async (usage) => {
               const counters = await agent.recordUsage(usage, "compaction")
               ledger.add(usage, counters.costUsd)

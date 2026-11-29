@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi"
-import { CREATURES, type CreatureId } from "@repo/utils/bestiary"
+import { type CreatureId, creaturesOffered } from "@repo/utils/bestiary"
 
 const uuidParam = (name: string) =>
   z
@@ -28,8 +28,13 @@ export const agentFactParamsSchema = agentParamsSchema.extend({
   factId: uuidParam("factId"),
 })
 
+// The faces a person can pick (decision 55). An agent's stored creature is
+// read as any string: one from before the set shrank still loads.
 const creatureSchema = z.enum(
-  CREATURES.map((creature) => creature.id) as [CreatureId, ...CreatureId[]]
+  creaturesOffered().map((creature) => creature.id) as [
+    CreatureId,
+    ...CreatureId[],
+  ]
 )
 
 // The colour an agent wears (LOR-179): any `#rrggbb`, stored lowercase.
@@ -59,6 +64,22 @@ export const agentSchema = z.object({
 
 export const listAgentsResponseSchema = z.object({
   agents: z.array(agentSchema),
+})
+
+// Workspace settings' Agents tab: what each agent runs on and what wakes it,
+// in one request.
+export const agentOverviewSchema = z.object({
+  agentId: z.string().uuid(),
+  // Active Loops it runs, in chats this person can see or in no chat.
+  activeLoops: z.number().int(),
+  // Enabled connector listeners, in chats this person can see.
+  listeners: z.number().int(),
+  // What the code sessions it starts on its own run on ("pi": none set).
+  sessionHarness: z.enum(["pi", "claude_code", "codex"]),
+})
+
+export const listAgentOverviewResponseSchema = z.object({
+  agents: z.array(agentOverviewSchema),
 })
 
 const agentFieldsSchema = z.object({

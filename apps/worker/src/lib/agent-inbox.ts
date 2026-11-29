@@ -33,7 +33,7 @@ import type { AgentConversation } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { InferenceConfigError, type ModelMessage, respond } from "@repo/lor"
 import { saveHandoffNote } from "@repo/lor/act-runs"
-import { resolveAgentFiles } from "@repo/lor/agent-files"
+import { checkSessionLinks, resolveAgentFiles } from "@repo/lor/agent-files"
 import {
   AGENT_DEFAULT_MODEL,
   appendSteps,
@@ -53,6 +53,7 @@ import {
   markInboxRead,
   type RunAgentContext,
   StaleInboxBatchError,
+  soloAgentFor,
 } from "@repo/lor/channel-agent"
 import { openBlock, profileChangeNotes } from "@repo/lor/channel-profile"
 import { CHECK_IN_MINUTES, CHECK_IN_NOTE } from "@repo/lor/check-in"
@@ -1225,6 +1226,8 @@ function agentHooks(
         ? await resolveAgentFiles(channel.workspaceId, files)
         : { attachments: [] }
       if ("error" in attached) return { error: attached.error }
+      const badLink = await checkSessionLinks(channel.workspaceId, content)
+      if (badLink) return badLink
       // Another channel the agent is in, when it names one.
       const wanted = named?.trim().replace(/^#/, "").toLowerCase()
       const elsewhere =
@@ -1460,9 +1463,7 @@ export async function runAgentTurnJob(
           execution.stop()
           throw err
         })
-  const requestUserId = execution.handle.harnessAccount
-    ? execution.handle.harnessAccount.userId
-    : directUserId
+  const requestUserId = execution.handle.harnessAccount?.userId ?? directUserId
   // A turn woken in a human thread answers there (loadInboxBatch keeps a
   // turn to one place, and its trigger is the first message that woke it).
   // send_message's startThread moves it into a new thread.
@@ -1547,10 +1548,21 @@ export async function runAgentTurnJob(
         run?.triggerReplyAuthorId === id
     )
     // A message the classifier woke it for may get no answer: no typing.
+    // A thread of one person and the agent is a conversation with it.
     const addressed =
       Boolean(userId) &&
       !run?.triggerInferred &&
-      (explicit || !turnPlace.threadRootId)
+      (explicit ||
+        !turnPlace.threadRootId ||
+        (userId && channelId
+          ? (await soloAgentFor({
+              channelId,
+              authorId: userId,
+              content: run?.triggerContent ?? null,
+              threadRootId: run?.triggerThreadRootId ?? null,
+              referencedAuthorId: run?.triggerReplyAuthorId ?? null,
+            }).catch(() => null)) !== null
+          : false))
     // Before the typing and working timers start, so a failed lookup can't
     // leave them running.
     turnPlace.planUserId = userId ?? (await setUpBy(runId))
