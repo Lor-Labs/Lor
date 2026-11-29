@@ -184,13 +184,14 @@ export async function defaultAgentFor(
   return row ?? null
 }
 
-// A new agent, with the bot user it posts as. A name or creature nobody
-// picked comes from its own id.
+// A new agent, with the bot user it posts as. A name, creature or colour
+// nobody picked comes from its own id.
 export async function createAgent(
   input: {
     workspaceId: string
     name?: string | null
     creature?: string | null
+    color?: string | null
     role?: string | null
     brief?: string | null
     createdById?: string | null
@@ -214,6 +215,7 @@ export async function createAgent(
       workspaceId: input.workspaceId,
       name: identity.name,
       creature: identity.creature,
+      color: identity.color,
       role: input.role?.trim() || null,
       brief: input.brief?.trim() || null,
       createdById: input.createdById ?? null,

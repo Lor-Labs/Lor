@@ -271,7 +271,7 @@ export default function OnboardingScreen() {
           <Image
             source={lorMark}
             className="mb-seven self-center"
-            style={{ width: 46, height: 28 }}
+            style={{ width: 45, height: 40 }}
           />
 
           <Animated.View key={step} entering={entering} exiting={exiting}>

@@ -1,7 +1,7 @@
 import Link from "next/link"
 import { Suspense } from "react"
 import { GitHubStarLink, GitHubStars } from "@/app/components/github-stars"
-import { LorMark } from "@/app/components/lor-mark"
+import { LorHuddle } from "@/app/components/lor-mark"
 
 export function SiteHeader() {
   return (
@@ -18,7 +18,7 @@ export function SiteHeader() {
           aria-label="Lor home"
           className="flex min-h-11 items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-agent"
         >
-          <LorMark className="w-8" />
+          <LorHuddle className="w-10" />
           <span className="hidden text-2xl font-semibold tracking-tight sm:inline">
             Lor
           </span>

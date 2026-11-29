@@ -22,6 +22,7 @@ import {
 import { Button } from "@repo/ui/components/button"
 import { toast } from "@repo/ui/components/toast"
 import { agentIdentityFor, type CreatureState } from "@repo/utils/bestiary"
+import { faceRef } from "@repo/utils/faces"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
@@ -99,13 +100,17 @@ function Identity({
   state,
   caption,
 }: {
-  draft: Pick<AgentDraft, "name" | "creature" | "role">
+  draft: Pick<AgentDraft, "name" | "creature" | "color" | "role">
   state: CreatureState
   caption?: string
 }) {
   return (
     <div className="flex items-center gap-3 sm:flex-col sm:items-start">
-      <AgentCreature creature={draft.creature} state={state} size={48} />
+      <AgentCreature
+        creature={faceRef(draft.creature, draft.color)}
+        state={state}
+        size={48}
+      />
       <div className="min-w-0">
         <div className="truncate font-semibold text-[15px] leading-5">
           {draft.name.trim() || "New agent"}
@@ -610,6 +615,7 @@ function NewAgentDialog({
       createAgent(workspaceSlug, {
         name: draft.name.trim(),
         creature: draft.creature,
+        color: draft.color,
         role: draft.role.trim() || null,
         brief: draft.brief.trim() || null,
       }),

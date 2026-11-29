@@ -17,12 +17,18 @@ import type { CreatureId } from "./bestiary"
 // colour, with a second tone only where it is what makes the creature (the
 // owl's face discs); nothing is outlined or shaded; the eyes are small and
 // set high.
+//
+// An agent may wear its creature in another colour (LOR-179): `tintFace`
+// swaps the body colour and `FaceRef` is how that pair travels.
 
 export type V3 = [x: number, y: number, z: number]
 
 type Paint = {
   // Where it isn't the face's own colour.
   color?: string
+  // A lighter tone of the face's colour, this far toward white (a shine):
+  // it follows the face into another colour, which a fixed `color` doesn't.
+  tone?: number
   // Nudges the drawing order when two parts sit at the same depth.
   lift?: number
 }
@@ -53,6 +59,9 @@ export type FaceSpec = {
     dark?: boolean
     // Eyes of another colour.
     color?: string
+    // They sit on a part with its own colour (the owl's discs, the robot's
+    // screen), so they keep theirs whatever colour the body takes.
+    fixed?: boolean
   }
   // The angle it holds when nothing has its attention, in radians: a face
   // a little off the front looks somewhere even when still.
@@ -111,6 +120,26 @@ const CREAM = "#fff1df"
 const PALE = "#f6e3c5"
 
 export const FACES: Record<CreatureId, FaceSpec> = {
+  // Lor's own, the little guy in the logo: a plain block, soft at every
+  // corner, with two tall eyes. Nothing else, on purpose.
+  lor: {
+    color: "#8e5bff",
+    soft: 6.4,
+    rest: [0.3, -0.06],
+    parts: [{ box: [12, 12.6, 0], half: [3.8, 4, 2.2] }],
+    eyes: {
+      at: [
+        [9.85, 10.7, 5.4],
+        [14.15, 10.7, 5.4],
+      ],
+      normal: [
+        [-0.16, 0, 0.99],
+        [0.16, 0, 0.99],
+      ],
+      size: [2, 4.4],
+      dark: true,
+    },
+  },
   // A round head with a crest swept back, and a snout with two nostrils.
   dragon: {
     color: "#10c06a",
@@ -223,6 +252,7 @@ export const FACES: Record<CreatureId, FaceSpec> = {
       ],
       size: [1.6, 3.5],
       dark: true,
+      fixed: true,
     },
   },
   // A skull: big dark sockets for eyes, and teeth on a square jaw.
@@ -316,8 +346,8 @@ export const FACES: Record<CreatureId, FaceSpec> = {
     parts: [
       { ball: [12, 17.2, 0], r: [8, 2.4, 7.6] },
       { ball: [12, 13.6, 0], r: [7.5, 6.6, 7.1] },
-      { ball: [8.6, 10.2, 4.6], r: [1.2, 1.2, 0.5], color: "#ffa3cf" },
-      { ball: [7.2, 12.4, 5], r: [0.6, 0.6, 0.3], color: "#ffa3cf" },
+      { ball: [8.6, 10.2, 4.6], r: [1.2, 1.2, 0.5], tone: 0.48 },
+      { ball: [7.2, 12.4, 5], r: [0.6, 0.6, 0.3], tone: 0.48 },
     ],
     eyes: {
       ...eyesOn([12, 13.6, 0], [7.6, 6.2, 7.2], 14, -4),
@@ -420,6 +450,7 @@ export const FACES: Record<CreatureId, FaceSpec> = {
         [0, 0, 1],
       ],
       size: [1.6, 3.5],
+      fixed: true,
     },
   },
   // A dome on a ring of legs.
@@ -446,6 +477,109 @@ export const FACES: Record<CreatureId, FaceSpec> = {
       size: [1.6, 3.5],
     },
   },
+}
+
+// The colours an agent's face is offered in. The first is Lor's violet.
+export const FACE_COLORS: readonly { label: string; color: string }[] = [
+  { label: "Violet", color: "#8e5bff" },
+  { label: "Indigo", color: "#5b3fd9" },
+  { label: "Pink", color: "#ff4fa0" },
+  { label: "Red", color: "#f2353f" },
+  { label: "Orange", color: "#ff6a14" },
+  { label: "Amber", color: "#ffb020" },
+  { label: "Green", color: "#10c06a" },
+  { label: "Teal", color: "#12b8a6" },
+  { label: "Blue", color: "#2b8bff" },
+  { label: "Pale", color: "#e9e6f4" },
+]
+
+// A stored face colour: lowercase `#rrggbb`. Any such colour draws, not
+// only the ones offered.
+export function isFaceColor(value: unknown): value is string {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/.test(value)
+}
+
+function channels(color: string): [number, number, number] {
+  const value = Number.parseInt(color.slice(1), 16)
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+}
+
+// A colour moved toward white: 0 leaves it, 1 is white.
+export function lighten(color: string, amount: number) {
+  return `#${channels(color)
+    .map((channel) =>
+      Math.round(channel + (255 - channel) * amount)
+        .toString(16)
+        .padStart(2, "0")
+    )
+    .join("")}`
+}
+
+// How bright a colour reads, 0 black to 1 white (WCAG relative luminance).
+function luminance(color: string) {
+  const [r, g, b] = channels(color).map((channel) => {
+    const c = channel / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }) as [number, number, number]
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+// Whether eyes on a body of this colour are dark: a bright body takes dark
+// eyes and a deep one light ones, and in between the face keeps its own.
+export function darkEyesOn(color: string, own: boolean | undefined) {
+  const light = luminance(color)
+  return light > 0.5 ? true : light < 0.12 ? false : Boolean(own)
+}
+
+// A face in another colour: the body changes, a second tone that makes the
+// creature (the fox's muzzle) stays, and the eyes flip where they would
+// stop showing.
+export function tintFace(face: FaceSpec, color: string): FaceSpec {
+  if (color === face.color) return face
+  return {
+    ...face,
+    color,
+    eyes: face.eyes.fixed
+      ? face.eyes
+      : { ...face.eyes, dark: darkEyesOn(color, face.eyes.dark) },
+  }
+}
+
+// Which face to draw: a creature, followed by `#rrggbb` when the agent
+// wears a colour that isn't the creature's own ("lor#ff6a14"). One string,
+// so it passes through props, memo and lists like a creature id did.
+export type FaceRef = CreatureId | `${CreatureId}#${string}`
+
+export function faceRef(creature: CreatureId, color?: string | null): FaceRef {
+  return isFaceColor(color) && color !== FACES[creature].color
+    ? `${creature}${color as `#${string}`}`
+    : creature
+}
+
+export function faceCreature(ref: FaceRef): CreatureId {
+  const cut = ref.indexOf("#")
+  return (cut < 0 ? ref : ref.slice(0, cut)) as CreatureId
+}
+
+// The colour a face is drawn in: the agent's, else its creature's own.
+export function faceColor(ref: FaceRef) {
+  const cut = ref.indexOf("#")
+  return cut < 0 ? FACES[ref as CreatureId].color : ref.slice(cut)
+}
+
+const tinted = new Map<FaceRef, FaceSpec>()
+
+// The face a ref names. The same ref gives the same object, so a renderer
+// that compares faces by identity doesn't redraw.
+export function faceOf(ref: FaceRef): FaceSpec {
+  const cut = ref.indexOf("#")
+  if (cut < 0) return FACES[ref as CreatureId]
+  let face = tinted.get(ref)
+  if (!face) {
+    face = tintFace(FACES[faceCreature(ref)], ref.slice(cut))
+    tinted.set(ref, face)
+  }
+  return face
 }
 
 // One part as it is drawn, flat.
@@ -583,7 +717,8 @@ export function faceFrame(face: FaceSpec, pose: FacePose): FaceFrame {
   const m = rotation(pose.yaw, pose.pitch)
   const shapes = face.parts
     .map((part, key): FaceShape & { depth: number } => {
-      const fill = part.color ?? face.color
+      const fill =
+        part.color ?? (part.tone ? lighten(face.color, part.tone) : face.color)
       const lift = part.lift ?? 0
       if ("ball" in part) {
         const [x, y, z] = place(m, part.ball)

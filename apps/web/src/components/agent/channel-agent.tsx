@@ -3,7 +3,8 @@ import type {
   ChannelActivity,
   TypingIndicatorEvent,
 } from "@repo/realtime-types"
-import type { CreatureId, CreatureState } from "@repo/utils/bestiary"
+import type { CreatureState } from "@repo/utils/bestiary"
+import type { FaceRef } from "@repo/utils/faces"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   createContext,
@@ -24,7 +25,8 @@ export type ChannelAgent = {
   id: string
   channelId: string
   name: string
-  creature: CreatureId
+  // Its creature in its colour (agentCreature).
+  creature: FaceRef
   state: CreatureState
 }
 

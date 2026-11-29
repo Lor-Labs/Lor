@@ -8,6 +8,7 @@ import {
   CREATURES,
   type CreatureId,
 } from "@repo/utils/bestiary"
+import { FACE_COLORS, FACES, faceRef } from "@repo/utils/faces"
 import { CHANNEL_AGENT_DEFAULT_MODEL } from "@repo/utils/inference"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { router, useLocalSearchParams } from "expo-router"
@@ -36,7 +37,7 @@ import { StatePanel } from "@/components/ui/state-panel"
 import { useWorkspace } from "@/context/workspace-context"
 import { agentModelsQueryOptions } from "@/hooks/use-agent-models"
 import {
-  agentCreature,
+  agentCreatureId,
   agentsKey,
   useAgentsById,
   type WorkspaceAgent,
@@ -117,12 +118,15 @@ function AgentSettings({
   // Drafts start from the agent when the screen opens; only edited fields
   // are sent, so a stale draft never overwrites someone else's change.
   const [agentName, setAgentName] = useState(agent.name)
-  const [creature, setCreature] = useState<CreatureId>(agentCreature(agent))
+  const [creature, setCreature] = useState<CreatureId>(agentCreatureId(agent))
+  // The colour it wears; null is the creature's own.
+  const [color, setColor] = useState(agent.color ?? null)
   const [model, setModel] = useState(agent.model)
   const [brief, setBrief] = useState(agent.brief ?? "")
   const [edited, setEdited] = useState<{
     agentName?: boolean
     creature?: boolean
+    color?: boolean
     model?: boolean
     brief?: boolean
   }>({})
@@ -150,16 +154,28 @@ function AgentSettings({
     selectedModel
 
   // What it will be called and look like once saved. A name can't be blank.
-  const identity = { name: agentName.trim() || agent.name, creature }
+  const identity = {
+    name: agentName.trim() || agent.name,
+    creature,
+    face: faceRef(creature, color),
+  }
+  // A creature comes in its own colour; the palette recolours it. Its own
+  // colour leads the row when the palette doesn't hold it (the owl's brown).
+  const ownColor = FACES[creature].color
+  const colors = FACE_COLORS.some((item) => item.color === ownColor)
+    ? FACE_COLORS
+    : [{ label: "Its own", color: ownColor }, ...FACE_COLORS]
+  const wornColor = color ?? ownColor
 
   // A field edited back to the agent's current value is not sent either.
   const changes = {
     ...(edited.agentName && agentName.trim() && agentName.trim() !== agent.name
       ? { name: agentName.trim() }
       : {}),
-    ...(edited.creature && creature !== agentCreature(agent)
+    ...(edited.creature && creature !== agentCreatureId(agent)
       ? { creature }
       : {}),
+    ...(edited.color && color !== (agent.color ?? null) ? { color } : {}),
     ...(canManage && edited.model && model !== agent.model ? { model } : {}),
     ...(canManage &&
     edited.brief &&
@@ -184,7 +200,8 @@ function AgentSettings({
     onSuccess: (updated) => {
       // The server normalizes what it saves (a name loses its "@").
       setAgentName(updated.name)
-      setCreature(agentCreature(updated))
+      setCreature(agentCreatureId(updated))
+      setColor(updated.color ?? null)
       setModel(updated.model)
       setBrief(updated.brief ?? "")
       setEdited({})
@@ -234,7 +251,7 @@ function AgentSettings({
       >
         <View className="items-center gap-two">
           <View className="size-32 items-center justify-center rounded-lor-lg bg-surface-secondary">
-            <AgentCreature creature={identity.creature} size={96} still />
+            <AgentCreature creature={identity.face} size={96} still />
           </View>
           <Text className="text-xl font-bold text-foreground">
             {identity.name}
@@ -303,7 +320,7 @@ function AgentSettings({
                 {CREATURES.map((option) => {
                   const picked = identity.creature === option.id
                   return (
-                    <View className="w-1/5 p-[3px]" key={option.id}>
+                    <View className="w-1/4 p-[3px]" key={option.id}>
                       <Pressable
                         accessibilityLabel={option.label}
                         accessibilityRole="radio"
@@ -315,12 +332,20 @@ function AgentSettings({
                         }`}
                         disabled={saving}
                         onPress={() => {
+                          if (picked) return
                           triggerHaptic("selection")
+                          // A creature arrives in its own colour.
                           setCreature(option.id)
+                          setColor(null)
                           edit("creature")
+                          edit("color")
                         }}
                       >
-                        <AgentCreature creature={option.id} size={44} still />
+                        <AgentCreature
+                          creature={faceRef(option.id, picked ? color : null)}
+                          size={44}
+                          still
+                        />
                         <Text
                           className={`text-[11px] ${picked ? "font-semibold text-foreground" : "text-muted"}`}
                           numberOfLines={1}
@@ -332,12 +357,44 @@ function AgentSettings({
                   )
                 })}
               </View>
+              <View
+                accessibilityLabel="Colour"
+                accessibilityRole="radiogroup"
+                className="flex-row flex-wrap gap-three px-one pt-two"
+              >
+                {colors.map((item) => {
+                  const picked = wornColor === item.color
+                  return (
+                    <Pressable
+                      accessibilityLabel={item.label}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: picked }}
+                      className={`size-9 items-center justify-center rounded-full border-2 active:opacity-70 ${
+                        picked ? "border-foreground" : "border-transparent"
+                      }`}
+                      disabled={saving}
+                      hitSlop={4}
+                      key={item.color}
+                      onPress={() => {
+                        triggerHaptic("selection")
+                        setColor(item.color === ownColor ? null : item.color)
+                        edit("color")
+                      }}
+                    >
+                      <View
+                        className="size-6 rounded-full"
+                        style={{ backgroundColor: item.color }}
+                      />
+                    </Pressable>
+                  )
+                })}
+              </View>
             </View>
           </>
         ) : (
           <Text className="text-sm leading-5 text-muted">
             People who manage chats, and whoever made {identity.name}, can
-            change its name and creature.
+            change its name, creature and colour.
           </Text>
         )}
 

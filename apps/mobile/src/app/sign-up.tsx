@@ -132,7 +132,7 @@ function SignUpScreen() {
           <Image
             source={lorMark}
             className="mb-seven"
-            style={{ width: 56, height: 34 }}
+            style={{ width: 54, height: 48 }}
           />
           <View className="mb-eight gap-two">
             <Text className="text-[28px] font-bold tracking-[-0.6px] text-lor-text dark:text-lor-text-dark">

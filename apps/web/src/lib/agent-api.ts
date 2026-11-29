@@ -17,6 +17,7 @@ async function failure(res: Response, fallback: string) {
 export type AgentChanges = {
   name?: string
   creature?: WorkspaceAgent["creature"]
+  color?: string | null
   role?: string | null
   brief?: string | null
   model?: string | null

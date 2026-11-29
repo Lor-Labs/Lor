@@ -82,7 +82,7 @@ import {
   threadRoom,
   workspaceRoom,
 } from "@repo/realtime-types/rooms"
-import { creatureById, isCreatureId } from "@repo/utils/bestiary"
+import { creatureNoun, isCreatureId } from "@repo/utils/bestiary"
 import type { Emitter } from "@socket.io/redis-emitter"
 import type { Job, Queue } from "bullmq"
 import type { createClient } from "redis"
@@ -1164,7 +1164,7 @@ function agentHooks(
     channelName: channel.name,
     agentName: channel.agentName,
     creature: isCreatureId(channel.agentCreature)
-      ? creatureById(channel.agentCreature).label
+      ? creatureNoun(channel.agentCreature)
       : "creature",
     otherChannels: channel.otherChannels,
     otherAgents: channel.otherAgents,

@@ -1,10 +1,11 @@
 import { cn } from "@repo/ui/lib/utils"
-import type { CreatureId, CreatureState } from "@repo/utils/bestiary"
+import type { CreatureState } from "@repo/utils/bestiary"
 import {
-  FACES,
   type FacePose,
+  type FaceRef,
   type FaceSpec,
   faceFrame,
+  faceOf,
   restPose,
 } from "@repo/utils/faces"
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react"
@@ -201,7 +202,8 @@ export const AgentFace = memo(function AgentFace({
   className,
   label,
 }: {
-  creature: CreatureId
+  // The agent's creature, in its colour (agentCreature in use-agents).
+  creature: FaceRef
   // A face that isn't one of the built-in creatures' (a team's own, later).
   face?: FaceSpec
   state?: CreatureState
@@ -210,7 +212,7 @@ export const AgentFace = memo(function AgentFace({
   className?: string
   label?: string
 }) {
-  const face = custom ?? FACES[creature]
+  const face = custom ?? faceOf(creature)
   const asleep = state === "asleep"
   const working = state === "working"
   const anywhere = state === "needs_you"

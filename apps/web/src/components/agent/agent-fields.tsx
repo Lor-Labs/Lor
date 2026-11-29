@@ -7,12 +7,13 @@ import {
   CREATURES,
   type CreatureId,
 } from "@repo/utils/bestiary"
+import { FACE_COLORS, FACES, faceRef } from "@repo/utils/faces"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
   SettingsCard,
   SettingsSection,
 } from "@/components/workspace/settings-group"
-import { agentCreature, type WorkspaceAgent } from "@/hooks/use-agents"
+import { agentCreatureId, type WorkspaceAgent } from "@/hooks/use-agents"
 import type { AgentChanges } from "@/lib/agent-api"
 
 // An agent's profile (reference/agents-and-chats.md): its name, role, face
@@ -22,6 +23,8 @@ import type { AgentChanges } from "@/lib/agent-api"
 export type AgentDraft = {
   name: string
   creature: CreatureId
+  // The colour it wears; null is the creature's own.
+  color: string | null
   role: string
   brief: string
 }
@@ -29,7 +32,8 @@ export type AgentDraft = {
 export function agentDraftOf(agent: WorkspaceAgent): AgentDraft {
   return {
     name: agent.name,
-    creature: agentCreature(agent),
+    creature: agentCreatureId(agent),
+    color: agent.color ?? null,
     role: agent.role ?? "",
     brief: agent.brief ?? "",
   }
@@ -45,6 +49,7 @@ export function agentChanges(
   const changes: AgentChanges = {
     ...(name && name !== agent.name ? { name } : {}),
     ...(draft.creature !== agent.creature ? { creature: draft.creature } : {}),
+    ...(draft.color !== (agent.color ?? null) ? { color: draft.color } : {}),
     ...(draft.role.trim() !== (agent.role ?? "")
       ? { role: draft.role.trim() || null }
       : {}),
@@ -70,6 +75,13 @@ export function AgentProfileFields({
   idPrefix: string
 }) {
   const shownName = draft.name.trim() || "it"
+  // A creature comes in its own colour; the palette recolours it. Its own
+  // colour leads the row when the palette doesn't hold it (the owl's brown).
+  const own = FACES[draft.creature].color
+  const colors = FACE_COLORS.some((item) => item.color === own)
+    ? FACE_COLORS
+    : [{ label: "Its own", color: own }, ...FACE_COLORS]
+  const worn = draft.color ?? own
   return (
     <>
       <SettingsCard className="grid gap-4 space-y-0 sm:grid-cols-2">
@@ -101,7 +113,7 @@ export function AgentProfileFields({
       <SettingsSection title="Face">
         <fieldset
           disabled={disabled}
-          className="grid grid-cols-5 gap-1 rounded-xl bg-muted p-2 dark:bg-muted/60"
+          className="grid grid-cols-4 gap-1 rounded-xl bg-muted p-2 sm:grid-cols-6 dark:bg-muted/60"
         >
           <legend className="sr-only">Face</legend>
           {CREATURES.map((creature) => {
@@ -112,7 +124,11 @@ export function AgentProfileFields({
                 type="button"
                 aria-label={creature.label}
                 aria-pressed={picked}
-                onClick={() => onChange({ ...draft, creature: creature.id })}
+                onClick={() => {
+                  if (!picked) {
+                    onChange({ ...draft, creature: creature.id, color: null })
+                  }
+                }}
                 className={cn(
                   "flex cursor-pointer flex-col items-center gap-1 rounded-lg px-1 pt-2.5 pb-1.5 text-[11px] outline-none transition-[background-color,color,transform] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.96] disabled:cursor-default disabled:active:scale-100",
                   picked
@@ -120,9 +136,44 @@ export function AgentProfileFields({
                     : "text-muted-foreground enabled:hover:bg-background/60 enabled:hover:text-foreground dark:enabled:hover:bg-foreground/5"
                 )}
               >
-                <AgentCreature creature={creature.id} size={40} still />
+                <AgentCreature
+                  creature={faceRef(creature.id, picked ? draft.color : null)}
+                  size={40}
+                  still
+                />
                 <span className="truncate">{creature.label}</span>
               </button>
+            )
+          })}
+        </fieldset>
+        <fieldset
+          disabled={disabled}
+          className="flex flex-wrap items-center gap-2 px-4 pt-1"
+        >
+          <legend className="sr-only">Colour</legend>
+          {colors.map((item) => {
+            const picked = worn === item.color
+            return (
+              <button
+                key={item.color}
+                type="button"
+                aria-label={item.label}
+                title={item.label}
+                aria-pressed={picked}
+                onClick={() =>
+                  onChange({
+                    ...draft,
+                    color: item.color === own ? null : item.color,
+                  })
+                }
+                style={{ backgroundColor: item.color }}
+                className={cn(
+                  "size-6 cursor-pointer rounded-full outline-none ring-offset-2 ring-offset-background transition-[box-shadow,transform] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.92] disabled:cursor-default disabled:active:scale-100",
+                  // A pale swatch needs an edge on a light page.
+                  "shadow-[inset_0_0_0_1px_rgb(0_0_0/0.08)] dark:shadow-none",
+                  picked && "ring-2 ring-foreground/70"
+                )}
+              />
             )
           })}
         </fieldset>
