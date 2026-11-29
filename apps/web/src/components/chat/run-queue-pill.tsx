@@ -185,10 +185,11 @@ function QueuedTurn({
               <span aria-hidden="true">·</span>
               <button
                 type="button"
-                // Withdrawn first: if Lor already took it, nothing is put
-                // back into the composer to be sent twice. mutateAsync, since
-                // this row unmounts as the message leaves the queue and
-                // callbacks given to mutate() do not run after that.
+                // Withdrawn and deleted first: if Lor already took it, or
+                // it could not be deleted, nothing is put back into the
+                // composer to be sent twice. mutateAsync, since this row
+                // unmounts as the message leaves the queue and callbacks
+                // given to mutate() do not run after that.
                 onClick={() =>
                   void remove.mutateAsync().then(
                     () => {
@@ -216,10 +217,22 @@ function QueuedTurn({
   )
 }
 
+const DELETE_ACK_MS = 12_000
+
+// The queue row was withdrawn but the message's delete was not confirmed:
+// it is no longer queued, and may now stand in the transcript as sent.
+class WithdrawnNotDeleted extends Error {
+  constructor() {
+    super("Couldn't delete the queued message")
+    this.name = "WithdrawnNotDeleted"
+  }
+}
+
 // Withdraws a queued message: the queue row first (it needs the message to
 // still exist), then the message itself. A queued message was never visible
 // in the transcript, so removing it means it was never sent. Both leave the
-// screen at once; a failure brings both back.
+// screen at once; a failure brings both back. It succeeds only once the
+// delete is confirmed, so Edit never puts back text that was also sent.
 function useRemoveQueued(message: Message) {
   const socket = useSocket()
   const queryClient = useQueryClient()
@@ -256,20 +269,30 @@ function useRemoveQueued(message: Message) {
         } | null
         throw new Error(body?.message ?? "Couldn't remove this message")
       }
-      socket.emit(
-        "message:delete",
-        { channelId: message.channelId, messageId: message.id },
-        (result) => {
-          if (!result.ok) toast.error("Couldn't delete the queued message")
-        }
-      )
+      const deleted = await socket
+        .timeout(DELETE_ACK_MS)
+        .emitWithAck("message:delete", {
+          channelId: message.channelId,
+          messageId: message.id,
+        })
+        .then(
+          (result) => result.ok,
+          () => false
+        )
+      if (!deleted) throw new WithdrawnNotDeleted()
     },
     onError: (err, _vars, context) => {
-      queryClient.setQueryData(
-        runQueueKey(message.channelId, message.threadRootId),
-        context?.previousQueue
-      )
-      queryClient.setQueryData(messagesKey, context?.previousMessages)
+      if (err instanceof WithdrawnNotDeleted) {
+        // The queue row is gone on the server, so it is not put back; the
+        // message is reloaded, to show whether it is still there.
+        void queryClient.invalidateQueries({ queryKey: messagesKey })
+      } else {
+        queryClient.setQueryData(
+          runQueueKey(message.channelId, message.threadRootId),
+          context?.previousQueue
+        )
+        queryClient.setQueryData(messagesKey, context?.previousMessages)
+      }
       toast.error(err.message)
     },
   })

@@ -117,8 +117,9 @@ function useQueueActions(message: Message) {
     }
   }
 
-  // Whether it was withdrawn: Edit puts the text back only then, so a
-  // message Lor already took is not sent twice.
+  // Whether it was withdrawn and its delete confirmed: Edit puts the text
+  // back only then, so a message Lor already took, or one that could not be
+  // deleted and now stands in the transcript, is not sent twice.
   const remove = async () => {
     // Deleting needs the socket — withdrawing the queue row without the
     // delete would post the message instead of removing it.
@@ -135,18 +136,17 @@ function useQueueActions(message: Message) {
         param: { messageId: message.id },
       })
       if (!res.ok) throw new Error(await refusal(res))
-      socket.emit(
-        "message:delete",
-        { channelId: message.channelId, messageId: message.id },
-        (result) => {
-          if (!result.ok) {
-            toast.show({
-              variant: "danger",
-              label: "Couldn't delete the queued message",
-            })
-          }
-        }
-      )
+      const deleted = await socket
+        .timeout(12_000)
+        .emitWithAck("message:delete", {
+          channelId: message.channelId,
+          messageId: message.id,
+        })
+        .then(
+          (result) => result.ok,
+          () => false
+        )
+      if (!deleted) throw new Error("Couldn't delete the queued message")
       return true
     } catch (error) {
       toast.show({

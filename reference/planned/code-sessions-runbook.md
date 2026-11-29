@@ -947,8 +947,11 @@ may lag web), a Lor-offered "Continue in Code" card.
       (`message:routed`, queued). Whether it was taken is decided once,
       when Claude Code answers or the turn closes, not on a timer
       (PR #331 review): a message taken back and read after all would be
-      answered twice. One left unanswered at an approval pause is still
-      taken back, though the paused turn may read it.
+      answered twice. One still unanswered when the turn is parked on an
+      approval stays with the paused turn, whose bridge keeps it and reads
+      it when the turn goes on (the adapter rejects it as it closes the
+      channel; that is not the bridge's answer). Edit and Remove on a
+      queued message succeed only once its delete is confirmed.
     - A subagent or background task still running when the turn pauses
       on an approval is shown again on the reply that continues it
       (`RunHarness.pausedTasks`): its later steps and report name a call

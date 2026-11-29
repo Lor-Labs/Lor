@@ -154,7 +154,7 @@ export type ClaudeCodeTurnInput = {
   // Messages sent into the live turn (Send now, LOR-137), asked for every
   // couple of seconds while the turn streams. Claude Code reads each at its
   // next safe point, in the same turn; `refuse` takes back one it did not
-  // accept (the turn ended or paused first).
+  // accept (the turn ended first).
   steer?: () => Promise<{
     text: string
     accepted: () => void
@@ -168,39 +168,49 @@ export type ClaudeCodeTurnInput = {
 }
 
 const STEER_POLL_MS = 2_000
-// Claude Code answers a message at once, and a stopped or suspended session
-// has answered them all; this only bounds a wait for an answer.
+// Claude Code answers a message at once; this only bounds the wait for an
+// answer still out when the stream ends.
 const STEER_SETTLE_MS = 20_000
 
 type Steering = {
   // The stream ended: no more messages are asked for.
   stop: () => void
-  // Waits for the answers still out. `closed`: the session is stopped or
-  // suspended, so one that never came is given up and its message goes
-  // back to the queue.
-  settle: (closed: boolean) => Promise<void>
+  // Waits, bounded, for the answers still out.
+  answers: () => Promise<void>
+  // The turn is being parked on an approval. Its bridge keeps what was
+  // handed to it, and the adapter rejects what is unanswered as it closes
+  // the channel: from here a rejection is not the bridge's answer.
+  parking: () => void
+  // Parked: a message still unanswered stays with the paused turn, which
+  // reads it when it goes on. Requeued, it would be answered twice.
+  parked: () => void
+  // The session is stopped or destroyed, so its bridge takes nothing more:
+  // a message still unanswered goes back to the queue.
+  closed: () => Promise<void>
 }
 
-// Hands steered messages to the live turn. Each is decided once, when Claude
-// Code answers or the turn closes (the adapter then rejects the ones still
-// waiting). Never on a timer while the turn is live: a message taken back
-// that Claude Code reads after all would be answered twice.
+// Hands steered messages to the live turn. Each has one owner, decided
+// once: the turn, when Claude Code takes it or the turn is parked with it
+// (LOR-137, PR #331 review); else the queue, when Claude Code refuses it or
+// the turn ends. Never on a timer while the bridge can still take it.
 function steerWhileStreaming(
   session: { experimental_steerTurn: (text: string) => Promise<void> },
   next: NonNullable<ClaudeCodeTurnInput["steer"]>,
   sessionId: string
 ): Steering {
   let stopped = false
+  let parking = false
   let asking: Promise<void> | null = null
-  // Handed over and not answered yet, each with how to give it up.
-  const waiting = new Map<Promise<void>, () => Promise<void>>()
+  // Handed over and not decided yet.
+  const undecided = new Set<{
+    answer: Promise<void>
+    take: () => void
+    refuse: (err: unknown) => Promise<void>
+  }>()
   const deliver = async () => {
     const message = await next()
     if (!message) return
-    let decided = false
-    const refuse = async (err: unknown) => {
-      if (decided) return
-      decided = true
+    const requeue = async (err: unknown) => {
       logger.info(
         { err, sessionId },
         "Claude Code did not take a steered message; requeued"
@@ -208,23 +218,27 @@ function steerWhileStreaming(
       await message.refuse()
     }
     if (stopped) {
-      await refuse(new Error("The turn ended"))
+      await requeue(new Error("The turn ended"))
       return
     }
-    const answer: Promise<void> = Promise.resolve()
+    const entry = {
+      answer: Promise.resolve(),
+      take: () => {
+        if (undecided.delete(entry)) message.accepted()
+      },
+      refuse: async (err: unknown) => {
+        if (undecided.delete(entry)) await requeue(err)
+      },
+    }
+    undecided.add(entry)
+    entry.answer = Promise.resolve()
       .then(() => session.experimental_steerTurn(message.text))
-      .then(() => {
-        if (decided) return
-        decided = true
-        message.accepted()
-      }, refuse)
+      .then(entry.take, (err: unknown) =>
+        parking ? undefined : entry.refuse(err)
+      )
       .catch((err: unknown) =>
         logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
       )
-      .finally(() => waiting.delete(answer))
-    waiting.set(answer, () =>
-      refuse(new Error("Claude Code did not answer the message"))
-    )
   }
   const poll = setInterval(() => {
     if (stopped || asking) return
@@ -241,19 +255,31 @@ function steerWhileStreaming(
       stopped = true
       clearInterval(poll)
     },
-    settle: async (closed) => {
+    answers: async () => {
       await asking
-      if (waiting.size === 0) return
+      if (undecided.size === 0) return
       let timer: ReturnType<typeof setTimeout> | undefined
-      const unanswered = await Promise.race([
-        Promise.all(waiting.keys()).then(() => false),
-        new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => resolve(true), STEER_SETTLE_MS)
+      await Promise.race([
+        Promise.all([...undecided].map((entry) => entry.answer)),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, STEER_SETTLE_MS)
         }),
       ])
       clearTimeout(timer)
-      if (!unanswered || !closed) return
-      await Promise.all([...waiting.values()].map((giveUp) => giveUp()))
+    },
+    parking: () => {
+      parking = true
+    },
+    parked: () => {
+      for (const entry of [...undecided]) entry.take()
+    },
+    closed: async () => {
+      await asking
+      await Promise.all(
+        [...undecided].map((entry) =>
+          entry.refuse(new Error("Claude Code did not answer the message"))
+        )
+      )
     },
   }
 }
@@ -431,10 +457,9 @@ export async function runClaudeCodeTurn(
         }
       } finally {
         steer?.stop()
-        // A message handed over just before a pause is answered in a
-        // moment; suspending first would take it back while the paused
-        // turn still holds it.
-        await steer?.settle(false)
+        // One handed over just before the stream ended is answered in a
+        // moment.
+        await steer?.answers()
       }
     }
     if (paused) {
@@ -489,7 +514,9 @@ export async function runClaudeCodeTurn(
     // the process and returns how to reattach. Otherwise stop() returns the
     // conversation's id; a turn resumed by id keeps it.
     const waiting = !aborted && session.hasUnfinishedTurn()
+    if (waiting) for (const steer of steering) steer.parking()
     const continuation = waiting ? await session.suspendTurn() : null
+    if (continuation) for (const steer of steering) steer.parked()
     const state = continuation ?? (await session.stop())
     settled = true
     const named = (state.data as { claudeSessionId?: unknown } | null)
@@ -547,9 +574,9 @@ export async function runClaudeCodeTurn(
   } finally {
     // Lor supplies the sandbox, so neither leaves it running down.
     if (!settled) await session.destroy().catch(() => {})
-    // The session is closed, so the messages sent into it have their answer:
-    // the ones not taken are back in the queue before the run ends.
-    await Promise.all(steering.map((steer) => steer.settle(true))).catch(
+    // Stopped or destroyed (a parked turn kept its own): the messages not
+    // taken are back in the queue before the run ends.
+    await Promise.all(steering.map((steer) => steer.closed())).catch(
       (err: unknown) =>
         logger.warn(
           { err, sessionId: input.sessionId },

@@ -135,6 +135,18 @@ function callsUnder<
   return under
 }
 
+// A task's steps over the replies of its turn. A step both replies have (a
+// subagent's own subagent, carried over an approval pause) is listed once,
+// where it first was, as the newest reply has it.
+function mergeSteps<T extends { toolCallId: string }>(
+  earlier: T[],
+  later: T[]
+): T[] {
+  const merged = new Map(earlier.map((step) => [step.toolCallId, step]))
+  for (const step of later) merged.set(step.toolCallId, step)
+  return [...merged.values()]
+}
+
 export type SessionTask<T extends TaskCall> = {
   call: T & { task: NonNullable<T["task"]> }
   steps: T[]
@@ -175,10 +187,10 @@ export function collectSessionTasks<T extends TaskCall>(
       tasks.delete(call.toolCallId)
       tasks.set(call.toolCallId, {
         call: { ...call, task: task as NonNullable<T["task"]> },
-        steps: [
-          ...(earlier?.steps ?? []),
-          ...(steps.get(call.toolCallId) ?? []),
-        ],
+        steps: mergeSteps(
+          earlier?.steps ?? [],
+          steps.get(call.toolCallId) ?? []
+        ),
         messageId: message.id,
         live: message.streaming === true || message.status === "pending",
       })
