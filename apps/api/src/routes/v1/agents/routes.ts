@@ -19,6 +19,7 @@ import {
   deleteAgentResponseSchema,
   listAgentFactsResponseSchema,
   listAgentJournalResponseSchema,
+  listAgentOverviewResponseSchema,
   listAgentsResponseSchema,
   updateAgentFactRequestSchema,
   updateAgentRequestSchema,
@@ -38,6 +39,26 @@ export const listAgents = createRoute({
     [HttpStatusCodes.OK]: jsonContent({
       schema: listAgentsResponseSchema,
       description: "The agents",
+    }),
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+  },
+})
+
+export const listAgentOverview = createRoute({
+  path: "/workspaces/{workspaceSlug}/agents/overview",
+  method: "get",
+  summary: "Summarize the workspace's agents",
+  description:
+    "Per agent: active Loops, enabled listeners and the code-session harness, for the Agents tab in workspace settings.",
+  tags: ["Agents"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: { params: agentWorkspaceParamsSchema },
+  hide: true,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: listAgentOverviewResponseSchema,
+      description: "One summary per agent",
     }),
     [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
     [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
@@ -207,6 +228,7 @@ export const deleteAgentFact = createRoute({
 })
 
 export type ListAgentsRoute = typeof listAgents
+export type ListAgentOverviewRoute = typeof listAgentOverview
 export type CreateAgentRoute = typeof createAgent
 export type UpdateAgentRoute = typeof updateAgent
 export type DeleteAgentRoute = typeof deleteAgent

@@ -20,7 +20,7 @@
 //
 //   pnpm --filter @repo/db exec tsx src/scripts/agents-from-channels.ts \
 //     [--dry-run]
-import { agentIdentityFor } from "@repo/utils/bestiary"
+import { agentIdentityFor, seededCreature } from "@repo/utils/bestiary"
 import { sql } from "drizzle-orm"
 import { closeDb, db } from "../index"
 
@@ -114,7 +114,7 @@ async function agentsFromChannelColumns(tx: Executor) {
     // Seeded on the channel id: the name and face the team already sees.
     const identity = agentIdentityFor(channel.id, {
       name: channel.agent_name,
-      creature: channel.agent_creature,
+      creature: channel.agent_creature ?? seededCreature(channel.id),
     })
     const [made] = await tx.execute<{ id: string }>(sql`
       insert into agent (workspace_id, name, creature, identity_updated_at,

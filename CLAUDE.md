@@ -18,6 +18,7 @@ pnpm run dev            # Pick dev servers interactively (web on 3000, www on 30
 pnpm run check          # Biome lint + format check
 pnpm run check:fix      # Biome auto-fix
 pnpm run check-types    # TypeScript type checking across all packages
+pnpm brand:icons        # Rewrite every logo and app icon file from the masters in brand/
 ```
 
 ## Architecture
@@ -332,6 +333,10 @@ coding agent, model and settings (decision 54).
 A Discord channel agents are in is a place: a
 hidden chat (`channel.kind = "place"`, decision 51) set up from the Discord
 connector, shown by the sidebar filter (`apps/api/src/lib/discord/places.ts`).
+An agent's face is one of four in a colour of its own (decision 55,
+LOR-179): Lor's little guy from the logo (the default), ghost, Clanker or
+kraken (`creaturesOffered`, `agent.color`). It needs `db:push`, which then
+runs `agent-faces.ts` (agents on a dropped creature become the little guy).
 Step 3 is built; what is left is
 "What is left" in that doc's §9. The mock of the chat list is
 `/prototype/chats`; `/prototype/agents` is the earlier design.

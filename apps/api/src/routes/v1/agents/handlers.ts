@@ -9,7 +9,7 @@ import type { Agent } from "@repo/db/schema"
 import { keyFunding } from "@repo/lor/byok"
 import { agentProfileLock } from "@repo/lor/channel-profile"
 import { syncAgentRoles } from "@repo/lor/discord"
-import { isLorCreditModel } from "@repo/lor/model-catalog"
+import { isLorCreditModel, isTextChatModel } from "@repo/lor/model-catalog"
 import { normalizeAgentName } from "@repo/utils/bestiary"
 import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm"
 import { emitAgentsUpdated } from "@/lib/agents"
@@ -28,6 +28,7 @@ import type {
   DeleteAgentRoute,
   ListAgentFactsRoute,
   ListAgentJournalRoute,
+  ListAgentOverviewRoute,
   ListAgentsRoute,
   UpdateAgentFactRoute,
   UpdateAgentRoute,
@@ -44,6 +45,7 @@ function serializeAgent(agent: Agent, channelIds: string[]) {
     id: agent.id,
     name: agent.name,
     creature: agent.creature,
+    color: agent.color,
     role: agent.role,
     brief: agent.brief,
     model: agent.model,
@@ -76,7 +78,8 @@ async function workspaceAgent(
 // key pays for (`key:provider/model`, as the composer writes it).
 async function modelAvailable(workspaceId: string, model: string) {
   return (
-    isLorCreditModel(model) || Boolean(await keyFunding(workspaceId, model))
+    (await isLorCreditModel(model)) ||
+    (isTextChatModel(model) && Boolean(await keyFunding(workspaceId, model)))
   )
 }
 
@@ -145,6 +148,77 @@ export const listAgents: AppRouteHandler<ListAgentsRoute> = async (c) => {
   )
 }
 
+export const listAgentOverview: AppRouteHandler<
+  ListAgentOverviewRoute
+> = async (c) => {
+  const workspace = c.var.workspace
+  const [agents, accessible] = await Promise.all([
+    db
+      .select({
+        id: schema.agent.id,
+        sessionHarness: schema.agentHarnessSettings.defaultHarness,
+      })
+      .from(schema.agent)
+      .leftJoin(
+        schema.agentHarnessSettings,
+        eq(schema.agentHarnessSettings.agentId, schema.agent.id)
+      )
+      .where(eq(schema.agent.workspaceId, workspace.id)),
+    listAccessibleChannelIds(c.var.user.id, workspace.id),
+  ])
+  const agentIds = agents.map((agent) => agent.id)
+  const [loops, listeners] =
+    agentIds.length > 0
+      ? await Promise.all([
+          db
+            .select({
+              agentId: schema.loop.agentId,
+              channelId: schema.loop.channelId,
+            })
+            .from(schema.loop)
+            .where(
+              and(
+                inArray(schema.loop.agentId, agentIds),
+                eq(schema.loop.status, "active"),
+                eq(schema.loop.kind, "custom")
+              )
+            ),
+          db
+            .select({
+              agentId: schema.connectorTrigger.agentId,
+              channelId: schema.connectorTrigger.channelId,
+            })
+            .from(schema.connectorTrigger)
+            .where(
+              and(
+                inArray(schema.connectorTrigger.agentId, agentIds),
+                eq(schema.connectorTrigger.enabled, true)
+              )
+            ),
+        ])
+      : [[], []]
+  const count = (
+    rows: { agentId: string | null; channelId: string | null }[],
+    agentId: string
+  ) =>
+    rows.filter(
+      (row) =>
+        row.agentId === agentId &&
+        (row.channelId === null || accessible.has(row.channelId))
+    ).length
+  return c.json(
+    {
+      agents: agents.map((agent) => ({
+        agentId: agent.id,
+        activeLoops: count(loops, agent.id),
+        listeners: count(listeners, agent.id),
+        sessionHarness: agent.sessionHarness ?? "pi",
+      })),
+    },
+    HttpStatusCodes.OK
+  )
+}
+
 export const createAgent: AppRouteHandler<CreateAgentRoute> = async (c) => {
   const workspace = c.var.workspace
   const currentUser = c.var.user
@@ -162,6 +236,7 @@ export const createAgent: AppRouteHandler<CreateAgentRoute> = async (c) => {
     workspaceId: workspace.id,
     name,
     creature: body.creature,
+    color: body.color,
     role: body.role,
     brief: body.brief,
     createdById: currentUser.id,
@@ -253,6 +328,7 @@ export const updateAgent: AppRouteHandler<UpdateAgentRoute> = async (c) => {
       .set({
         ...(name !== undefined ? { name } : {}),
         ...(body.creature !== undefined ? { creature: body.creature } : {}),
+        ...(body.color !== undefined ? { color: body.color } : {}),
         // The agent learns its new name or brief from a change note, in each
         // of its channels.
         ...(identityChanged ? { identityUpdatedAt: now } : {}),

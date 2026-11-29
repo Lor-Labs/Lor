@@ -1,5 +1,5 @@
 // Workspace AI providers (BYOK). IDs match Pi's provider catalog names, so a
-// saved provider's models come straight from `getBuiltinModels(provider)`.
+// saved provider's models come from Lor's catalog (`catalogModels` in @repo/lor).
 export const KEY_PROVIDERS = [
   "anthropic",
   "openai",
@@ -24,6 +24,28 @@ export const KEY_PROVIDER_PAYERS: Record<KeyProvider, string> = {
   azure: "Azure OpenAI",
   "google-vertex": "Google Vertex AI",
   "amazon-bedrock": "AWS Bedrock",
+}
+
+export const LOR_CREDITS_PAYER = "Lor credits"
+
+// Who pays for a Lor-agent model, as model pickers' section headers and
+// closed triggers say it (LOR-182): "Your Google Vertex AI" or "Lor credits".
+export const modelPayerLabel = (keyProvider: KeyProvider | null) =>
+  keyProvider ? `Your ${KEY_PROVIDER_PAYERS[keyProvider]}` : LOR_CREDITS_PAYER
+
+// Lor-agent models grouped by payer: the workspace's own keys first, then
+// Lor credits.
+export function groupModelsByPayer<
+  T extends { keyProvider: KeyProvider | null },
+>(models: T[]) {
+  const payers = [...new Set(models.map((model) => model.keyProvider))].sort(
+    (a, b) => Number(a === null) - Number(b === null)
+  )
+  return payers.map((keyProvider) => ({
+    keyProvider,
+    label: modelPayerLabel(keyProvider),
+    models: models.filter((model) => model.keyProvider === keyProvider),
+  }))
 }
 
 export type AzureDeployment = {

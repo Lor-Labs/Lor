@@ -46,6 +46,8 @@ import {
 import { useAuthorProfileSheet } from "@/hooks/use-author-profile-sheet"
 import {
   AGENT_STATE_TEXT,
+  agentNeedText,
+  useChannelAgentNeed,
   useChannelAgentState,
 } from "@/hooks/use-channel-agent"
 import { useChannelDetail } from "@/hooks/use-channel-detail"
@@ -129,6 +131,7 @@ function ChatDetails({
   const canManage = permissions.canUpdateChannel
   const agents = useAgents(workspaceSlug)
   const state = useChannelAgentState()
+  const need = useChannelAgentNeed()
   const people = useChatPeople(workspaceSlug, channel.id)
   const peopleChanges = useChatPeopleChanges(workspaceSlug, channel.id)
   const { archive, unarchive } = useChatArchive(workspaceSlug)
@@ -331,23 +334,20 @@ function ChatDetails({
                   : ""}
                 . Its agents are set up in Connectors on the web.
               </Text>
-            ) : (
+            ) : isPrivate ? (
+              // An open chat is the usual kind and says nothing.
               <View className="flex-row items-center gap-one">
-                {isPrivate ? (
-                  <HugeiconsIcon
-                    color={warning}
-                    icon={SquareLock02Icon}
-                    size={13}
-                    strokeWidth={2}
-                  />
-                ) : null}
+                <HugeiconsIcon
+                  color={warning}
+                  icon={SquareLock02Icon}
+                  size={13}
+                  strokeWidth={2}
+                />
                 <Text className="text-center text-[13px] text-muted">
-                  {isPrivate
-                    ? "Private: only the people in it can see it"
-                    : "Anyone in the workspace can find it and join"}
+                  Private: only the people in it can see it
                 </Text>
               </View>
-            )}
+            ) : null}
           </View>
           {place && discord.data?.link ? (
             <PressableScale
@@ -437,7 +437,9 @@ function ChatDetails({
                     trailing={
                       here.length === 1 && state !== "asleep" ? (
                         <Text className="text-xs text-accent">
-                          {AGENT_STATE_TEXT[state].replace(/^is /, "")}
+                          {need
+                            ? agentNeedText(need)
+                            : AGENT_STATE_TEXT[state].replace(/^is /, "")}
                         </Text>
                       ) : undefined
                     }

@@ -53,6 +53,7 @@ import {
   markInboxRead,
   type RunAgentContext,
   StaleInboxBatchError,
+  soloAgentFor,
 } from "@repo/lor/channel-agent"
 import { openBlock, profileChangeNotes } from "@repo/lor/channel-profile"
 import { CHECK_IN_MINUTES, CHECK_IN_NOTE } from "@repo/lor/check-in"
@@ -82,7 +83,7 @@ import {
   threadRoom,
   workspaceRoom,
 } from "@repo/realtime-types/rooms"
-import { creatureById, isCreatureId } from "@repo/utils/bestiary"
+import { creatureNoun, isCreatureId } from "@repo/utils/bestiary"
 import type { Emitter } from "@socket.io/redis-emitter"
 import type { Job, Queue } from "bullmq"
 import type { createClient } from "redis"
@@ -1164,7 +1165,7 @@ function agentHooks(
     channelName: channel.name,
     agentName: channel.agentName,
     creature: isCreatureId(channel.agentCreature)
-      ? creatureById(channel.agentCreature).label
+      ? creatureNoun(channel.agentCreature)
       : "creature",
     otherChannels: channel.otherChannels,
     otherAgents: channel.otherAgents,
@@ -1220,7 +1221,13 @@ function agentHooks(
           }),
         }
       : {}),
-    sendMessage: async ({ content, startThread, channel: named, files }) => {
+    sendMessage: async ({
+      content,
+      startThread,
+      channel: named,
+      files,
+      awaitsReply,
+    }) => {
       const attached = files?.length
         ? await resolveAgentFiles(channel.workspaceId, files)
         : { attachments: [] }
@@ -1344,8 +1351,11 @@ function agentHooks(
         ...(attached.attachments.length
           ? { attachments: attached.attachments }
           : {}),
+        ...(awaitsReply ? { awaitsReply } : {}),
       })
       onSent()
+      // A question shows as waiting on its people now, not at the turn's end.
+      if (awaitsReply) notifyWorkspaceActivity(channel.workspaceId)
       // A reply to, or a thread under, a request's post in the chat goes on
       // with that request.
       if (conversation.kind === "request" && !threadRootId) {
@@ -1547,10 +1557,21 @@ export async function runAgentTurnJob(
         run?.triggerReplyAuthorId === id
     )
     // A message the classifier woke it for may get no answer: no typing.
+    // A thread of one person and the agent is a conversation with it.
     const addressed =
       Boolean(userId) &&
       !run?.triggerInferred &&
-      (explicit || !turnPlace.threadRootId)
+      (explicit ||
+        !turnPlace.threadRootId ||
+        (userId && channelId
+          ? (await soloAgentFor({
+              channelId,
+              authorId: userId,
+              content: run?.triggerContent ?? null,
+              threadRootId: run?.triggerThreadRootId ?? null,
+              referencedAuthorId: run?.triggerReplyAuthorId ?? null,
+            }).catch(() => null)) !== null
+          : false))
     // Before the typing and working timers start, so a failed lookup can't
     // leave them running.
     turnPlace.planUserId = userId ?? (await setUpBy(runId))

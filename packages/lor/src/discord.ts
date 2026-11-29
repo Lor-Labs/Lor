@@ -4,11 +4,12 @@ import { env } from "@repo/env/server"
 import { agentIdentityFor, type CreatureId } from "@repo/utils/bestiary"
 import { decryptSecret, encryptSecret } from "@repo/utils/crypto"
 import {
-  STILLS,
   type StillSpec,
   stillKey,
+  stillOf,
   stillSvg,
 } from "@repo/utils/face-stills"
+import { faceRef } from "@repo/utils/faces"
 import sharp from "sharp"
 
 // Lor's Discord bot over REST (reference/always-on-agents.md §10;
@@ -210,8 +211,9 @@ export async function createAgentWebhook(input: {
   discordChannelId: string
   name: string
   creature: CreatureId
+  color: string | null
 }) {
-  const face = STILLS[input.creature]
+  const face = stillOf(faceRef(input.creature, input.color))
   const hook = await discordRequest<{ id: string; token: string }>(
     `/channels/${input.discordChannelId}/webhooks`,
     {
@@ -235,6 +237,7 @@ async function loadAgentIdentity(agentId: string) {
       id: schema.agent.id,
       name: schema.agent.name,
       creature: schema.agent.creature,
+      color: schema.agent.color,
     })
     .from(schema.agent)
     .where(eq(schema.agent.id, agentId))
@@ -264,6 +267,7 @@ export async function agentWebhookFor(
     discordChannelId: link.discordChannelId,
     name: identity.name,
     creature: identity.creature,
+    color: identity.color,
   })
   const [made] = await db
     .insert(schema.discordAgentWebhook)
@@ -672,9 +676,9 @@ export async function postAgentToDiscord(input: {
   if (!hook) return null
   await syncAgentRole(link.guildId, agentId).catch(() => {})
   // Discord's webhook avatar can't be set per message without a public URL,
-  // so the webhook's own avatar follows the face: a change of creature, or
-  // of how one is drawn, changes its key and uploads it again.
-  const face = STILLS[identity.creature]
+  // so the webhook's own avatar follows the face: a change of creature or
+  // colour, or of how one is drawn, changes its key and uploads it again.
+  const face = stillOf(faceRef(identity.creature, identity.color))
   const avatarKey = stillKey(face)
   // A failed avatar refresh never blocks the post; the old key retries it next time.
   if (hook.webhookCreature !== avatarKey) {

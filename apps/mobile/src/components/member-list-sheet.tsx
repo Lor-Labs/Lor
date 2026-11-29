@@ -1,7 +1,8 @@
 import { BottomSheetScrollView } from "@gorhom/bottom-sheet"
 import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
-import type { CreatureId, CreatureState } from "@repo/utils/bestiary"
+import type { CreatureState } from "@repo/utils/bestiary"
+import type { FaceRef } from "@repo/utils/faces"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { useMemo } from "react"
@@ -31,7 +32,7 @@ export type MemberListItem = {
 // decision 33).
 export type MemberListAgent = {
   name: string
-  creature: CreatureId
+  creature: FaceRef
   state: CreatureState
   onPress?: () => void
 }

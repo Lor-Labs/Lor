@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@repo/env": "workspace:*",
+    "@repo/realtime-types": "workspace:*",
     "@repo/utils": "workspace:*",
     "drizzle-orm": "^0.45.1",
     "drizzle-zod": "^0.8.3",

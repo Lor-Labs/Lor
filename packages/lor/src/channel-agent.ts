@@ -6,6 +6,7 @@ import {
 } from "@repo/db/queries/agent-conversations"
 import { channelAgentId } from "@repo/db/queries/agents"
 import type { AgentInboxLane } from "@repo/db/schema"
+import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
 import { tool } from "ai"
 import { z } from "zod"
 import type { DbTransaction } from "./retrieval"
@@ -36,6 +37,8 @@ export type SendMessageExecutor = (input: {
   channel?: string
   // Files already in the workspace to attach, by URL.
   files?: string[]
+  // The post asks the people it mentions for an answer the agent waits on.
+  awaitsReply?: boolean
 }) => Promise<
   // discordError: the chat lives in Discord and the post there failed.
   { messageId: string; discordError?: string } | { error: string }
@@ -218,14 +221,24 @@ export const sendMessageTool = {
         .describe(
           "files to attach, by the URL you read them at: a screenshot or recording a session shared, or a file someone posted. Images and videos show in the chat, and in Discord when the chat lives there"
         ),
+      awaitsReply: z
+        .boolean()
+        .optional()
+        .describe(
+          "true when you ask the people you mention for an answer or decision you are waiting on: the app shows them you are waiting on them until they reply. Leave it out for reports, updates and offers that need no answer"
+        ),
     }),
     contextSchema: sendMessageContext,
-    execute: async ({ content, startThread, channel, files }, { context }) => {
+    execute: async (
+      { content, startThread, channel, files, awaitsReply },
+      { context }
+    ) => {
       const sent = await context.sendMessage({
         content,
         ...(startThread ? { startThread } : {}),
         ...(channel ? { channel } : {}),
         ...(files?.length ? { files } : {}),
+        ...(awaitsReply ? { awaitsReply } : {}),
       })
       if ("error" in sent) return { ok: false as const, error: sent.error }
       const { messageId, discordError } = sent
@@ -511,7 +524,7 @@ You are ${name}, an always-on agent for this team: one teammate the team shares,
 
 - Each turn starts from your inbox, after the time. ${own ? '"Since you last looked" lists what people said in your channels that was not for you, channel by channel: read it as context, and step in only where something needs you or the team would want you to. "What woke you" is what you are asked to handle now.' : '"What woke you" is what you are asked to handle now. On a request\'s first turn, the chat before it is there as context: do not answer it line by line.'}
 - Nothing you write here reaches anyone. This conversation is your private working notes. To speak, call send_message: it posts in a channel's chat for everyone.${own ? " Each turn says which channel it is about; pass `channel` to post in another one you are in." : ""}
-- ${own ? "When you speak here nobody asked just now: lead with what matters." : "Answer the person who addressed you with one short send_message; when they ask you to look into something, a brief acknowledgment now and the outcome when you have it."} Mention a person as <@id> only when the message needs their attention.
+- ${own ? "When you speak here nobody asked just now: lead with what matters." : "Answer the person who addressed you with one short send_message; when they ask you to look into something, a brief acknowledgment now and the outcome when you have it."} Mention a person as <@id> only when the message needs their attention. When you ask them for an answer or decision you are waiting on, set send_message's awaitsReply; a report, an update or an offer leaves it out.
 - You may stay quiet. When nothing needs saying, end the turn without send_message.
 - A message that names nobody can still wake you, when it reads as meant for you the way a teammate would know it was for them: from what was said before, your role and what you are working on. It is marked "not addressed to you by name". Answer when it is yours. When it is not, or it needs no answer (a thanks, an ok, people talking to each other), end the turn without send_message.
 ${teammates.length > 0 ? `- Other agents work for this team too, each with a memory of its own: ${teammates.join("; ")}. In a chat you share, a message that names one of them is theirs: leave it to them and never answer for them. One that names nobody may be for any of you, so answer it only when it is clearly yours. Naming another agent in send_message does not wake it. When the work needs another agent in the chat, for something only it knows or something that is its to do, post in the chat's agents' room with message_agent: name the agent when you know which one, leave the name out when you don't and the one it fits is woken, and address it to ["agents"] only when every agent must act. People can read the room. Do it only when the work needs it, and never answer an agent for the sake of answering.\n` : ""}- To follow up later, call wake_up. Never promise to come back otherwise.
@@ -685,6 +698,67 @@ export async function agentInThread(threadRootId: string): Promise<boolean> {
     )
     .limit(1)
   return Boolean(row)
+}
+
+// One person and one agent, in the chat or in a thread: the message is for
+// the agent, so it wakes without the classifier and shows typing, unless it
+// brings someone else in by a mention or a reply. The agent's id, or null.
+export async function soloAgentFor(input: {
+  channelId: string
+  authorId: string
+  content: string | null
+  threadRootId: string | null
+  referencedAuthorId: string | null
+}): Promise<string | null> {
+  const agents = await db
+    .select({ id: schema.channelAgent.agentId })
+    .from(schema.channelAgent)
+    .innerJoin(
+      schema.channel,
+      eq(schema.channel.id, schema.channelAgent.channelId)
+    )
+    .where(
+      and(
+        eq(schema.channelAgent.channelId, input.channelId),
+        // A place's people are not its members.
+        sql`${schema.channel.kind} <> 'place'`
+      )
+    )
+  const agentId = agents.length === 1 ? agents[0]?.id : undefined
+  if (!agentId) return null
+  const brought = [
+    ...extractDirectMentionUserIds(input.content ?? ""),
+    ...(input.referencedAuthorId ? [input.referencedAuthorId] : []),
+  ].filter((id) => id !== agentId && id !== LOR_USER_ID)
+  const [row] = await db.execute<{ solo: boolean }>(sql`
+    select
+      exists (select 1 from "user" u where u.id = ${input.authorId}::uuid and not u.is_bot)
+      and not exists (
+        select 1 from "user" u
+        where u.id::text = any(${`{${brought.join(",")}}`}::text[])
+          and u.id <> ${input.authorId}::uuid and not u.is_bot
+      )
+      and (
+        not exists (
+          select 1 from channel_member m join "user" u on u.id = m.user_id
+          where m.channel_id = ${input.channelId}::uuid
+            and m.user_id <> ${input.authorId}::uuid and not u.is_bot
+        )
+        or (
+          ${input.threadRootId}::uuid is not null
+          and exists (
+            select 1 from message t
+            where (t.id = ${input.threadRootId}::uuid or t.thread_root_id = ${input.threadRootId}::uuid)
+              and t.author_id in (${LOR_USER_ID}::uuid, ${agentId}::uuid)
+          )
+          and not exists (
+            select 1 from message t join "user" u on u.id = t.author_id
+            where (t.id = ${input.threadRootId}::uuid or t.thread_root_id = ${input.threadRootId}::uuid)
+              and t.author_id <> ${input.authorId}::uuid and not u.is_bot
+          )
+        )
+      ) as solo`)
+  return row?.solo ? agentId : null
 }
 
 // A chat message for one of the channel's agents. In the wake lane it was

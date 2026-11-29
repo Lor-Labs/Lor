@@ -1,5 +1,4 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models"
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all"
 import { assertHostedHarness } from "@repo/db/queries/beta-access"
 import { workspaceInferenceKeys } from "@repo/db/queries/inference"
 import { resolveHarnessAccount } from "@repo/db/queries/personal-accounts"
@@ -14,6 +13,7 @@ import { keyModels as savedKeyModels } from "./byok"
 import { chatgptModels } from "./chatgpt-account"
 import { claudeModels, startingClaudeModels } from "./claude-account"
 import { harnessModels } from "./harness-models"
+import { catalogModels, loadModelCatalog } from "./live-models"
 import { LOR_FALLBACK_MODELS, LOR_MODEL } from "./models"
 import {
   CODEX_DEFAULT_MODEL,
@@ -55,12 +55,23 @@ export type CatalogHarness = "pi" | "claude_code" | "codex"
 
 const GATEWAY_PROVIDER = "vercel-ai-gateway"
 
+// Pi's catalog types image-output (Nano Banana: "gemini-3.1-flash-lite-image"),
+// realtime-audio and similar models as chat, but they can't run an agent
+// turn, so model pickers leave them out.
+const NON_TEXT_MODEL =
+  /(^|[-./])(image|imagen|realtime|audio|tts|transcribe|embed|embedding)([-.]|$)/i
+
+export const isTextChatModel = (id: string) => !NON_TEXT_MODEL.test(id)
+
 // A model Lor can run on its own credits: what a channel's agent may pick.
-// Batch-only models can't answer live.
-export function isLorCreditModel(id: string): boolean {
+// Includes models the live Gateway refresh found. Batch-only models can't
+// answer live.
+export async function isLorCreditModel(id: string): Promise<boolean> {
+  await loadModelCatalog()
   return (
     !id.endsWith("-batch") &&
-    getBuiltinModels(GATEWAY_PROVIDER).some((model) => model.id === id)
+    isTextChatModel(id) &&
+    catalogModels(GATEWAY_PROVIDER).some((model) => model.id === id)
   )
 }
 
@@ -68,8 +79,8 @@ const piEfforts = (levels: string[]) => (levels.length > 1 ? levels : [])
 
 // Lor's own agent: each AI provider the workspace set up lists the native
 // models it can run (Azure its deployments, Bedrock its region's); then
-// every chat model in Pi's AI Gateway
-// catalog (generated from models.dev) on Lor credits. A model can appear on
+// every chat model in Lor's AI Gateway
+// catalog (Pi's, plus the live Gateway list) on Lor credits. A model can appear on
 // both, so the person picks who pays. Lor's main model and its fallbacks
 // lead the Gateway list. Its "-fast" models are fast mode, which Lor's agent
 // doesn't offer.
@@ -81,6 +92,7 @@ function lorCatalog(keys: InferenceKeyConfig[]): AgentModelCatalog {
   }
   const keyModels = keys.flatMap((config) =>
     savedKeyModels(config)
+      .filter((model) => isTextChatModel(model.id))
       .map((model) => ({
         id: keyModelId(config.provider, model.id),
         name: model.name,
@@ -96,8 +108,8 @@ function lorCatalog(keys: InferenceKeyConfig[]): AgentModelCatalog {
       }))
       .sort((a, b) => a.name.localeCompare(b.name))
   )
-  const lorModels = getBuiltinModels(GATEWAY_PROVIDER)
-    .filter((model) => !model.id.endsWith("-fast"))
+  const lorModels = catalogModels(GATEWAY_PROVIDER)
+    .filter((model) => !model.id.endsWith("-fast") && isTextChatModel(model.id))
     .map((model) => ({
       id: model.id,
       name: model.name,
@@ -250,7 +262,10 @@ export async function agentModelCatalog(
       ? claudeCodeCatalog(userId, route?.accountId ?? undefined)
       : codexCatalog(userId, route?.accountId ?? undefined)
   }
-  const keys = await workspaceInferenceKeys(workspaceId)
+  const [keys] = await Promise.all([
+    workspaceInferenceKeys(workspaceId),
+    loadModelCatalog(),
+  ])
   return lorCatalog(keys.map((key) => key.config))
 }
 
@@ -263,7 +278,10 @@ export async function sessionModelCatalog(
   workspaceId: string
 ): Promise<AgentModelCatalog> {
   if (harness === "pi") {
-    const keys = await workspaceInferenceKeys(workspaceId)
+    const [keys] = await Promise.all([
+      workspaceInferenceKeys(workspaceId),
+      loadModelCatalog(),
+    ])
     return lorCatalog(keys.map((key) => key.config))
   }
   const accountId =

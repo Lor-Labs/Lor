@@ -48,7 +48,6 @@ export default function RootLayout() {
               value={colorScheme === "dark" ? DarkTheme : DefaultTheme}
             >
               <StatusBar style={colorScheme === "dark" ? "light" : "dark"} />
-              <AnimatedSplashOverlay />
               <SocketProvider>
                 <UnreadProvider>
                   <WorkspaceProvider>
@@ -68,6 +67,7 @@ export default function RootLayout() {
                         {features.voiceChannels && <CallTile />}
                         <AppUpdates />
                       </View>
+                      <AnimatedSplashOverlay />
                     </VoiceCallProvider>
                   </WorkspaceProvider>
                 </UnreadProvider>

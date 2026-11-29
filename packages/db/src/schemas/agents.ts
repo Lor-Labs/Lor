@@ -42,6 +42,8 @@ export const agent = pgTable(
     name: text("name").notNull(),
     // A creature id from @repo/utils/bestiary: the face it is drawn with.
     creature: text("creature").notNull(),
+    // The colour it wears, `#rrggbb`; null is the creature's own (LOR-179).
+    color: text("color"),
     identityUpdatedAt: timestamp("identity_updated_at"),
     // What it looks after, in a few words ("Eng"): shown beside its name.
     role: text("role"),

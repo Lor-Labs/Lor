@@ -1,13 +1,13 @@
 {
   "fill": {
-    "solid": "srgb:0.10196,0.10196,0.11765,1.00000"
+    "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "lor-mark.svg",
-          "name": "lor-mark"
+          "image-name": "lor-three.svg",
+          "name": "lor-three"
         }
       ],
       "shadow": {

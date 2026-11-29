@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all"
 import {
   and,
   asc,
@@ -39,6 +38,7 @@ import {
   memoryPassRequest,
   parseFactChanges,
 } from "./channel-profile"
+import { catalogModel } from "./live-models"
 import { logger } from "./logger"
 import { lorGatewayModel, withInferenceGuard } from "./models"
 import type {
@@ -178,8 +178,8 @@ function kindOf(message: ModelMessage): AgentStepKind {
 
 export function contextWindowOf(model: string): number {
   return (
-    getBuiltinModels("vercel-ai-gateway").find((entry) => entry.id === model)
-      ?.contextWindow ?? DEFAULT_CONTEXT_WINDOW
+    catalogModel("vercel-ai-gateway", model)?.contextWindow ??
+    DEFAULT_CONTEXT_WINDOW
   )
 }
 

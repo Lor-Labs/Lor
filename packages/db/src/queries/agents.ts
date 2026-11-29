@@ -1,4 +1,4 @@
-import { agentIdentityFor } from "@repo/utils/bestiary"
+import { agentIdentityFor, wornColor } from "@repo/utils/bestiary"
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm"
 import { APP_USER_ID, LOR_USER_ID, MAX_CHANNEL_AGENTS } from "../constants"
 import { db } from "../index"
@@ -185,20 +185,26 @@ export async function defaultAgentFor(
 }
 
 // A new agent, with the bot user it posts as. A name or creature nobody
-// picked comes from its own id.
+// picked comes from its own id, and a colour nobody picked is the one the
+// workspace's other agents wear least.
 export async function createAgent(
   input: {
     workspaceId: string
     name?: string | null
     creature?: string | null
+    color?: string | null
     role?: string | null
     brief?: string | null
     createdById?: string | null
   },
-  executor: WriteExecutor = db
+  executor: ReadExecutor & WriteExecutor = db
 ): Promise<Agent> {
   const id = crypto.randomUUID()
-  const identity = agentIdentityFor(id, input)
+  const others = await executor
+    .select({ creature: agent.creature, color: agent.color })
+    .from(agent)
+    .where(eq(agent.workspaceId, input.workspaceId))
+  const identity = agentIdentityFor(id, input, others.map(wornColor))
   await executor.insert(user).values({
     id,
     name: identity.name,
@@ -214,6 +220,7 @@ export async function createAgent(
       workspaceId: input.workspaceId,
       name: identity.name,
       creature: identity.creature,
+      color: identity.color,
       role: input.role?.trim() || null,
       brief: input.brief?.trim() || null,
       createdById: input.createdById ?? null,

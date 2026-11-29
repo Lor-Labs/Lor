@@ -1,5 +1,6 @@
 import {
   AiCloudIcon,
+  AiUserIcon,
   Camera01Icon,
   Cancel01Icon,
   CheckmarkSquare02Icon,
@@ -28,6 +29,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useDesktopChrome } from "@/components/desktop-window-frame"
 import { AgentProfilesSection } from "@/components/workspace/agent-profiles-section"
+import { AgentsSection } from "@/components/workspace/agents-section"
 import { AiProvidersSection } from "@/components/workspace/ai-providers-section"
 import { ApprovalsSection } from "@/components/workspace/approvals-section"
 import { BillingSection } from "@/components/workspace/billing-section"
@@ -73,6 +75,7 @@ export type SectionId =
   | "members"
   | "connectors"
   | "custom-tools"
+  | "agents"
   | "agent"
   | "approvals"
   | "instructions"
@@ -85,6 +88,7 @@ const SECTIONS: { id: SectionId; label: string; icon: IconSvgElement }[] = [
   { id: "connectors", label: "Connectors", icon: Plug01Icon },
   { id: "custom-tools", label: "Tools", icon: Wrench01Icon },
   { id: "ai-providers", label: "AI providers", icon: AiCloudIcon },
+  { id: "agents", label: "Agents", icon: AiUserIcon },
   { id: "agent", label: "Agent profiles", icon: Layers01Icon },
   { id: "approvals", label: "Approvals", icon: CheckmarkSquare02Icon },
   { id: "instructions", label: "LOR.md", icon: Scroll01Icon },
@@ -305,6 +309,12 @@ export function WorkspaceSettingsDialog({
                       workspaceSlug={workspace.slug}
                       onOpenAgentProfiles={() => onSectionChange("agent")}
                     />
+                  ) : section === "agents" ? (
+                    <AgentsSection
+                      workspaceSlug={workspace.slug}
+                      workspaceId={workspace.id}
+                      onOpenProfiles={() => onSectionChange("agent")}
+                    />
                   ) : section === "approvals" && canManageBilling ? (
                     <ApprovalsSection
                       workspaceId={workspace.id}
@@ -323,6 +333,7 @@ export function WorkspaceSettingsDialog({
                     <AgentProfilesSection
                       workspaceSlug={workspace.slug}
                       onOpenTools={() => onSectionChange("custom-tools")}
+                      onOpenAgents={() => onSectionChange("agents")}
                     />
                   )}
                 </div>

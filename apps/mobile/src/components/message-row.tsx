@@ -526,6 +526,7 @@ export function MessageRow({
           onOpenThread={onOpenThread}
           onToggleReaction={onToggleReaction}
         />
+        {footer}
       </View>
     </View>
   )
