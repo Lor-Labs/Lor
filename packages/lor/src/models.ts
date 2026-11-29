@@ -72,7 +72,8 @@ export const lorGatewayModel = (id: string) =>
 
 // Notification hooks swallow errors. Guard the transport so every retry and
 // subsequent step rechecks permission before sending a provider request.
-// Every tool-bearing call passes here, so per-provider tool limits apply here too.
+// Every tool-bearing call passes here, so per-provider tool fixes (Gemini
+// $ref loops, no Anthropic strict tools) apply here too.
 export function withInferenceGuard(
   model: LanguageModel,
   assertCanInfer?: () => Promise<void>
