@@ -221,8 +221,17 @@ function endsInFence(lines: string[]): boolean {
   return fence !== null
 }
 
+// A line a "---" under it turns into a heading (setext): paragraph text, not
+// an ATX heading, rule, fence, quote or list item, where "---" is a rule.
+const NOT_PARAGRAPH =
+  /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|[-+*][ \t]|\d{1,9}[.)][ \t]|`{3,}|~{3,})/
+
+function paragraphLine(line: string): boolean {
+  return Boolean(line.trim()) && !RULE.test(line) && !NOT_PARAGRAPH.test(line)
+}
+
 // A rule left at the top or bottom once the blocks around it are gone. Not
-// a "---" right under text, which makes that text a heading (setext), nor
+// a "---" right under paragraph text, which makes that text a heading, nor
 // lines inside a code fence left open at the end.
 function trimRules(text: string): string {
   const lines = text.split("\n")
@@ -236,7 +245,7 @@ function trimRules(text: string): string {
     const line = lines[end - 1] ?? ""
     const above = lines[end - 2] ?? ""
     const underline = /^ {0,3}-+[ \t]*$/.test(line)
-    if (underline && end - 1 > start && above.trim() && !RULE.test(above)) {
+    if (underline && end - 1 > start && paragraphLine(above)) {
       break
     }
     end--
