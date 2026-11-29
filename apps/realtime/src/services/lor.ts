@@ -283,9 +283,9 @@ export type RunRouteOutcome = {
 // Route a triggering message at the scope's active run instead of starting a
 // sibling. Channel scopes steer (injected at the next step boundary) while
 // the run can still absorb it, else queue. Thread scopes always queue — the
-// thread UI surfaces the queue with an explicit "steer" action (stop +
-// reprompt) instead of silently redirecting the in-flight answer. Null =
-// scope free.
+// thread UI surfaces the queue with explicit actions instead of silently
+// redirecting the in-flight answer: Send now (the row becomes `steered`,
+// LOR-137) and Stop and send (stop + reprompt). Null = scope free.
 export async function routeToActiveRun(args: {
   scopeKey: string
   threadScope: boolean

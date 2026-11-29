@@ -112,6 +112,17 @@ const ENDED: Record<string, LorToolTask["status"]> = {
   killed: "stopped",
 }
 
+// The bridge's own notice (Lor's patch): the main agent is idle and only
+// background work keeps the turn open, or it works again. Null for any
+// other message.
+export function backgroundWait(message: unknown): boolean | null {
+  const record = asRecord(message)
+  if (record?.type !== "system" || record.subtype !== "lor_background_wait") {
+    return null
+  }
+  return record.waiting === true
+}
+
 export type ClaudeTaskTrail = {
   // A call of the main agent, so a task it starts knows its tool.
   noteCall: (toolCallId: string, toolName: string) => void

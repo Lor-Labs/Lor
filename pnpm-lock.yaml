@@ -13,7 +13,7 @@ overrides:
 
 patchedDependencies:
   '@ai-sdk/harness-claude-code@1.0.162':
-    hash: ouvcokv3jjsvv2wkoky7atzwjy
+    hash: lv7osyeyty5kxmtwb454vbkvga
     path: patches/@ai-sdk__harness-claude-code@1.0.162.patch
   '@ai-sdk/harness-codex@1.0.160':
     hash: d77uowsnqxuh5wcqbpatzoagtm
@@ -1065,7 +1065,7 @@ importers:
         version: 1.0.158(ws@8.22.0)(zod@4.3.6)
       '@ai-sdk/harness-claude-code':
         specifier: 1.0.162
-        version: 1.0.162(patch_hash=ouvcokv3jjsvv2wkoky7atzwjy)(zod@4.3.6)
+        version: 1.0.162(patch_hash=lv7osyeyty5kxmtwb454vbkvga)(zod@4.3.6)
       '@ai-sdk/harness-codex':
         specifier: 1.0.160
         version: 1.0.160(patch_hash=d77uowsnqxuh5wcqbpatzoagtm)(zod@4.3.6)
@@ -13898,7 +13898,7 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.65(zod@4.3.6)
       zod: 4.3.6
 
-  '@ai-sdk/harness-claude-code@1.0.162(patch_hash=ouvcokv3jjsvv2wkoky7atzwjy)(zod@4.3.6)':
+  '@ai-sdk/harness-claude-code@1.0.162(patch_hash=lv7osyeyty5kxmtwb454vbkvga)(zod@4.3.6)':
     dependencies:
       '@ai-sdk/harness': 1.0.158(ws@8.22.0)(zod@4.3.6)
       '@ai-sdk/provider': 4.0.31

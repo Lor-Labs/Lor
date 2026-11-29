@@ -14,6 +14,7 @@ import {
   runEventsParamsSchema,
   runEventsQuerySchema,
   runEventsResponseSchema,
+  sendQueuedNowResponseSchema,
   stopRunResponseSchema,
   threadContextParamsSchema,
   threadContextResponseSchema,
@@ -124,6 +125,33 @@ export const steerQueuedMessage = createRoute({
 })
 
 export type SteerQueuedMessageRoute = typeof steerQueuedMessage
+
+export const sendQueuedMessageNow = createRoute({
+  path: "/runs/queued-messages/{messageId}/send-now",
+  method: "post",
+  summary: "Send a queued message into the active run",
+  description:
+    "Hands the sender's queued message to the run that is already working, which reads it at its next step and answers in the same reply. Nothing is stopped: background subagents keep working. Only in a turn the sender started, and only where the session's harness can take a message mid-turn.",
+  tags: ["Runs"],
+  middleware: [sessionAuthMiddleware] as const,
+  request: {
+    params: runEventsParamsSchema,
+  },
+  hide: true,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: sendQueuedNowResponseSchema,
+      description: "Message handed to the active run",
+    }),
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.CONFLICT]: conflictSchema,
+    [HttpStatusCodes.INTERNAL_SERVER_ERROR]: internalServerErrorSchema,
+  },
+})
+
+export type SendQueuedMessageNowRoute = typeof sendQueuedMessageNow
 
 export const removeQueuedMessage = createRoute({
   path: "/runs/queued-messages/{messageId}",

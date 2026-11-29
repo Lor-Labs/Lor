@@ -18,7 +18,7 @@ import { env } from "@repo/env/server"
 import { settleAbandonedRunPlan } from "@repo/lor/plans"
 import { AGENT_RUN_STOP_CHANNEL } from "@repo/realtime-types/queues"
 import { channelRoom, threadRoom } from "@repo/realtime-types/rooms"
-import { LOR_STOPPED_QUEUED_TEXT } from "@repo/utils/lor"
+import { LOR_STOPPED_QUEUED_TEXT, takesLiveMessages } from "@repo/utils/lor"
 import { stopPausedTurn } from "@/lib/approvals"
 import { getEmitter } from "@/lib/bot-messages"
 import * as HttpStatusCodes from "@/lib/helpers/http/status-codes"
@@ -32,6 +32,7 @@ import type {
   GetRunEventsRoute,
   GetThreadContextRoute,
   RemoveQueuedMessageRoute,
+  SendQueuedMessageNowRoute,
   SteerQueuedMessageRoute,
   StopRunRoute,
 } from "@/routes/v1/runs/routes"
@@ -604,6 +605,165 @@ export const steerQueuedMessage: AppRouteHandler<
     )
   }
   return c.json(outcome, HttpStatusCodes.OK)
+}
+
+// "Send now" on a queued message (LOR-137): hand it to the run that is
+// already working instead of stopping that run. The row becomes `steered`,
+// which the worker takes at its next step (Claude Code at its own next safe
+// point) and answers in the same reply; background subagents keep working.
+// A run that ends first leaves the row to the completion drain, so the
+// follow-up run answers it.
+export const sendQueuedMessageNow: AppRouteHandler<
+  SendQueuedMessageNowRoute
+> = async (c) => {
+  const currentUser = c.var.user
+  const { messageId } = c.req.valid("param")
+
+  const row = await db
+    .select({
+      id: schema.agentRunQueue.id,
+      senderId: schema.agentRunQueue.senderId,
+      state: schema.agentRunQueue.state,
+      scopeKey: schema.agentRunQueue.scopeKey,
+      resumeApprovalId: schema.agentRunQueue.resumeApprovalId,
+      runId: schema.agentRun.id,
+      runState: schema.agentRun.state,
+      runMessageId: schema.agentRun.messageId,
+      triggerMessageId: schema.agentRun.triggerMessageId,
+      channelId: schema.channel.id,
+      workspaceId: schema.agentRun.workspaceId,
+      channelWorkspaceId: schema.channel.workspaceId,
+    })
+    .from(schema.agentRunQueue)
+    .innerJoin(
+      schema.agentRun,
+      eq(schema.agentRunQueue.runId, schema.agentRun.id)
+    )
+    .innerJoin(schema.channel, eq(schema.agentRun.channelId, schema.channel.id))
+    .where(eq(schema.agentRunQueue.messageId, messageId))
+    .limit(1)
+    .then((rows) => rows[0])
+
+  if (!row) {
+    return c.json(
+      { success: false, message: "Queued message not found" },
+      HttpStatusCodes.NOT_FOUND
+    )
+  }
+  if (row.channelWorkspaceId !== row.workspaceId) {
+    return c.json(
+      { success: false, message: "Forbidden" },
+      HttpStatusCodes.FORBIDDEN
+    )
+  }
+  const canAccess = await userCanAccessChannel(row.channelId, currentUser.id)
+  if (!canAccess) {
+    return c.json(
+      { success: false, message: "Forbidden" },
+      HttpStatusCodes.FORBIDDEN
+    )
+  }
+  if (row.senderId !== currentUser.id) {
+    return c.json(
+      { success: false, message: "Only the sender can send a message now" },
+      HttpStatusCodes.FORBIDDEN
+    )
+  }
+  if (row.state !== "queued" || row.resumeApprovalId) {
+    return c.json(
+      { success: false, message: "Message is no longer queued" },
+      HttpStatusCodes.CONFLICT
+    )
+  }
+  // A finalizing run takes nothing more; the message keeps its place.
+  if (
+    (row.runState !== "queued" && row.runState !== "working") ||
+    !row.runMessageId
+  ) {
+    return c.json(
+      {
+        success: false,
+        message: "Lor is finishing its reply. Your message is next.",
+      },
+      HttpStatusCodes.CONFLICT
+    )
+  }
+
+  // The turn runs on its starter's plan and permissions (a Claude Code turn
+  // on their own subscription), so only their messages join it.
+  const [starter, session] = await Promise.all([
+    row.triggerMessageId
+      ? db
+          .select({ authorId: schema.message.authorId })
+          .from(schema.message)
+          .where(eq(schema.message.id, row.triggerMessageId))
+          .limit(1)
+          .then((rows) => rows[0])
+      : undefined,
+    db
+      .select({ harness: schema.agentSession.harness })
+      .from(schema.agentSession)
+      .where(eq(schema.agentSession.threadRootId, row.scopeKey))
+      .limit(1)
+      .then((rows) => rows[0]),
+  ])
+  if (starter?.authorId !== currentUser.id) {
+    return c.json(
+      {
+        success: false,
+        message:
+          "Lor is working on someone else's request. Your message stays queued.",
+      },
+      HttpStatusCodes.CONFLICT
+    )
+  }
+  if (!takesLiveMessages(session?.harness)) {
+    return c.json(
+      {
+        success: false,
+        message: "This agent can't take a message while it works.",
+      },
+      HttpStatusCodes.CONFLICT
+    )
+  }
+
+  await assertWorkspaceActive(row.workspaceId)
+  const steered = await db
+    .update(schema.agentRunQueue)
+    .set({ state: "steered" })
+    .where(
+      and(
+        eq(schema.agentRunQueue.id, row.id),
+        eq(schema.agentRunQueue.state, "queued")
+      )
+    )
+    .returning({ id: schema.agentRunQueue.id })
+    .then((rows) => rows[0])
+  if (!steered) {
+    return c.json(
+      { success: false, message: "Message was already picked up" },
+      HttpStatusCodes.CONFLICT
+    )
+  }
+
+  const threadRootId = row.scopeKey === row.channelId ? null : row.scopeKey
+  try {
+    const emitter = await getEmitter()
+    // It leaves the queue row for the transcript, chipped as steering.
+    emitter
+      .to(threadRootId ? threadRoom(threadRootId) : channelRoom(row.channelId))
+      .emit("message:routed", {
+        channelId: row.channelId,
+        threadRootId,
+        messageId,
+        outcome: "steered",
+        runId: row.runId,
+        lorMessageId: row.runMessageId,
+      })
+  } catch (err) {
+    logger.warn({ err, messageId }, "Sent-now queue message emit failed")
+  }
+  return c.json({ sent: true }, HttpStatusCodes.OK)
 }
 
 export const removeQueuedMessage: AppRouteHandler<

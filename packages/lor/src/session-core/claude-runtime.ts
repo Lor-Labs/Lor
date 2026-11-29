@@ -151,11 +151,80 @@ export type ClaudeCodeTurnInput = {
   // Claude Code reads the waiting calls as interrupted (7d-4a spike).
   dropPaused?: boolean
   prompt?: UserModelMessage
+  // Messages sent into the live turn (Send now, LOR-137), asked for every
+  // couple of seconds while the turn streams. Claude Code reads each at its
+  // next safe point, in the same turn; `refuse` takes back one it did not
+  // accept (the turn had just ended).
+  steer?: () => Promise<{
+    text: string
+    accepted: () => void
+    refuse: () => Promise<void>
+  } | null>
   tools: ToolSet
   toolsContext?: Record<string, unknown>
   toolApproval?: Record<string, ToolApprovalStatus>
   abortSignal?: AbortSignal
   onPart: (part: TextStreamPart<ToolSet>) => void | Promise<void>
+}
+
+const STEER_POLL_MS = 2_000
+// Claude Code confirms a message it queued at once; past this it is taken
+// back, so the follow-up run answers it.
+const STEER_ACCEPT_MS = 20_000
+
+// Hands steered messages to the live turn until the returned function is
+// called, which also waits for one still on its way.
+function steerWhileStreaming(
+  session: { experimental_steerTurn: (text: string) => Promise<void> },
+  next: NonNullable<ClaudeCodeTurnInput["steer"]>,
+  sessionId: string
+): () => Promise<void> {
+  let stopped = false
+  let inFlight: Promise<void> | null = null
+  const deliver = async () => {
+    const message = await next()
+    if (!message) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      if (stopped) throw new Error("The turn ended")
+      const sent = session.experimental_steerTurn(message.text)
+      // Past the timeout nobody waits on it; its own failure is not news.
+      sent.catch(() => {})
+      await Promise.race([
+        sent,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Claude Code did not confirm the message")),
+            STEER_ACCEPT_MS
+          )
+        }),
+      ])
+      message.accepted()
+    } catch (err) {
+      logger.info(
+        { err, sessionId },
+        "Claude Code did not take a steered message; requeued"
+      )
+      await message.refuse()
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const poll = setInterval(() => {
+    if (stopped || inFlight) return
+    inFlight = deliver()
+      .catch((err: unknown) =>
+        logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
+      )
+      .finally(() => {
+        inFlight = null
+      })
+  }, STEER_POLL_MS)
+  return async () => {
+    stopped = true
+    clearInterval(poll)
+    await inFlight
+  }
 }
 
 export async function runClaudeCodeTurn(
@@ -304,24 +373,31 @@ export async function runClaudeCodeTurn(
     const results: Awaited<ReturnType<typeof agent.stream>>[] = []
     const drain = async (result: Awaited<ReturnType<typeof agent.stream>>) => {
       results.push(result)
-      for await (const part of result.stream) {
-        if (part.type === "error") {
-          failure ??= new ClaudeCodeTurnError(part.error)
-          continue
+      const stopSteering = input.steer
+        ? steerWhileStreaming(session, input.steer, input.sessionId)
+        : null
+      try {
+        for await (const part of result.stream) {
+          if (part.type === "error") {
+            failure ??= new ClaudeCodeTurnError(part.error)
+            continue
+          }
+          if (part.type === "abort") aborted = true
+          if (part.type === "finish") {
+            // The harness sets it on finish; the AI SDK type does not declare it.
+            const metadata = (part as { providerMetadata?: unknown })
+              .providerMetadata
+            contextUsage = claudeContextUsage(metadata) ?? contextUsage
+            // The SDK's initializationResult().models, per person.
+            const models = reportedModels(metadata, "claude-code")
+            if (models) input.onModels?.(models)
+            const commands = reportedCommands(metadata)
+            if (commands) input.onCommands?.(commands)
+          }
+          await input.onPart(part)
         }
-        if (part.type === "abort") aborted = true
-        if (part.type === "finish") {
-          // The harness sets it on finish; the AI SDK type does not declare it.
-          const metadata = (part as { providerMetadata?: unknown })
-            .providerMetadata
-          contextUsage = claudeContextUsage(metadata) ?? contextUsage
-          // The SDK's initializationResult().models, per person.
-          const models = reportedModels(metadata, "claude-code")
-          if (models) input.onModels?.(models)
-          const commands = reportedCommands(metadata)
-          if (commands) input.onCommands?.(commands)
-        }
-        await input.onPart(part)
+      } finally {
+        await stopSteering?.()
       }
     }
     if (paused) {

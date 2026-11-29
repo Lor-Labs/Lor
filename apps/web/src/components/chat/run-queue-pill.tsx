@@ -21,16 +21,20 @@ import type { Message } from "@/lib/api-types"
 import { updateMessagesAcrossPages } from "@/lib/message-cache-utils"
 import { toSearchPreviewText } from "@/lib/search-preview"
 
-// Messages waiting while Lor works: each waits for the current answer unless
-// steered, which hands it to the active run at its next step. In a thread,
-// a Codex-style card tucked into the top of the composer (inset + rounded-t
-// so it reads as sliding out from behind it). In a session document, waiting
-// turns above the input line: faded, with the writer in the gutter.
+// Messages waiting while Lor works. Each waits for the current answer
+// unless it is sent now (the active run reads it at its next step, in the
+// reply it is writing) or steered (the run is stopped and answers it next).
+// In a thread, a Codex-style card tucked into the top of the composer (inset
+// + rounded-t so it reads as sliding out from behind it). In a session
+// document, waiting turns above the input line: faded, with the writer in
+// the gutter.
 export function RunQueuePill({
   messages,
   currentUserId,
   pendingNonces,
   onSteer,
+  onSendNow,
+  canSendNow = false,
   steeringMessageId,
   variant = "box",
 }: {
@@ -40,6 +44,10 @@ export function RunQueuePill({
   // aren't server-backed yet, so their actions are held.
   pendingNonces?: { current: Set<string> }
   onSteer: (message: Message) => void
+  // Send now (LOR-137), for the viewer's own messages while the turn Lor is
+  // on is theirs and its harness takes a message mid-turn.
+  onSendNow?: (message: Message) => void
+  canSendNow?: boolean
   steeringMessageId?: string | null
   variant?: "box" | "document"
 }) {
@@ -55,6 +63,11 @@ export function RunQueuePill({
             isOptimistic={pendingNonces?.current.has(message.id) ?? false}
             isSteering={steeringMessageId === message.id}
             onSteer={onSteer}
+            onSendNow={
+              canSendNow && message.authorId === currentUserId
+                ? onSendNow
+                : undefined
+            }
           />
         ))}
       </div>
@@ -82,6 +95,7 @@ type QueuedProps = {
   isOptimistic: boolean
   isSteering: boolean
   onSteer: (message: Message) => void
+  onSendNow?: (message: Message) => void
 }
 
 // A waiting message in a session: reads as the next turn of the document,
@@ -92,6 +106,7 @@ function QueuedTurn({
   isOptimistic,
   isSteering,
   onSteer,
+  onSendNow,
 }: QueuedProps) {
   const remove = useRemoveQueued(message)
   const pending = isSteering || remove.isPending || isOptimistic
@@ -121,11 +136,25 @@ function QueuedTurn({
               strokeWidth={2}
             />
             {isSteering
-              ? "Steering…"
+              ? "Stopping Lor…"
               : isOwn
                 ? "Queued for Lor"
                 : `Queued by ${message.overrideName ?? message.author.name}`}
           </span>
+          {!isSteering && onSendNow && (
+            <>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onSendNow(message)}
+                disabled={pending}
+                title="Lor reads it at its next step, in the reply it is writing. Nothing is stopped."
+                className={action}
+              >
+                Send now
+              </button>
+            </>
+          )}
           {!isSteering && (
             <>
               <span aria-hidden="true">·</span>
@@ -133,10 +162,10 @@ function QueuedTurn({
                 type="button"
                 onClick={() => onSteer(message)}
                 disabled={pending}
-                title="Lor reads it at its next step instead of after this reply"
+                title="Stops what Lor is doing, with any subagent it started, and answers this next"
                 className={action}
               >
-                Steer now
+                Stop and send
               </button>
             </>
           )}

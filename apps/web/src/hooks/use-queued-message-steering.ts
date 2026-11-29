@@ -74,6 +74,46 @@ export function useQueuedMessageSteering({
     [pendingNonces, steer]
   )
 
+  // Send now (LOR-137): the run that is already working reads the message
+  // at its next step and answers in the reply it is writing. Nothing is
+  // stopped, so background subagents keep going. It leaves the queue for
+  // the transcript at once; a refusal puts it back.
+  const sendNow = useMutation({
+    mutationFn: async (message: Message) => {
+      const res = await apiClient.v1.runs["queued-messages"][":messageId"][
+        "send-now"
+      ].$post({ param: { messageId: message.id } })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          message?: string
+        } | null
+        throw new Error(body?.message ?? "Couldn't send this message now")
+      }
+    },
+    onMutate: (message) => ({
+      previous: takeFromRunQueue(queryClient, message),
+    }),
+    onError: (error, message, context) => {
+      queryClient.setQueryData(
+        runQueueKey(message.channelId, message.threadRootId),
+        context?.previous
+      )
+      toast.error(error.message)
+    },
+  })
+  const sendMessageNow = useCallback(
+    (message: Message) => {
+      if (sendNow.isPending || pendingNonces?.current.has(message.id)) return
+      sendNow.mutate(message)
+    },
+    [pendingNonces, sendNow]
+  )
+  // Enter on an empty composer, where Send now is offered: the gentle way
+  // first, so it does not stop a subagent.
+  const sendLatestOwnMessageNow = useCallback(() => {
+    if (latestOwnMessage) sendMessageNow(latestOwnMessage)
+  }, [latestOwnMessage, sendMessageNow])
+
   const steerLatestOwnMessage = useCallback(() => {
     if (!latestOwnMessage || steer.isPending || steerWhenReadyRef.current) {
       return
@@ -141,6 +181,8 @@ export function useQueuedMessageSteering({
     isSteering: steer.isPending || steerWhenReady,
     steerLatestOwnMessage,
     steerMessage,
+    sendMessageNow,
+    sendLatestOwnMessageNow,
     steeringMessageId: steer.isPending
       ? (steer.variables?.id ?? null)
       : steerWhenReady

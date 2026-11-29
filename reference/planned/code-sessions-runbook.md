@@ -914,8 +914,28 @@ may lag web), a Lor-offered "Continue in Code" card.
       subagent's steps keep shorter results and diffs than the main
       agent's (1,500 and 4,000 characters), since a long run saves
       hundreds on the reply.
+    - Send now (2026-11-30, decided with Jacob after looking at Claude
+      Code, Codex, VS Code and Cursor, which all let a message join the
+      running turn): a queued message's row reads "Send now · Stop and
+      send · Remove". Send now makes its queue row `steered`
+      (`POST /runs/queued-messages/{id}/send-now`); the worker asks for
+      steered rows every 2 seconds while a Claude Code turn streams and
+      hands them to the live session (`experimental_steerTurn`), which
+      reads them at its next safe point. Background subagents keep
+      working, and the answer continues in the open reply after a marker
+      line (`steer_message` in the trail, which also starts a new stretch
+      of the reply so the answer before it stays in view). Pi takes
+      steered rows at its step boundaries as before; Codex cannot, so it
+      keeps only Stop and send (what "Steer now" did). Only the person
+      whose turn it is can send into it: the turn runs on their plan.
+      While a Claude Code turn only waits on background work (the bridge
+      says so, `lor_background_wait`), that person's messages go straight
+      in with no click. Enter on an empty composer uses Send now where it
+      is offered. A message the turn did not take (it had just ended)
+      goes back to the queue.
     - Owed: a live turn with a background subagent, a background build
-      and a dev server; whether 5 minutes is the right wait; the sandbox
+      and a dev server; a Send now into one; whether 5 minutes is the
+      right wait; the sandbox
       image (`harness-bootstrap.ts`, then `bl push`), until which each new
       sandbox installs the changed bridge on its first turn.
 - [x] **8. Codex** (built 2026-10-26; live QA in Lor owed), the same way.

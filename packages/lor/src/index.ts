@@ -47,6 +47,7 @@ import { env } from "@repo/env/server"
 import { assertHarnessEnabled } from "@repo/utils/features"
 import { fundedModelId } from "@repo/utils/inference"
 import { linearIssueBlockIdentifiers } from "@repo/utils/linear-issue-block"
+import { LOR_STEER_MARKER_TOOL } from "@repo/utils/lor"
 import {
   asSchema,
   generateText,
@@ -258,7 +259,7 @@ import {
   ZERO_RUN_COUNTERS,
 } from "./run"
 import { sandboxRequest } from "./sandbox/classifier-context"
-import { createClaudeTaskTrail } from "./sandbox/claude-tasks"
+import { backgroundWait, createClaudeTaskTrail } from "./sandbox/claude-tasks"
 import { jevSandboxClassifier } from "./sandbox/jev-classifier"
 import {
   claudeCodeToolDetail,
@@ -551,6 +552,19 @@ function conversationUpdateText(update: ConversationUpdate): string | null {
       : []),
   ]
   return parts.length > 0 ? parts.join("\n\n") : null
+}
+
+// A steered message as one short line for its marker: no attachment lines
+// (storage URLs) and no mention tokens.
+function steerSnippet(content: string): string {
+  const line = content
+    .split("\n")
+    .filter((part) => !part.startsWith("[file: "))
+    .join(" ")
+    .replace(/<@[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+  return line.length > 240 ? `${line.slice(0, 240)}…` : line
 }
 
 // Pi's turn total also holds cache warming, which neither the steps nor the
@@ -4538,9 +4552,23 @@ async function respondImpl(
       // paused turn has no prompt, so its notes go in at the first boundary.
       const coveredAmbient: string[] = []
       const drain = run.drainConversation
+      // Where in the reply a message sent mid-turn was read (Send now,
+      // LOR-137): a marker row in the trail, shown as a quoted line.
+      const markSteered = (messages: ConversationUpdate["steered"]) => {
+        for (const message of messages) {
+          onToolEvent?.({
+            toolCallId: `steer-${message.messageId}`,
+            toolName: LOR_STEER_MARKER_TOOL,
+            label: `${message.authorName}: ${steerSnippet(message.content)}`,
+            at: text.length,
+            status: "ok",
+          })
+        }
+      }
       let boundaryNotes = harness.continueOnly ? notes : []
       const onBoundary = async (final: boolean) => {
         const update = drain ? await drain() : { steered: [], ambient: [] }
+        markSteered(update.steered)
         const ambient = final ? [] : update.ambient
         coveredAmbient.push(...ambient.map((m) => m.messageId))
         const overlaps = pendingOverlaps
@@ -4613,6 +4641,33 @@ async function respondImpl(
             onSandboxTool: () => uncommitted?.changed(),
           })
         : null
+      // Send now (LOR-137): messages sent into the live Claude Code turn.
+      // While the turn only waits on background work (the bridge says so),
+      // its starter's queued messages go in too: no answer is in flight.
+      let waitingOnBackground = false
+      const claudeSteer =
+        ctx.claudeCode && drain && run.hasSteered
+          ? async () => {
+              // A turn an agent started has no person whose turn it is.
+              const starter = ctx.claudeCode?.userId
+              if (waitingOnBackground && starter) {
+                await run.steerQueued?.(starter)
+              }
+              if (!(await run.hasSteered?.())) return null
+              const { steered } = await drain()
+              const update = conversationUpdateText({ steered, ambient: [] })
+              if (!update) return null
+              return {
+                text: update,
+                accepted: () => markSteered(steered),
+                refuse: async () => {
+                  await run.requeueSteered?.(
+                    steered.map((message) => message.messageId)
+                  )
+                },
+              }
+            }
+          : undefined
       const onPart = async (part: TextStreamPart<ToolSet>) => {
         if (!firstPartLogged) {
           firstPartLogged = true
@@ -4639,7 +4694,9 @@ async function respondImpl(
             await finishStep(usageTokens(part.usage))
           }
         } else if (part.type === "raw") {
-          claudeTasks?.observe(part.rawValue)
+          const waiting = backgroundWait(part.rawValue)
+          if (waiting !== null) waitingOnBackground = waiting
+          else claudeTasks?.observe(part.rawValue)
         } else if (part.type === "tool-call") {
           toolCallCount++
           claudeTasks?.noteCall(part.toolCallId, part.toolName)
@@ -4823,6 +4880,7 @@ async function respondImpl(
             ...(answers && !pausedDropped ? { answers } : {}),
             ...(pausedDropped ? { dropPaused: true } : {}),
             ...(attemptPrompt ? { prompt: attemptPrompt } : {}),
+            ...(claudeSteer ? { steer: claudeSteer } : {}),
             tools: guarded.tools,
             toolsContext,
             toolApproval: limitedToolApproval,

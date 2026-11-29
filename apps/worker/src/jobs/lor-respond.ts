@@ -363,6 +363,21 @@ export function createLorRespondProcessor(
               saveTouches(recordPromptTouches(touchTarget, [e.text]))
             }
           },
+          // The run took queued messages while it only waited on background
+          // work: they leave the queue row and show in the transcript.
+          onSteerQueued: (messageIds) => {
+            if (!job.data.runId) return
+            for (const messageId of messageIds) {
+              emitter.to(room).emit("message:routed", {
+                channelId,
+                threadRootId,
+                messageId,
+                outcome: "steered",
+                runId: job.data.runId,
+                lorMessageId,
+              })
+            }
+          },
         })
         if (claim.kind === "busy") {
           await delayJobUntil(job, token, claim.retryAt)

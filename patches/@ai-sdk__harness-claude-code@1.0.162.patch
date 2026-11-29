@@ -1,5 +1,5 @@
 diff --git a/dist/bridge/index.mjs b/dist/bridge/index.mjs
-index e21cffa448869313e6b9a136c91b69c60850cb26..15230ebabcd4c21e3becf09de8c9b1a0ef55cb68 100644
+index e21cffa448869313e6b9a136c91b69c60850cb26..8542d489294ddbdea05219e59338aaa6f3f3dc5f 100644
 --- a/dist/bridge/index.mjs
 +++ b/dist/bridge/index.mjs
 @@ -1,5 +1,5 @@
@@ -144,7 +144,7 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..15230ebabcd4c21e3becf09de8c9b1a0
  	let emittedTerminalError = false;
  	let emittedTerminalFinish = false;
  	const emitTerminalError = (message) => {
-@@ -1792,13 +1831,49 @@ async function runTurn(start, turn) {
+@@ -1792,13 +1831,63 @@ async function runTurn(start, turn) {
  		onCompactionBoundary: (boundary) => compaction.onBoundary(boundary),
  		toCommonName
  	});
@@ -156,6 +156,7 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..15230ebabcd4c21e3becf09de8c9b1a0
 +	});
 +	const messages = q[Symbol.asyncIterator]();
 +	let nextMessage;
++	let waitingOnBackground = false;
  	try {
 -		for await (const msg of q) {
 +		while (true) {
@@ -164,6 +165,19 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..15230ebabcd4c21e3becf09de8c9b1a0
 +			// work holds it. With none, it ends here as before, with no read
 +			// left pending.
 +			const holdMs = queryInput.hasObservedResult && !queryInput.hasActiveUserMessages() ? backgroundWork.holdMs(Date.now()) : null;
++			// The host hears when the main agent is idle and only background
++			// work keeps the turn open: a message sent then goes straight in.
++			if (waitingOnBackground !== (holdMs !== null && holdMs !== 0)) {
++				waitingOnBackground = !waitingOnBackground;
++				emit({
++					type: "raw",
++					rawValue: {
++						type: "system",
++						subtype: "lor_background_wait",
++						waiting: waitingOnBackground
++					}
++				});
++			}
 +			let step;
 +			if (holdMs !== 0) {
 +				nextMessage ??= messages.next();
@@ -195,7 +209,7 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..15230ebabcd4c21e3becf09de8c9b1a0
  			emitStreamEvent(msg);
  			if (type === "result") {
  				if (msg.subtype === "success") {
-@@ -1837,17 +1912,9 @@ async function runTurn(start, turn) {
+@@ -1837,17 +1926,9 @@ async function runTurn(start, turn) {
  					});
  					if (!queryInput.answersSentMessage(msg)) continue;
  					queryInput.observeResult();
@@ -213,7 +227,7 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..15230ebabcd4c21e3becf09de8c9b1a0
  		}
  	} catch (err) {
  		if (!turn.abortSignal.aborted && !(abortCtl.signal.aborted && emittedTerminalError)) turn.emitError({
-@@ -1860,8 +1927,12 @@ async function runTurn(start, turn) {
+@@ -1860,8 +1941,12 @@ async function runTurn(start, turn) {
  		if (hardAbortTimer != null) clearTimeout(hardAbortTimer);
  		turn.abortSignal.removeEventListener("abort", onHostAbort);
  		queryInput.close();
@@ -227,7 +241,7 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..15230ebabcd4c21e3becf09de8c9b1a0
  		} catch {}
  	}
  	if (emittedTerminalError) return;
-@@ -1873,12 +1944,280 @@ async function runTurn(start, turn) {
+@@ -1873,12 +1958,280 @@ async function runTurn(start, turn) {
  			raw: "stop"
  		},
  		totalUsage: turnUsage ?? streamEventState.stepUsage ?? defaultUsage(),

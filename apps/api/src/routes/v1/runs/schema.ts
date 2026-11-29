@@ -109,6 +109,10 @@ export const removeQueuedResponseSchema = z.object({
   removed: z.boolean(),
 })
 
+export const sendQueuedNowResponseSchema = z.object({
+  sent: z.boolean(),
+})
+
 export const threadContextParamsSchema = z.object({
   scopeKey: z
     .string()
