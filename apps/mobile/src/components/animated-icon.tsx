@@ -8,6 +8,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withDelay,
+  withRepeat,
   withSequence,
   withSpring,
   withTiming,
@@ -26,8 +27,8 @@ import { useChats } from "@/hooks/use-chats"
 // The animated splash (LOR-179). The native launch screen is a still of the
 // huddle (splash-icon.png, 92 x 82 pt, app.json); this draws the same three
 // in the same place and takes over: each hops and lands with a squash, they
-// glance at one another and blink, and it fades once the chat list has
-// loaded underneath. Art and positions are brand/huddle.svg's.
+// glance at one another and blink, and a beat later it fades, once the chat
+// list has loaded underneath. Art and positions are brand/huddle.svg's.
 
 const WIDTH = 92
 const HEIGHT = 82
@@ -99,11 +100,14 @@ const GUYS: Guy[] = [
 ]
 
 // One after another.
-const HOP_EVERY_MS = 100
-const HOP_MS = 150
-const LOOK_AT_MS = 620
-const BLINK_AT_MS = 730
-const DONE_MS = 1_100
+const HOP_EVERY_MS = 130
+const HOP_MS = 170
+const LOOK_AT_MS = 780
+const BLINK_AT_MS = 960
+// A beat after the blink, so it doesn't end on it.
+const DONE_MS = 1_550
+// While it waits on a slow network they keep blinking.
+const IDLE_BLINK_MS = 2_200
 const STILL_DONE_MS = 400
 // It never holds the app back longer than this for a slow network.
 const MAX_MS = 3_000
@@ -146,14 +150,18 @@ function HuddleGuy({
       LOOK_AT_MS,
       withSequence(
         withTiming(1, { duration: 130, easing: Easing.out(Easing.cubic) }),
-        withDelay(180, withTiming(0, { duration: 150 }))
+        withDelay(240, withTiming(0, { duration: 170 }))
       )
     )
     lids.value = withDelay(
       BLINK_AT_MS + index * 40,
-      withSequence(
-        withTiming(0.1, { duration: 70 }),
-        withTiming(1, { duration: 110 })
+      withRepeat(
+        withSequence(
+          withTiming(0.1, { duration: 70 }),
+          withTiming(1, { duration: 110 }),
+          withDelay(IDLE_BLINK_MS, withTiming(1, { duration: 0 }))
+        ),
+        -1
       )
     )
   }, [moving, index, lift, squash, look, lids])
