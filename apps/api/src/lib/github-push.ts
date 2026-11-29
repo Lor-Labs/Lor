@@ -33,6 +33,9 @@ const BLOB_UPLOADS_AT_ONCE = 6
 // Only GitHub's own message says so: a push touching .github/workflows/ can
 // also be refused for plain access.
 function refusedDetail(err: GithubError, repoFullName: string): string {
+  if (/rate limit/i.test(err.message)) {
+    return `GitHub is limiting how fast Lor can push to ${repoFullName} (${err.message}). Wait a few minutes and push once; pushing again sooner restarts the wait`
+  }
   if (/workflow/i.test(err.message)) {
     return `GitHub refused the push to ${repoFullName} because it changes a workflow file (${err.message}). GitHub only takes workflow files from the Lor GitHub App with its Workflows permission: an owner or manager of the app must request Workflows "Read and write" in the app's registration, then the owner of the organization or personal account it's installed on must approve the update`
   }
@@ -104,15 +107,7 @@ export async function pushCommits(input: {
       }
     }
 
-    const blobShas = [
-      ...new Set(
-        commits.flatMap((commit) =>
-          commit.changes.flatMap((change) =>
-            change.type === "blob" && change.sha ? [change.sha] : []
-          )
-        )
-      ),
-    ]
+    const blobShas = [...new Set(commits.flatMap((commit) => commit.newBlobs))]
     const contents = await readBlobs(input.sandbox, blobShas)
     for (let i = 0; i < blobShas.length; i += BLOB_UPLOADS_AT_ONCE) {
       const uploaded = await Promise.all(

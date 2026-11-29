@@ -613,13 +613,18 @@ export type LocalCommit = {
   tree: string
   // Two for a pull's merge commit.
   parents: string[]
-  // The first parent's tree: the base this commit's changes apply to.
+  // The tree of the parent closest to it: the base its changes apply to.
   parentTree: string
   author: GitPerson
   committer: GitPerson
   // Exactly as stored, trailing newline included, so the SHA reproduces.
   message: string
   changes: TreeChange[]
+  // Blobs no parent has at their path, which GitHub may lack. A merge of
+  // the base branch needs only these uploaded: GitHub has the rest from its
+  // parents, and uploading every file the base changed hits GitHub's
+  // secondary rate limit.
+  newBlobs: string[]
 }
 
 export type UnpushedCommits =
@@ -637,6 +642,7 @@ const MAX_PUSH_BLOB_BYTES = 50 * 1024 * 1024
 const BLOB_READS_AT_ONCE = 6
 const DETACHED = 11
 const COMMIT_MARKER = "__LOR_COMMIT__"
+const PARENT_MARKER = "__LOR_PARENT__"
 const SHA = /^[0-9a-f]{40}$/
 
 // "1729700000 -0700" → "2024-10-23T09:13:20-07:00".
@@ -663,7 +669,8 @@ function parseCommit(
   sha: string,
   parentTree: string,
   raw: string,
-  changes: TreeChange[]
+  changes: TreeChange[],
+  newBlobs: string[]
 ): LocalCommit | string {
   const split = raw.indexOf("\n\n")
   const headers = (split === -1 ? raw : raw.slice(0, split)).split("\n")
@@ -694,6 +701,7 @@ function parseCommit(
     committer,
     message: split === -1 ? "" : raw.slice(split + 2),
     changes,
+    newBlobs,
   }
 }
 
@@ -719,6 +727,11 @@ export async function readUnpushedCommits(
       `  printf '${COMMIT_MARKER}%s\\0%s\\0' "$c" "$(git rev-parse "$c^^{tree}" 2>/dev/null)"`,
       `  git cat-file commit "$c"; printf '\\0'`,
       `  git diff-tree -r -z --no-renames "$c^" "$c"; printf '\\0'`,
+      // A merge's other parents, so its tree can build on the closest one.
+      `  for p in $(git rev-parse "$c^@" | tail -n +2); do`,
+      `    printf '${PARENT_MARKER}%s\\0' "$(git rev-parse "$p^{tree}")"`,
+      `    git diff-tree -r -z --no-renames "$p" "$c"; printf '\\0'`,
+      "  done",
       "done",
     ].join("\n")
   )
@@ -740,31 +753,64 @@ export async function readUnpushedCommits(
       continue
     }
     const sha = head.slice(COMMIT_MARKER.length)
-    const parentTree = tokens[i + 1] ?? ""
+    const firstTree = tokens[i + 1] ?? ""
     const raw = tokens[i + 2] ?? ""
     i += 3
     // ":<old mode> <new mode> <old sha> <new sha> <status>", then the path;
-    // an empty entry ends the commit.
-    const changes: TreeChange[] = []
-    while (i < tokens.length && tokens[i] !== "") {
-      const [oldMode = "", newMode = "", , newSha = "", status] = (
-        tokens[i] ?? ""
-      )
-        .slice(1)
-        .split(" ")
-      const path = tokens[i + 1] ?? ""
-      i += 2
-      const deleted = status === "D"
-      const mode = deleted ? oldMode : newMode
-      changes.push({
-        path,
-        mode,
-        type: mode === "160000" ? "commit" : "blob",
-        sha: deleted ? null : newSha,
-      })
+    // an empty entry ends the list.
+    const readChanges = () => {
+      const changes: TreeChange[] = []
+      while (i < tokens.length && tokens[i] !== "") {
+        const [oldMode = "", newMode = "", , newSha = "", status] = (
+          tokens[i] ?? ""
+        )
+          .slice(1)
+          .split(" ")
+        const path = tokens[i + 1] ?? ""
+        i += 2
+        const deleted = status === "D"
+        const mode = deleted ? oldMode : newMode
+        changes.push({
+          path,
+          mode,
+          type: mode === "160000" ? "commit" : "blob",
+          sha: deleted ? null : newSha,
+        })
+      }
+      i++
+      return changes
     }
-    i++
-    const commit = parseCommit(sha, parentTree, raw, changes)
+    const against = [{ tree: firstTree, changes: readChanges() }]
+    while ((tokens[i] ?? "").startsWith(PARENT_MARKER)) {
+      const tree = (tokens[i] ?? "").slice(PARENT_MARKER.length)
+      i++
+      against.push({ tree, changes: readChanges() })
+    }
+    const closest = against.reduce((best, next) =>
+      next.changes.length < best.changes.length ? next : best
+    )
+    const differs = (change: TreeChange) =>
+      against.every((parent) =>
+        parent.changes.some(
+          (other) => other.path === change.path && other.sha === change.sha
+        )
+      )
+    const newBlobs = [
+      ...new Set(
+        closest.changes.flatMap((change) =>
+          change.type === "blob" && change.sha && differs(change)
+            ? [change.sha]
+            : []
+        )
+      ),
+    ]
+    const commit = parseCommit(
+      sha,
+      closest.tree,
+      raw,
+      closest.changes,
+      newBlobs
+    )
     if (typeof commit === "string") {
       return { ok: false, detail: `${commit}; Lor can't push it yet` }
     }
