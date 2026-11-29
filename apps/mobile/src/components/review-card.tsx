@@ -1,6 +1,4 @@
 import AiMagicIcon from "@hugeicons/core-free-icons/AiMagicIcon"
-import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon"
-import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon"
 import File01Icon from "@hugeicons/core-free-icons/File01Icon"
 import GitPullRequestIcon from "@hugeicons/core-free-icons/GitPullRequestIcon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
@@ -11,13 +9,14 @@ import * as SecureStore from "expo-secure-store"
 import { useThemeColor } from "heroui-native/hooks"
 import { useToast } from "heroui-native/toast"
 import { cn } from "heroui-native/utils"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { Image, Pressable, Text, View } from "react-native"
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg"
 import {
   MessageContent,
   MessageProseContext,
 } from "@/components/message-content"
-import { Button } from "@/components/ui/button"
+import { DisclosureChevron } from "@/components/ui/disclosure-chevron"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   type ReviewThread,
@@ -40,7 +39,7 @@ type ReviewedPayload = Extract<
 
 const VERB = {
   approved: "approved",
-  changes_requested: "requested changes on",
+  changes_requested: "requested changes",
   commented: "reviewed",
 } as const
 
@@ -155,98 +154,196 @@ function ReviewerAvatar({
 function FixButton({ label, onPress }: { label: string; onPress: () => void }) {
   const muted = useThemeColor("muted")
   return (
-    <Button onPress={onPress} size="sm" variant="ghost">
+    <Pressable
+      accessibilityRole="button"
+      className="h-8 flex-row items-center gap-[6px] rounded-lor-sm border border-border px-[10px] active:bg-surface-secondary"
+      hitSlop={6}
+      onPress={onPress}
+    >
       <HugeiconsIcon color={muted} icon={AiMagicIcon} size={14} />
-      <Button.Label>{label}</Button.Label>
-    </Button>
+      <Text className="text-[13px] font-medium text-foreground">{label}</Text>
+    </Pressable>
   )
 }
 
-const CLAMPED_LINES = 8
+// Review text reads a size down from the session around it. Stable objects:
+// the Markdown style is rebuilt when the prose changes.
+const SUMMARY_PROSE = { document: true, muted: true, compact: true }
+const COMMENT_PROSE = { document: true, muted: false, compact: true }
+
+// A comment taller than this folds to it, about seven lines; one only a
+// little taller shows whole. Measured, not counted from the Markdown's lines:
+// one paragraph wraps to many lines on a phone.
+const CLAMP_HEIGHT = 148
+const CLAMP_SLACK = 44
+// Solid over its last fifth, which hides the top of a line the fold cuts.
+const FADE_HEIGHT = 40
+
+// A review's or a comment's Markdown, folded when long with the text fading
+// out instead of a line cut in half. The action sits beside Show more.
+function ReviewText({
+  content,
+  prose,
+  action,
+}: {
+  content: string
+  prose: typeof SUMMARY_PROSE
+  action?: ReactNode
+}) {
+  const surface = useThemeColor("surface")
+  const [height, setHeight] = useState<number | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const long = height !== null && height > CLAMP_HEIGHT + CLAMP_SLACK
+  const folded = !expanded && (height === null || long)
+  return (
+    <View className="gap-two">
+      {content ? (
+        <View
+          className="overflow-hidden"
+          style={folded ? { maxHeight: CLAMP_HEIGHT } : undefined}
+        >
+          <View
+            onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+          >
+            <MessageProseContext.Provider value={prose}>
+              <MessageContent content={content} mentions={[]} />
+            </MessageProseContext.Provider>
+          </View>
+          {folded && long ? (
+            <View className="absolute inset-x-0 bottom-0" pointerEvents="none">
+              <Svg height={FADE_HEIGHT} width="100%">
+                <Defs>
+                  <LinearGradient id="fade" x1="0" x2="0" y1="0" y2="1">
+                    <Stop offset="0" stopColor={surface} stopOpacity={0} />
+                    <Stop offset="0.8" stopColor={surface} stopOpacity={1} />
+                  </LinearGradient>
+                </Defs>
+                <Rect fill="url(#fade)" height="100%" width="100%" />
+              </Svg>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+      {action || long ? (
+        <View className="flex-row items-center justify-between gap-two">
+          {action ?? <View />}
+          {long ? (
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={10}
+              onPress={() => setExpanded(!expanded)}
+            >
+              <Text className="text-[13px] font-medium text-muted">
+                {expanded ? "Show less" : "Show more"}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  )
+}
+
+// A review bot's tags on a comment's first line ("**Minor** · **Quick win**",
+// "_Potential issue_ | _Major_"): a quiet caption on a phone, where a bold
+// line of them crowds out the finding.
+const LABEL = /\*\*([^*\n]+)\*\*|_([^_\n]+)_/g
+const LABEL_LINE =
+  /^(?:\*\*[^*\n]+\*\*|_[^_\n]+_)(?:\s*[·|]\s*(?:\*\*[^*\n]+\*\*|_[^_\n]+_))+\s*$/
+
+function splitLabels(body: string): { labels: string | null; text: string } {
+  const end = body.indexOf("\n")
+  const first = body.slice(0, end)
+  if (end === -1 || first.length > 200 || !LABEL_LINE.test(first)) {
+    return { labels: null, text: body }
+  }
+  return {
+    labels: first.replace(LABEL, "$1$2").trim(),
+    text: body.slice(end + 1).trim(),
+  }
+}
 
 function ReviewThreadRow({
   thread,
+  divided,
   onFix,
 }: {
   thread: ReviewThread
+  // A line above it: every row but the one right under the card's header.
+  divided: boolean
   onFix: () => void
 }) {
   const muted = useThemeColor("muted")
-  const [expanded, setExpanded] = useState(false)
   const first = thread.comments[0]
   if (!first) return null
   const replies = thread.comments.length - 1
-  const long = first.body.split("\n").length > CLAMPED_LINES
   const done = thread.resolved || thread.outdated
+  const { labels, text } = splitLabels(first.body)
   return (
     <View
       className={cn(
-        "gap-one rounded-lor-sm px-two py-two",
+        "gap-two p-three",
+        divided && "border-t border-separator",
         done && "opacity-60"
       )}
     >
-      <View className="min-w-0 flex-row items-center gap-two">
-        <HugeiconsIcon
-          color={muted}
-          icon={File01Icon}
-          size={14}
-          strokeWidth={2}
-        />
-        <Text
-          className="min-w-0 flex-1 font-mono text-xs text-foreground"
-          numberOfLines={1}
-          onPress={() => openExternalUrl(thread.url)}
-          suppressHighlighting
-        >
-          {location(thread)}
-        </Text>
-        {thread.resolved ? (
-          <Text className="text-xs text-muted">Resolved</Text>
-        ) : thread.outdated ? (
-          <Text className="text-xs text-muted">Outdated</Text>
-        ) : null}
-      </View>
-      <View className="min-w-0 flex-row items-center gap-two">
-        <ReviewerAvatar
-          avatarUrl={first.author.avatarUrl}
-          login={first.author.login}
-        />
-        <Text className="min-w-0 shrink text-xs text-muted" numberOfLines={1}>
-          {first.author.login}
-        </Text>
-        <Text className="text-xs text-muted">· {timeAgo(first.createdAt)}</Text>
-        {replies > 0 ? (
+      <View className="gap-one">
+        <View className="min-w-0 flex-row items-center gap-two">
+          <HugeiconsIcon
+            color={muted}
+            icon={File01Icon}
+            size={14}
+            strokeWidth={2}
+          />
+          {/* Cut from the front: the file name and line are what tell
+            comments apart. */}
           <Text
-            className="text-xs text-muted"
+            className="min-w-0 flex-1 font-mono text-xs text-foreground"
+            ellipsizeMode="head"
+            numberOfLines={1}
             onPress={() => openExternalUrl(thread.url)}
             suppressHighlighting
           >
-            · {replies} {replies === 1 ? "reply" : "replies"}
+            {location(thread)}
           </Text>
-        ) : null}
-      </View>
-      {first.body ? (
-        <View
-          className={cn(!expanded && long && "max-h-[192px] overflow-hidden")}
-        >
-          <MessageContent content={first.body} mentions={[]} />
+          {thread.resolved ? (
+            <Text className="text-xs text-muted">Resolved</Text>
+          ) : thread.outdated ? (
+            <Text className="text-xs text-muted">Outdated</Text>
+          ) : null}
         </View>
-      ) : null}
-      {long ? (
-        <Pressable
-          className="self-start py-one"
-          onPress={() => setExpanded(!expanded)}
-        >
+        <View className="min-w-0 flex-row items-center gap-two">
+          <ReviewerAvatar
+            avatarUrl={first.author.avatarUrl}
+            login={first.author.login}
+          />
+          <Text className="min-w-0 shrink text-xs text-muted" numberOfLines={1}>
+            {first.author.login}
+          </Text>
           <Text className="text-xs text-muted">
-            {expanded ? "Show less" : "Show more"}
+            · {timeAgo(first.createdAt)}
           </Text>
-        </Pressable>
-      ) : null}
-      {!thread.resolved ? (
-        <View className="flex-row">
-          <FixButton label="Fix with Lor" onPress={onFix} />
+          {replies > 0 ? (
+            <Text
+              className="text-xs text-muted"
+              onPress={() => openExternalUrl(thread.url)}
+              suppressHighlighting
+            >
+              · {replies} {replies === 1 ? "reply" : "replies"}
+            </Text>
+          ) : null}
         </View>
-      ) : null}
+        {labels ? <Text className="text-xs text-muted">{labels}</Text> : null}
+      </View>
+      <ReviewText
+        action={
+          thread.resolved ? undefined : (
+            <FixButton label="Fix with Lor" onPress={onFix} />
+          )
+        }
+        content={text}
+        prose={COMMENT_PROSE}
+      />
     </View>
   )
 }
@@ -267,119 +364,135 @@ export function ReviewCard({ message }: { message: Message }) {
     review?.threads.filter((thread) => thread.reviewId === payload.reviewId) ??
     []
   const open = threads.filter((thread) => !thread.resolved)
+  // The review's own text and the fixes for all of it, above the comments.
+  const summary = Boolean(own?.body || own?.agentPrompt) || open.length > 1
   const toggle = () => {
     writeCollapsed(message.id, !collapsed)
     setCollapsed(!collapsed)
   }
+  const prLabel = `Open pull request #${payload.pullRequestNumber}`
+  const openPullRequest = () => openExternalUrl(payload.pullRequestUrl)
 
   return (
     <View className="mt-one flex-row gap-three px-four py-one">
       <View className="w-7" />
       <View className="min-w-0 flex-1 rounded-lor-sm border border-border bg-surface">
-        <View className="min-w-0 flex-row items-center gap-two px-three py-two">
-          <Pressable
-            accessibilityLabel={collapsed ? "Expand review" : "Collapse review"}
-            accessibilityState={{ expanded: !collapsed }}
-            className="min-w-0 flex-1 flex-row items-center gap-two"
-            onPress={toggle}
-          >
-            <HugeiconsIcon
-              color={muted}
-              icon={collapsed ? ArrowRight01Icon : ArrowDown01Icon}
-              size={14}
-              strokeWidth={2}
-            />
+        {/* The pull request and the count drop under the name on a phone too
+          narrow for one line, instead of cutting the name short. */}
+        <Pressable
+          accessibilityActions={[{ name: "openPullRequest", label: prLabel }]}
+          accessibilityLabel={collapsed ? "Expand review" : "Collapse review"}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: !collapsed }}
+          className="flex-row items-start gap-two px-three py-two"
+          onAccessibilityAction={(event) => {
+            if (event.nativeEvent.actionName === "openPullRequest") {
+              openPullRequest()
+            }
+          }}
+          onPress={toggle}
+        >
+          <View className="h-5 flex-row items-center gap-two">
+            <DisclosureChevron color={muted} open={!collapsed} size={14} />
             <ReviewerAvatar
               avatarUrl={own?.author.avatarUrl ?? null}
               login={payload.reviewer}
             />
-            <Text className="min-w-0 shrink text-[13px]" numberOfLines={1}>
+          </View>
+          <View className="min-w-0 flex-1 flex-row flex-wrap items-center justify-between gap-x-two">
+            <Text
+              className="min-w-0 shrink text-[13px] leading-5"
+              numberOfLines={1}
+            >
               <Text className="font-medium text-foreground">
                 {payload.reviewer}
               </Text>
               <Text className="text-muted"> {VERB[payload.state]}</Text>
             </Text>
-          </Pressable>
-          <Pressable
-            accessibilityLabel={`Open pull request #${payload.pullRequestNumber}`}
-            className="flex-row items-center gap-one"
-            onPress={() => openExternalUrl(payload.pullRequestUrl)}
-          >
-            <HugeiconsIcon
-              color={muted}
-              icon={GitPullRequestIcon}
-              size={14}
-              strokeWidth={2}
-            />
-            <Text className="text-[13px] text-muted">
-              #{payload.pullRequestNumber}
-            </Text>
-          </Pressable>
-          {threads.length > 0 ? (
-            <Text className="text-[13px] text-muted">
-              · {open.length} open of {threads.length}
-            </Text>
-          ) : null}
-        </View>
+            <View className="h-5 flex-row items-center gap-two">
+              <Pressable
+                accessibilityLabel={prLabel}
+                accessibilityRole="link"
+                className="flex-row items-center gap-one"
+                hitSlop={10}
+                onPress={openPullRequest}
+              >
+                <HugeiconsIcon
+                  color={muted}
+                  icon={GitPullRequestIcon}
+                  size={14}
+                  strokeWidth={2}
+                />
+                <Text className="text-[13px] text-muted">
+                  #{payload.pullRequestNumber}
+                </Text>
+              </Pressable>
+              {threads.length > 0 ? (
+                <Text className="text-[13px] text-muted">
+                  · {open.length} open of {threads.length}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        </Pressable>
         {!collapsed ? (
-          <View className="gap-one border-t border-border px-one py-two">
+          <View className="border-t border-border">
             {isPending ? (
-              <Skeleton className="mx-two my-one h-4 w-48" />
+              <Skeleton className="m-three h-4 w-48" />
             ) : isError ? (
-              <Text className="px-two py-one text-xs text-muted">
+              <Text className="p-three text-[13px] text-muted">
                 Couldn't load the review from GitHub
               </Text>
             ) : !review ? (
-              <Text className="px-two py-one text-xs text-muted">
+              <Text className="p-three text-[13px] text-muted">
                 The pull request isn't available
               </Text>
             ) : (
               <>
-                {own?.body ? (
-                  <View className="px-two">
-                    <MessageProseContext.Provider
-                      value={{ document: true, muted: true }}
-                    >
-                      <MessageContent content={own.body} mentions={[]} />
-                    </MessageProseContext.Provider>
-                  </View>
-                ) : null}
-                {/* A review bot's prompt for the whole review also covers
-                  findings with no thread (nitpicks, outside the diff). */}
-                {own?.agentPrompt || open.length > 1 ? (
-                  <View className="flex-row flex-wrap gap-one px-one">
-                    {own?.agentPrompt ? (
-                      <FixButton
-                        label="Fix the whole review with Lor"
-                        onPress={() =>
-                          fix([
-                            {
-                              where: "the whole review",
-                              author: own.author.login,
-                              url: own.url,
-                              text: own.agentPrompt ?? "",
-                            },
-                          ])
-                        }
-                      />
+                {summary ? (
+                  <View className="gap-three p-three">
+                    {own?.body ? (
+                      <ReviewText content={own.body} prose={SUMMARY_PROSE} />
                     ) : null}
-                    {open.length > 1 ? (
-                      <FixButton
-                        label="Fix all open"
-                        onPress={() => fix(open.map(threadFixItem))}
-                      />
+                    {/* A review bot's prompt for the whole review also covers
+                      findings with no thread (nitpicks, outside the diff). */}
+                    {own?.agentPrompt || open.length > 1 ? (
+                      <View className="flex-row flex-wrap gap-two">
+                        {own?.agentPrompt ? (
+                          <FixButton
+                            label="Fix whole review"
+                            onPress={() =>
+                              fix([
+                                {
+                                  where: "the whole review",
+                                  author: own.author.login,
+                                  url: own.url,
+                                  text: own.agentPrompt ?? "",
+                                },
+                              ])
+                            }
+                          />
+                        ) : null}
+                        {open.length > 1 ? (
+                          <FixButton
+                            label="Fix all open"
+                            onPress={() => fix(open.map(threadFixItem))}
+                          />
+                        ) : null}
+                      </View>
                     ) : null}
                   </View>
                 ) : null}
-                {threads.map((thread) => (
+                {threads.map((thread, index) => (
                   <ReviewThreadRow
+                    divided={summary || index > 0}
                     key={thread.id}
                     onFix={() => fix([threadFixItem(thread)])}
                     thread={thread}
                   />
                 ))}
                 {!own?.body && threads.length === 0 ? (
-                  <Text className="px-two py-one text-xs text-muted">
+                  <Text className="p-three text-[13px] text-muted">
                     No comments
                   </Text>
                 ) : null}

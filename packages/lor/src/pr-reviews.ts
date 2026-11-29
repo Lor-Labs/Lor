@@ -85,10 +85,17 @@ function authorOf(author: GithubReviewAuthor): ReviewAuthor {
     : { login: "ghost", avatarUrl: null, bot: false }
 }
 
-// Bounded so a tag that never closes can't make the scan quadratic.
+// The HTML GitHub renders in a comment (its sanitizer's list, plus picture
+// and source): the card's Markdown shows a tag as text, so they go. A name
+// ends at a space, "/" or ">", so "Map<a, b>" stays. Bounded so a tag that
+// never closes can't make the scan quadratic.
 const LEFTOVER_TAGS =
-  /<\/?(?:sub|sup|b|strong|i|em|p|div|span|br|img|a|blockquote|summary|details|table|thead|tbody|tr|td|th)\b[^>]{0,2000}>/gi
+  /(?:<\/?(?:h[1-8]|br|b|i|strong|em|a|pre|code|img|picture|source|tt|div|ins|del|sup|sub|p|ol|ul|table|thead|tbody|tfoot|blockquote|dl|dt|dd|kbd|q|samp|var|hr|ruby|rt|rp|li|tr|td|th|s|strike|summary|details|caption|figure|figcaption|abbr|bdo|cite|dfn|mark|small|span|time|wbr)(?=[\s/>])[^>]{0,2000}>)+([ \t]*)/gi
 const MAX_DETAILS = 50
+// CodeRabbit's "Ask CodeRabbit to fix" checkbox, which only works on GitHub.
+const AUTOFIX_START = "<!-- autofix_checkbox_start -->"
+const AUTOFIX_END = "<!-- autofix_checkbox_end -->"
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 
 // Comment bodies are anyone's text (up to GitHub's 65,536 characters), so
 // these scans are linear: no backtracking regex over the whole body.
@@ -103,6 +110,104 @@ function stripHtmlComments(text: string): string {
     if (close === -1) return out
     from = close + 3
   }
+}
+
+function stripAutofixCheckbox(text: string): string {
+  const start = text.indexOf(AUTOFIX_START)
+  if (start === -1) return text
+  const end = text.indexOf(AUTOFIX_END, start)
+  if (end === -1) return text
+  return text.slice(0, start) + text.slice(end + AUTOFIX_END.length)
+}
+
+// A tag run goes with the spaces after it when it follows an opening
+// emphasis mark: "**<img> Minor**" must not become "** Minor**", which is no
+// longer bold.
+function stripTags(text: string): string {
+  return text.replace(LEFTOVER_TAGS, (_run, tail: string, offset: number) => {
+    let mark = offset
+    while (mark > 0 && (text[mark - 1] === "*" || text[mark - 1] === "_")) {
+      mark--
+    }
+    const opens =
+      mark < offset && (mark === 0 || /\s/.test(text[mark - 1] ?? ""))
+    return opens ? "" : tail
+  })
+}
+
+// Tags outside inline code in one paragraph. Each backtick run closes at the
+// next run of its length, looked up from a right-to-left pass so the scan is
+// linear.
+function stripParagraphTags(text: string): string {
+  if (!text.includes("<")) return text
+  if (!text.includes("`")) return stripTags(text)
+  const parts = text.split(/(`+)/)
+  const nextOfLength = new Map<number, number>()
+  const closes: number[] = []
+  for (let i = parts.length - 2; i >= 1; i -= 2) {
+    const length = (parts[i] ?? "").length
+    closes[i] = nextOfLength.get(length) ?? -1
+    nextOfLength.set(length, i)
+  }
+  let out = ""
+  for (let i = 0; i < parts.length; i++) {
+    const close = i % 2 === 1 ? (closes[i] ?? -1) : -1
+    if (close === -1) {
+      out += i % 2 === 1 ? (parts[i] ?? "") : stripTags(parts[i] ?? "")
+      continue
+    }
+    out += parts.slice(i, close + 1).join("")
+    i = close
+  }
+  return out
+}
+
+// Leftover HTML outside code: a suggestion's JSX and a `<div>` in backticks
+// stay as written.
+function stripLeftoverTags(text: string): string {
+  const out: string[] = []
+  let paragraph: string[] = []
+  let fence: string | null = null
+  const flush = () => {
+    if (paragraph.length === 0) return
+    out.push(stripParagraphTags(paragraph.join("\n")))
+    paragraph = []
+  }
+  for (const line of text.split("\n")) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    if (fence) {
+      out.push(line)
+      const closes =
+        mark !== undefined &&
+        mark[0] === fence[0] &&
+        mark.length >= fence.length &&
+        line.trim() === mark
+      if (closes) fence = null
+    } else if (mark) {
+      flush()
+      fence = mark
+      out.push(line)
+    } else if (line.trim()) {
+      paragraph.push(line)
+    } else {
+      flush()
+      out.push(line)
+    }
+  }
+  flush()
+  return out.join("\n")
+}
+
+// A rule left at the top or bottom once the blocks around it are gone.
+function trimRules(text: string): string {
+  const lines = text.split("\n")
+  const extra = (line: string | undefined) =>
+    line !== undefined && (!line.trim() || RULE.test(line))
+  let start = 0
+  let end = lines.length
+  while (start < end && extra(lines[start])) start++
+  while (end > start && extra(lines[end - 1])) end--
+  return lines.slice(start, end).join("\n")
 }
 
 function stripFences(text: string): string {
@@ -142,7 +247,9 @@ export function cleanReviewBody(raw: string): {
   body: string
   agentPrompt: string | null
 } {
-  let body = stripHtmlComments(raw.replace(/\r\n?/g, "\n"))
+  let body = stripHtmlComments(
+    stripAutofixCheckbox(raw.replace(/\r\n?/g, "\n"))
+  )
   let agentPrompt: string | null = null
   for (let i = 0; i < MAX_DETAILS; i++) {
     const block = innermostDetails(body)
@@ -153,10 +260,7 @@ export function cleanReviewBody(raw: string): {
     }
     body = body.slice(0, block.start) + body.slice(block.end)
   }
-  body = body
-    .replace(LEFTOVER_TAGS, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
+  body = trimRules(stripLeftoverTags(body).replace(/\n{3,}/g, "\n\n")).trim()
   return { body, agentPrompt }
 }
 
