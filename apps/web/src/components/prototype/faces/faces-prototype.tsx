@@ -1,8 +1,8 @@
 import { cn } from "@repo/ui/lib/utils"
 import {
-  CREATURES,
   type CreatureId,
   type CreatureState,
+  creaturesOffered,
 } from "@repo/utils/bestiary"
 import { STILLS, stillSvg } from "@repo/utils/face-stills"
 import { type ReactNode, useState } from "react"
@@ -12,6 +12,9 @@ import { AgentFace } from "@/components/agent/agent-face"
 // Dev-only: the 3D faces the app draws beside the detailed pixel bestiary
 // it no longer does (reference/always-on-agents.md, decision 41), at the
 // sizes the app uses, for working on either set.
+
+// Only the faces a person can pick (decision 55).
+const FACES_OFFERED = creaturesOffered()
 
 const STATES: { id: CreatureState; label: string }[] = [
   { id: "idle", label: "Awake" },
@@ -45,7 +48,7 @@ const simple: Draw = (props) => <AgentFace {...props} />
 function SidebarMock({ draw, state }: { draw: Draw; state: CreatureState }) {
   return (
     <div className="w-60 rounded-xl border bg-sidebar p-2">
-      {CREATURES.map((creature, index) => (
+      {FACES_OFFERED.map((creature, index) => (
         <div
           key={creature.id}
           className={cn(
@@ -77,14 +80,14 @@ function ChatMock({ draw }: { draw: Draw }) {
       text: "The export fix is on a branch and the app runs. Want me to open it for review?",
     },
     {
-      creature: "fox",
+      creature: "automaton",
       text: "Fourteen teams signed up last week. Five match the profile, drafts are ready.",
     },
   ]
   return (
     <div className="w-[26rem] space-y-4 rounded-xl border bg-background p-4">
       {posts.map((post) => {
-        const creature = CREATURES.find((item) => item.id === post.creature)
+        const creature = FACES_OFFERED.find((item) => item.id === post.creature)
         return (
           <div key={post.creature} className="flex gap-3">
             <span className="-m-1 flex self-start">
@@ -140,7 +143,7 @@ export function FacesPrototype() {
             Side by side
           </h2>
           <div className="grid grid-cols-5 gap-3">
-            {CREATURES.map((creature) => (
+            {FACES_OFFERED.map((creature) => (
               <div
                 key={creature.id}
                 className="flex flex-col items-center gap-3 rounded-xl border p-4"
@@ -178,7 +181,7 @@ export function FacesPrototype() {
             view, cropped to a circle as Discord does.
           </p>
           <div className="flex flex-wrap gap-4 rounded-xl bg-[#313338] p-4">
-            {CREATURES.map((creature) => (
+            {FACES_OFFERED.map((creature) => (
               <img
                 key={creature.id}
                 alt={creature.label}

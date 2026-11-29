@@ -35,8 +35,12 @@ type Rig = {
   bowed: [number, number]
   // Looks at the pointer from anywhere (the agent is waiting on the person).
   anywhere: boolean
-  // Looks about on its own (the agent is working).
+  // Darts about on its own (the agent is working), unless a pointer
+  // nearby has its attention.
   working: boolean
+  // Where a working face looks, and until when.
+  scan: [number, number]
+  scanUntil: number
   // Sleeps until the pointer comes near (the agent has nothing to do).
   asleep: boolean
   yaw: number
@@ -51,9 +55,6 @@ type Rig = {
   attending: boolean
   // A woken face stays up until then, after the pointer leaves it.
   awakeUntil: number
-  // Where a working face looks, and until when.
-  scan: [number, number]
-  scanUntil: number
   glance: [number, number] | null
   glanceUntil: number
   nextGlance: number
@@ -131,40 +132,37 @@ function step(rig: Rig, now: number, dt: number) {
   let target = rig.rest
   let spring = ALERT
   let awake = true
-  if (rig.working) {
-    // Darts from spot to spot, as eyes do over work.
-    if (now >= rig.scanUntil) {
-      rig.scan = [between(-0.55, 0.55), between(0, 0.16)]
-      rig.scanUntil = now + between(500, 1_300)
-    }
-    target = rig.scan
-    wakeBy(rig, rig.scanUntil)
-    rig.attending = false
+  const look = attention(rig, now)
+  if (look) {
+    target = look
+    // Eyes often blink as they turn to something new.
+    if (!rig.attending && !rig.asleep && Math.random() < 0.4) blink(rig, now)
+    rig.attending = true
+    rig.awakeUntil = now + LINGER_MS
+    rig.glance = null
   } else {
-    const look = attention(rig, now)
-    if (look) {
-      target = look
-      // Eyes often blink as they turn to something new.
-      if (!rig.attending && !rig.asleep && Math.random() < 0.4) blink(rig, now)
-      rig.attending = true
-      rig.awakeUntil = now + LINGER_MS
-      rig.glance = null
-    } else {
-      rig.attending = false
-      if (rig.asleep) {
-        if (now < rig.awakeUntil) {
-          wakeBy(rig, rig.awakeUntil)
-        } else {
-          target = rig.bowed
-          spring = DROWSY
-          awake = false
-        }
-      } else if (rig.glance && now < rig.glanceUntil) {
-        target = rig.glance
-        wakeBy(rig, rig.glanceUntil)
-      } else {
-        rig.glance = null
+    rig.attending = false
+    if (rig.working) {
+      // Darts from spot to spot, as eyes do over work.
+      if (now >= rig.scanUntil) {
+        rig.scan = [between(-0.55, 0.55), between(0, 0.16)]
+        rig.scanUntil = now + between(500, 1_300)
       }
+      target = rig.scan
+      wakeBy(rig, rig.scanUntil)
+    } else if (rig.asleep) {
+      if (now < rig.awakeUntil) {
+        wakeBy(rig, rig.awakeUntil)
+      } else {
+        target = rig.bowed
+        spring = DROWSY
+        awake = false
+      }
+    } else if (rig.glance && now < rig.glanceUntil) {
+      target = rig.glance
+      wakeBy(rig, rig.glanceUntil)
+    } else {
+      rig.glance = null
     }
   }
 
