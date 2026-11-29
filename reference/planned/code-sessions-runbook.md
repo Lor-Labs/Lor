@@ -908,7 +908,15 @@ may lag web), a Lor-offered "Continue in Code" card.
       the session has any), "+" adds Terminal, Browser, Agents and
       Context, which stay until closed, and Details is named Context in
       code sessions, with what people attached and Lor shared back in it.
-      Mobile keeps a subagent's steps out of its trail.
+    - Mobile (2026-11-30): a subagent's row in a reply opens a sheet with
+      its steps as it takes them, then its report; background commands
+      and monitors show their state on their rows; the session sheet
+      ("…") lists them all under Agents, the working ones first; the
+      "Working for" line says what still runs; a message sent in mid-turn
+      starts a new stretch after its marker line; and the queued row
+      reads as on web (Send now, Interrupt, Edit). The rules and wording
+      are shared with web in `packages/utils/src/lor-tasks.ts`. Checked
+      in the app's web build with mock data, not on a device.
     - A live reply's "Working for" line says what still runs ("1 subagent
       running"), so a turn that only waits does not read as stuck. A
       subagent's steps keep shorter results and diffs than the main
@@ -916,8 +924,11 @@ may lag web), a Lor-offered "Continue in Code" card.
       hundreds on the reply.
     - Send now (2026-11-30, decided with Jacob after looking at Claude
       Code, Codex, VS Code and Cursor, which all let a message join the
-      running turn): a queued message's row reads "Send now · Stop and
-      send · Remove". Send now makes its queue row `steered`
+      running turn): a queued message's row reads "Queued · Send now ·
+      Interrupt · Edit" (Interrupt is the stop and reprompt that "Steer
+      now" did; named for what differs, that Lor stops). Edit withdraws the message and puts its text
+      back into the composer as it was written, to reword or drop (a
+      message with attachments keeps Remove: its files cannot follow). Send now makes its queue row `steered`
       (`POST /runs/queued-messages/{id}/send-now`); the worker asks for
       steered rows every 2 seconds while a Claude Code turn streams and
       hands them to the live session (`experimental_steerTurn`), which
@@ -926,7 +937,7 @@ may lag web), a Lor-offered "Continue in Code" card.
       line (`steer_message` in the trail, which also starts a new stretch
       of the reply so the answer before it stays in view). Pi takes
       steered rows at its step boundaries as before; Codex cannot, so it
-      keeps only Stop and send (what "Steer now" did). Only the person
+      keeps only Interrupt. Only the person
       whose turn it is can send into it: the turn runs on their plan.
       While a Claude Code turn only waits on background work (the bridge
       says so, `lor_background_wait`), that person's messages go straight

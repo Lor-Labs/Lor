@@ -1,6 +1,7 @@
 import { BottomSheetScrollView } from "@gorhom/bottom-sheet"
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon"
 import BookOpen01Icon from "@hugeicons/core-free-icons/BookOpen01Icon"
+import BotIcon from "@hugeicons/core-free-icons/BotIcon"
 import BrowserIcon from "@hugeicons/core-free-icons/BrowserIcon"
 import Download01Icon from "@hugeicons/core-free-icons/Download01Icon"
 import ExternalLinkIcon from "@hugeicons/core-free-icons/ExternalLinkIcon"
@@ -11,9 +12,15 @@ import TerminalIcon from "@hugeicons/core-free-icons/TerminalIcon"
 import Wrench01Icon from "@hugeicons/core-free-icons/Wrench01Icon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { browserStep } from "@repo/utils/browser-step"
+import {
+  settledTaskStatus,
+  taskMeta,
+  taskStatusLabel,
+  taskTitle,
+} from "@repo/utils/lor-tasks"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { Image, Pressable, ScrollView, Text, View } from "react-native"
 import {
   ConnectorIcon,
@@ -127,14 +134,20 @@ function ItemGlyph({
   return <HugeiconsIcon color={color} icon={ExternalLinkIcon} size={16} />
 }
 
+// A monitor's result is its task's notice: the call itself returned at once.
+function resultSummary(toolCall: LorToolCall) {
+  return toolCall.detail?.summary ?? toolCall.task?.summary
+}
+
 function hasDetail(toolCall: LorToolCall) {
   return Boolean(
-    toolCall.detail?.summary || (toolCall.detail?.items?.length ?? 0) > 0
+    resultSummary(toolCall) || (toolCall.detail?.items?.length ?? 0) > 0
   )
 }
 
 type DeliveredFile = NonNullable<LorToolCall["files"]>[number]
 type FileDiff = NonNullable<LorToolCall["diff"]>
+type LorToolTask = NonNullable<LorToolCall["task"]>
 
 // Pi labels read "<Verb> <target>" (piToolLabel); the target shows in mono
 // so the verb scans. Mirrors web.
@@ -200,22 +213,117 @@ function DiffCounts({ diff }: { diff: FileDiff }) {
   )
 }
 
+// The state of a subagent, background command or monitor (LOR-137). A reply
+// that has settled cannot have running work, so `live` is whether it still
+// streams. Mirrors web's TaskStatus.
+export function TaskState({
+  task,
+  live,
+}: {
+  task: LorToolTask
+  live: boolean
+}) {
+  const status = settledTaskStatus(task, live)
+  const label =
+    status === "running" && task.background && task.kind !== "agent"
+      ? "In background"
+      : taskStatusLabel({ kind: task.kind, status })
+  return (
+    <View
+      className={`rounded-lor-sm px-one ${
+        status === "failed"
+          ? "bg-danger-soft"
+          : status === "running"
+            ? "bg-accent-soft"
+            : "bg-surface-secondary"
+      }`}
+    >
+      <Text
+        className={`text-[11px] ${
+          status === "failed"
+            ? "font-semibold text-danger"
+            : status === "running"
+              ? "text-accent"
+              : "text-muted"
+        }`}
+      >
+        {label}
+      </Text>
+    </View>
+  )
+}
+
+// How a step ended: its task's state when it started one, else its own.
+function StepState({
+  toolCall,
+  live,
+}: {
+  toolCall: LorToolCall
+  live: boolean
+}) {
+  if (toolCall.task) return <TaskState live={live} task={toolCall.task} />
+  if (toolCall.status === "error") {
+    return (
+      <View className="rounded-lor-sm bg-danger-soft px-one">
+        <Text className="text-[11px] font-semibold text-danger">Failed</Text>
+      </View>
+    )
+  }
+  if (toolCall.status === "stopped") {
+    return (
+      <View className="rounded-lor-sm bg-surface-secondary px-one">
+        <Text className="text-[11px] text-muted">Stopped</Text>
+      </View>
+    )
+  }
+  return null
+}
+
+// A step's opened diff or output. In a bottom sheet it grows with the
+// sheet's own scroll (`capped` false): a scroll view inside one fights it.
+function OutputBox({
+  capped,
+  children,
+}: {
+  capped: boolean
+  children: ReactNode
+}) {
+  const className =
+    "mb-one ml-five rounded-lor-sm border border-border bg-surface-secondary"
+  return capped ? (
+    <ScrollView
+      className={className}
+      nestedScrollEnabled
+      style={{ maxHeight: 256 }}
+    >
+      {children}
+    </ScrollView>
+  ) : (
+    <View className={className}>{children}</View>
+  )
+}
+
 // One sandbox call, flat: verb, target (or a chip for a file the turn
 // shared, which opens it), diff counts. Tapping the row opens its diff or
 // output. Mirrors web's SandboxRow.
 function SandboxRow({
   toolCall,
   delivered,
+  live = false,
+  capped = true,
 }: {
   toolCall: LorToolCall
   delivered: DeliveredFile[]
+  live?: boolean
+  capped?: boolean
 }) {
   const muted = useThemeColor("muted")
   const [open, setOpen] = useState(false)
   const { verb, target, browser } = splitLabel(toolCall)
   const diff = toolCall.diff
   const file = deliveredFile(diff?.path ?? target, delivered)
-  const output = toolCall.detail?.summary
+  // A background command's result is its notice ("completed (exit code 0)").
+  const output = resultSummary(toolCall)
   const expandable = Boolean(diff?.patch || output)
 
   return (
@@ -259,17 +367,7 @@ function SandboxRow({
           </Text>
         ) : null}
         {diff ? <DiffCounts diff={diff} /> : null}
-        {toolCall.status === "error" ? (
-          <View className="rounded-lor-sm bg-danger-soft px-one">
-            <Text className="text-[11px] font-semibold text-danger">
-              Failed
-            </Text>
-          </View>
-        ) : toolCall.status === "stopped" ? (
-          <View className="rounded-lor-sm bg-surface-secondary px-one">
-            <Text className="text-[11px] text-muted">Stopped</Text>
-          </View>
-        ) : null}
+        <StepState live={live} toolCall={toolCall} />
         {expandable ? (
           <HugeiconsIcon
             color={muted}
@@ -280,11 +378,7 @@ function SandboxRow({
         ) : null}
       </Pressable>
       {open ? (
-        <ScrollView
-          className="mb-one ml-five rounded-lor-sm border border-border bg-surface-secondary"
-          nestedScrollEnabled
-          style={{ maxHeight: 256 }}
-        >
+        <OutputBox capped={capped}>
           {diff?.patch ? (
             <View className="py-one">
               {diff.patch.split("\n").map((line, index) => (
@@ -315,18 +409,240 @@ function SandboxRow({
               </Text>
             </View>
           ) : null}
-        </ScrollView>
+        </OutputBox>
       ) : null}
     </View>
   )
 }
 
+// A step that is not a sandbox call, outside the trail's own timeline (a
+// subagent's steps): its label, opening its result. Mirrors web's PlainRow.
+function PlainRow({
+  toolCall,
+  live,
+}: {
+  toolCall: LorToolCall
+  live: boolean
+}) {
+  const muted = useThemeColor("muted")
+  const [open, setOpen] = useState(false)
+  const summary = resultSummary(toolCall)
+  return (
+    <View>
+      <Pressable
+        accessibilityLabel={toolCall.label}
+        accessibilityRole={summary ? "button" : undefined}
+        accessibilityState={summary ? { expanded: open } : undefined}
+        className="min-h-7 flex-row items-center gap-two"
+        disabled={!summary}
+        onPress={() => setOpen((current) => !current)}
+      >
+        <ToolGlyph color={muted} size={12} toolName={toolCall.toolName} />
+        <Text
+          className="min-w-0 shrink text-[11px] text-muted"
+          numberOfLines={1}
+        >
+          {toolCall.label}
+        </Text>
+        <StepState live={live} toolCall={toolCall} />
+        {summary ? (
+          <HugeiconsIcon
+            color={muted}
+            icon={ArrowRight01Icon}
+            size={12}
+            style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}
+          />
+        ) : null}
+      </Pressable>
+      {open && summary ? (
+        <OutputBox capped={false}>
+          <Text
+            className="p-two font-mono text-[11px] leading-4 text-muted"
+            selectable
+          >
+            {summary}
+          </Text>
+        </OutputBox>
+      ) : null}
+    </View>
+  )
+}
+
+// A long run shows its latest steps first; the earlier ones open on request.
+const RECENT_STEPS = 8
+
+// What a subagent or background task did, for a bottom sheet (LOR-137): a
+// subagent's steps as it takes them, then what it reported back; a command's
+// or monitor's notice. Mirrors web's SubagentSteps.
+export function TaskDetail({
+  toolCall,
+  steps,
+  live,
+  delivered = [],
+}: {
+  toolCall: LorToolCall
+  steps: LorToolCall[]
+  live: boolean
+  delivered?: DeliveredFile[]
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const task = toolCall.task
+  const running =
+    task !== undefined && settledTaskStatus(task, live) === "running"
+  const note = "text-xs text-muted opacity-70"
+
+  if (task && task.kind !== "agent") {
+    // Its output went to a file Claude Code reads; the notice is what is kept.
+    const output = resultSummary(toolCall)
+    return output ? (
+      <View className="rounded-lor-sm border border-border bg-surface-secondary">
+        <Text
+          className="p-two font-mono text-[11px] leading-4 text-muted"
+          selectable
+        >
+          {output}
+        </Text>
+      </View>
+    ) : (
+      <Text className={note}>
+        {running ? "Still running." : "No output was kept."}
+      </Text>
+    )
+  }
+
+  const hidden = showAll ? 0 : Math.max(steps.length - RECENT_STEPS, 0)
+  const report = resultSummary(toolCall)
+  return (
+    <View className="gap-one">
+      {hidden > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          className="min-h-7 justify-center self-start"
+          hitSlop={6}
+          onPress={() => setShowAll(true)}
+        >
+          <Text className="text-xs font-medium text-muted">
+            Show {hidden} earlier step{hidden === 1 ? "" : "s"}
+          </Text>
+        </Pressable>
+      ) : null}
+      {steps
+        .slice(hidden)
+        .map((step) =>
+          SANDBOX_TOOLS.has(step.toolName) ? (
+            <SandboxRow
+              capped={false}
+              delivered={delivered}
+              key={step.toolCallId}
+              live={live}
+              toolCall={step}
+            />
+          ) : (
+            <PlainRow key={step.toolCallId} live={live} toolCall={step} />
+          )
+        )}
+      {steps.length === 0 && running ? (
+        <Text className={note}>Starting…</Text>
+      ) : null}
+      {report && !running ? (
+        <View className="mt-one rounded-lor-sm border border-border bg-surface-secondary p-three">
+          <MessageContent content={report} mentions={[]} />
+        </View>
+      ) : null}
+      {steps.length === 0 && !report && !running ? (
+        <Text className={note}>Nothing was kept from this run.</Text>
+      ) : null}
+    </View>
+  )
+}
+
+// "Working · Explore · 12 steps · 1m 20s": a task's state in one line.
+export function taskLine(
+  toolCall: LorToolCall & { task: LorToolTask },
+  stepCount: number,
+  live: boolean
+) {
+  const { task } = toolCall
+  return [
+    taskStatusLabel({ kind: task.kind, status: settledTaskStatus(task, live) }),
+    task.agentType,
+    taskMeta(task, stepCount),
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+// A Claude Code subagent in the trail: what it is for and its state, with
+// the step it is on while it works. Tapping opens its steps and report.
+function SubagentRow({
+  toolCall,
+  steps,
+  live,
+  onOpen,
+}: {
+  toolCall: LorToolCall
+  steps: LorToolCall[]
+  live: boolean
+  onOpen: () => void
+}) {
+  const muted = useThemeColor("muted")
+  const task = toolCall.task
+  const running =
+    task !== undefined && settledTaskStatus(task, live) === "running"
+  const latest = steps.at(-1)
+  // Under the title, so a phone's width goes to what the subagent is for:
+  // the step it is on while it works, then what it was and how much it did.
+  const under =
+    running && latest
+      ? displayLabel(latest)
+      : [task?.agentType, task ? taskMeta(task, steps.length) : ""]
+          .filter(Boolean)
+          .join(" · ")
+  return (
+    <Pressable
+      accessibilityHint="Opens the subagent's steps and report"
+      accessibilityLabel={toolCall.label}
+      accessibilityRole="button"
+      className="min-h-8 justify-center py-one"
+      onPress={onOpen}
+    >
+      <View className="flex-row items-center gap-two">
+        <HugeiconsIcon color={muted} icon={BotIcon} size={14} />
+        <Text
+          className="min-w-0 flex-1 text-xs text-foreground"
+          numberOfLines={1}
+        >
+          {taskTitle(toolCall)}
+        </Text>
+        <StepState live={live} toolCall={toolCall} />
+        <HugeiconsIcon color={muted} icon={ArrowRight01Icon} size={13} />
+      </View>
+      {under ? (
+        <Text
+          className="ml-five text-[11px] text-muted opacity-70"
+          numberOfLines={1}
+          style={{ fontVariant: ["tabular-nums"] }}
+        >
+          {under}
+        </Text>
+      ) : null}
+    </Pressable>
+  )
+}
+
 export function LorToolTrail({
   toolCalls,
+  steps,
   streaming = false,
+  live = streaming,
 }: {
   toolCalls: LorToolCall[]
+  // Each subagent's own steps, by the call that started it (nestToolCalls).
+  steps?: Map<string, LorToolCall[]>
+  // These calls are the ones being made now: the trail stays open.
   streaming?: boolean
+  // The reply still streams, so a task these calls started may still run.
+  live?: boolean
 }) {
   const [muted, foreground, accent] = useThemeColor([
     "muted",
@@ -346,7 +662,14 @@ export function LorToolTrail({
       null)
     : null
 
-  const expanded = isOpen || streaming
+  // A subagent or command still working keeps its row in view after the
+  // main agent has moved on.
+  const working =
+    live && toolCalls.some((toolCall) => toolCall.task?.status === "running")
+  const expanded = isOpen || streaming || working
+  const isSubagent = (toolCall: LorToolCall) =>
+    toolCall.task?.kind === "agent" ||
+    (steps?.get(toolCall.toolCallId)?.length ?? 0) > 0
   const last = toolCalls.at(-1)
   const summary = streaming
     ? last
@@ -376,12 +699,24 @@ export function LorToolTrail({
       {expanded ? (
         <View className="ml-one gap-one border-l border-border pl-three">
           {toolCalls.map((toolCall) => {
+            if (isSubagent(toolCall)) {
+              return (
+                <SubagentRow
+                  key={toolCall.toolCallId}
+                  live={live}
+                  onOpen={() => setSelectedToolId(toolCall.toolCallId)}
+                  steps={steps?.get(toolCall.toolCallId) ?? []}
+                  toolCall={toolCall}
+                />
+              )
+            }
             // Lor's own sandbox work reads as flat rows (mirrors web).
             if (SANDBOX_TOOLS.has(toolCall.toolName)) {
               return (
                 <SandboxRow
                   delivered={shared}
                   key={toolCall.toolCallId}
+                  live={live}
                   toolCall={toolCall}
                 />
               )
@@ -406,29 +741,16 @@ export function LorToolTrail({
                 >
                   {toolCall.label}
                 </Text>
-                {toolCall.status === "error" ? (
+                {/* A monitor this call started (LOR-137) shows its own
+                    state, since the call itself returned at once. */}
+                {toolCall.task ? (
+                  <TaskState live={live} task={toolCall.task} />
+                ) : toolCall.status === "error" ? (
                   <Text className="text-xs font-semibold text-danger">
                     failed
                   </Text>
                 ) : toolCall.status === "stopped" ? (
                   <Text className="text-xs text-muted">stopped</Text>
-                ) : null}
-                {/* A subagent or monitor this call started (LOR-137): its
-                    own state, since the call itself returned at once. */}
-                {toolCall.task ? (
-                  <Text
-                    className={
-                      toolCall.task.status === "failed"
-                        ? "text-xs font-semibold text-danger"
-                        : "text-xs text-muted"
-                    }
-                  >
-                    {toolCall.task.status === "running" && !streaming
-                      ? "stopped"
-                      : toolCall.task.status === "completed"
-                        ? "done"
-                        : toolCall.task.status}
-                  </Text>
                 ) : null}
                 {drillable ? (
                   <HugeiconsIcon
@@ -452,7 +774,44 @@ export function LorToolTrail({
         <BottomSheet.Portal unstable_accessibilityContainerViewIsModal>
           <BottomSheet.Overlay />
           <BottomSheet.Content snapPoints={["72%"]}>
-            {selectedTool ? (
+            {selectedTool && isSubagent(selectedTool) ? (
+              <BottomSheetScrollView
+                contentContainerStyle={{ gap: 16, paddingBottom: 32 }}
+              >
+                <View className="flex-row items-start gap-three px-one">
+                  <View className="mt-one size-9 items-center justify-center rounded-lor-sm bg-default">
+                    <HugeiconsIcon
+                      color={foreground}
+                      icon={BotIcon}
+                      size={18}
+                    />
+                  </View>
+                  <View className="min-w-0 flex-1 gap-one">
+                    <BottomSheet.Title>
+                      {taskTitle(selectedTool)}
+                    </BottomSheet.Title>
+                    <BottomSheet.Description>
+                      {selectedTool.task
+                        ? taskLine(
+                            { ...selectedTool, task: selectedTool.task },
+                            steps?.get(selectedTool.toolCallId)?.length ?? 0,
+                            live
+                          )
+                        : "Subagent"}
+                    </BottomSheet.Description>
+                  </View>
+                  <BottomSheet.Close />
+                </View>
+                <View className="px-one">
+                  <TaskDetail
+                    delivered={shared}
+                    live={live}
+                    steps={steps?.get(selectedTool.toolCallId) ?? []}
+                    toolCall={selectedTool}
+                  />
+                </View>
+              </BottomSheetScrollView>
+            ) : selectedTool ? (
               <BottomSheetScrollView
                 contentContainerStyle={{ gap: 16, paddingBottom: 32 }}
               >
@@ -476,10 +835,10 @@ export function LorToolTrail({
                   </View>
                   <BottomSheet.Close />
                 </View>
-                {selectedTool.detail?.summary ? (
+                {resultSummary(selectedTool) ? (
                   <View className="rounded-lor-sm border border-border bg-surface-secondary p-three">
                     <MessageContent
-                      content={selectedTool.detail.summary}
+                      content={resultSummary(selectedTool) ?? ""}
                       mentions={[]}
                     />
                   </View>

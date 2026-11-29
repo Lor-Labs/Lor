@@ -62,6 +62,7 @@ import {
   type PingedPerson,
   type SubscriberFace,
 } from "@/components/chat/composer/destination-bar"
+import { withLinearIssueNodes } from "@/components/chat/composer/linear-issue-node"
 import { LinearIssuePicker } from "@/components/chat/composer/linear-issue-picker"
 import {
   LinkPopover,
@@ -100,7 +101,14 @@ interface MessageInputProps {
   draftKey?: string
   // lines: insert each line of `text` as its own plain paragraph after @Lor,
   // parsing no Markdown (Fix with Lor's untrusted review comments).
-  composerDraft?: { id: string; text: string; lines?: boolean }
+  // stored: `text` is a message as it was sent (Edit on a queued message):
+  // put back as written, with its mentions and no @Lor in front.
+  composerDraft?: {
+    id: string
+    text: string
+    lines?: boolean
+    stored?: boolean
+  }
   onComposerDraftConsumed?: (id: string) => void
   composerFileReference?: ComposerFileReference
   onComposerFileReferenceConsumed?: (id: string) => void
@@ -695,9 +703,15 @@ export const MessageInput = memo(function MessageInput({
       appliedDraftRef.current = composerDraft.id
       // Append to an existing draft; selecting a suggestion must not erase
       // writing. A New session prompt already goes to Lor, so no @Lor.
-      const { text, lines } = composerDraft
+      const { text, lines, stored } = composerDraft
       const chain = editor.chain().focus("end")
-      if (destination !== "new") {
+      if (stored) {
+        chain.insertContent(
+          editor.markdown?.parse(withLinearIssueNodes(text)).content ?? [
+            { type: "paragraph", content: [{ type: "text", text }] },
+          ]
+        )
+      } else if (destination !== "new") {
         chain.insertContent({
           type: "paragraph",
           content: [
@@ -712,7 +726,7 @@ export const MessageInput = memo(function MessageInput({
         })
       }
       // Sent as escaped text, so the review's lines arrive as written.
-      if (lines) {
+      if (lines && !stored) {
         chain.insertContent(
           text
             .split("\n")

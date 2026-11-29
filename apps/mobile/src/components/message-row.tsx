@@ -6,6 +6,7 @@ import { LOR_USER_ID } from "@repo/db/constants"
 import { getAvatarInitials } from "@repo/utils/avatar-colors"
 import { formatDateDivider, formatDateTime, timeAgo } from "@repo/utils/date"
 import { isLorStoppedStockText } from "@repo/utils/lor"
+import { runningTasksNote } from "@repo/utils/lor-tasks"
 import { useThemeColor } from "heroui-native/hooks"
 import { type ReactNode, useMemo } from "react"
 import { Pressable, Text, View } from "react-native"
@@ -227,7 +228,10 @@ function MessageRowBody({
             <ReplyPreview message={message} onJumpToMessage={onJumpToMessage} />
           ) : null}
           {isStreaming && (message.content || hasTimeline) ? (
-            <LorWorkingFor since={lorWorkStart(message)} />
+            <LorWorkingFor
+              background={runningTasksNote(message.lorToolCalls)}
+              since={lorWorkStart(message)}
+            />
           ) : null}
           {isLor &&
           message.lorReasoning &&

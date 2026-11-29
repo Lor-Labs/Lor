@@ -8,6 +8,7 @@
     "./slug": "./src/slug.ts",
     "./date": "./src/date.ts",
     "./lor": "./src/lor.ts",
+    "./lor-tasks": "./src/lor-tasks.ts",
     "./phone": "./src/phone.ts",
     "./crypto": "./src/crypto.ts",
     "./github": "./src/github.ts",

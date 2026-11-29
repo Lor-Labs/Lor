@@ -4,14 +4,24 @@ import {
 } from "@gorhom/bottom-sheet"
 import Archive02Icon from "@hugeicons/core-free-icons/Archive02Icon"
 import ArchiveRestoreIcon from "@hugeicons/core-free-icons/ArchiveRestoreIcon"
+import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon"
+import BotIcon from "@hugeicons/core-free-icons/BotIcon"
 import BrowserIcon from "@hugeicons/core-free-icons/BrowserIcon"
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon"
+import ComputerTerminal01Icon from "@hugeicons/core-free-icons/ComputerTerminal01Icon"
 import Cursor01Icon from "@hugeicons/core-free-icons/Cursor01Icon"
 import GitForkIcon from "@hugeicons/core-free-icons/GitForkIcon"
 import HashtagIcon from "@hugeicons/core-free-icons/HashtagIcon"
 import PencilEdit02Icon from "@hugeicons/core-free-icons/PencilEdit02Icon"
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon"
+import ViewIcon from "@hugeicons/core-free-icons/ViewIcon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
+import {
+  collectSessionTasks,
+  type SessionTask,
+  settledTaskStatus,
+  taskTitle,
+} from "@repo/utils/lor-tasks"
 import { useQuery } from "@tanstack/react-query"
 import { router } from "expo-router"
 import { BottomSheet } from "heroui-native/bottom-sheet"
@@ -20,6 +30,7 @@ import { type ReactNode, useMemo, useState } from "react"
 import { Alert, Pressable, Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
 import { FileChip } from "@/components/file-chip"
+import { TaskDetail, taskLine } from "@/components/lor-tool-trail"
 import { PlanStepList } from "@/components/plan-ui"
 import { Button } from "@/components/ui/button"
 import { triggerHaptic } from "@/components/ui/haptics"
@@ -31,6 +42,7 @@ import {
 import { usePlanForThread } from "@/hooks/use-plans"
 import { api } from "@/lib/api"
 import type { AgentSession, Message, SessionFiles } from "@/lib/api-types"
+import type { LorToolCall } from "@/lib/lor"
 import { fetchMessageLocation, openMessageAt } from "@/lib/message-location"
 import { type FileTarget, openFile } from "@/lib/open-file"
 import { openSessionBrowser } from "@/lib/session-browser"
@@ -172,6 +184,14 @@ export function SessionSheet({
     () => collectSessionFiles(messages, sessionFiles),
     [messages, sessionFiles]
   )
+  // The subagents Claude Code started and the commands it left running
+  // (LOR-137), the ones still working first.
+  const tasks = useMemo(() => {
+    const all = collectSessionTasks(messages)
+    const running = (task: SessionTask<LorToolCall>) =>
+      settledTaskStatus(task.call.task, task.live) === "running"
+    return [...all.filter(running), ...all.filter((task) => !running(task))]
+  }, [messages])
   const steps = plan?.steps ?? []
   const doneCount =
     plan?.status === "completed"
@@ -302,6 +322,15 @@ export function SessionSheet({
                   )}
                 </Section>
               ) : null}
+              {tasks.length > 0 ? (
+                <Section meta={String(tasks.length)} title="Agents">
+                  <View className="gap-two">
+                    {tasks.map((task) => (
+                      <AgentTaskCard key={task.call.toolCallId} task={task} />
+                    ))}
+                  </View>
+                </Section>
+              ) : null}
               {code && !archived ? (
                 <Section title="Browser">
                   <View className="gap-two">
@@ -423,6 +452,67 @@ function Section({
         {meta ? <Text className="text-muted opacity-70"> {meta}</Text> : null}
       </Text>
       {children}
+    </View>
+  )
+}
+
+const TASK_ICON = {
+  agent: BotIcon,
+  command: ComputerTerminal01Icon,
+  monitor: ViewIcon,
+} as const
+
+// A subagent or background task in the session's Agents list: its state,
+// opening to its own steps as it takes them, then what it reported back.
+// Web's Agents tab (session-agents-panel.tsx).
+function AgentTaskCard({ task }: { task: SessionTask<LorToolCall> }) {
+  const muted = useThemeColor("muted")
+  const [open, setOpen] = useState(false)
+  const { call, steps, live } = task
+  const running = settledTaskStatus(call.task, live) === "running"
+  const latest = steps.at(-1)
+  return (
+    <View className="rounded-lor-sm bg-surface-secondary">
+      <Pressable
+        accessibilityLabel={taskTitle(call)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        className="min-h-14 flex-row items-center gap-three px-three py-two active:opacity-60"
+        onPress={() => setOpen((current) => !current)}
+      >
+        <HugeiconsIcon
+          color={muted}
+          icon={TASK_ICON[call.task.kind]}
+          size={16}
+        />
+        <View className="min-w-0 flex-1 gap-px">
+          <Text className="text-sm text-foreground" numberOfLines={1}>
+            {taskTitle(call)}
+          </Text>
+          <Text className="text-xs text-muted" numberOfLines={1}>
+            {taskLine(call, steps.length, live)}
+          </Text>
+          {!open && running && latest ? (
+            <Text
+              className="text-[11px] text-muted opacity-70"
+              numberOfLines={1}
+            >
+              {latest.label}
+            </Text>
+          ) : null}
+        </View>
+        <HugeiconsIcon
+          color={muted}
+          icon={ArrowRight01Icon}
+          size={13}
+          style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}
+        />
+      </Pressable>
+      {open ? (
+        <View className="border-t border-border px-three py-two">
+          <TaskDetail live={live} steps={steps} toolCall={call} />
+        </View>
+      ) : null}
     </View>
   )
 }

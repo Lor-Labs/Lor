@@ -51,7 +51,9 @@ export function useQueuedMessageSteering({
         const body = (await res.json().catch(() => null)) as {
           message?: string
         } | null
-        throw new Error(body?.message ?? "Couldn't steer this message")
+        throw new Error(
+          body?.message ?? "Couldn't interrupt Lor with this message"
+        )
       }
     },
     onMutate: (message) => ({

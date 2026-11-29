@@ -470,8 +470,20 @@ export function SessionDocument({
   const [composerDraft, setComposerDraft] = useState<{
     id: string
     text: string
-    lines: true
+    lines?: true
+    stored?: true
   }>()
+  // Edit on a queued message: withdrawn already, its text goes back into
+  // the composer as it was written.
+  const editQueued = useStableCallback((message: Message) => {
+    if (!message.content) return
+    setComposerDraft({
+      id: crypto.randomUUID(),
+      text: message.content,
+      stored: true,
+    })
+    if (cover) onShowChat?.()
+  })
   useSessionComposerInbox(
     threadRootId,
     (text) => {
@@ -703,6 +715,7 @@ export function SessionDocument({
         onSteer={lorRun.steering.steerMessage}
         onSendNow={lorRun.steering.sendMessageNow}
         canSendNow={canSendNow}
+        onEdit={editQueued}
         steeringMessageId={lorRun.steering.steeringMessageId}
         variant="document"
       />

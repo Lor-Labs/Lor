@@ -23,7 +23,8 @@ import { toSearchPreviewText } from "@/lib/search-preview"
 
 // Messages waiting while Lor works. Each waits for the current answer
 // unless it is sent now (the active run reads it at its next step, in the
-// reply it is writing) or steered (the run is stopped and answers it next).
+// reply it is writing) or interrupts (the run is stopped and answers it
+// next: `onSteer`).
 // In a thread, a Codex-style card tucked into the top of the composer (inset
 // + rounded-t so it reads as sliding out from behind it). In a session
 // document, waiting turns above the input line: faded, with the writer in
@@ -35,6 +36,7 @@ export function RunQueuePill({
   onSteer,
   onSendNow,
   canSendNow = false,
+  onEdit,
   steeringMessageId,
   variant = "box",
 }: {
@@ -48,6 +50,9 @@ export function RunQueuePill({
   // on is theirs and its harness takes a message mid-turn.
   onSendNow?: (message: Message) => void
   canSendNow?: boolean
+  // Edit: the viewer's own message leaves the queue and its text goes back
+  // into their composer, to reword or to drop.
+  onEdit?: (message: Message) => void
   steeringMessageId?: string | null
   variant?: "box" | "document"
 }) {
@@ -68,6 +73,7 @@ export function RunQueuePill({
                 ? onSendNow
                 : undefined
             }
+            onEdit={onEdit}
           />
         ))}
       </div>
@@ -96,6 +102,7 @@ type QueuedProps = {
   isSteering: boolean
   onSteer: (message: Message) => void
   onSendNow?: (message: Message) => void
+  onEdit?: (message: Message) => void
 }
 
 // A waiting message in a session: reads as the next turn of the document,
@@ -107,9 +114,13 @@ function QueuedTurn({
   isSteering,
   onSteer,
   onSendNow,
+  onEdit,
 }: QueuedProps) {
   const remove = useRemoveQueued(message)
   const pending = isSteering || remove.isPending || isOptimistic
+  // Its files cannot follow the text back into the composer, so a message
+  // with attachments can only be removed.
+  const editable = Boolean(onEdit) && !message.attachments?.length
   const action =
     "cursor-pointer transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-50 disabled:hover:text-muted-foreground"
 
@@ -138,7 +149,7 @@ function QueuedTurn({
             {isSteering
               ? "Stopping Lor…"
               : isOwn
-                ? "Queued for Lor"
+                ? "Queued"
                 : `Queued by ${message.overrideName ?? message.author.name}`}
           </span>
           {!isSteering && onSendNow && (
@@ -148,7 +159,7 @@ function QueuedTurn({
                 type="button"
                 onClick={() => onSendNow(message)}
                 disabled={pending}
-                title="Lor reads it at its next step, in the reply it is writing. Nothing is stopped."
+                title="Lor keeps working and reads this at its next step"
                 className={action}
               >
                 Send now
@@ -162,10 +173,10 @@ function QueuedTurn({
                 type="button"
                 onClick={() => onSteer(message)}
                 disabled={pending}
-                title="Stops what Lor is doing, with any subagent it started, and answers this next"
+                title="Lor stops what it is doing, with any subagent it started, and starts on this"
                 className={action}
               >
-                Stop and send
+                Interrupt
               </button>
             </>
           )}
@@ -174,11 +185,25 @@ function QueuedTurn({
               <span aria-hidden="true">·</span>
               <button
                 type="button"
-                onClick={() => remove.mutate()}
+                // Withdrawn first: if Lor already took it, nothing is put
+                // back into the composer to be sent twice.
+                onClick={() =>
+                  remove.mutate(
+                    undefined,
+                    editable
+                      ? { onSuccess: () => onEdit?.(message) }
+                      : undefined
+                  )
+                }
                 disabled={pending}
+                title={
+                  editable
+                    ? "Takes it out of the queue and back into your message, to reword or delete"
+                    : undefined
+                }
                 className={action}
               >
-                Remove
+                {editable ? "Edit" : "Remove"}
               </button>
             </>
           )}
