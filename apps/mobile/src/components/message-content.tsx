@@ -37,21 +37,33 @@ type MessageTheme = {
 
 // A session transcript reads as a document: roomier leading, and a turn for
 // the session's subscribers only (Lor left out) reads as a muted aside.
-export const MessageProseContext = createContext({
+// Compact is Markdown inside a card in the feed (a review comment), a size
+// down from the messages around it.
+type MessageProse = { document: boolean; muted: boolean; compact?: boolean }
+
+export const MessageProseContext = createContext<MessageProse>({
   document: false,
   muted: false,
 })
 
 function buildMarkdownStyle(
   theme: MessageTheme,
-  document: boolean
+  document: boolean,
+  compact: boolean
 ): MarkdownStyle {
   const chip = { color: theme.accent, backgroundColor: theme.accentMuted }
+  const fontSize = compact ? 14 : 16
+  const lineHeight = compact ? 20 : document ? 24 : 22
+  const codeSize = compact ? 13 : 14
+  const heading = (size: number, compactSize: number) =>
+    compact
+      ? { color: theme.text, fontSize: compactSize, lineHeight: 22 }
+      : { color: theme.text, fontSize: size }
   return {
     paragraph: {
       color: theme.text,
-      fontSize: 16,
-      lineHeight: document ? 24 : 22,
+      fontSize,
+      lineHeight,
       marginTop: 0,
       marginBottom: 4,
     },
@@ -72,7 +84,7 @@ function buildMarkdownStyle(
       // edge, so this is as close to web's outlined chip as the library allows.
       borderColor: theme.border,
       fontFamily: Fonts?.mono,
-      fontSize: 14,
+      fontSize: codeSize,
     },
     codeBlock: {
       color: theme.text,
@@ -82,17 +94,31 @@ function buildMarkdownStyle(
       borderRadius: 8,
       padding: 10,
       fontFamily: Fonts?.mono,
-      fontSize: 14,
+      fontSize: codeSize,
+      ...(compact ? { lineHeight: 18, marginBottom: 8 } : null),
     },
     blockquote: {
       color: theme.textSecondary,
       borderColor: theme.border,
       backgroundColor: theme.backgroundElement,
+      ...(compact ? { fontSize, lineHeight, marginBottom: 8 } : null),
     },
     list: {
       color: theme.text,
       bulletColor: theme.textTertiary,
       markerColor: theme.textTertiary,
+      ...(compact ? { fontSize, lineHeight, marginBottom: 8 } : null),
+    },
+    // The renderer's rule, task list and h4 to h6 defaults are fixed light
+    // colors, unreadable on the dark theme.
+    thematicBreak: {
+      color: theme.border,
+      ...(compact ? { marginTop: 8, marginBottom: 8 } : null),
+    },
+    taskList: {
+      borderColor: theme.textTertiary,
+      checkedColor: theme.accent,
+      checkedTextColor: theme.text,
     },
     // Web's message table: muted header text on the frame color, every body
     // row on the card color, quiet lines. The renderer's defaults are fixed
@@ -114,9 +140,12 @@ function buildMarkdownStyle(
       marginTop: 4,
       marginBottom: 8,
     },
-    h1: { color: theme.text, fontSize: 22 },
-    h2: { color: theme.text, fontSize: 20 },
-    h3: { color: theme.text, fontSize: 18 },
+    h1: heading(22, 16),
+    h2: heading(20, 16),
+    h3: heading(18, 15),
+    h4: heading(16, 14),
+    h5: heading(16, 14),
+    h6: heading(14, 14),
   }
 }
 
@@ -210,9 +239,10 @@ export function MessageContent({
       ),
     [content, mentions, agentName, channelAgents]
   )
+  const compact = prose.compact ?? false
   const markdownStyle = useMemo(
-    () => buildMarkdownStyle(theme, prose.document),
-    [theme, prose.document]
+    () => buildMarkdownStyle(theme, prose.document, compact),
+    [theme, prose.document, compact]
   )
   const openCallTranscript = useOpenCallTranscript()
 
