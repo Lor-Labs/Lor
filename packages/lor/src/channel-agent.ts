@@ -380,14 +380,14 @@ export const agentSessionTools = {
   }),
   check_session: tool({
     description:
-      "Check a session you started: whether it is working, done, waiting for a person's approval or failed, its branch, and its last reply.",
+      "Check a session you started or were brought into: whether it is working, done, waiting for a person's approval or failed, its branch, and its last reply.",
     inputSchema: z.object({ sessionId }),
     contextSchema: sessionContext,
     execute: async (input, { context }) => context.sessions.check(input),
   }),
   message_session: tool({
     description:
-      "Send a session you started a follow-up: an answer to its question, a correction or the next step. It runs when the session is idle; while it is working, wait for its report.",
+      "Send a session you started or were brought into a message for its coding agent: an answer to its question, a correction or the next step. It runs when the session is idle; while it is working, wait for its report.",
     inputSchema: z.object({
       sessionId,
       message: z.string().min(1).max(20_000),
@@ -403,7 +403,7 @@ export const agentSessionTools = {
   }),
   stop_session: tool({
     description:
-      "Stop the turn a session you started is running. Its branch and files stay.",
+      "Stop the turn a session you started or were brought into is running. Its branch and files stay.",
     inputSchema: z.object({ sessionId }),
     contextSchema: sessionContext,
     execute: async (input, { context }) => context.sessions.stop(input),
@@ -1009,6 +1009,18 @@ export async function loadInboxBatch(
   }
   const hash = (name: string | null) =>
     `#${sanitizeInlineLabel(name ?? "channel")}`
+  // A code session's thread (decision 56): the agent is one voice in it,
+  // beside the coding agent.
+  const [session] = place
+    ? await db
+        .select({
+          id: schema.agentSession.id,
+          title: schema.agentSession.title,
+          repo: schema.agentSession.repoFullName,
+        })
+        .from(schema.agentSession)
+        .where(eq(schema.agentSession.threadRootId, place))
+    : []
   // The own conversation reads every channel the agent is in, so what waited
   // is listed channel by channel.
   const own = conversation.kind === "own"
@@ -1032,9 +1044,11 @@ export async function loadInboxBatch(
             : ""
         }\n${unreadText}`
       : null,
-    place
-      ? `What woke you, in the thread on message ${place}. Your send_message posts go to that thread this turn; read_thread reads all of it:\n${woke.map(line).join("\n")}`
-      : `What woke you:\n${woke.map(line).join("\n")}`,
+    session
+      ? `What woke you, in the code session "${sanitizeInlineLabel(session.title)}" (session ${session.id}${session.repo ? `, ${session.repo}` : ""}). You were brought in by name; your send_message posts go to the session this turn, and read_thread with message ${place} reads all of it. Its coding agent (its messages are Lor's) answers what names nobody, not you: to have it do something, use message_session with this session's id, and check_session shows how it is doing. You hear back when its turn ends. Mention a person or agent to bring them in:\n${woke.map(line).join("\n")}`
+      : place
+        ? `What woke you, in the thread on message ${place}. Your send_message posts go to that thread this turn; read_thread reads all of it:\n${woke.map(line).join("\n")}`
+        : `What woke you:\n${woke.map(line).join("\n")}`,
     own
       ? wake.channelId
         ? `This turn is about ${hash(wake.channelName)}: send_message posts there unless you name another channel.`

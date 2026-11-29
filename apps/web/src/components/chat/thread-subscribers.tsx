@@ -23,6 +23,12 @@ import {
 import { cn } from "@repo/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import { useEffect, useMemo, useRef, useState } from "react"
+import { AgentCreature } from "@/components/agent/agent-creature"
+import {
+  agentCreature,
+  useAgentsById,
+  type WorkspaceAgent,
+} from "@/hooks/use-agents"
 import { useChannelPeople } from "@/hooks/use-mention-candidates"
 import {
   type ThreadSubscriber,
@@ -68,6 +74,9 @@ export function ThreadSubscribers({
   const { data: channel } = useQuery(
     channelQueryOptions(workspaceSlug, channelId)
   )
+  // A code session lists the workspace's agents too: ticking one brings it
+  // in (decision 56).
+  const agentsById = useAgentsById(session ? workspaceSlug : undefined)
   const [open, setOpen] = useState(false)
   // Frozen while the picker is open, so rows don't jump as you tick them.
   const [subscribedAtOpen, setSubscribedAtOpen] = useState<ReadonlySet<string>>(
@@ -93,12 +102,24 @@ export function ThreadSubscribers({
     for (const person of people) {
       if (!byId.has(person.id)) byId.set(person.id, person)
     }
+    if (session) {
+      for (const agent of agentsById.values()) {
+        if (!byId.has(agent.id)) {
+          byId.set(agent.id, {
+            id: agent.id,
+            name: agent.name,
+            image: null,
+            avatarColor: null,
+          })
+        }
+      }
+    }
     return [...byId.values()].sort(
       (a, b) =>
         Number(subscribedAtOpen.has(b.id)) -
           Number(subscribedAtOpen.has(a.id)) || a.name.localeCompare(b.name)
     )
-  }, [subscribers, people, subscribedAtOpen])
+  }, [subscribers, people, subscribedAtOpen, session, agentsById])
   // Subscribed people first, then everyone else, split by a rule like Linear.
   const groups = useMemo(
     () =>
@@ -207,7 +228,11 @@ export function ThreadSubscribers({
             {subscribers.length > 0 && (
               <AvatarGroup className="-space-x-1">
                 {visible.map((person) => (
-                  <PersonAvatar key={person.id} person={person} />
+                  <PersonAvatar
+                    key={person.id}
+                    person={person}
+                    agent={agentsById.get(person.id)}
+                  />
                 ))}
                 {overflow > 0 && (
                   <AvatarGroupCount className="size-5 text-[10px]">
@@ -247,27 +272,29 @@ export function ThreadSubscribers({
               </div>
               {/* Puts it in every member's sidebar without posting in the
                   chat (a loop's "everyone in the channel" option). */}
-              {!everyoneSubscribed && people.length > 1 && (
-                <div className="border-border/70 border-b p-1">
-                  <button
-                    type="button"
-                    onClick={() => subscribeEveryone(people)}
-                    className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-[13px] outline-none transition-colors hover:bg-accent hover:text-accent-foreground"
-                  >
-                    <span className="size-3.5 shrink-0" />
-                    <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
-                      <HugeiconsIcon
-                        icon={UserGroupIcon}
-                        size={14}
-                        strokeWidth={2}
-                      />
-                    </span>
-                    <span className="min-w-0 truncate">
-                      Everyone in {channel?.name ?? "the chat"}
-                    </span>
-                  </button>
-                </div>
-              )}
+              {!everyoneSubscribed &&
+                people.length > 1 &&
+                channel?.kind !== "sessions" && (
+                  <div className="border-border/70 border-b p-1">
+                    <button
+                      type="button"
+                      onClick={() => subscribeEveryone(people)}
+                      className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-[13px] outline-none transition-colors hover:bg-accent hover:text-accent-foreground"
+                    >
+                      <span className="size-3.5 shrink-0" />
+                      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+                        <HugeiconsIcon
+                          icon={UserGroupIcon}
+                          size={14}
+                          strokeWidth={2}
+                        />
+                      </span>
+                      <span className="min-w-0 truncate">
+                        Everyone in {channel?.name ?? "the chat"}
+                      </span>
+                    </button>
+                  </div>
+                )}
               <ComboboxPrimitive.Empty className="px-3 py-2 text-[13px] text-muted-foreground empty:hidden">
                 No people found
               </ComboboxPrimitive.Empty>
@@ -292,7 +319,10 @@ export function ThreadSubscribers({
                               strokeWidth={3}
                             />
                           </span>
-                          <PersonAvatar person={person} />
+                          <PersonAvatar
+                            person={person}
+                            agent={agentsById.get(person.id)}
+                          />
                           <span className="min-w-0 truncate">
                             {person.name}
                             {person.id === currentUserId && (
@@ -316,7 +346,20 @@ export function ThreadSubscribers({
   )
 }
 
-function PersonAvatar({ person }: { person: ThreadSubscriber }) {
+function PersonAvatar({
+  person,
+  agent,
+}: {
+  person: ThreadSubscriber
+  agent?: WorkspaceAgent
+}) {
+  if (agent) {
+    return (
+      <span className="flex size-5 items-center justify-center">
+        <AgentCreature creature={agentCreature(agent)} size={18} still />
+      </span>
+    )
+  }
   return (
     <Avatar size="sm" className="size-5">
       {person.image && <AvatarImage src={person.image} alt={person.name} />}

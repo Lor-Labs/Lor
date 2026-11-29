@@ -295,8 +295,9 @@ workspace's hidden sessions home (`channel.kind = "sessions"`,
 picked in New session (`agent_session.agent_profile_id`) and borrows no
 agent's memory, on web and mobile; it needs `db:push`. Between Pinned and Recent the sidebar
 lists those and the sessions a person started in a chat (`isOwnSession`,
-LOR-177); the rest stay under their chat. Agents joining a session by
-mention (decision 56) is not built. Listeners are built (decisions 40
+LOR-177); the rest stay under their chat. An agent joins a session
+by mention or from its subscribers and answers there as itself (decision
+56, `addSessionMessageToAgentInbox`, `wakeSessionAgents`). Listeners are built (decisions 40
 to 42): an incoming connector event or webhook is heard by one or several
 agents (`connector_trigger.agent_id`, each with a Jev `filter` and a
 `notify` switch), set up on the connector's page with a suggested agent

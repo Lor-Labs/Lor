@@ -277,6 +277,7 @@ export function SessionDocument({
   const mentionCandidates = useMentionCandidates(workspaceSlug, channelId, {
     broadcasts: false,
     agent: false,
+    allAgents: true,
   })
   const channelPeople = useChannelPeople(workspaceSlug, channelId)
 

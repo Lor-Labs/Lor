@@ -54,6 +54,26 @@ async function findUsableThread(args: {
   return root
 }
 
+// The agent `userId` is, when it is one of the workspace's and the thread
+// is a code session.
+async function sessionAgent(
+  workspaceId: string,
+  threadRootId: string,
+  userId: string
+) {
+  const [agent] = await db
+    .select({ id: schema.agent.id })
+    .from(schema.agent)
+    .where(
+      and(
+        eq(schema.agent.id, userId),
+        eq(schema.agent.workspaceId, workspaceId)
+      )
+    )
+  if (!agent) return null
+  return (await findAgentSessionByThreadRoot(threadRootId)) ? agent : null
+}
+
 export const listThreadSubscribers: AppRouteHandler<
   ListThreadSubscribersRoute
 > = async (c) => {
@@ -109,13 +129,17 @@ export const addThreadSubscriber: AppRouteHandler<
     threadRootId,
     userId: actor.id,
   })
-  if (!thread || !(await userCanAccessChannel(channelId, userId))) {
+  if (!thread) return c.json(notFound, HttpStatusCodes.NOT_FOUND)
+  // An agent of the workspace joins a code session from here too (decision
+  // 56): it follows the session and answers there when named or replied to.
+  const agent = await sessionAgent(workspace.id, threadRootId, userId)
+  if (!agent && !(await userCanAccessChannel(channelId, userId))) {
     return c.json(notFound, HttpStatusCodes.NOT_FOUND)
   }
 
   const added = await subscribeToThread(threadRootId, [userId])
   notifyWorkspaceActivity(workspace.id)
-  if (added.length > 0 && userId !== actor.id) {
+  if (added.length > 0 && userId !== actor.id && !agent) {
     void notifyAddedSubscriber({
       userId,
       notification: {

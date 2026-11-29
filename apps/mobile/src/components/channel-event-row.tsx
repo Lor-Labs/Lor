@@ -25,7 +25,9 @@ import { Linking, Pressable, Text, View } from "react-native"
 import { AgentCreature } from "@/components/agent-creature"
 import { MessageRow } from "@/components/message-row"
 import { isReviewedEvent, ReviewCard } from "@/components/review-card"
+import { useWorkspace } from "@/context/workspace-context"
 import { useAgentSession } from "@/hooks/use-agent-session"
+import { agentCreature, useAgentsById } from "@/hooks/use-agents"
 import { useSessionChannelAgent } from "@/hooks/use-session-agent"
 import type { Message } from "@/lib/api-types"
 
@@ -393,13 +395,17 @@ function eventText(
       return <>{actor} rewound to here</>
     // The channel agent's brief to a session it runs.
     case "agent_task": {
-      const p = payload as { channelName?: string | null } | null
+      const p = payload as {
+        channelName?: string | null
+        agentName?: string
+      } | null
       return (
         <>
           <Name>
-            {p?.channelName
-              ? `#${p.channelName}'s agent`
-              : "The channel's agent"}
+            {p?.agentName ??
+              (p?.channelName
+                ? `#${p.channelName}'s agent`
+                : "The channel's agent")}
           </Name>
           : {message.content}
         </>
@@ -517,8 +523,18 @@ function SessionEventRow({
 // message from it under its own name and face, beside the coding agent's
 // replies (reference/always-on-agents.md §6). Mirrors web.
 function AgentTaskMessage({ message }: { message: Message }) {
-  const agent = useSessionChannelAgent()
-  const payload = message.eventPayload as { channelName?: string | null } | null
+  const channelAgent = useSessionChannelAgent()
+  const { workspace } = useWorkspace()
+  const agentsById = useAgentsById(workspace?.slug)
+  const payload = message.eventPayload as {
+    channelName?: string | null
+    agentId?: string
+  } | null
+  // An agent brought into the session writes as itself (decision 56).
+  const joined = payload?.agentId ? agentsById.get(payload.agentId) : undefined
+  const agent = joined
+    ? { name: joined.name, creature: agentCreature(joined) }
+    : channelAgent
   const name =
     agent?.name ??
     (payload?.channelName

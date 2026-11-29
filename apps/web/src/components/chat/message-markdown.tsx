@@ -11,13 +11,14 @@ import { toast } from "@repo/ui/components/toast"
 import { cn } from "@repo/ui/lib/utils"
 import { formatDateTime } from "@repo/utils/date"
 import { useQuery } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
+import { Link, useParams } from "@tanstack/react-router"
 import { memo, type ReactNode, useMemo, useState } from "react"
 import type { Components } from "streamdown"
 import { useChannelAgentsContext } from "@/components/agent/channel-agent"
 import { LinearIssueCard } from "@/components/chat/linear-issue-card"
 import { UserHoverCard } from "@/components/ui/user-profile-card"
 import { agentSessionQueryOptions } from "@/hooks/use-agent-session"
+import { useAgentsById } from "@/hooks/use-agents"
 import { useCallCitation } from "@/hooks/use-call-citation"
 import { useMessageLocation } from "@/hooks/use-message-search-navigation"
 import { fileTabId } from "@/hooks/use-session-tabs"
@@ -305,29 +306,39 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   // id is its mention (a chat can hold several). The server resolves only
   // people, so agents are added here.
   const channelAgents = useChannelAgentsContext()
+  // Any agent of the workspace can be named in a session (decision 56).
+  const { workspaceSlug } = useParams({ strict: false })
+  const workspaceAgents = useAgentsById(workspaceSlug)
   const mentions = useMemo(() => {
     const first = channelAgents[0]
-    if (!first) return mentionsIn
+    const named = [
+      ...channelAgents,
+      ...[...workspaceAgents.values()].filter(
+        (agent) => !channelAgents.some((placed) => placed.id === agent.id)
+      ),
+    ]
     return [
       ...mentionsIn.map((mention) =>
-        mention.id === LOR_USER_ID ? { ...mention, name: first.name } : mention
+        mention.id === LOR_USER_ID && first
+          ? { ...mention, name: first.name }
+          : mention
       ),
-      ...channelAgents.map((agent) => ({
+      ...named.map((agent) => ({
         id: agent.id,
         name: agent.name,
         image: null,
         avatarColor: null,
       })),
     ]
-  }, [mentionsIn, channelAgents])
+  }, [mentionsIn, channelAgents, workspaceAgents])
   const agentMentionIds = useMemo(
     () =>
-      new Set(
-        channelAgents.length > 0
-          ? [LOR_USER_ID, ...channelAgents.map((agent) => agent.id)]
-          : []
-      ),
-    [channelAgents]
+      new Set([
+        ...(channelAgents.length > 0 ? [LOR_USER_ID] : []),
+        ...channelAgents.map((agent) => agent.id),
+        ...workspaceAgents.keys(),
+      ]),
+    [channelAgents, workspaceAgents]
   )
   const mentionById = useMemo(
     () => new Map(mentions.map((mention) => [mention.id, mention])),

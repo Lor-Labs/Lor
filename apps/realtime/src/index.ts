@@ -65,7 +65,10 @@ import { createClient } from "redis"
 import { Server, type Socket } from "socket.io"
 import { toErrorMessage } from "@/lib/errors"
 import { logger } from "@/lib/logger"
-import { addChatMessageToAgentInbox } from "@/services/agent-inbox"
+import {
+  addChatMessageToAgentInbox,
+  addSessionMessageToAgentInbox,
+} from "@/services/agent-inbox"
 import { assertUserCanAccessChannel } from "@/services/channel-access"
 import {
   createAgentRun,
@@ -993,6 +996,30 @@ io.on("connection", (socket) => {
             })
           }
           return
+        }
+        // A message in a session that names agents, or replies to one,
+        // brings them in (decision 56).
+        if (
+          session &&
+          accessibleChannel.type === "text" &&
+          createdMessage.message.type !== "forward"
+        ) {
+          const woken = await addSessionMessageToAgentInbox({
+            workspaceId,
+            channelId: parsed.channelId,
+            threadRootId: session.threadRootId,
+            message: createdMessage.message,
+            queue: agentInboxQueue,
+          })
+          for (const agent of woken) {
+            io.to(threadRoom(session.threadRootId)).emit("typing:update", {
+              channelId: parsed.channelId,
+              threadRootId: session.threadRootId,
+              userId: LOR_USER_ID,
+              name: agent.name,
+              agentId: agent.id,
+            })
+          }
         }
         // Lor works only in sessions; chat and human threads are people only.
         // createMessage decided this message's route with the session rule

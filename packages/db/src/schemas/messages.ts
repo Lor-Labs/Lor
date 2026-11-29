@@ -467,9 +467,12 @@ export type SessionPullRequestPayload = {
   githubLogin: string
 }
 
-// agent_task: which channel's agent wrote it.
+// agent_task: which channel's agent wrote it, or the agent brought into the
+// session that wrote it (decision 56; the message is then its own).
 export type AgentTaskPayload = {
   channelName: string | null
+  agentId?: string
+  agentName?: string
 }
 
 // agent_session_started: the session the channel's agent started.

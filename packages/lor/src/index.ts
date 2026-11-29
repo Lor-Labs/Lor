@@ -804,6 +804,9 @@ export type RespondContext = {
   continuesSession?: { title: string }
   // A fork's first turn: the session it was forked from.
   forkedFrom?: { sessionId: string; title: string }
+  // A session's first turn: the workspace's agents, which its coding agent
+  // brings in by writing their mention (decision 56).
+  sessionAgentsNote?: string
   // Binds propose_loop (the worker owns the card posting + draft loop row
   // insert). Never set on the run that answers a loop fire or an Act event —
   // automations must not schedule more loops.
@@ -4170,6 +4173,7 @@ async function respondImpl(
       }
 
       const notes = run.resume ? [RETRY_NOTE] : []
+      if (ctx.sessionAgentsNote) notes.push(ctx.sessionAgentsNote)
       if (ctx.forkedFrom) {
         notes.push(
           forkNote(

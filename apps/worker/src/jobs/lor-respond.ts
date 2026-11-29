@@ -88,9 +88,12 @@ import type { Job, Queue } from "bullmq"
 import type { createClient } from "redis"
 import { claimAgentRun, delayJobUntil, LeaseLostError } from "@/lib/agent-run"
 import {
+  briefingAgentId,
   type HelperOutcome,
   reportHelperRun,
   reportHelperTurn,
+  sessionAgentsNote,
+  wakeSessionAgents,
 } from "@/lib/agent-session-tools"
 import {
   notifyApprovalParked,
@@ -582,8 +585,29 @@ export function createLorRespondProcessor(
             title: string
             newBranch: string | null
           } | null = null
-          const reportToAgent = (outcome: HelperOutcome, reply: string) =>
-            helperSession && execution
+          // A code session's thread and the agent that briefed this turn
+          // after joining it (decision 56): see wakeSessionAgents.
+          let sessionPlace: {
+            threadRootId: string
+            briefedBy: string | null
+          } | null = null
+          const reportToAgent = async (
+            outcome: HelperOutcome,
+            reply: string
+          ) => {
+            if (sessionPlace && execution) {
+              await wakeSessionAgents(agentInboxQueue, {
+                workspaceId: execution.workspaceId,
+                channelId,
+                threadRootId: sessionPlace.threadRootId,
+                replyMessageId: lorMessageId,
+                reply,
+                briefedBy: sessionPlace.briefedBy,
+              }).catch((err) =>
+                logger.error({ err, lorMessageId }, "Session agent wake failed")
+              )
+            }
+            return helperSession && execution
               ? reportHelperTurn(agentInboxQueue, {
                   workspaceId: execution.workspaceId,
                   channelId,
@@ -598,7 +622,8 @@ export function createLorRespondProcessor(
                     "Helper session report failed"
                   )
                 )
-              : Promise.resolve()
+              : undefined
+          }
           // Tools Lor consults while answering — accumulated for the durable
           // trail persisted on the message, and streamed live via lor:tool.
           const toolCalls: LorToolCall[] = trail ? [...trail.toolCalls] : []
@@ -756,6 +781,14 @@ export function createLorRespondProcessor(
                   .then((rows) => rows[0])
               : undefined
             if (!session) throw new Error("This Lor run has no session")
+            if (threadRootId) {
+              sessionPlace = {
+                threadRootId,
+                briefedBy: await briefingAgentId(triggerMessageId).catch(
+                  () => null
+                ),
+              }
+            }
             if (session.origin === "agent") {
               helperSession = {
                 id: session.id,
@@ -1361,6 +1394,12 @@ export function createLorRespondProcessor(
                 ...(triggerRun ? { trigger: triggerRun.context } : {}),
                 ...(continuesSession ? { continuesSession } : {}),
                 ...(forkedFrom ? { forkedFrom } : {}),
+                ...(!harnessState
+                  ? await sessionAgentsNote(workspaceId).then(
+                      (note) => (note ? { sessionAgentsNote: note } : {}),
+                      () => ({})
+                    )
+                  : {}),
                 ...(session.repoFullName && session.baseBranch
                   ? {
                       code: {

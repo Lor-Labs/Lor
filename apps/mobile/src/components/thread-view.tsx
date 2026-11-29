@@ -247,6 +247,7 @@ export function ThreadView({
     workspaceSlug: workspace?.slug ?? "",
     currentUserId: session?.user.id,
     broadcasts: !lorSession,
+    allAgents: Boolean(lorSession),
   })
   const avatarColorByUserId = useMemo(
     () =>

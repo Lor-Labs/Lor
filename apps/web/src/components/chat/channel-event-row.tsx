@@ -976,7 +976,11 @@ export function ChannelEventRow({
 }
 
 function agentTaskAuthor(message: Message): string {
-  const payload = message.eventPayload as { channelName?: string | null } | null
+  const payload = message.eventPayload as {
+    channelName?: string | null
+    agentName?: string
+  } | null
+  if (payload?.agentName) return payload.agentName
   return payload?.channelName
     ? `${payload.channelName}'s agent`
     : "The chat's agent"
