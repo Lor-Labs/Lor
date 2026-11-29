@@ -55,6 +55,14 @@ export type CatalogHarness = "pi" | "claude_code" | "codex"
 
 const GATEWAY_PROVIDER = "vercel-ai-gateway"
 
+// Pi's catalog types image-output (Nano Banana: "gemini-3.1-flash-lite-image"),
+// realtime-audio and similar models as chat, but they can't run an agent
+// turn, so model pickers leave them out.
+const NON_TEXT_MODEL =
+  /(^|[-./])(image|imagen|realtime|audio|tts|transcribe|embed|embedding)([-.]|$)/i
+
+export const isTextChatModel = (id: string) => !NON_TEXT_MODEL.test(id)
+
 // A model Lor can run on its own credits: what a channel's agent may pick.
 // Includes models the live Gateway refresh found. Batch-only models can't
 // answer live.
@@ -62,6 +70,7 @@ export async function isLorCreditModel(id: string): Promise<boolean> {
   await loadModelCatalog()
   return (
     !id.endsWith("-batch") &&
+    isTextChatModel(id) &&
     catalogModels(GATEWAY_PROVIDER).some((model) => model.id === id)
   )
 }
@@ -83,6 +92,7 @@ function lorCatalog(keys: InferenceKeyConfig[]): AgentModelCatalog {
   }
   const keyModels = keys.flatMap((config) =>
     savedKeyModels(config)
+      .filter((model) => isTextChatModel(model.id))
       .map((model) => ({
         id: keyModelId(config.provider, model.id),
         name: model.name,
@@ -99,7 +109,7 @@ function lorCatalog(keys: InferenceKeyConfig[]): AgentModelCatalog {
       .sort((a, b) => a.name.localeCompare(b.name))
   )
   const lorModels = catalogModels(GATEWAY_PROVIDER)
-    .filter((model) => !model.id.endsWith("-fast"))
+    .filter((model) => !model.id.endsWith("-fast") && isTextChatModel(model.id))
     .map((model) => ({
       id: model.id,
       name: model.name,

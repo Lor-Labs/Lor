@@ -8,7 +8,10 @@ import {
   CREATURES,
   type CreatureId,
 } from "@repo/utils/bestiary"
-import { CHANNEL_AGENT_DEFAULT_MODEL } from "@repo/utils/inference"
+import {
+  CHANNEL_AGENT_DEFAULT_MODEL,
+  groupModelsByPayer,
+} from "@repo/utils/inference"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { router, useLocalSearchParams } from "expo-router"
 import { Description } from "heroui-native/description"
@@ -134,20 +137,25 @@ function AgentSettings({
     ...agentModelsQueryOptions("pi", workspaceSlug),
     enabled: canManage,
   })
-  // Lor's own models; batch-only ones can't answer live.
-  const modelOptions = (models.data?.models ?? [])
-    .filter(
-      (option) => option.keyProvider === null && !option.id.endsWith("-batch")
+  // Lor's models and those a workspace AI provider key pays for, under who
+  // pays (LOR-182); batch-only ones can't answer live.
+  const modelOptions = groupModelsByPayer(
+    (models.data?.models ?? []).filter(
+      (option) => !option.id.endsWith("-batch")
     )
-    .map((option) => ({
+  ).flatMap((group) =>
+    group.models.map((option) => ({
       value: option.id,
       label: option.name,
       badge: option.id === CHANNEL_AGENT_DEFAULT_MODEL ? "default" : null,
+      section: group.label,
     }))
+  )
   const selectedModel = model ?? CHANNEL_AGENT_DEFAULT_MODEL
-  const modelName =
-    modelOptions.find((option) => option.value === selectedModel)?.label ??
-    selectedModel
+  const selectedOption = modelOptions.find(
+    (option) => option.value === selectedModel
+  )
+  const modelName = selectedOption?.label ?? selectedModel
 
   // What it will be called and look like once saved. A name can't be blank.
   const identity = { name: agentName.trim() || agent.name, creature }
@@ -347,7 +355,7 @@ function AgentSettings({
               <SectionLabel>Model</SectionLabel>
               <Pressable
                 accessibilityHint="Opens the list of models"
-                accessibilityLabel={`Model, ${modelName}`}
+                accessibilityLabel={`Model, ${modelName}${selectedOption ? `, paid by ${selectedOption.section}` : ""}`}
                 accessibilityRole="button"
                 className="min-h-[52px] flex-row items-center gap-two rounded-lor-md border border-border bg-surface px-four py-three active:opacity-70"
                 disabled={saving}
@@ -362,6 +370,11 @@ function AgentSettings({
                     <Text className="text-muted"> (default)</Text>
                   ) : null}
                 </Text>
+                {selectedOption ? (
+                  <Text className="shrink-0 text-xs text-muted">
+                    {selectedOption.section}
+                  </Text>
+                ) : null}
                 <HugeiconsIcon
                   color={muted}
                   icon={ArrowRight01Icon}

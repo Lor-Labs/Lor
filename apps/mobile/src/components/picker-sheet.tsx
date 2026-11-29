@@ -19,6 +19,9 @@ export type PickerOption = {
   detail?: string
   // A short tag after the label ("default").
   badge?: string | null
+  // A header shown above the first of a run of options with the same
+  // section, also while searching (who pays for a model).
+  section?: string
 }
 
 // One choice from a list in a bottom sheet (a session's repo, branch or
@@ -126,38 +129,47 @@ export function PickerSheet({
                 {emptyText}
               </Text>
             ) : null}
-            {shown.map((option) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: option.value === selected }}
-                className="min-h-12 flex-row items-center gap-two rounded-lor-sm px-three py-two active:bg-surface-secondary"
-                key={option.value}
-                onPress={() => {
-                  onPick(option.value)
-                  changeQuery("")
-                }}
-              >
-                <View className="min-w-0 flex-1 gap-px">
-                  <Text
-                    className="text-[15px] text-foreground"
-                    numberOfLines={1}
-                  >
-                    {option.label}
-                    {option.badge ? (
+            {shown.map((option, index) => (
+              <View key={option.value}>
+                {option.section &&
+                option.section !== shown[index - 1]?.section ? (
+                  <Text className="px-three pt-three pb-one text-xs font-semibold text-muted">
+                    {option.section}
+                  </Text>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: option.value === selected }}
+                  className="min-h-12 flex-row items-center gap-two rounded-lor-sm px-three py-two active:bg-surface-secondary"
+                  onPress={() => {
+                    onPick(option.value)
+                    changeQuery("")
+                  }}
+                >
+                  <View className="min-w-0 flex-1 gap-px">
+                    <Text
+                      className="text-[15px] text-foreground"
+                      numberOfLines={1}
+                    >
+                      {option.label}
+                      {option.badge ? (
+                        <Text className="text-xs text-muted">
+                          {"  "}
+                          {option.badge}
+                        </Text>
+                      ) : null}
+                    </Text>
+                    {option.detail ? (
                       <Text className="text-xs text-muted">
-                        {"  "}
-                        {option.badge}
+                        {option.detail}
                       </Text>
                     ) : null}
-                  </Text>
-                  {option.detail ? (
-                    <Text className="text-xs text-muted">{option.detail}</Text>
+                  </View>
+                  {option.value === selected ? (
+                    <HugeiconsIcon color={accent} icon={Tick02Icon} size={18} />
                   ) : null}
-                </View>
-                {option.value === selected ? (
-                  <HugeiconsIcon color={accent} icon={Tick02Icon} size={18} />
-                ) : null}
-              </Pressable>
+                </Pressable>
+              </View>
             ))}
             {create && createLabel ? (
               <Pressable
