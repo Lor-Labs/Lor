@@ -3,7 +3,7 @@ import { formatDateDivider } from "@repo/utils/date"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Pressable, View } from "react-native"
 import Animated, { FadeInUp, FadeOutUp } from "react-native-reanimated"
-import { AgentAskMarker } from "@/components/agent-ask"
+import { AgentAskMarker, useDismissQuestion } from "@/components/agent-ask"
 import {
   ChannelEventRow,
   isCollapsibleChannelEvent,
@@ -102,6 +102,7 @@ export function MessageList({
   const orderedMessages = useMemo(() => [...messages].reverse(), [messages])
   const { handleLongPress, highlightedMessageId } =
     useMessageActionPress(setSelectedMessage)
+  const dismissQuestion = useDismissQuestion()
 
   const viewableIdsRef = useRef<ReadonlySet<string>>(new Set())
   const watchRef = useRef({ watchMessageId, onWatchVisibleChange })
@@ -341,6 +342,14 @@ export function MessageList({
                 name: "open-thread",
               })
             }
+            // The marker's X sits inside this row, out of VoiceOver's reach.
+            const asked = Boolean(onReply && askedMessageIds?.has(item.id))
+            if (asked) {
+              accessibilityActions.push({
+                label: "Dismiss question",
+                name: "dismiss-question",
+              })
+            }
             if (canManageMessage && item.content?.trim() && onEdit) {
               accessibilityActions.push({
                 label: "Edit message",
@@ -369,6 +378,10 @@ export function MessageList({
                     }
                     if (event.nativeEvent.actionName === "open-thread") {
                       onOpenThread?.(item)
+                      return
+                    }
+                    if (event.nativeEvent.actionName === "dismiss-question") {
+                      dismissQuestion(item.id)
                       return
                     }
                     if (event.nativeEvent.actionName === "edit") {
@@ -401,7 +414,7 @@ export function MessageList({
                     }
                     showHeader={showHeader}
                     footer={
-                      onReply && askedMessageIds?.has(item.id) ? (
+                      onReply && asked ? (
                         <AgentAskMarker
                           messageId={item.id}
                           onReply={() => onReply(item)}

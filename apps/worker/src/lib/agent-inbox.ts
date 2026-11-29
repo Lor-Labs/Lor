@@ -1354,6 +1354,8 @@ function agentHooks(
         ...(awaitsReply ? { awaitsReply } : {}),
       })
       onSent()
+      // A question shows as waiting on its people now, not at the turn's end.
+      if (awaitsReply) notifyWorkspaceActivity(channel.workspaceId)
       // A reply to, or a thread under, a request's post in the chat goes on
       // with that request.
       if (conversation.kind === "request" && !threadRootId) {

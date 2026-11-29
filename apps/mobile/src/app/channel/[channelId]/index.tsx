@@ -380,7 +380,12 @@ function ChannelScreen() {
     }
     setPendingReplyId(need.messageId)
     void chat.loadAround(need.messageId).then((loaded) => {
-      if (!loaded) setPendingReplyId(null)
+      // Only the reply still waiting may be cancelled by its failed load.
+      if (!loaded) {
+        setPendingReplyId((current) =>
+          current === need.messageId ? null : current
+        )
+      }
     })
   }
   const askBarNeed =
@@ -406,6 +411,7 @@ function ChannelScreen() {
     })
   }
   const startReply = (message: Message) => {
+    setPendingReplyId(null)
     setEditingMessage(null)
     setReplyingTo(message)
   }
@@ -422,6 +428,7 @@ function ChannelScreen() {
     writeAskDraft(composerMentionRef.current, agent, prompt)
   }
   const startEditing = (message: Message) => {
+    setPendingReplyId(null)
     setReplyingTo(null)
     setEditingMessage(message)
   }

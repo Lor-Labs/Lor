@@ -641,6 +641,15 @@ function ChannelView() {
     [handleOpenThread, dismissThreadActivity, markThreadRead, navigate]
   )
 
+  // Any reply target picked supersedes a question still loading.
+  const selectReply = useCallback(
+    (message: Parameters<typeof setReplyingTo>[0]) => {
+      setPendingReplyId(null)
+      setReplyingTo(message)
+    },
+    [setReplyingTo]
+  )
+
   const replyToAsk = useCallback(
     (messageId: string) => {
       const target = messages.find((message) => message.id === messageId)
@@ -656,8 +665,17 @@ function ChannelView() {
 
   const openAsk = useCallback(
     (need: AgentNeed) => {
+      // An agent's question is in a human thread, never a Lor session: the
+      // panel opens at the question itself.
       if (need.threadRootId) {
-        handleOpenThread(need.threadRootId)
+        setView({
+          type: "thread",
+          workspaceSlug,
+          channelId,
+          threadRootId: need.threadRootId,
+          targetMessageId: need.messageId,
+        })
+        if (isCollapsed) toggleCollapsed()
         return
       }
       if (!scrollToMessage(need.messageId)) {
@@ -666,7 +684,7 @@ function ChannelView() {
         })
       }
     },
-    [handleOpenThread, navigate]
+    [setView, workspaceSlug, channelId, isCollapsed, toggleCollapsed, navigate]
   )
 
   const handleDismissThreadActivity = useCallback(
@@ -801,7 +819,7 @@ function ChannelView() {
           replyingToId={replyingTo?.id ?? null}
           currentUserId={currentUserId}
           onReact={handleReact}
-          onReply={setReplyingTo}
+          onReply={selectReply}
           onDelete={handleDelete}
           onEdit={handleEdit}
           onTogglePin={handleTogglePin}
