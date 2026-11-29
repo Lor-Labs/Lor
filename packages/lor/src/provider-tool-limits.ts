@@ -10,11 +10,20 @@ import type { LanguageModelV4Middleware } from "@ai-sdk/provider"
 // property becomes optional, or its array/map loses minItems/minProperties.
 
 type Schema = Record<string, unknown>
+// Relaxing sets the bound to `to`: the lowest value that still keeps earlier
+// tuple slots required, or 0 (drop it).
 type Relaxable =
   | { kind: "required"; owner: Schema; key: string }
-  | { kind: "min"; owner: Schema; field: "minItems" | "minProperties" }
+  | {
+      kind: "min"
+      owner: Schema
+      field: "minItems" | "minProperties"
+      to: number
+    }
 type RefSite = {
   holder: Schema
+  // The anyOf/oneOf/allOf array holding `holder`, when it is a direct branch.
+  list: unknown[] | null
   target: string
   relax: Relaxable | null
   guarded: boolean
@@ -38,52 +47,78 @@ const isSchema = (value: unknown): value is Schema =>
 
 function isNullable(schema: Schema): boolean {
   if (schema.nullable === true) return true
-  if (schema.type === "null") return true
-  if (Array.isArray(schema.type) && schema.type.includes("null")) return true
+  // A sibling type that excludes null wins over a null anyOf branch.
+  if (typeof schema.type === "string") return schema.type === "null"
+  if (Array.isArray(schema.type)) return schema.type.includes("null")
   return SCHEMA_LISTS.some(
     (key) =>
       Array.isArray(schema[key]) &&
-      (schema[key] as unknown[]).some((s) => isSchema(s) && s.type === "null")
+      (schema[key] as unknown[]).some((s) => isSchema(s) && isNullable(s))
   )
 }
 
-// "#", "#/$defs/A", "#/definitions/A/properties/x" → the node the ref enters.
-function refNode(ref: string, defsKeys: Set<string>): string | null {
-  if (ref === ROOT || ref === `${ROOT}/`) return ROOT
-  const match = /^#\/(\$defs|definitions)\/([^/]+)/.exec(ref)
-  if (match) {
-    const name = decodeURIComponent(
-      (match[2] ?? "").replace(/~1/g, "/").replace(/~0/g, "~")
-    )
-    const key = `${match[1]}/${name}`
-    return defsKeys.has(key) ? key : null
+// RFC 6901 fragment: percent-decode first, then unescape ~1 and ~0.
+function pointerTokens(ref: string): string[] | null {
+  if (!ref.startsWith(ROOT)) return null
+  let fragment: string
+  try {
+    fragment = decodeURIComponent(ref.slice(1))
+  } catch {
+    return null
   }
-  return ref.startsWith(`${ROOT}/`) ? ROOT : null
+  if (fragment === "" || fragment === "/") return []
+  if (!fragment.startsWith("/")) return null
+  return fragment
+    .slice(1)
+    .split("/")
+    .map((token) => token.replace(/~1/g, "/").replace(/~0/g, "~"))
+}
+
+const pointerKey = (tokens: string[]) =>
+  tokens.length === 0
+    ? ROOT
+    : `${ROOT}/${tokens.map((t) => t.replace(/~/g, "~0").replace(/\//g, "~1")).join("/")}`
+
+// The exact subschema a local $ref points at, keyed by its normalized pointer.
+function resolveRef(
+  root: Schema,
+  ref: string
+): { key: string; schema: Schema } | null {
+  const tokens = pointerTokens(ref)
+  if (!tokens) return null
+  let current: unknown = root
+  for (const token of tokens) {
+    if (Array.isArray(current)) current = current[Number(token)]
+    else if (isSchema(current)) current = current[token]
+    else return null
+  }
+  return isSchema(current) ? { key: pointerKey(tokens), schema: current } : null
 }
 
 // Collects every $ref under one node with the innermost spot that could make
 // it zero-length/optional, or `guarded` when the path already is.
-function collectRefs(
-  node: Schema,
-  isRoot: boolean,
-  defsKeys: Set<string>,
-  sites: RefSite[]
-) {
+function collectRefs(root: Schema, node: Schema, isRoot: boolean) {
+  const sites: RefSite[] = []
+  const targets = new Map<string, Schema>()
   const walk = (
     schema: unknown,
     relax: Relaxable | null,
-    guarded: boolean
+    guarded: boolean,
+    list: unknown[] | null = null
   ): void => {
     if (!isSchema(schema)) return
     if (typeof schema.$ref === "string") {
-      const target = refNode(schema.$ref, defsKeys)
-      if (target)
+      const target = resolveRef(root, schema.$ref)
+      if (target) {
+        targets.set(target.key, target.schema)
         sites.push({
           holder: schema,
-          target,
+          list,
+          target: target.key,
           relax: guarded ? null : relax,
           guarded,
         })
+      }
     }
     const nullable = isNullable(schema)
     if (isSchema(schema.properties)) {
@@ -98,21 +133,31 @@ function collectRefs(
         )
       }
     }
+    // Tuple slot i is required only while minItems > i; relaxing it lowers
+    // minItems to i, keeping earlier slots required.
     const minItems = typeof schema.minItems === "number" ? schema.minItems : 0
-    const itemRelax: Relaxable | null =
-      minItems > 0 ? { kind: "min", owner: schema, field: "minItems" } : null
-    const items = [
-      ...(Array.isArray(schema.items) ? schema.items : [schema.items]),
-      ...(Array.isArray(schema.prefixItems) ? schema.prefixItems : []),
-      schema.additionalItems,
-    ]
-    for (const item of items)
-      walk(item, itemRelax, guarded || nullable || minItems === 0)
+    const slot = (item: unknown, position: number) =>
+      walk(
+        item,
+        minItems > position
+          ? { kind: "min", owner: schema, field: "minItems", to: position }
+          : null,
+        guarded || nullable || minItems <= position
+      )
+    const tuple = Array.isArray(schema.prefixItems)
+      ? schema.prefixItems
+      : Array.isArray(schema.items)
+        ? schema.items
+        : []
+    tuple.forEach(slot)
+    if (isSchema(schema.items)) slot(schema.items, tuple.length)
+    if (Array.isArray(schema.items) && !Array.isArray(schema.prefixItems))
+      slot(schema.additionalItems, tuple.length)
     const minProps =
       typeof schema.minProperties === "number" ? schema.minProperties : 0
     const mapRelax: Relaxable | null =
       minProps > 0
-        ? { kind: "min", owner: schema, field: "minProperties" }
+        ? { kind: "min", owner: schema, field: "minProperties", to: 0 }
         : null
     const mapGuard = guarded || nullable || minProps === 0
     walk(schema.additionalProperties, mapRelax, mapGuard)
@@ -120,10 +165,11 @@ function collectRefs(
       if (isSchema(schema[key]))
         for (const value of Object.values(schema[key] as Schema))
           walk(value, mapRelax, mapGuard)
-    for (const key of SCHEMA_LISTS)
-      if (Array.isArray(schema[key]))
-        for (const value of schema[key] as unknown[])
-          walk(value, relax, guarded)
+    for (const key of SCHEMA_LISTS) {
+      const branches = schema[key]
+      if (Array.isArray(branches))
+        for (const value of branches) walk(value, relax, guarded, branches)
+    }
     for (const key of SCHEMA_SINGLES) walk(schema[key], relax, guarded)
     if (!isRoot || schema !== node) {
       for (const key of ["$defs", "definitions"] as const)
@@ -133,6 +179,7 @@ function collectRefs(
     }
   }
   walk(node, null, false)
+  return { sites, targets }
 }
 
 // Tarjan's strongly connected components over node → target edges.
@@ -177,22 +224,31 @@ function cyclicNodes(edges: Map<string, Set<string>>): Map<string, number> {
   return component
 }
 
-function graph(
-  root: Schema,
-  defsKeys: Set<string>
-): { sites: Map<string, RefSite[]>; edges: Map<string, Set<string>> } {
+// Nodes are the root, each top-level definition and every exact $ref target.
+// Only unguarded edges count: a loop with any optional, nullable or possibly
+// empty step already passes Gemini.
+function graph(root: Schema) {
   const sites = new Map<string, RefSite[]>()
   const edges = new Map<string, Set<string>>()
-  const nodes: [string, Schema][] = [[ROOT, root]]
+  const pending: [string, Schema][] = [[ROOT, root]]
   for (const key of ["$defs", "definitions"] as const)
     if (isSchema(root[key]))
       for (const [name, value] of Object.entries(root[key] as Schema))
-        if (isSchema(value)) nodes.push([`${key}/${name}`, value])
-  for (const [name, node] of nodes) {
-    const found: RefSite[] = []
-    collectRefs(node, name === ROOT, defsKeys, found)
-    sites.set(name, found)
-    edges.set(name, new Set(found.map((site) => site.target)))
+        if (isSchema(value)) pending.push([pointerKey([key, name]), value])
+  const seen = new Set(pending.map(([key]) => key))
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [key, node] = next
+    const found = collectRefs(root, node, key === ROOT)
+    sites.set(key, found.sites)
+    edges.set(
+      key,
+      new Set(found.sites.filter((s) => !s.guarded).map((s) => s.target))
+    )
+    for (const [target, schema] of found.targets)
+      if (!seen.has(target)) {
+        seen.add(target)
+        pending.push([target, schema])
+      }
   }
   return { sites, edges }
 }
@@ -206,18 +262,13 @@ function hasRef(value: unknown): boolean {
 export function geminiSafeSchema<T>(input: T): T {
   if (!isSchema(input) || !hasRef(input)) return input
   const root = structuredClone(input) as Schema
-  const defsKeys = new Set<string>()
-  for (const key of ["$defs", "definitions"] as const)
-    if (isSchema(root[key]))
-      for (const name of Object.keys(root[key] as Schema))
-        defsKeys.add(`${key}/${name}`)
-
-  const { sites, edges } = graph(root, defsKeys)
+  const { sites, edges } = graph(root)
   const cyclic = cyclicNodes(edges)
   if (cyclic.size === 0) return input
 
-  // Relax every unguarded recursive edge at its innermost required property
-  // or non-empty array. Edges with neither are combinator-only (anyOf → $ref).
+  // Relax every edge of a required-only loop at its innermost required
+  // property or non-empty array. Edges with neither are combinator-only
+  // (anyOf → $ref).
   const bare = new Map<string, Set<string>>()
   const bareSites: [string, RefSite][] = []
   for (const [node, list] of sites) {
@@ -235,17 +286,27 @@ export function geminiSafeSchema<T>(input: T): T {
         if (Array.isArray(required))
           relax.owner.required = required.filter((k) => k !== relax.key)
       } else {
-        delete relax.owner[relax.field]
+        const current = relax.owner[relax.field]
+        const to = Math.min(
+          relax.to,
+          typeof current === "number" ? current : relax.to
+        )
+        if (to > 0) relax.owner[relax.field] = to
+        else delete relax.owner[relax.field]
       }
     }
   }
-  // A cycle of only combinator edges (A: anyOf[$ref B], B: allOf[$ref A])
-  // describes no finite value; drop those refs so Gemini still accepts it.
+  // A loop of only combinator edges (A: anyOf[$ref B], B: allOf[$ref A])
+  // describes no finite value. Drop the looping branch, keeping the finite
+  // ones; a lone branch loses its $ref.
   const bareCyclic = cyclicNodes(bare)
   for (const [node, site] of bareSites) {
     const component = bareCyclic.get(node)
-    if (component !== undefined && bareCyclic.get(site.target) === component)
-      delete site.holder.$ref
+    if (component === undefined || bareCyclic.get(site.target) !== component)
+      continue
+    const at = site.list?.indexOf(site.holder) ?? -1
+    if (site.list && at >= 0 && site.list.length > 1) site.list.splice(at, 1)
+    else delete site.holder.$ref
   }
   return root as T
 }
