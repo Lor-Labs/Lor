@@ -652,6 +652,11 @@ export type FacePose = {
   lids?: number
   // Asleep: the eyes are closed lines.
   shut?: boolean
+  // Falling asleep or waking: 0 awake to 1, where the eyes are `shut`'s
+  // closed lines.
+  sleep?: number
+  // The eyes' own shift in the 24 box: they lead a turn of the head.
+  gaze?: [x: number, y: number]
 }
 
 const PIVOT: V3 = [12, 13, 0]
@@ -820,6 +825,8 @@ export function faceFrame(face: FaceSpec, pose: FacePose): FaceFrame {
     .sort((a, b) => a.depth - b.depth)
 
   const [width, height] = face.eyes.size
+  const sleep = pose.shut ? 1 : Math.max(0, Math.min(1, pose.sleep ?? 0))
+  const [gazeX, gazeY] = pose.gaze ?? [0, 0]
   const eyes: FaceEye[] = []
   face.eyes.at.forEach((eye, index) => {
     const [x, y] = place(m, eye)
@@ -828,10 +835,10 @@ export function faceFrame(face: FaceSpec, pose: FacePose): FaceFrame {
     // An eye facing away thins, as a disc on a ball does.
     const w = width * Math.sqrt(Math.max(0, 1 - nx * nx))
     const open = height * Math.sqrt(Math.max(0, 1 - ny * ny)) * (pose.lids ?? 1)
-    const h = pose.shut ? 0.9 : open
+    const h = open + (0.9 - open) * sleep
     eyes.push({
-      x: round(x - w / 2),
-      y: round(y - h / 2 + (pose.shut ? 0.4 : 0)),
+      x: round(x - w / 2 + gazeX),
+      y: round(y - h / 2 + 0.4 * sleep + gazeY),
       width: round(w),
       height: round(h),
       rx: round(Math.min(w, h) / 2),

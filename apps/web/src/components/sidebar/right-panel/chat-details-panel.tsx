@@ -181,18 +181,17 @@ export function ChatDetailsPanel({
                     channelId={channelId}
                   />
                 ) : (
-                  <p className="mt-0.5 flex items-center justify-center gap-1 text-[11px] text-muted-foreground">
-                    {isPrivate && (
+                  // An open chat is the usual kind and says nothing.
+                  isPrivate && (
+                    <p className="mt-0.5 flex items-center justify-center gap-1 text-[11px] text-muted-foreground">
                       <HugeiconsIcon
                         icon={SquareLock02Icon}
                         className="size-3"
                         strokeWidth={2}
                       />
-                    )}
-                    {isPrivate
-                      ? "Private: only the people in it can see it"
-                      : "Anyone in the workspace can find it and join"}
-                  </p>
+                      Private: only the people in it can see it
+                    </p>
+                  )
                 )}
               </div>
             </div>
