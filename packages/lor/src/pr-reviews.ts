@@ -162,6 +162,22 @@ function stripParagraphTags(text: string): string {
   return out
 }
 
+// A code fence's opening mark. A backtick fence's info string holds no
+// backticks (CommonMark), so "```a``` b" is inline code, not a fence.
+function fenceMark(line: string): string | undefined {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+  if (!match) return undefined
+  const [, mark = "", info = ""] = match
+  return mark[0] === "`" && info.includes("`") ? undefined : mark
+}
+
+function closesFence(line: string, fence: string): boolean {
+  const mark = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1]
+  return (
+    mark !== undefined && mark[0] === fence[0] && mark.length >= fence.length
+  )
+}
+
 // Leftover HTML outside code: a suggestion's JSX and a `<div>` in backticks
 // stay as written.
 function stripLeftoverTags(text: string): string {
@@ -174,15 +190,10 @@ function stripLeftoverTags(text: string): string {
     paragraph = []
   }
   for (const line of text.split("\n")) {
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    const mark: string | undefined = fence ? undefined : fenceMark(line)
     if (fence) {
       out.push(line)
-      const closes =
-        mark !== undefined &&
-        mark[0] === fence[0] &&
-        mark.length >= fence.length &&
-        line.trim() === mark
-      if (closes) fence = null
+      if (closesFence(line, fence)) fence = null
     } else if (mark) {
       flush()
       fence = mark
@@ -198,7 +209,21 @@ function stripLeftoverTags(text: string): string {
   return out.join("\n")
 }
 
-// A rule left at the top or bottom once the blocks around it are gone.
+function endsInFence(lines: string[]): boolean {
+  let fence: string | null = null
+  for (const line of lines) {
+    if (fence) {
+      if (closesFence(line, fence)) fence = null
+    } else {
+      fence = fenceMark(line) ?? null
+    }
+  }
+  return fence !== null
+}
+
+// A rule left at the top or bottom once the blocks around it are gone. Not
+// a "---" right under text, which makes that text a heading (setext), nor
+// lines inside a code fence left open at the end.
 function trimRules(text: string): string {
   const lines = text.split("\n")
   const extra = (line: string | undefined) =>
@@ -206,7 +231,16 @@ function trimRules(text: string): string {
   let start = 0
   let end = lines.length
   while (start < end && extra(lines[start])) start++
-  while (end > start && extra(lines[end - 1])) end--
+  if (endsInFence(lines.slice(start))) return lines.slice(start).join("\n")
+  while (end > start && extra(lines[end - 1])) {
+    const line = lines[end - 1] ?? ""
+    const above = lines[end - 2] ?? ""
+    const underline = /^ {0,3}-+[ \t]*$/.test(line)
+    if (underline && end - 1 > start && above.trim() && !RULE.test(above)) {
+      break
+    }
+    end--
+  }
   return lines.slice(start, end).join("\n")
 }
 

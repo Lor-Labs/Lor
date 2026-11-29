@@ -381,7 +381,7 @@ export function ReviewCard({ message }: { message: Message }) {
           narrow for one line, instead of cutting the name short. */}
         <Pressable
           accessibilityActions={[{ name: "openPullRequest", label: prLabel }]}
-          accessibilityLabel={collapsed ? "Expand review" : "Collapse review"}
+          accessibilityLabel={`${collapsed ? "Expand" : "Collapse"} review: ${payload.reviewer} ${VERB[payload.state]} pull request #${payload.pullRequestNumber}`}
           accessibilityRole="button"
           accessibilityState={{ expanded: !collapsed }}
           className="flex-row items-start gap-two px-three py-two"
