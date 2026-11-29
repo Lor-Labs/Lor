@@ -192,7 +192,10 @@ const ChannelAgentsContext =
   createContext<ChannelAgentsValue>(NO_CHANNEL_AGENTS)
 // The approvals and questions waiting on the person here, newest first.
 const NO_NEEDS: AgentNeed[] = []
-const ChannelAgentNeedsContext = createContext<AgentNeed[]>(NO_NEEDS)
+const ChannelAgentNeedsContext = createContext<{
+  needs: AgentNeed[]
+  workspaceId: string | null
+}>({ needs: NO_NEEDS, workspaceId: null })
 
 // Under this provider an agent's messages wear its name and creature, and
 // Lor's own are the chat's first agent's. Session views have none, so Lor
@@ -207,8 +210,13 @@ export function ChannelAgentProvider({
   children: ReactNode
 }) {
   const agents = useChannelAgents(workspaceSlug, channelId)
-  const needs =
-    useChannelActivityRow(workspaceSlug, channelId).row?.agentNeeds ?? NO_NEEDS
+  const activityRow = useChannelActivityRow(workspaceSlug, channelId)
+  const needs = activityRow.row?.agentNeeds ?? NO_NEEDS
+  const workspaceId = activityRow.channel?.workspaceId ?? null
+  const needsValue = useMemo(
+    () => ({ needs, workspaceId }),
+    [needs, workspaceId]
+  )
   const all = useAgentsById(workspaceSlug)
   const value = useMemo<ChannelAgentsValue>(() => {
     const first = agents[0] ?? null
@@ -237,7 +245,7 @@ export function ChannelAgentProvider({
   }, [agents, all, channelId])
   return (
     <ChannelAgentsContext value={value}>
-      <ChannelAgentNeedsContext value={needs}>
+      <ChannelAgentNeedsContext value={needsValue}>
         {children}
       </ChannelAgentNeedsContext>
     </ChannelAgentsContext>
@@ -245,7 +253,11 @@ export function ChannelAgentProvider({
 }
 
 export function useChannelAgentNeeds() {
-  return useContext(ChannelAgentNeedsContext)
+  return useContext(ChannelAgentNeedsContext).needs
+}
+
+export function useChannelAgentNeedsWorkspaceId() {
+  return useContext(ChannelAgentNeedsContext).workspaceId
 }
 
 // Every agent in the channel.

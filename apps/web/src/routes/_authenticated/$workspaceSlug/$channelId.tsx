@@ -871,6 +871,8 @@ function ChannelView() {
               />
             )}
             <AgentAskBar
+              channelId={channelId}
+              currentUserId={currentUserId}
               messagesVersion={`${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}`}
               replyingToId={replyingTo?.id ?? null}
               onOpen={openAsk}

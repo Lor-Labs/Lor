@@ -1,33 +1,85 @@
-import { BubbleChatQuestionIcon } from "@hugeicons/core-free-icons"
+import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import type { AgentNeed } from "@repo/realtime-types"
+import type {
+  AgentNeed,
+  ChannelActivity,
+  RealtimeMessage,
+} from "@repo/realtime-types"
 import { formatTime } from "@repo/utils/date"
-import { useEffect, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { useCallback, useEffect, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
   useChannelAgentContext,
   useChannelAgentNeeds,
+  useChannelAgentNeedsWorkspaceId,
 } from "@/components/agent/channel-agent"
+import { useSocket } from "@/context/socket-context"
+import { workspaceActivityKey } from "@/hooks/use-workspace-activity"
 
-// Under an agent's post that waits on this person's answer (LOR-180). Only
-// they see it, and it goes once they reply there.
-export function AgentAskMarker({ onReply }: { onReply: () => void }) {
+// The X on an agent's question (LOR-180): gone from this person's activity
+// at once, then recorded so every device agrees.
+export function useDismissQuestion() {
+  const socket = useSocket()
+  const queryClient = useQueryClient()
+  const workspaceId = useChannelAgentNeedsWorkspaceId()
+  return useCallback(
+    (messageId: string) => {
+      if (!socket || !workspaceId) return
+      const key = workspaceActivityKey(workspaceId)
+      // A fetch already in flight carries the snapshot from before this.
+      void queryClient.cancelQueries({ queryKey: key })
+      queryClient.setQueryData<ChannelActivity[]>(key, (channels) =>
+        channels?.map((channel) => ({
+          ...channel,
+          agentNeeds: channel.agentNeeds.filter(
+            (need) => need.messageId !== messageId
+          ),
+        }))
+      )
+      socket.emit("agent:question:dismiss", { messageId }, () => {
+        void queryClient.invalidateQueries({ queryKey: key })
+      })
+    },
+    [socket, workspaceId, queryClient]
+  )
+}
+
+// Under an agent's post that waits on this person's answer. Only they see
+// it; it goes once they reply there or dismiss it.
+export function AgentAskMarker({
+  messageId,
+  onReply,
+}: {
+  messageId: string
+  onReply: () => void
+}) {
+  const dismiss = useDismissQuestion()
   return (
-    <div className="mt-1.5 flex max-w-md items-center gap-2 rounded-lg bg-agent/10 py-1 pr-1 pl-3">
-      <HugeiconsIcon
-        icon={BubbleChatQuestionIcon}
-        className="size-4 shrink-0 text-agent"
-        strokeWidth={2}
-      />
-      <span className="min-w-0 flex-1 truncate font-medium text-[13px] text-agent">
+    <div className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-full border border-agent/25 bg-agent/[0.06] pr-0.5 pl-2.5 text-[12.5px]">
+      <span className="size-1.5 shrink-0 rounded-full bg-agent" />
+      <span className="ml-1 text-muted-foreground">
         Waiting for your answer
       </span>
       <button
         type="button"
         onClick={onReply}
-        className="h-7 shrink-0 cursor-pointer rounded-full bg-agent px-3 font-medium text-[13px] text-agent-foreground transition-opacity duration-150 ease-out hover:opacity-90"
+        className="ml-1 cursor-pointer rounded-full px-2 py-0.5 font-medium text-agent transition-colors duration-150 ease-out hover:bg-agent/10"
       >
         Reply
+      </button>
+      <button
+        type="button"
+        onClick={() => dismiss(messageId)}
+        aria-label="Dismiss: no answer needed"
+        title="No answer needed"
+        className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.06] hover:text-foreground"
+      >
+        <HugeiconsIcon
+          icon={Cancel01Icon}
+          className="size-3.5"
+          strokeWidth={2}
+        />
       </button>
     </div>
   )
@@ -55,15 +107,46 @@ function useMessageOnScreen(messageId: string | null, version: string) {
   return onScreen
 }
 
-// Above the composer while what waits on this person is out of view: the
+// A person's own post in a chat with a question waiting refetches their
+// activity, so a reply clears the marker, bar and "?" without waiting for
+// the agent's turn to end.
+function useRefreshOnOwnPost(
+  channelId: string,
+  currentUserId: string | undefined,
+  waiting: boolean
+) {
+  const socket = useSocket()
+  const queryClient = useQueryClient()
+  const workspaceId = useChannelAgentNeedsWorkspaceId()
+  useEffect(() => {
+    if (!socket || !workspaceId || !currentUserId || !waiting) return
+    const onCreated = (message: RealtimeMessage) => {
+      if (message.channelId !== channelId) return
+      if (message.author.id !== currentUserId) return
+      void queryClient.invalidateQueries({
+        queryKey: workspaceActivityKey(workspaceId),
+      })
+    }
+    socket.on("message:created", onCreated)
+    return () => {
+      socket.off("message:created", onCreated)
+    }
+  }, [socket, workspaceId, currentUserId, waiting, channelId, queryClient])
+}
+
+// A tab on the composer while what waits on this person is out of view: the
 // question's post or the approval card scrolled away, or in a thread.
 // Clicking it opens that message; Reply answers a question in this chat.
 export function AgentAskBar({
+  channelId,
+  currentUserId,
   messagesVersion,
   replyingToId,
   onOpen,
   onReply,
 }: {
+  channelId: string
+  currentUserId: string | undefined
   messagesVersion: string
   replyingToId: string | null
   onOpen: (need: AgentNeed) => void
@@ -71,14 +154,20 @@ export function AgentAskBar({
 }) {
   const needs = useChannelAgentNeeds()
   const agent = useChannelAgentContext()
+  const dismiss = useDismissQuestion()
   const need =
     needs.find((item) => item.kind === "approval") ?? needs[0] ?? null
+  useRefreshOnOwnPost(
+    channelId,
+    currentUserId,
+    needs.some((item) => item.kind === "question")
+  )
   const onScreen = useMessageOnScreen(
     need && !need.threadRootId ? need.messageId : null,
     messagesVersion
   )
-  if (!need || (!need.threadRootId && onScreen)) return null
-  if (replyingToId === need.messageId) return null
+  // A reply in progress has the composer's own strip.
+  if (!need || replyingToId || (!need.threadRootId && onScreen)) return null
   const name = agent?.name ?? "An agent"
   const title =
     need.kind === "approval"
@@ -91,40 +180,40 @@ export function AgentAskBar({
       ? () => onReply(need.messageId)
       : null
   return (
-    <div className="px-4 pt-1">
-      <div className="flex items-center gap-3 rounded-xl bg-muted/60 py-2 pr-2 pl-3">
+    <div className="shrink-0 px-4">
+      <div className="mx-3 flex items-center gap-2 rounded-t-lg border border-input border-b-0 bg-muted/60 py-1 pr-1 pl-3 text-sm">
         <button
           type="button"
           onClick={() => onOpen(need)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+          title="Show the message"
         >
-          {agent && <AgentCreature creature={agent.creature} size={28} still />}
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium text-[13px] text-agent">
-              {title}
-            </span>
-            {need.text && (
-              <span className="block truncate text-[13px] text-muted-foreground">
-                {need.text}
-              </span>
-            )}
-          </span>
+          {agent && <AgentCreature creature={agent.creature} size={16} still />}
+          <span className="shrink-0 font-medium text-foreground">{title}</span>
+          {need.text && (
+            <span className="truncate text-muted-foreground">{need.text}</span>
+          )}
         </button>
-        {reply ? (
+        <button
+          type="button"
+          onClick={reply ?? (() => onOpen(need))}
+          className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 font-medium text-agent transition-colors duration-150 ease-out hover:bg-agent/10"
+        >
+          {reply ? "Reply" : need.kind === "approval" ? "View" : "Open"}
+        </button>
+        {need.kind === "question" && (
           <button
             type="button"
-            onClick={reply}
-            className="h-8 shrink-0 cursor-pointer rounded-full bg-agent px-4 font-medium text-[13px] text-agent-foreground transition-opacity duration-150 ease-out hover:opacity-90"
+            onClick={() => dismiss(need.messageId)}
+            aria-label="Dismiss: no answer needed"
+            title="No answer needed"
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.06] hover:text-foreground"
           >
-            Reply
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => onOpen(need)}
-            className="h-8 shrink-0 cursor-pointer rounded-full bg-background px-4 font-medium text-[13px] transition-colors duration-150 ease-out hover:bg-accent"
-          >
-            {need.kind === "approval" ? "View" : "Open"}
+            <HugeiconsIcon
+              icon={Cancel01Icon}
+              className="size-3.5"
+              strokeWidth={2}
+            />
           </button>
         )}
       </div>

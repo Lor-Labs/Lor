@@ -33,6 +33,7 @@ import {
   channelRoom,
   channelRoomPayloadSchema,
   deleteMessagePayloadSchema,
+  dismissQuestionPayloadSchema,
   editMessagePayloadSchema,
   markChannelReadPayloadSchema,
   presenceSubscribePayloadSchema,
@@ -1392,6 +1393,42 @@ io.on("connection", (socket) => {
       // Also send back to the requesting socket
       socket.emit("channel:read-state", state)
       ack?.({ ok: true, state })
+    } catch (error) {
+      ack?.({ ok: false, error: toErrorMessage(error) })
+    }
+  })
+
+  // The X on an agent's question: recorded per person, then every device of
+  // theirs refetches its activity (LOR-180).
+  socket.on("agent:question:dismiss", async (payload, ack) => {
+    try {
+      const { messageId } = dismissQuestionPayloadSchema.parse(payload)
+      const userId = socket.data.user.id
+      const [post] = await db
+        .select({ channelId: schema.message.channelId })
+        .from(schema.message)
+        .where(
+          and(
+            eq(schema.message.id, messageId),
+            eq(schema.message.type, "agent_post")
+          )
+        )
+      if (!post) throw new Error("Question not found")
+      await assertUserCanAccessChannel(userId, post.channelId)
+      await db
+        .insert(schema.questionDismissal)
+        .values({ userId, messageId })
+        .onConflictDoNothing()
+      const [channel] = await db
+        .select({ workspaceId: schema.channel.workspaceId })
+        .from(schema.channel)
+        .where(eq(schema.channel.id, post.channelId))
+      if (channel?.workspaceId) {
+        io.to(userRoom(userId)).emit("workspace:activity:updated", {
+          workspaceId: channel.workspaceId,
+        })
+      }
+      ack?.({ ok: true })
     } catch (error) {
       ack?.({ ok: false, error: toErrorMessage(error) })
     }

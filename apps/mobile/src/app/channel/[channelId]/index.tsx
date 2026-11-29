@@ -4,7 +4,12 @@ import Search01Icon from "@hugeicons/core-free-icons/Search01Icon"
 import UserAdd01Icon from "@hugeicons/core-free-icons/UserAdd01Icon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { AgentNeed, RealtimeMessage } from "@repo/realtime-types"
+import type {
+  AgentNeed,
+  ChannelActivity,
+  RealtimeMessage,
+} from "@repo/realtime-types"
+import { useQueryClient } from "@tanstack/react-query"
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router"
 import { SymbolView } from "expo-symbols"
 import { useThemeColor } from "heroui-native/hooks"
@@ -54,6 +59,7 @@ import { useProfileSheet } from "@/hooks/use-profile-sheet"
 import { useProjectUpdates } from "@/hooks/use-project-updates"
 import { useChannelProposals } from "@/hooks/use-proposals"
 import { useTypingIndicator } from "@/hooks/use-typing-indicator"
+import { workspaceActivityKey } from "@/hooks/use-workspace-activity"
 import { useWorkspaceMentionCandidates } from "@/hooks/use-workspace-mention-candidates"
 import type { ChannelSearchResult, Message } from "@/lib/api-types"
 import { authClient } from "@/lib/auth-client"
@@ -109,6 +115,7 @@ function ChannelScreen() {
   const agentState = useChannelAgentState()
   const agentNeed = useChannelAgentNeed()
   const agentNeeds = useChannelAgentNeeds()
+  const queryClient = useQueryClient()
   // Questions asked in this chat carry a marker; the composer's bar shows
   // the header's need only while its message is off screen (LOR-180).
   const askedMessageIds = useMemo(
@@ -377,9 +384,7 @@ function ChannelScreen() {
     })
   }
   const askBarNeed =
-    agentNeed &&
-    (agentNeed.threadRootId || !needInView) &&
-    replyingTo?.id !== agentNeed.messageId
+    agentNeed && (agentNeed.threadRootId || !needInView) && !replyingTo
       ? agentNeed
       : null
   const subtitleText = (
@@ -645,6 +650,24 @@ function ChannelScreen() {
                       attachments
                     )
                     setReplyingTo(null)
+                    // A post in the chat answers the questions asked in it:
+                    // they clear now, not when the agent's turn ends.
+                    if (askedMessageIds.size > 0) {
+                      const key = workspaceActivityKey(workspace.id)
+                      queryClient.setQueryData<ChannelActivity[]>(key, (rows) =>
+                        rows?.map((row) =>
+                          row.channelId === channelId
+                            ? {
+                                ...row,
+                                agentNeeds: row.agentNeeds.filter(
+                                  (need) => !askedMessageIds.has(need.messageId)
+                                ),
+                              }
+                            : row
+                        )
+                      )
+                      void queryClient.invalidateQueries({ queryKey: key })
+                    }
                   }}
                   replyingTo={replyingTo}
                 />

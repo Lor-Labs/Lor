@@ -402,7 +402,10 @@ export function MessageList({
                     showHeader={showHeader}
                     footer={
                       onReply && askedMessageIds?.has(item.id) ? (
-                        <AgentAskMarker onReply={() => onReply(item)} />
+                        <AgentAskMarker
+                          messageId={item.id}
+                          onReply={() => onReply(item)}
+                        />
                       ) : undefined
                     }
                   />

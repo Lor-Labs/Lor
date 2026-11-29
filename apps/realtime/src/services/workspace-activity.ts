@@ -35,10 +35,11 @@ function questionText(content: string | null): string {
     .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ")
     .trim()
+  // Sentences end at ". ", "! " or "? ", so "v0.11.0" stays whole.
   const asked = plain
-    .match(/[^.!?]*\?/g)
-    ?.at(-1)
-    ?.trim()
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => sentence.endsWith("?"))
+    .at(-1)
   return clipNeedText(asked && asked.length > 3 ? asked : plain)
 }
 
@@ -220,6 +221,7 @@ export async function getWorkspaceActivity(
           inArray(schema.message.channelId, channelIds),
           eq(schema.message.type, "agent_post"),
           eq(schema.message.awaitsReply, true),
+          sql`not exists (select 1 from question_dismissal d where d.message_id = ${schema.message.id} and d.user_id = ${userId}::uuid)`,
           gt(
             schema.message.createdAt,
             sql`now() - make_interval(days => ${QUESTION_DAYS})`

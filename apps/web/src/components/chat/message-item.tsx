@@ -1071,7 +1071,7 @@ export const MessageItem = memo(function MessageItem({
             />
           )}
           {asked && onReply && !readOnly && (
-            <AgentAskMarker onReply={handleReply} />
+            <AgentAskMarker messageId={message.id} onReply={handleReply} />
           )}
           {message.reactions.length > 0 && (
             <ReactionPills

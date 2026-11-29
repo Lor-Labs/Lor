@@ -1,50 +1,103 @@
-import BubbleChatQuestionIcon from "@hugeicons/core-free-icons/BubbleChatQuestionIcon"
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
-import type { AgentNeed } from "@repo/realtime-types"
+import type { AgentNeed, ChannelActivity } from "@repo/realtime-types"
+import { useQueryClient } from "@tanstack/react-query"
 import { useThemeColor } from "heroui-native/hooks"
+import { useCallback } from "react"
 import { Text, View } from "react-native"
 import { AgentCreature } from "@/components/agent-creature"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { PressableScale } from "@/components/ui/pressable-scale"
+import { useSocket } from "@/context/socket-context"
+import { useWorkspace } from "@/context/workspace-context"
 import type { ChannelAgent } from "@/hooks/use-channel-agent"
+import { workspaceActivityKey } from "@/hooks/use-workspace-activity"
 
-// Under an agent's post that waits on this person's answer (LOR-180). Only
-// they see it, and it goes once they reply there.
-export function AgentAskMarker({ onReply }: { onReply: () => void }) {
-  const accent = useThemeColor("accent")
+// The X on an agent's question (LOR-180): gone from this person's activity
+// at once, then recorded so every device agrees.
+export function useDismissQuestion() {
+  const socket = useSocket()
+  const queryClient = useQueryClient()
+  const { workspace } = useWorkspace()
+  const workspaceId = workspace?.id
+  return useCallback(
+    (messageId: string) => {
+      if (!socket || !workspaceId) return
+      triggerHaptic("soft")
+      const key = workspaceActivityKey(workspaceId)
+      // A fetch already in flight carries the snapshot from before this.
+      void queryClient.cancelQueries({ queryKey: key })
+      queryClient.setQueryData<ChannelActivity[]>(key, (channels) =>
+        channels?.map((channel) => ({
+          ...channel,
+          agentNeeds: channel.agentNeeds.filter(
+            (need) => need.messageId !== messageId
+          ),
+        }))
+      )
+      socket.emit("agent:question:dismiss", { messageId }, () => {
+        void queryClient.invalidateQueries({ queryKey: key })
+      })
+    },
+    [socket, workspaceId, queryClient]
+  )
+}
+
+function DismissButton({ onPress }: { onPress: () => void }) {
+  const muted = useThemeColor("muted")
   return (
-    <View className="mt-two flex-row items-center gap-two rounded-lor-md bg-accent-soft py-one pl-three pr-one">
+    <PressableScale
+      accessibilityLabel="Dismiss: no answer needed"
+      accessibilityRole="button"
+      className="size-7 items-center justify-center rounded-full"
+      hitSlop={8}
+      onPress={onPress}
+      scale={0.9}
+    >
       <HugeiconsIcon
-        color={accent}
-        icon={BubbleChatQuestionIcon}
-        size={16}
+        color={muted}
+        icon={Cancel01Icon}
+        size={14}
         strokeWidth={2}
       />
-      <Text
-        className="min-w-0 flex-1 text-[13px] font-semibold text-accent"
-        numberOfLines={1}
-      >
+    </PressableScale>
+  )
+}
+
+// Under an agent's post that waits on this person's answer. Only they see
+// it; it goes once they reply there or dismiss it.
+export function AgentAskMarker({
+  messageId,
+  onReply,
+}: {
+  messageId: string
+  onReply: () => void
+}) {
+  const dismiss = useDismissQuestion()
+  return (
+    <View className="mt-two flex-row items-center self-start rounded-full border border-accent/25 bg-accent/5 py-px pl-three pr-px">
+      <View className="size-1.5 rounded-full bg-accent" />
+      <Text className="ml-two text-[13px] text-muted">
         Waiting for your answer
       </Text>
       <PressableScale
         accessibilityLabel="Reply to this question"
         accessibilityRole="button"
-        className="h-8 items-center justify-center rounded-full bg-accent px-three"
+        className="ml-one rounded-full px-two py-one"
+        feedback="dim"
         onPress={() => {
           triggerHaptic("light")
           onReply()
         }}
-        scale={0.95}
       >
-        <Text className="text-[13px] font-semibold text-accent-foreground">
-          Reply
-        </Text>
+        <Text className="text-[13px] font-semibold text-accent">Reply</Text>
       </PressableScale>
+      <DismissButton onPress={() => dismiss(messageId)} />
     </View>
   )
 }
 
-// Above the composer while what waits on this person is out of view: the
+// A tab on the composer while what waits on this person is out of view: the
 // question's post or the approval card scrolled away, or in a thread.
 // Tapping it opens that message; Reply answers a question in this chat.
 export function AgentAskBar({
@@ -58,6 +111,7 @@ export function AgentAskBar({
   onOpen: () => void
   onReply?: () => void
 }) {
+  const dismiss = useDismissQuestion()
   const name = agent?.name ?? "An agent"
   const time = new Date(need.createdAt).toLocaleTimeString([], {
     hour: "numeric",
@@ -69,17 +123,14 @@ export function AgentAskBar({
       : need.threadRootId
         ? `${name} asked you in a thread`
         : `${name} asked you · ${time}`
-  const action = onReply
-    ? { label: "Reply", onPress: onReply }
-    : { label: need.kind === "approval" ? "View" : "Open", onPress: onOpen }
   return (
     <View className="px-three pt-one">
-      <View className="min-h-14 flex-row items-center gap-three rounded-lor-lg bg-surface-secondary py-two pl-three pr-two">
+      <View className="mx-three flex-row items-center gap-two rounded-t-lor-md border border-b-0 border-separator bg-surface-secondary py-one pl-three pr-one">
         <PressableScale
           accessibilityHint="Shows the message"
           accessibilityLabel={`${title}. ${need.text}`}
           accessibilityRole="button"
-          className="min-w-0 flex-1 flex-row items-center gap-three"
+          className="min-w-0 flex-1 flex-row items-center gap-two"
           feedback="dim"
           onPress={() => {
             triggerHaptic("light")
@@ -87,17 +138,17 @@ export function AgentAskBar({
           }}
         >
           {agent ? (
-            <AgentCreature creature={agent.creature} size={28} still />
+            <AgentCreature creature={agent.creature} size={18} still />
           ) : null}
-          <View className="min-w-0 flex-1 gap-px">
+          <View className="min-w-0 flex-1">
             <Text
-              className="text-[13px] font-semibold text-accent"
+              className="text-[13px] font-semibold text-foreground"
               numberOfLines={1}
             >
               {title}
             </Text>
             {need.text ? (
-              <Text className="text-[13px] text-muted" numberOfLines={1}>
+              <Text className="text-[12px] text-muted" numberOfLines={1}>
                 {need.text}
               </Text>
             ) : null}
@@ -105,23 +156,20 @@ export function AgentAskBar({
         </PressableScale>
         <PressableScale
           accessibilityRole="button"
-          className={`h-9 items-center justify-center rounded-full px-four ${
-            onReply ? "bg-accent" : "bg-surface-tertiary"
-          }`}
+          className="rounded-lor-sm px-two py-one"
+          feedback="dim"
           onPress={() => {
             triggerHaptic("light")
-            action.onPress()
+            ;(onReply ?? onOpen)()
           }}
-          scale={0.95}
         >
-          <Text
-            className={`text-[14px] font-semibold ${
-              onReply ? "text-accent-foreground" : "text-foreground"
-            }`}
-          >
-            {action.label}
+          <Text className="text-[14px] font-semibold text-accent">
+            {onReply ? "Reply" : need.kind === "approval" ? "View" : "Open"}
           </Text>
         </PressableScale>
+        {need.kind === "question" ? (
+          <DismissButton onPress={() => dismiss(need.messageId)} />
+        ) : null}
       </View>
     </View>
   )
