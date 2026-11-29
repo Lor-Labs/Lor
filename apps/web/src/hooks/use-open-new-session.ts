@@ -2,11 +2,11 @@ import { useNavigate, useParams } from "@tanstack/react-router"
 import { useCallback } from "react"
 import { useMobileSidebar } from "@/context/mobile-sidebar-context"
 
-// Opens the New session view with the current channel preselected; from a
-// session page the view falls back to the session's channel.
+// Opens the New session view. A session belongs to no chat
+// (reference/agents-and-chats.md, decision 56), so there is none to carry.
 export function useOpenNewSession() {
   const navigate = useNavigate()
-  const { workspaceSlug, channelId } = useParams({ strict: false })
+  const { workspaceSlug } = useParams({ strict: false })
   const { setOpen: setMobileSidebarOpen } = useMobileSidebar()
 
   return useCallback(() => {
@@ -14,8 +14,7 @@ export function useOpenNewSession() {
     void navigate({
       to: "/$workspaceSlug/session/new",
       params: { workspaceSlug },
-      search: { channelId },
     })
     setMobileSidebarOpen(false)
-  }, [navigate, workspaceSlug, channelId, setMobileSidebarOpen])
+  }, [navigate, workspaceSlug, setMobileSidebarOpen])
 }

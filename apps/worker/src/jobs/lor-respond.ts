@@ -48,7 +48,6 @@ import {
   writeBack,
 } from "@repo/lor"
 import { saveHandoffNote } from "@repo/lor/act-runs"
-import { addJournalEntry, sessionJournalText } from "@repo/lor/agent-memory"
 import type { ProposeLoopExecutor } from "@repo/lor/loops"
 import type { StartPlanInput } from "@repo/lor/plans"
 import { toRealtimePlan } from "@repo/lor/plans"
@@ -89,9 +88,12 @@ import type { Job, Queue } from "bullmq"
 import type { createClient } from "redis"
 import { claimAgentRun, delayJobUntil, LeaseLostError } from "@/lib/agent-run"
 import {
+  briefingAgentId,
   type HelperOutcome,
   reportHelperRun,
   reportHelperTurn,
+  sessionAgentsNote,
+  wakeSessionAgents,
 } from "@/lib/agent-session-tools"
 import {
   notifyApprovalParked,
@@ -116,7 +118,6 @@ import { noopRunEventWriter } from "@/lib/run-events"
 import { drainScopeQueue } from "@/lib/run-queue"
 import { turnSandboxMode } from "@/lib/sandbox-mode"
 import { saveSessionCommands } from "@/lib/session-commands"
-import { sessionMemory } from "@/lib/session-memory"
 import { titleSessionOnFirstRun } from "@/lib/session-title"
 import { updateStreamMentionState } from "@/lib/stream-mentions"
 import { briefActEvent, loadTriggerRun } from "@/lib/trigger-session"
@@ -584,8 +585,29 @@ export function createLorRespondProcessor(
             title: string
             newBranch: string | null
           } | null = null
-          const reportToAgent = (outcome: HelperOutcome, reply: string) =>
-            helperSession && execution
+          // A code session's thread and the agent that briefed this turn
+          // after joining it (decision 57): see wakeSessionAgents.
+          let sessionPlace: {
+            threadRootId: string
+            briefedBy: string | null
+          } | null = null
+          const reportToAgent = async (
+            outcome: HelperOutcome,
+            reply: string
+          ) => {
+            if (sessionPlace && execution) {
+              await wakeSessionAgents(agentInboxQueue, {
+                workspaceId: execution.workspaceId,
+                channelId,
+                threadRootId: sessionPlace.threadRootId,
+                replyMessageId: lorMessageId,
+                reply,
+                briefedBy: sessionPlace.briefedBy,
+              }).catch((err) =>
+                logger.error({ err, lorMessageId }, "Session agent wake failed")
+              )
+            }
+            return helperSession && execution
               ? reportHelperTurn(agentInboxQueue, {
                   workspaceId: execution.workspaceId,
                   channelId,
@@ -600,7 +622,8 @@ export function createLorRespondProcessor(
                     "Helper session report failed"
                   )
                 )
-              : Promise.resolve()
+              : undefined
+          }
           // Tools Lor consults while answering — accumulated for the durable
           // trail persisted on the message, and streamed live via lor:tool.
           const toolCalls: LorToolCall[] = trail ? [...trail.toolCalls] : []
@@ -742,6 +765,7 @@ export function createLorRespondProcessor(
                     origin: schema.agentSession.origin,
                     creatorId: schema.agentSession.creatorId,
                     title: schema.agentSession.title,
+                    agentProfileId: schema.agentSession.agentProfileId,
                     // The agent that started it, whose tools it uses.
                     starterAgentId: schema.agentConversation.agentId,
                   })
@@ -757,6 +781,14 @@ export function createLorRespondProcessor(
                   .then((rows) => rows[0])
               : undefined
             if (!session) throw new Error("This Lor run has no session")
+            if (threadRootId) {
+              sessionPlace = {
+                threadRootId,
+                briefedBy: await briefingAgentId(triggerMessageId).catch(
+                  () => null
+                ),
+              }
+            }
             if (session.origin === "agent") {
               helperSession = {
                 id: session.id,
@@ -1318,27 +1350,12 @@ export function createLorRespondProcessor(
                   ...changeInput,
                 }
               )
-            // A session in a channel with an agent shares that agent's
-            // memory (reference/agents-and-chats.md, decision 25).
-            const memory = automated
-              ? null
-              : await sessionMemory({
-                  channelId,
-                  sessionId: session.id,
-                  threadRootId,
-                  runId: job.data.runId,
-                  people: triggerUserId ? [triggerUserId] : [],
-                }).catch((err) => {
-                  logger.warn({ err, channelId }, "Session memory note failed")
-                  return null
-                })
             answer = await respond(
               {
                 workspaceId,
                 conversation,
                 backgroundConversation,
                 channelId,
-                ...(memory?.note ? { memoryNote: memory.note } : {}),
                 // Read-only only for the agent's own turns: a person writing
                 // in an agent's session gets full tools, like a session they
                 // start (the tool change busts the prompt cache; rare).
@@ -1355,7 +1372,10 @@ export function createLorRespondProcessor(
                     // person's or an unknown sender's turn, the default.
                     session.origin === "trigger" && (await sender()) === "other"
                     ? { toolAgentId: await channelAgentId(channelId) }
-                    : {}),
+                    : // The profile picked in New session (decision 56).
+                      session.agentProfileId
+                      ? { toolProfileId: session.agentProfileId }
+                      : {}),
                 ...(threadRootId ? { threadRootId } : {}),
                 triggerMessageId,
                 ...(triggerUserId ? { userId: triggerUserId } : {}),
@@ -1374,6 +1394,12 @@ export function createLorRespondProcessor(
                 ...(triggerRun ? { trigger: triggerRun.context } : {}),
                 ...(continuesSession ? { continuesSession } : {}),
                 ...(forkedFrom ? { forkedFrom } : {}),
+                ...(!harnessState
+                  ? await sessionAgentsNote(workspaceId).then(
+                      (note) => (note ? { sessionAgentsNote: note } : {}),
+                      () => ({})
+                    )
+                  : {}),
                 ...(session.repoFullName && session.baseBranch
                   ? {
                       code: {
@@ -1584,25 +1610,6 @@ export function createLorRespondProcessor(
             )
             flushPendingText()
             closeReasoningSegment()
-
-            // The agent's own sessions report to it, and its turn notes that.
-            if (memory && session.origin !== "agent" && answer.text.trim()) {
-              await addJournalEntry({
-                workspaceId,
-                agentId: memory.agentId,
-                channelId,
-                sessionId: session.id,
-                runId: job.data.runId ?? null,
-                userId:
-                  triggerUserId && triggerUserId !== LOR_USER_ID
-                    ? triggerUserId
-                    : null,
-                text: sessionJournalText(
-                  conversation.at(-1)?.content ?? "",
-                  answer.text
-                ),
-              })
-            }
 
             const turnIds = new Set(
               conversation.flatMap((t) => (t.messageId ? [t.messageId] : []))

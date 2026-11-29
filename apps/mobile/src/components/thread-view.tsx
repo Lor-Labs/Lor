@@ -247,6 +247,7 @@ export function ThreadView({
     workspaceSlug: workspace?.slug ?? "",
     currentUserId: session?.user.id,
     broadcasts: !lorSession,
+    allAgents: Boolean(lorSession),
   })
   const avatarColorByUserId = useMemo(
     () =>
@@ -423,7 +424,9 @@ export function ThreadView({
     const starter = memberById(lorSession.creatorId)
     return (
       <SessionHeading
-        channelName={channelName}
+        channelName={
+          channelState.channel?.kind === "sessions" ? null : channelName
+        }
         createdAt={lorSession.createdAt}
         generatedTitle={lorSession.titleEditedAt === null}
         harness={lorSession.harness === "pi" ? null : lorSession.harness}
@@ -469,6 +472,7 @@ export function ThreadView({
     lorSession,
     sourceSession,
     channelName,
+    channelState.channel?.kind,
     memberById,
     nameOf,
     sessionChannelAgent,
@@ -749,6 +753,7 @@ export function ThreadView({
           <ThreadSubscribers
             channelId={channelId}
             channelName={channelName}
+            noChat={channelState.channel?.kind === "sessions"}
             session={lorSession}
             threadRootId={threadRootId}
             workspaceSlug={workspace.slug}
@@ -984,7 +989,12 @@ export function ThreadView({
                 onEdit={archivedBar ? undefined : startEditing}
                 onPressAuthor={openAuthorProfile}
                 onReply={archivedBar ? undefined : startReply}
-                onForward={lorSession ? setForwarding : undefined}
+                // No chat to forward into (decision 56).
+                onForward={
+                  lorSession && channelState.channel?.kind !== "sessions"
+                    ? setForwarding
+                    : undefined
+                }
                 onFork={
                   // The fork endpoint refuses a switched-off harness and chat
                   // sessions.

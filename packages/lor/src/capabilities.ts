@@ -171,6 +171,17 @@ export async function resolveAgentCapabilities(
   return profileGrants(workspaceId, profile)
 }
 
+// The profile a person picked for a session (decision 56). One that has
+// since been deleted leaves the column null, so a missing one is an error.
+export async function resolveProfileCapabilities(
+  profileId: string,
+  workspaceId: string
+): Promise<ChannelToolGrants> {
+  const profile = await getProfile(profileId, workspaceId)
+  if (!profile) throw new Error("The session's tool profile is unavailable")
+  return profileGrants(workspaceId, profile)
+}
+
 const READ_ONLY_CONNECTOR_TOOLS: ReadonlySet<string> = new Set(
   Object.values(CONNECTOR_TOOLS)
     .flat()

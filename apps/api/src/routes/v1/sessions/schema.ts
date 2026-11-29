@@ -33,6 +33,8 @@ export const agentSessionSchema = z
     threadRootId: z.string().uuid(),
     creatorId: z.string().uuid().nullable(),
     origin: z.enum(agentSessionOriginEnum.enumValues),
+    // The tool profile picked for it; null: the workspace default.
+    agentProfileId: z.string().uuid().nullable(),
     mode: z.enum(agentSessionModeEnum.enumValues),
     harness: z.enum(harnessKindEnum.enumValues),
     repoFullName: z.string().nullable(),
@@ -382,7 +384,12 @@ export const portParamsSchema = sessionParamsSchema.extend({
 
 export const getAgentSessionResponseSchema = z.object({
   session: agentSessionSchema,
-  channel: z.object({ id: z.string().uuid(), name: z.string().nullable() }),
+  // `noChat`: the session belongs to no chat (the workspace's sessions home).
+  channel: z.object({
+    id: z.string().uuid(),
+    name: z.string().nullable(),
+    noChat: z.boolean(),
+  }),
   context: z.array(sessionContextMessageSchema),
   // "Continue in Code" or a fork: the session this one comes from. Same
   // channel.

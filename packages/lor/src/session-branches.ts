@@ -220,6 +220,7 @@ export async function forkSession(input: {
       origin: "new",
       ...(forkCode ? { code: forkCode } : {}),
       harness: source.harness,
+      agentProfileId: source.agentProfileId,
       sourceSessionId: source.id,
       forkedFromMessageId: input.messageId,
       title,

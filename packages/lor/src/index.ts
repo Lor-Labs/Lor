@@ -125,6 +125,7 @@ import {
   EMPTY_TOOL_GRANTS,
   readOnlyGrants,
   resolveAgentCapabilities,
+  resolveProfileCapabilities,
 } from "./capabilities"
 import {
   agentLoopTools,
@@ -740,9 +741,6 @@ export type RespondContext = {
   threadRootId?: string
   triggerMessageId?: string
   runId?: string
-  // What the channel agent knows, for a code session in its channel
-  // (sessionMemoryNote): rides the turn's message.
-  memoryNote?: string
   // Stable person attribution and session grouping for AI observability.
   userId?: string
   aiSessionId?: string
@@ -771,6 +769,9 @@ export type RespondContext = {
   // a helper session, or an Act session's chat agent. None: the workspace
   // default.
   toolAgentId?: string | null
+  // The tool profile a person picked for the session (decision 56), used
+  // when no agent's applies.
+  toolProfileId?: string | null
   // Set on a request spoken in a voice call: binds show_in_call and the call
   // framing. Results go to Lor's window, never the chat.
   voice?: RunVoiceContext
@@ -803,6 +804,9 @@ export type RespondContext = {
   continuesSession?: { title: string }
   // A fork's first turn: the session it was forked from.
   forkedFrom?: { sessionId: string; title: string }
+  // A session's first turn: the workspace's agents, which its coding agent
+  // brings in by writing their mention (decision 57).
+  sessionAgentsNote?: string
   // Binds propose_loop (the worker owns the card posting + draft loop row
   // insert). Never set on the run that answers a loop fire or an Act event —
   // automations must not schedule more loops.
@@ -2944,12 +2948,12 @@ async function respondImpl(
   // does (reference/agents-and-chats.md).
   const policyAgentId =
     ctx.agent?.agentId ?? (await channelAgentId(ctx.channelId))
-  // Whose memory this run reads and adds to: the channel agent's, on its own
-  // turns and in a session in its channel.
+  // Whose memory this run reads and adds to: an agent's, on its own turns
+  // only. A session's coding agent is bare (decision 56): it reads the
+  // workspace's memory and history with its tools, never an agent's facts
+  // or journal.
   const memoryAgentId =
-    policyAgentId && !ctx.voice && (ctx.agent || ctx.threadRootId)
-      ? policyAgentId
-      : null
+    policyAgentId && !ctx.voice && ctx.agent ? policyAgentId : null
   const memoryInference =
     ctx.agent?.mode === "memory"
       ? await autonomousInference(ctx.workspaceId, policyAgentId, run?.runId)
@@ -3074,11 +3078,13 @@ async function respondImpl(
     : EMPTY_LOR_RUN_SCOPE
 
   // The agent's own tools on its turns, in the sessions it starts and in a
-  // chat's Act sessions; else the workspace default (decision 53). Profile
-  // reads fail closed to core tools, including resumed runs.
-  const profileGrants = await resolveAgentCapabilities(
-    ctx.agent?.agentId ?? ctx.toolAgentId ?? null,
-    ctx.workspaceId
+  // chat's Act sessions; else the profile picked for the session, else the
+  // workspace default (decisions 53 and 56). Profile reads fail closed to
+  // core tools, including resumed runs.
+  const toolAgentId = ctx.agent?.agentId ?? ctx.toolAgentId ?? null
+  const profileGrants = await (!toolAgentId && ctx.toolProfileId
+    ? resolveProfileCapabilities(ctx.toolProfileId, ctx.workspaceId)
+    : resolveAgentCapabilities(toolAgentId, ctx.workspaceId)
   ).catch(() => EMPTY_TOOL_GRANTS)
   // A session an agent started keeps the read side (connector and MCP tools
   // marked read-only); a person's turn there gets the full profile.
@@ -3225,8 +3231,8 @@ async function respondImpl(
       !ctx.agent
         ? planTools
         : {}),
-      // The channel agent's memory, for its own turns and for a code session
-      // in its channel (reference/agents-and-chats.md, decision 25).
+      // An agent's memory, on its own turns
+      // (reference/agents-and-chats.md, decisions 25 and 56).
       ...(memoryAgentId ? agentMemoryTools : {}),
       ...(ctx.agent
         ? {
@@ -4167,7 +4173,7 @@ async function respondImpl(
       }
 
       const notes = run.resume ? [RETRY_NOTE] : []
-      if (ctx.memoryNote) notes.push(ctx.memoryNote)
+      if (ctx.sessionAgentsNote) notes.push(ctx.sessionAgentsNote)
       if (ctx.forkedFrom) {
         notes.push(
           forkNote(

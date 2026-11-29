@@ -513,11 +513,14 @@ async function turnFunded(
 // archived, that the agent is in. Null otherwise (it was taken out since
 // the item was queued). No channel id: the turn is about no chat (a Loop
 // with none, reference/agents-and-chats.md §9), which an agent in no chat
-// at all can run too.
+// at all can run too. A code session's conversation (decision 57) may be
+// about a channel the agent is not in: the session's, while the agent
+// follows the session.
 async function turnChannel(
   agentId: string,
   channelId: string | null,
-  workspaceId: string
+  workspaceId: string,
+  conversationId: string
 ): Promise<{
   id: string | null
   name: string | null
@@ -527,6 +530,36 @@ async function turnChannel(
   if (!channelId) {
     return { id: null, name: null, workspaceId, archivedAt: null }
   }
+  // A code session's conversation: an archived session takes no more turns,
+  // whether or not the agent is in the session's chat.
+  const [session] = await db
+    .select({
+      archivedAt: schema.agentSession.archivedAt,
+      channelId: schema.agentSession.channelId,
+      following: sql<boolean>`exists (select 1 from thread_subscription t where t.thread_root_id = ${schema.agentSession.threadRootId} and t.user_id = ${agentId}::uuid)`,
+    })
+    .from(schema.agentConversation)
+    .innerJoin(
+      schema.agentSession,
+      eq(
+        schema.agentSession.threadRootId,
+        schema.agentConversation.rootMessageId
+      )
+    )
+    .where(eq(schema.agentConversation.id, conversationId))
+  if (session?.archivedAt) return null
+  const placed = await db
+    .select({ agentId: schema.channelAgent.agentId })
+    .from(schema.channelAgent)
+    .where(
+      and(
+        eq(schema.channelAgent.channelId, channelId),
+        eq(schema.channelAgent.agentId, agentId)
+      )
+    )
+    .then((rows) => rows.length > 0)
+  const inSession = session?.following && session.channelId === channelId
+  if (!placed && !inSession) return null
   const [row] = await db
     .select({
       id: schema.channel.id,
@@ -535,13 +568,6 @@ async function turnChannel(
       archivedAt: schema.channel.archivedAt,
     })
     .from(schema.channel)
-    .innerJoin(
-      schema.channelAgent,
-      and(
-        eq(schema.channelAgent.channelId, schema.channel.id),
-        eq(schema.channelAgent.agentId, agentId)
-      )
-    )
     .where(
       and(eq(schema.channel.id, channelId), eq(schema.channel.type, "text"))
     )
@@ -710,7 +736,12 @@ export async function flushAgentInbox(
         .then((rows) => rows[0])
     : undefined
   const pausedChannel = pausedRun
-    ? await turnChannel(agentId, pausedRun.channelId, workspaceId)
+    ? await turnChannel(
+        agentId,
+        pausedRun.channelId,
+        workspaceId,
+        conversationId
+      )
     : null
   // The agent left the chat the paused turn was about, or it was archived:
   // the pause is closed and the conversation reads its inbox as usual.
@@ -803,7 +834,12 @@ export async function flushAgentInbox(
   const batch = await loadInboxBatch(conversationId)
   if (!batch) return "empty"
   const batchChannelId = batch.channelId
-  const channel = await turnChannel(agentId, batchChannelId, workspaceId)
+  const channel = await turnChannel(
+    agentId,
+    batchChannelId,
+    workspaceId,
+    conversationId
+  )
   if (!channel) {
     // What woke it is about a channel the agent is no longer in: nothing it
     // could say there. The items are read without a turn, and the rest of
@@ -1059,7 +1095,12 @@ async function loadTurnPlace(
       .select()
       .from(schema.agent)
       .where(eq(schema.agent.id, conversation.agentId)),
-    turnChannel(conversation.agentId, channelId, conversation.workspaceId),
+    turnChannel(
+      conversation.agentId,
+      channelId,
+      conversation.workspaceId,
+      conversation.id
+    ),
   ])
   if (!agent || !channel?.workspaceId) return null
   // Every other channel it is in, private ones too: what an agent knows is

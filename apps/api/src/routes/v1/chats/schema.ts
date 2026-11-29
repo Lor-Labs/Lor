@@ -134,3 +134,7 @@ export const updateChatResponseSchema = z.object({
   pinnedAt: z.string().datetime().nullable(),
   hiddenAt: z.string().datetime().nullable(),
 })
+
+export const sessionsHomeResponseSchema = z.object({
+  channelId: z.string().uuid(),
+})

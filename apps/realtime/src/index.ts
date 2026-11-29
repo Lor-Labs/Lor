@@ -66,7 +66,10 @@ import { createClient } from "redis"
 import { Server, type Socket } from "socket.io"
 import { toErrorMessage } from "@/lib/errors"
 import { logger } from "@/lib/logger"
-import { addChatMessageToAgentInbox } from "@/services/agent-inbox"
+import {
+  addChatMessageToAgentInbox,
+  addSessionMessageToAgentInbox,
+} from "@/services/agent-inbox"
 import { assertUserCanAccessChannel } from "@/services/channel-access"
 import {
   createAgentRun,
@@ -723,6 +726,14 @@ io.on("connection", (socket) => {
       if (parsed.startSession && !newSession) {
         throw new Error("A session can only start in a workspace text channel")
       }
+      // The sessions home holds sessions only: nobody chats in it.
+      if (
+        accessibleChannel.kind === "sessions" &&
+        !newSession &&
+        !parsed.threadRootId
+      ) {
+        throw new Error("Channel not found")
+      }
       const createdMessage = await createMessage({
         userId: socket.data.user.id,
         payload: parsed,
@@ -986,6 +997,37 @@ io.on("connection", (socket) => {
             })
           }
           return
+        }
+        // A message in a session that names agents, or replies to one,
+        // brings them in (decision 57).
+        if (
+          session &&
+          accessibleChannel.type === "text" &&
+          createdMessage.message.type !== "forward"
+        ) {
+          const woken = await addSessionMessageToAgentInbox({
+            workspaceId,
+            channelId: parsed.channelId,
+            threadRootId: session.threadRootId,
+            message: createdMessage.message,
+            queue: agentInboxQueue,
+          })
+          // The agents now follow it: subscriber lists refetch on this.
+          if (woken.length > 0) {
+            io.to(workspaceRoom(workspaceId)).emit(
+              "workspace:activity:updated",
+              { workspaceId }
+            )
+          }
+          for (const agent of woken) {
+            io.to(threadRoom(session.threadRootId)).emit("typing:update", {
+              channelId: parsed.channelId,
+              threadRootId: session.threadRootId,
+              userId: LOR_USER_ID,
+              name: agent.name,
+              agentId: agent.id,
+            })
+          }
         }
         // Lor works only in sessions; chat and human threads are people only.
         // createMessage decided this message's route with the session rule

@@ -47,6 +47,7 @@ export function toRealtimeAgentSession(
     threadRootId: row.threadRootId,
     creatorId: row.creatorId,
     origin: row.origin,
+    agentProfileId: row.agentProfileId,
     mode: row.mode,
     harness: row.harness,
     repoFullName: row.repoFullName,
@@ -105,6 +106,9 @@ export type CreateSessionArgs = {
   subscriberIds?: string[]
   // Origin "agent": the agent's conversation that starts it.
   conversationId?: string | null
+  // The tool profile a person picked; checked to be the workspace's by the
+  // caller.
+  agentProfileId?: string | null
 }
 
 // Anchor, session row, context and subscriptions in the caller's
@@ -144,6 +148,7 @@ export async function createSession(
       creatorId: args.creatorId,
       origin: args.origin,
       conversationId: args.conversationId ?? null,
+      agentProfileId: args.agentProfileId ?? null,
       mode: args.code ? "code" : "chat",
       harness: args.harness ?? "pi",
       repoFullName: args.code?.repoFullName ?? null,
