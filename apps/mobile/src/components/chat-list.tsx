@@ -155,7 +155,7 @@ export function ChatList({
   const recent = chats.filter((chat) => !(chat.pinnedAt && !chat.archivedAt))
   const allSessions = (activity ?? []).flatMap((row) => row.sessions)
   // Between Pinned and Recent, as on web: sessions with no chat that the
-  // person follows and the ones they started in a chat (decision 55,
+  // person follows and the ones they started in a chat (decision 56,
   // LOR-177). They are not repeated under their chat.
   const archivedIds = new Set(
     chats.filter((chat) => chat.archivedAt).map((chat) => chat.id)
@@ -387,6 +387,12 @@ const ChatRow = memo(function ChatRow({
   const approval = archived
     ? undefined
     : activity?.agentNeeds.find((need) => need.kind === "approval")
+  // A question an agent asked this person, until they answer it there: a
+  // "?" mark, and the question in place of the last message (LOR-180).
+  const question =
+    archived || approval
+      ? undefined
+      : activity?.agentNeeds.find((need) => need.kind === "question")
   const working = !archived && Boolean(activity?.agentWorking)
 
   const agents = chat.agentIds.flatMap((id) => agentsById.get(id) ?? [])
@@ -424,6 +430,7 @@ const ChatRow = memo(function ChatRow({
       ? `${running} ${running === 1 ? "session" : "sessions"} running`
       : null,
     approval ? "waiting on your approval" : null,
+    question ? `asked you: ${question.text}` : null,
     last ? `${preview}, ${chatTime(last.createdAt)}` : null,
   ]
     .filter(Boolean)
@@ -529,11 +536,15 @@ const ChatRow = memo(function ChatRow({
           ) : null}
           <Text
             className={`min-w-0 flex-1 text-[14px] leading-[19px] ${
-              emphasized ? "text-foreground" : "text-muted"
+              question
+                ? "text-accent"
+                : emphasized
+                  ? "text-foreground"
+                  : "text-muted"
             }`}
             numberOfLines={1}
           >
-            {preview}
+            {question ? `Asked you: ${question.text}` : preview}
           </Text>
           {running > 0 ? (
             <View className="flex-row items-center">
@@ -564,6 +575,28 @@ const ChatRow = memo(function ChatRow({
                   style={{ color: warning }}
                 >
                   !
+                </Text>
+              </View>
+            </PressableScale>
+          ) : null}
+          {question ? (
+            <PressableScale
+              accessibilityLabel={`Asked you a question in ${name}`}
+              accessibilityRole="button"
+              className="size-6 items-center justify-center"
+              hitSlop={10}
+              onPress={() => {
+                triggerHaptic("light")
+                onOpenNeed(chat, question)
+              }}
+              scale={0.88}
+            >
+              <View className="size-[18px] items-center justify-center rounded-full bg-accent-soft">
+                <Text
+                  className="text-[11px] font-bold leading-[13px]"
+                  style={{ color: accent }}
+                >
+                  ?
                 </Text>
               </View>
             </PressableScale>

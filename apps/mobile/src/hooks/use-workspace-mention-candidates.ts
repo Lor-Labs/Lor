@@ -23,7 +23,7 @@ export function useWorkspaceMentionCandidates({
   // Off in sessions, where the server ignores @chat and @here.
   broadcasts?: boolean
   // In sessions: any agent of the workspace can be brought in by name
-  // (decision 56).
+  // (decision 57).
   allAgents?: boolean
 }) {
   const membersState = useWorkspaceMembers(workspaceSlug)

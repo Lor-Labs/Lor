@@ -586,7 +586,7 @@ export function createLorRespondProcessor(
             newBranch: string | null
           } | null = null
           // A code session's thread and the agent that briefed this turn
-          // after joining it (decision 56): see wakeSessionAgents.
+          // after joining it (decision 57): see wakeSessionAgents.
           let sessionPlace: {
             threadRootId: string
             briefedBy: string | null
@@ -1372,7 +1372,7 @@ export function createLorRespondProcessor(
                     // person's or an unknown sender's turn, the default.
                     session.origin === "trigger" && (await sender()) === "other"
                     ? { toolAgentId: await channelAgentId(channelId) }
-                    : // The profile picked in New session (decision 55).
+                    : // The profile picked in New session (decision 56).
                       session.agentProfileId
                       ? { toolProfileId: session.agentProfileId }
                       : {}),

@@ -33,7 +33,7 @@ import {
 import { LIST_REFLOW, ROW_ENTER, ROW_EXIT } from "@/lib/motion"
 import { workspaceChannelsQueryOptions } from "@/lib/workspace-channels"
 
-// `channelName` null: the session belongs to no chat (decision 55).
+// `channelName` null: the session belongs to no chat (decision 56).
 type Row = {
   session: SidebarSession
   channelId: string

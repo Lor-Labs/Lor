@@ -171,7 +171,7 @@ export async function resolveAgentCapabilities(
   return profileGrants(workspaceId, profile)
 }
 
-// The profile a person picked for a session (decision 55). One that has
+// The profile a person picked for a session (decision 56). One that has
 // since been deleted leaves the column null, so a missing one is an error.
 export async function resolveProfileCapabilities(
   profileId: string,

@@ -48,7 +48,7 @@ export const getSessionsHome = createRoute({
   method: "get",
   summary: "The workspace's home for sessions with no chat",
   description:
-    "The hidden channel that holds the sessions belonging to no chat, made on first use (reference/agents-and-chats.md, decision 55). New session starts its sessions there.",
+    "The hidden channel that holds the sessions belonging to no chat, made on first use (reference/agents-and-chats.md, decision 56). New session starts its sessions there.",
   tags: ["Chats"],
   middleware: [workspaceAuthMiddleware] as const,
   request: { params: chatWorkspaceParamsSchema },

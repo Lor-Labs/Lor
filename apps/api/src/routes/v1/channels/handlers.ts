@@ -121,7 +121,7 @@ export const listChannels: AppRouteHandler<ListChannelsRoute> = async (c) => {
       .from(channel)
       // A place (a Slack or Discord channel an agent is in) and the
       // sessions home are in no list in Lor (reference/agents-and-chats.md,
-      // decisions 51 and 55).
+      // decisions 51 and 56).
       .where(
         and(
           eq(channel.workspaceId, workspace.id),

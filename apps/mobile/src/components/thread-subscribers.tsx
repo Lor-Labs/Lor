@@ -45,7 +45,7 @@ export function ThreadSubscribers({
   threadRootId: string
   // Set on a session, so following it moves its Channels-tab row at once.
   session?: AgentSession
-  // The session belongs to no chat (the sessions home, decision 55).
+  // The session belongs to no chat (the sessions home, decision 56).
   noChat?: boolean
 }) {
   const muted = useThemeColor("muted")
@@ -54,7 +54,7 @@ export function ThreadSubscribers({
   const { subscribers, setSubscribed, subscribeEveryone } =
     useThreadSubscribers({ workspaceSlug, channelId, threadRootId, session })
   // A code session lists the workspace's agents too: ticking one brings it
-  // in (decision 56). Mirrors web.
+  // in (decision 57). Mirrors web.
   const agentsById = useAgentsById(session ? workspaceSlug : undefined)
   const visible = subscribers.slice(0, VISIBLE_SUBSCRIBERS)
   const overflow = subscribers.length - visible.length

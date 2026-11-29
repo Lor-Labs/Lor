@@ -53,7 +53,7 @@ const NO_ENVIRONMENT = "none"
 const AUTO_BRANCH_ITEM = "\u0000auto-branch"
 // An empty code session: a prompt with its repo, tool profile and how it
 // runs. A session belongs to no chat (reference/agents-and-chats.md,
-// decision 55): it starts in the workspace's sessions home. Mirrors web's
+// decision 56): it starts in the workspace's sessions home. Mirrors web's
 // new-session-view.tsx.
 export default function NewSessionScreen() {
   const params = useLocalSearchParams<{ draft?: string }>()

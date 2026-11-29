@@ -1,4 +1,4 @@
-import type { CreatureId } from "@repo/utils/bestiary"
+import type { FaceRef } from "@repo/utils/faces"
 
 export interface MentionCandidate {
   id: string
@@ -7,5 +7,5 @@ export interface MentionCandidate {
   name?: string
   image?: string | null
   // The channel agent: drawn as its creature instead of an avatar.
-  creature?: CreatureId
+  creature?: FaceRef
 }

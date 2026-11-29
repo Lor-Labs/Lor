@@ -49,6 +49,24 @@ function fetchWorkspaceActivity(socket: AppSocket, workspaceId: string) {
   })
 }
 
+// Refetches once any fetch in flight has settled: one started before a
+// change may carry the old snapshot, and the server takes one activity
+// request per socket at a time, so a parallel fetch would be refused.
+function refetchAfterInFlight(queryClient: QueryClient, workspaceId: string) {
+  const queryKey = workspaceActivityKey(workspaceId)
+  const cache = queryClient.getQueryCache()
+  const query = cache.find({ queryKey })
+  if (!query || query.state.fetchStatus !== "fetching") {
+    void queryClient.invalidateQueries({ queryKey })
+    return
+  }
+  const unsubscribe = cache.subscribe((event) => {
+    if (event.query !== query || query.state.fetchStatus === "fetching") return
+    unsubscribe()
+    void queryClient.invalidateQueries({ queryKey })
+  })
+}
+
 // Your session rows for the Channels tab, fetched over the socket.
 // Push-driven, no polling: workspace:activity:updated and thread reads
 // refetch; reconnects and coming back to the app refetch as a check for
@@ -79,9 +97,7 @@ export function useWorkspaceActivity(workspaceId?: string) {
         ) {
           return
         }
-        void queryClient.invalidateQueries({
-          queryKey: workspaceActivityKey(workspaceId),
-        })
+        refetchAfterInFlight(queryClient, workspaceId)
       }, COALESCE_MS)
       refreshTimers.set(workspaceId, timer)
     }

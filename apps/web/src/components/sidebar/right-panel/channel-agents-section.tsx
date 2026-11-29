@@ -107,7 +107,6 @@ export function ChannelAgentsSection({
                   creature={agentCreature(agent)}
                   state={state}
                   size={28}
-                  still={state !== "working"}
                 />
               </span>
               {/* The whole row opens the agent, under the button that takes

@@ -1,5 +1,7 @@
 import { usePostHog } from "@posthog/react"
 import {
+  type AgentNeed,
+  type ChannelActivity,
   type RealtimeMessageEmbedsUpdated,
   type SendMessageAck,
   type SendMessagePayload,
@@ -323,6 +325,32 @@ export function useMessageSending({
           // list learns of it here (its preview is written by the server).
           if (!threadRootId) {
             void queryClient.invalidateQueries({ queryKey: ["chats"] })
+          }
+          // A post answers an agent's questions in the same place (the
+          // chat, or the thread on or of the question): they clear now,
+          // not when the agent's turn ends (LOR-180). The refetch confirms.
+          const place = threadRootId ?? null
+          const answers = (need: AgentNeed) =>
+            need.kind === "question" &&
+            (need.threadRootId === place || need.messageId === place)
+          for (const [key, rows] of queryClient.getQueriesData<
+            ChannelActivity[]
+          >({ queryKey: ["workspace-activity"] })) {
+            const row = rows?.find((item) => item.channelId === channelId)
+            if (!row?.agentNeeds.some(answers)) continue
+            queryClient.setQueryData<ChannelActivity[]>(key, (current) =>
+              current?.map((item) =>
+                item.channelId === channelId
+                  ? {
+                      ...item,
+                      agentNeeds: item.agentNeeds.filter(
+                        (need) => !answers(need)
+                      ),
+                    }
+                  : item
+              )
+            )
+            void queryClient.invalidateQueries({ queryKey: key })
           }
           // The server moved the message into a new Lor session (`@Lor` in
           // chat or a human thread), so it leaves this list.

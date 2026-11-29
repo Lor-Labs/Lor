@@ -116,7 +116,7 @@ export async function addChatMessageToAgentInbox(args: {
 }
 
 // A message in a session that names agents, or replies to one, wakes those
-// agents there (reference/agents-and-chats.md, decision 56): any agent of
+// agents there (reference/agents-and-chats.md, decision 57): any agent of
 // the workspace, in the session's chat or not. Each is added to the
 // session's followers and answers in it, in a conversation of its own for
 // the session (its thread root). The coding agent stays out of such a

@@ -49,7 +49,7 @@ const PEOPLE_SHOWN = 4
 
 const notFound = { success: false as const, message: "Chat not found" }
 
-// Where a session with no chat is kept (decision 55), for New session.
+// Where a session with no chat is kept (decision 56), for New session.
 export const getSessionsHome: AppRouteHandler<GetSessionsHomeRoute> = async (
   c
 ) =>

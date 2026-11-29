@@ -75,7 +75,7 @@ export function ThreadSubscribers({
     channelQueryOptions(workspaceSlug, channelId)
   )
   // A code session lists the workspace's agents too: ticking one brings it
-  // in (decision 56).
+  // in (decision 57).
   const agentsById = useAgentsById(session ? workspaceSlug : undefined)
   const [open, setOpen] = useState(false)
   // Frozen while the picker is open, so rows don't jump as you tick them.

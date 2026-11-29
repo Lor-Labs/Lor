@@ -4,7 +4,7 @@ import { useState } from "react"
 import { api } from "@/lib/api"
 
 // The workspace's hidden home for sessions that belong to no chat
-// (reference/agents-and-chats.md, decision 55); New session starts its
+// (reference/agents-and-chats.md, decision 56); New session starts its
 // sessions there. Mirrors web's use-sessions-home.ts.
 export function useSessionsHome(workspaceSlug: string) {
   return useQuery({
@@ -25,7 +25,7 @@ export function useSessionsHome(workspaceSlug: string) {
 const profileKey = (workspaceSlug: string) =>
   `lor.new-session-profile.${workspaceSlug.replace(/[^\w.-]/g, "_")}`
 
-// The tool profile a new session's coding agent works with (decision 55):
+// The tool profile a new session's coding agent works with (decision 56):
 // the workspace default unless the person picks another, kept per workspace
 // on the device. Mirrors web's useSessionToolProfile.
 export function useSessionToolProfile(workspaceSlug: string) {

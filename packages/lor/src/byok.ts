@@ -15,7 +15,6 @@ import { createAnthropic } from "@ai-sdk/anthropic"
 import { createAzure } from "@ai-sdk/azure"
 import { createVertex } from "@ai-sdk/google-vertex"
 import { createOpenAI } from "@ai-sdk/openai"
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all"
 import {
   loadWorkspaceInferenceKey,
   workspaceInferenceKeyId,
@@ -32,10 +31,11 @@ import {
   type KeyProvider,
   parseKeyModelId,
 } from "@repo/utils/inference"
+import { catalogModels, loadModelCatalog } from "./live-models"
 import { LOR_MODEL } from "./models"
 
 export function isByokModel(provider: KeyProvider, model: string) {
-  return getBuiltinModels(provider).some((item) => item.id === model)
+  return catalogModels(provider).some((item) => item.id === model)
 }
 
 // Bedrock cross-region inference profiles prefix the model ID with their
@@ -61,7 +61,7 @@ function bedrockGeos(region: string) {
 // base model IDs that have no profile there (on-demand in-region models).
 function bedrockRegionModels(region: string) {
   const geos = bedrockGeos(region)
-  const models = getBuiltinModels("amazon-bedrock")
+  const models = catalogModels("amazon-bedrock")
   const geoOf = (id: string) => BEDROCK_GEO.exec(id)?.[1]
   const profiled = new Set(
     models
@@ -74,16 +74,16 @@ function bedrockRegionModels(region: string) {
   })
 }
 
-// The Pi catalog models a saved provider runs: Azure only the models it has
+// The catalog models a saved provider runs: Azure only the models it has
 // deployments for, Bedrock the ones its region serves, the rest everything.
 export function keyModels(config: InferenceKeyConfig) {
   if (config.provider === "azure") {
     const deployed = new Set(config.deployments.map((item) => item.model))
-    return getBuiltinModels("azure").filter((model) => deployed.has(model.id))
+    return catalogModels("azure").filter((model) => deployed.has(model.id))
   }
   if (config.provider === "amazon-bedrock")
     return bedrockRegionModels(config.region)
-  return getBuiltinModels(config.provider)
+  return catalogModels(config.provider)
 }
 
 // The workspace provider that pays for a "key:<provider>/<model>" composer
@@ -94,20 +94,24 @@ export async function keyFunding(
 ): Promise<Extract<InferenceFunding, { source: "byok" }> | null> {
   const picked = pick ? parseKeyModelId(pick) : null
   if (!picked) return null
-  const key = await workspaceInferenceKeyRef(workspaceId, picked.provider)
+  // Only Vertex AI adds models from the live Gateway list.
+  const [key] = await Promise.all([
+    workspaceInferenceKeyRef(workspaceId, picked.provider),
+    picked.provider === "google-vertex" ? loadModelCatalog() : null,
+  ])
   if (!key || !keyModels(key.config).some((m) => m.id === picked.model))
     return null
   return { source: "byok", keyId: key.keyId, ...picked }
 }
 
 // The provider's list price (USD per million tokens) for a
-// "<provider>/<model>" step, from Pi's catalog. Prices the own-key fee.
+// "<provider>/<model>" step, from Lor's catalog. Prices the own-key fee.
 export function byokPrice(model: string) {
   const slash = model.indexOf("/")
   const provider = KEY_PROVIDERS.find((item) => item === model.slice(0, slash))
   if (!provider) return null
   const id = model.slice(slash + 1)
-  const cost = getBuiltinModels(provider).find((item) => item.id === id)?.cost
+  const cost = catalogModels(provider).find((item) => item.id === id)?.cost
   if (!cost) return null
   return {
     inputUsdPerMtok: cost.input,

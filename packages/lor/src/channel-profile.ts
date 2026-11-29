@@ -13,7 +13,7 @@ import {
   sql,
 } from "@repo/db"
 import { sessionStartedByAgent } from "@repo/db/queries/agent-conversations"
-import { creatureById, isCreatureId } from "@repo/utils/bestiary"
+import { creatureNoun, isCreatureId } from "@repo/utils/bestiary"
 import { z } from "zod"
 import {
   BRAIN_PAGE_FORMAT,
@@ -249,7 +249,7 @@ export async function profileChangeNotes(
   const lines: string[] = []
   if (agent.identityUpdatedAt && agent.identityUpdatedAt > since) {
     const face = isCreatureId(agent.creature)
-      ? `, shown as a little ${creatureById(agent.creature).label.toLowerCase()}`
+      ? `, shown as a little ${creatureNoun(agent.creature)}`
       : ""
     lines.push(
       `- The team changed how you appear: your name is now ${sanitizeInlineLabel(agent.name)}${face}. Go by that name from now on.`

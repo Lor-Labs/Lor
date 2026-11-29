@@ -138,7 +138,7 @@ async function reposForAgent(
 }
 
 // A session one of the agent's conversations started, or one it was brought
-// into and follows (decision 56). `joined`: the latter; its coding turns run
+// into and follows (decision 57). `joined`: the latter; its coding turns run
 // on the asking person's plan, as a person's message there does.
 async function agentSession(agentId: string, sessionId: string) {
   const [session] = await db
@@ -1018,7 +1018,7 @@ export async function sweepUnreportedHelperRuns(): Promise<void> {
   }
 }
 
-// A session's coding turn ended (decision 56): the agents named in its reply
+// A session's coding turn ended (decision 57): the agents named in its reply
 // are brought in and woken there, and so is the agent whose brief started
 // the turn when it joined rather than started the session (a started one
 // hears through reportHelperTurn). Each reads the reply in its conversation
@@ -1090,7 +1090,7 @@ export async function briefingAgentId(
 const NOTED_AGENTS = 20
 
 // A session's first turn hears who the workspace's agents are, so its coding
-// agent can bring one in by writing its mention (decision 56).
+// agent can bring one in by writing its mention (decision 57).
 export async function sessionAgentsNote(
   workspaceId: string
 ): Promise<string | null> {

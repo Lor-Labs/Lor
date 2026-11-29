@@ -306,7 +306,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   // id is its mention (a chat can hold several). The server resolves only
   // people, so agents are added here.
   const channelAgents = useChannelAgentsContext()
-  // Any agent of the workspace can be named in a session (decision 56).
+  // Any agent of the workspace can be named in a session (decision 57).
   const { workspaceSlug } = useParams({ strict: false })
   const workspaceAgents = useAgentsById(workspaceSlug)
   const mentions = useMemo(() => {

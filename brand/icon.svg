@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<title>Lor app icon: three of them on black</title>
+<defs>
+  <linearGradient id="mid" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#bea4ff"/><stop offset="1" stop-color="#6431ee"/></linearGradient>
+  <linearGradient id="pale" x1="0.9" y1="0" x2="0.1" y2="1"><stop offset="0" stop-color="#f4ebff"/><stop offset="1" stop-color="#bb97f5"/></linearGradient>
+  <linearGradient id="deep" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#3a12bd"/><stop offset="1" stop-color="#9f7ff8"/></linearGradient>
+  <path id="body" d="M100 0C100 15.1 99.7 34.8 99 45.4C98.4 56 97.4 58.4 96.1 63.6C94.8 68.8 93.2 72.8 91.2 76.6C89.2 80.4 86.9 83.6 84.1 86.4C81.3 89.3 78.2 91.7 74.5 93.7C70.8 95.8 66.9 97.5 61.9 98.8C56.8 100.2 54.5 101.1 44.2 101.8C33.9 102.5 14.7 102.8 0 102.8C-14.7 102.8 -33.9 102.5 -44.2 101.8C-54.5 101.1 -56.8 100.2 -61.9 98.8C-66.9 97.5 -70.8 95.8 -74.5 93.7C-78.2 91.7 -81.3 89.3 -84.1 86.4C-86.9 83.6 -89.2 80.4 -91.2 76.6C-93.2 72.8 -94.8 68.8 -96.1 63.6C-97.4 58.4 -98.4 56 -99 45.4C-99.7 34.8 -100 15.1 -100 0C-100 -15.1 -99.7 -34.8 -99 -45.4C-98.4 -56 -97.4 -58.4 -96.1 -63.6C-94.8 -68.8 -93.2 -72.8 -91.2 -76.6C-89.2 -80.4 -86.9 -83.6 -84.1 -86.4C-81.3 -89.3 -78.2 -91.7 -74.5 -93.7C-70.8 -95.8 -66.9 -97.5 -61.9 -98.8C-56.8 -100.2 -54.5 -101.1 -44.2 -101.8C-33.9 -102.5 -14.7 -102.8 0 -102.8C14.7 -102.8 33.9 -102.5 44.2 -101.8C54.5 -101.1 56.8 -100.2 61.9 -98.8C66.9 -97.5 70.8 -95.8 74.5 -93.7C78.2 -91.7 81.3 -89.3 84.1 -86.4C86.9 -83.6 89.2 -80.4 91.2 -76.6C93.2 -72.8 94.8 -68.8 96.1 -63.6C97.4 -58.4 98.4 -56 99 -45.4C99.7 -34.8 100 -15.1 100 0Z"/>
+</defs>
+<g id="art">
+  <rect id="ground" width="1024" height="1024" fill="#000000"/>
+  <g transform="translate(226 152) rotate(-24) scale(2.54)">
+    <use href="#body" fill="url(#deep)"/>
+    <g fill="#07060f"><rect x="-38.6" y="10.2" width="29.9" height="52" rx="15"/><rect x="15.4" y="9.1" width="33.9" height="55.9" rx="16.9"/></g>
+  </g>
+  <g transform="translate(700 776) rotate(-24) scale(3.52)">
+    <use href="#body" fill="url(#mid)"/>
+    <g fill="#07060f"><rect x="-42" y="-73.3" width="29.5" height="61.4" rx="14.8"/><rect x="21.3" y="-71" width="26.7" height="56.8" rx="13.4"/></g>
+  </g>
+  <g transform="translate(232 912) rotate(14) scale(2.18)">
+    <use href="#body" fill="url(#pale)"/>
+    <g fill="#07060f"><rect x="-42.7" y="-58.3" width="28.4" height="56" rx="14.2"/><rect x="12.4" y="-57.8" width="32.1" height="58.7" rx="16.1"/></g>
+  </g>
+</g>
+</svg>

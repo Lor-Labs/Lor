@@ -89,7 +89,7 @@ function openSession(sessionId: string, replace: boolean) {
 // and first turn exist before the server confirms, and it opens at once.
 // Mirrors web's use-session-start.ts.
 export function useSessionStart(
-  // `noChat`: the workspace's sessions home (decision 55).
+  // `noChat`: the workspace's sessions home (decision 56).
   channel: { id: string; name: string | null; noChat?: boolean },
   // The New session screen gives its place to the session.
   { replace = false }: { replace?: boolean } = {}

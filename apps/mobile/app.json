@@ -3,7 +3,7 @@
     "name": "Lor",
     "slug": "lor",
     "owner": "lor-chat",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "lor",
@@ -50,7 +50,7 @@
         {
           "backgroundColor": "#FDFCF9",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76,
+          "imageWidth": 92,
           "dark": {
             "backgroundColor": "#0E0D0B",
             "image": "./assets/images/splash-icon.png"

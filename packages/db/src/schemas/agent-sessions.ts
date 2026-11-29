@@ -98,7 +98,7 @@ export const agentSession = pgTable(
       () => agentConversation.id,
       { onDelete: "set null" }
     ),
-    // The tool profile a person picked for it in New session (decision 55).
+    // The tool profile a person picked for it in New session (decision 56).
     // Null: the workspace default.
     agentProfileId: uuid("agent_profile_id").references(() => agentProfile.id, {
       onDelete: "set null",

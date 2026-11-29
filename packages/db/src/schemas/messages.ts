@@ -190,6 +190,11 @@ export const message = pgTable(
     turnEffort: text("turn_effort"),
     turnFast: boolean("turn_fast"),
 
+    // An agent post that asks the people it mentions for an answer it is
+    // waiting on (send_message's awaitsReply): "waiting on you" / Needs you
+    // for them until they reply. A mention alone is not a question.
+    awaitsReply: boolean("awaits_reply"),
+
     // file attachments as JSON array
     // [{ url, filename, size, contentType, width?, height? }]
     attachments: jsonb("attachments").$type<Attachment[]>().default([]),
@@ -468,7 +473,7 @@ export type SessionPullRequestPayload = {
 }
 
 // agent_task: which channel's agent wrote it, or the agent brought into the
-// session that wrote it (decision 56; the message is then its own).
+// session that wrote it (decision 57; the message is then its own).
 export type AgentTaskPayload = {
   channelName: string | null
   agentId?: string

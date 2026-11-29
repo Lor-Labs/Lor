@@ -12,8 +12,8 @@ import {
   nativeInference,
   nativeLanguageModel,
 } from "./byok"
+import { inGatewayCatalog } from "./live-models"
 import { LOR_MODEL, lorGatewayModel } from "./models"
-import { inGatewayCatalog } from "./session-core/pi-runtime"
 
 // Post-answer work (an agent's memory pass, write-back) runs on the agent's
 // model, paid by Lor credits or a workspace provider key, never on a
@@ -31,7 +31,7 @@ export async function autonomousInference(
   )) ?? {
     source: "lor",
     model:
-      settings.apiModel && inGatewayCatalog(settings.apiModel)
+      settings.apiModel && (await inGatewayCatalog(settings.apiModel))
         ? settings.apiModel
         : LOR_MODEL,
   }

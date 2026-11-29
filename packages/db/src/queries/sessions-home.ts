@@ -5,7 +5,7 @@ import { channel } from "../schemas/channels"
 type Executor = Pick<typeof db, "select" | "insert">
 
 // The workspace's hidden home for sessions that belong to no chat
-// (reference/agents-and-chats.md, decision 55): a `channel` row of kind
+// (reference/agents-and-chats.md, decision 56): a `channel` row of kind
 // "sessions" that holds their messages, plans and files. It is open to the
 // whole workspace, so anyone opens such a session by its link; no list shows
 // it and nobody writes in it.

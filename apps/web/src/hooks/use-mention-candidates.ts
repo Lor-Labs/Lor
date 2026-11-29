@@ -49,7 +49,7 @@ function useChannelAudience(workspaceSlug: string, channelId: string) {
 // by its name and creature (reference/always-on-agents.md, decision 32).
 // Session composers pass `agent: false`: there Lor is the session's agent.
 // They pass `allAgents` too: any agent of the workspace can be brought into
-// a session by name (decision 56).
+// a session by name (decision 57).
 export function useMentionCandidates(
   workspaceSlug: string,
   channelId: string,

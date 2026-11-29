@@ -1,6 +1,6 @@
 import { db, eq, schema } from "@repo/db"
 import { agentIdentityFor } from "@repo/utils/bestiary"
-import { STILLS } from "@repo/utils/face-stills"
+import { faceColor, faceRef } from "@repo/utils/faces"
 import { type DiscordButton, discordComponents } from "./discord"
 
 // The cards agents post in Discord places (reference/agents-and-chats.md,
@@ -56,6 +56,7 @@ export async function agentCardIdentity(agentId: string) {
       id: schema.agent.id,
       name: schema.agent.name,
       creature: schema.agent.creature,
+      color: schema.agent.color,
       role: schema.agent.role,
     })
     .from(schema.agent)
@@ -65,7 +66,7 @@ export async function agentCardIdentity(agentId: string) {
   return {
     name: identity.name,
     role: agent.role?.trim() || null,
-    accent: hex(STILLS[identity.creature].color),
+    accent: hex(faceColor(faceRef(identity.creature, identity.color))),
   }
 }
 

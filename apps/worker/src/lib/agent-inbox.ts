@@ -83,7 +83,7 @@ import {
   threadRoom,
   workspaceRoom,
 } from "@repo/realtime-types/rooms"
-import { creatureById, isCreatureId } from "@repo/utils/bestiary"
+import { creatureNoun, isCreatureId } from "@repo/utils/bestiary"
 import type { Emitter } from "@socket.io/redis-emitter"
 import type { Job, Queue } from "bullmq"
 import type { createClient } from "redis"
@@ -513,7 +513,7 @@ async function turnFunded(
 // archived, that the agent is in. Null otherwise (it was taken out since
 // the item was queued). No channel id: the turn is about no chat (a Loop
 // with none, reference/agents-and-chats.md §9), which an agent in no chat
-// at all can run too. A code session's conversation (decision 56) may be
+// at all can run too. A code session's conversation (decision 57) may be
 // about a channel the agent is not in: the session's, while the agent
 // follows the session.
 async function turnChannel(
@@ -1219,7 +1219,7 @@ function agentHooks(
     channelName: channel.name,
     agentName: channel.agentName,
     creature: isCreatureId(channel.agentCreature)
-      ? creatureById(channel.agentCreature).label
+      ? creatureNoun(channel.agentCreature)
       : "creature",
     otherChannels: channel.otherChannels,
     otherAgents: channel.otherAgents,
@@ -1275,7 +1275,13 @@ function agentHooks(
           }),
         }
       : {}),
-    sendMessage: async ({ content, startThread, channel: named, files }) => {
+    sendMessage: async ({
+      content,
+      startThread,
+      channel: named,
+      files,
+      awaitsReply,
+    }) => {
       const attached = files?.length
         ? await resolveAgentFiles(channel.workspaceId, files)
         : { attachments: [] }
@@ -1399,8 +1405,11 @@ function agentHooks(
         ...(attached.attachments.length
           ? { attachments: attached.attachments }
           : {}),
+        ...(awaitsReply ? { awaitsReply } : {}),
       })
       onSent()
+      // A question shows as waiting on its people now, not at the turn's end.
+      if (awaitsReply) notifyWorkspaceActivity(channel.workspaceId)
       // A reply to, or a thread under, a request's post in the chat goes on
       // with that request.
       if (conversation.kind === "request" && !threadRootId) {

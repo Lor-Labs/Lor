@@ -769,7 +769,7 @@ export type RespondContext = {
   // a helper session, or an Act session's chat agent. None: the workspace
   // default.
   toolAgentId?: string | null
-  // The tool profile a person picked for the session (decision 55), used
+  // The tool profile a person picked for the session (decision 56), used
   // when no agent's applies.
   toolProfileId?: string | null
   // Set on a request spoken in a voice call: binds show_in_call and the call
@@ -805,7 +805,7 @@ export type RespondContext = {
   // A fork's first turn: the session it was forked from.
   forkedFrom?: { sessionId: string; title: string }
   // A session's first turn: the workspace's agents, which its coding agent
-  // brings in by writing their mention (decision 56).
+  // brings in by writing their mention (decision 57).
   sessionAgentsNote?: string
   // Binds propose_loop (the worker owns the card posting + draft loop row
   // insert). Never set on the run that answers a loop fire or an Act event —
@@ -2949,7 +2949,7 @@ async function respondImpl(
   const policyAgentId =
     ctx.agent?.agentId ?? (await channelAgentId(ctx.channelId))
   // Whose memory this run reads and adds to: an agent's, on its own turns
-  // only. A session's coding agent is bare (decision 55): it reads the
+  // only. A session's coding agent is bare (decision 56): it reads the
   // workspace's memory and history with its tools, never an agent's facts
   // or journal.
   const memoryAgentId =
@@ -3034,7 +3034,7 @@ async function respondImpl(
         const pick = policy?.apiModel ?? ctx.turn?.model
         funding = (await keyFunding(ctx.workspaceId, pick)) ?? {
           source: "lor",
-          model: pick && inGatewayCatalog(pick) ? pick : LOR_MODEL,
+          model: pick && (await inGatewayCatalog(pick)) ? pick : LOR_MODEL,
         }
         if (pick?.startsWith("key:") && funding.source !== "byok")
           throw new InferenceConfigError(
@@ -3079,7 +3079,7 @@ async function respondImpl(
 
   // The agent's own tools on its turns, in the sessions it starts and in a
   // chat's Act sessions; else the profile picked for the session, else the
-  // workspace default (decisions 53 and 55). Profile reads fail closed to
+  // workspace default (decisions 53 and 56). Profile reads fail closed to
   // core tools, including resumed runs.
   const toolAgentId = ctx.agent?.agentId ?? ctx.toolAgentId ?? null
   const profileGrants = await (!toolAgentId && ctx.toolProfileId
@@ -3232,7 +3232,7 @@ async function respondImpl(
         ? planTools
         : {}),
       // An agent's memory, on its own turns
-      // (reference/agents-and-chats.md, decisions 25 and 55).
+      // (reference/agents-and-chats.md, decisions 25 and 56).
       ...(memoryAgentId ? agentMemoryTools : {}),
       ...(ctx.agent
         ? {

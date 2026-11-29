@@ -183,6 +183,8 @@ export async function postLorMessage(
     // The agent speaking, in a chat: the message's author is its bot user.
     agentId?: string
     attachments?: Attachment[]
+    // An agent post waiting on an answer from the people it mentions.
+    awaitsReply?: boolean
     // A session turn's picks, as a person's composer sends them: read by
     // the run this message triggers (an agent's brief to its session).
     turn?: {
@@ -212,6 +214,7 @@ export async function postLorMessage(
       threadRootId: input.threadRootId ?? null,
       excludedFromMemory: input.type === "event",
       attachments: input.attachments ?? [],
+      ...(input.awaitsReply ? { awaitsReply: true } : {}),
       ...(input.turn
         ? {
             turnModel: input.turn.model ?? null,

@@ -530,7 +530,7 @@ function AgentTaskMessage({ message }: { message: Message }) {
     channelName?: string | null
     agentId?: string
   } | null
-  // An agent brought into the session writes as itself (decision 56).
+  // An agent brought into the session writes as itself (decision 57).
   const joined = payload?.agentId ? agentsById.get(payload.agentId) : undefined
   const agent = joined
     ? { name: joined.name, creature: agentCreature(joined) }

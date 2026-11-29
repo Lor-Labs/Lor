@@ -11,7 +11,7 @@ import { useThemeColor } from "heroui-native/hooks"
 import { useState } from "react"
 import { Alert, ScrollView, Text, View } from "react-native"
 import Animated, { Keyframe } from "react-native-reanimated"
-import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg"
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg"
 import { ToolGlyph, toolKind } from "@/components/lor-tool-trail"
 import { Shimmer } from "@/components/shimmer"
 import { Button } from "@/components/ui/button"
@@ -32,27 +32,39 @@ import {
 import { api } from "@/lib/api"
 import { authClient } from "@/lib/auth-client"
 
-// Lor's brand mark (apps/web/public/lor-mark.svg).
+// Lor's mark: one of the little guys in the logo (brand/mark.svg).
 export function LorMark({ size }: { size: number }) {
   return (
-    <Svg height={(size * 470) / 776} viewBox="124 288 776 470" width={size}>
+    <Svg
+      height={(size * 205.6) / 200}
+      viewBox="-100 -102.8 200 205.6"
+      width={size}
+    >
       <Defs>
-        <LinearGradient
-          gradientUnits="userSpaceOnUse"
-          id="lor"
-          x1="512"
-          x2="512"
-          y1="288"
-          y2="758"
-        >
-          <Stop offset="0" stopColor="#5629e8" />
-          <Stop offset="0.45" stopColor="#8155f2" />
-          <Stop offset="1" stopColor="#cfa3f8" />
+        <LinearGradient id="lor" x1="0.1" x2="0.9" y1="0" y2="1">
+          <Stop offset="0" stopColor="#bea4ff" />
+          <Stop offset="1" stopColor="#6431ee" />
         </LinearGradient>
       </Defs>
       <Path
-        d="M 134.17 673.78 L 358.47 366.11 A 190.0 190.0 0 0 1 512.00 288.04 A 190.0 190.0 0 0 1 665.53 366.11 L 889.83 673.78 A 53.0 53.0 0 0 1 881.62 745.13 A 53.0 53.0 0 0 1 809.84 742.79 L 561.08 498.14 A 70.0 70.0 0 0 0 512.00 478.05 A 70.0 70.0 0 0 0 462.92 498.14 L 214.16 742.79 A 53.0 53.0 0 0 1 142.38 745.13 A 53.0 53.0 0 0 1 134.17 673.78 Z"
+        d="M100 0C100 15.1 99.7 34.8 99 45.4C98.4 56 97.4 58.4 96.1 63.6C94.8 68.8 93.2 72.8 91.2 76.6C89.2 80.4 86.9 83.6 84.1 86.4C81.3 89.3 78.2 91.7 74.5 93.7C70.8 95.8 66.9 97.5 61.9 98.8C56.8 100.2 54.5 101.1 44.2 101.8C33.9 102.5 14.7 102.8 0 102.8C-14.7 102.8 -33.9 102.5 -44.2 101.8C-54.5 101.1 -56.8 100.2 -61.9 98.8C-66.9 97.5 -70.8 95.8 -74.5 93.7C-78.2 91.7 -81.3 89.3 -84.1 86.4C-86.9 83.6 -89.2 80.4 -91.2 76.6C-93.2 72.8 -94.8 68.8 -96.1 63.6C-97.4 58.4 -98.4 56 -99 45.4C-99.7 34.8 -100 15.1 -100 0C-100 -15.1 -99.7 -34.8 -99 -45.4C-98.4 -56 -97.4 -58.4 -96.1 -63.6C-94.8 -68.8 -93.2 -72.8 -91.2 -76.6C-89.2 -80.4 -86.9 -83.6 -84.1 -86.4C-81.3 -89.3 -78.2 -91.7 -74.5 -93.7C-70.8 -95.8 -66.9 -97.5 -61.9 -98.8C-56.8 -100.2 -54.5 -101.1 -44.2 -101.8C-33.9 -102.5 -14.7 -102.8 0 -102.8C14.7 -102.8 33.9 -102.5 44.2 -101.8C54.5 -101.1 56.8 -100.2 61.9 -98.8C66.9 -97.5 70.8 -95.8 74.5 -93.7C78.2 -91.7 81.3 -89.3 84.1 -86.4C86.9 -83.6 89.2 -80.4 91.2 -76.6C93.2 -72.8 94.8 -68.8 96.1 -63.6C97.4 -58.4 98.4 -56 99 -45.4C99.7 -34.8 100 -15.1 100 0Z"
         fill="url(#lor)"
+      />
+      <Rect
+        fill="#07060f"
+        height={61.1}
+        rx={14.6}
+        width={29.2}
+        x={-35}
+        y={-55.3}
+      />
+      <Rect
+        fill="#07060f"
+        height={56.6}
+        rx={13.1}
+        width={26.1}
+        x={29}
+        y={-53.1}
       />
     </Svg>
   )

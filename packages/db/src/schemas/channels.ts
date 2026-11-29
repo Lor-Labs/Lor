@@ -43,7 +43,7 @@ export const channelAudienceEnum = pgEnum("channel_audience", [
 // and sessions, and no list in Lor shows it. Which outside channel it is:
 // `channel_discord_link`.
 // "sessions" is a workspace's one hidden home for sessions that belong to no
-// chat (decision 55): their messages, plans and files need a channel row,
+// chat (decision 56): their messages, plans and files need a channel row,
 // nobody writes in it, and anyone in the workspace opens such a session by
 // its link (queries/sessions-home.ts).
 export const channelKindEnum = pgEnum("channel_kind", [

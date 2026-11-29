@@ -29,7 +29,7 @@ function useAgentProfiles(workspaceSlug: string) {
 }
 
 // The tool profile a new session's coding agent works with
-// (reference/agents-and-chats.md, decision 55): one of the workspace's agent
+// (reference/agents-and-chats.md, decision 56): one of the workspace's agent
 // profiles, the default unless the person picks another. The pick is kept per
 // workspace on this device.
 export function useSessionToolProfile(workspaceSlug: string) {

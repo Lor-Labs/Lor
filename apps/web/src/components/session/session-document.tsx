@@ -837,7 +837,7 @@ export function SessionDocument({
                       onEdit: handleEdit,
                       onJumpToMessage: scroll.jumpToMessage,
                       mentionCandidates,
-                      // No chat to forward into (decision 55).
+                      // No chat to forward into (decision 56).
                       onForward:
                         channel?.kind === "sessions"
                           ? undefined

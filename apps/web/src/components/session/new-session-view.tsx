@@ -53,7 +53,7 @@ type SessionChannel = { id: string; name: string | null; noChat: boolean }
 // An empty code session, laid out like an agent home screen: a headline, a
 // strip on the prompt for the repo, the tool profile and the environment, and
 // only how-to-run controls inside the prompt. A session belongs to no chat
-// (reference/agents-and-chats.md, decision 55): it starts in the workspace's
+// (reference/agents-and-chats.md, decision 56): it starts in the workspace's
 // sessions home. Continuing a session stays where that one is, since its
 // context comes from there.
 export function NewSessionView({

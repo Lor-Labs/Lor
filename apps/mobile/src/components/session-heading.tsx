@@ -35,7 +35,7 @@ export function SessionHeading({
   title: string
   // Lor's title types out; a person's rename shows at once.
   generatedTitle: boolean
-  // Null: the session belongs to no chat (decision 55).
+  // Null: the session belongs to no chat (decision 56).
   channelName: string | null
   // A code session's repo and branch; a tap opens it on GitHub. A new
   // branch shows by name, but the link stays on its base: the branch is on

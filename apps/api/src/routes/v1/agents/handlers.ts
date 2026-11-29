@@ -45,6 +45,7 @@ function serializeAgent(agent: Agent, channelIds: string[]) {
     id: agent.id,
     name: agent.name,
     creature: agent.creature,
+    color: agent.color,
     role: agent.role,
     brief: agent.brief,
     model: agent.model,
@@ -77,7 +78,7 @@ async function workspaceAgent(
 // key pays for (`key:provider/model`, as the composer writes it).
 async function modelAvailable(workspaceId: string, model: string) {
   return (
-    isLorCreditModel(model) ||
+    (await isLorCreditModel(model)) ||
     (isTextChatModel(model) && Boolean(await keyFunding(workspaceId, model)))
   )
 }
@@ -235,6 +236,7 @@ export const createAgent: AppRouteHandler<CreateAgentRoute> = async (c) => {
     workspaceId: workspace.id,
     name,
     creature: body.creature,
+    color: body.color,
     role: body.role,
     brief: body.brief,
     createdById: currentUser.id,
@@ -326,6 +328,7 @@ export const updateAgent: AppRouteHandler<UpdateAgentRoute> = async (c) => {
       .set({
         ...(name !== undefined ? { name } : {}),
         ...(body.creature !== undefined ? { creature: body.creature } : {}),
+        ...(body.color !== undefined ? { color: body.color } : {}),
         // The agent learns its new name or brief from a change note, in each
         // of its channels.
         ...(identityChanged ? { identityUpdatedAt: now } : {}),

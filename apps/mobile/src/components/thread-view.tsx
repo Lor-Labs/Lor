@@ -989,7 +989,7 @@ export function ThreadView({
                 onEdit={archivedBar ? undefined : startEditing}
                 onPressAuthor={openAuthorProfile}
                 onReply={archivedBar ? undefined : startReply}
-                // No chat to forward into (decision 55).
+                // No chat to forward into (decision 56).
                 onForward={
                   lorSession && channelState.channel?.kind !== "sessions"
                     ? setForwarding
