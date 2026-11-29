@@ -323,10 +323,12 @@ function cachedSafeSchema<T extends object>(schema: T): T {
   return safe
 }
 
-// Anthropic rejects a request with more than 20 strict tools ("Too many
-// strict tools (23)"). Strict only adds grammar-constrained decoding (the AI
-// SDK still validates input), so tools past the cap are sent non-strict.
-const ANTHROPIC_MAX_STRICT_TOOLS = 20
+// Anthropic compiles every strict tool of a request into one grammar and
+// rejects the request (400) past these totals: "Too many strict tools (23)",
+// "Schemas contains too many optional parameters (36) ... (limit: 24)", and
+// the union cap. Strict only adds grammar-constrained decoding (the AI SDK
+// still validates input), so tools that do not fit are sent non-strict.
+const ANTHROPIC_STRICT_BUDGET = { tools: 20, optional: 24, unions: 16 }
 const servesAnthropic = (provider: string, modelId: string) =>
   provider.includes("anthropic") || /anthropic|claude/i.test(modelId)
 
@@ -334,20 +336,83 @@ type CallOptions = Parameters<
   NonNullable<LanguageModelV4Middleware["transformParams"]>
 >[0]["params"]
 type CallTool = NonNullable<CallOptions["tools"]>[number]
+type StrictCost = { optional: number; unions: number }
 
-function capStrictTools(tools: CallTool[]): CallTool[] {
-  let strict = 0
+const isUnion = (schema: Schema) =>
+  Array.isArray(schema.anyOf) ||
+  Array.isArray(schema.oneOf) ||
+  (Array.isArray(schema.type) && schema.type.length > 1)
+
+// Optional properties and union-typed parameters in one tool schema, counted
+// through nested objects, items, combinators and $refs. Each $ref target is
+// counted once (a grammar compiles a definition once), which also stops loops.
+function strictCost(input: unknown): StrictCost {
+  const cost = { optional: 0, unions: 0 }
+  if (!isSchema(input)) return cost
+  const visited = new Set<string>()
+  const walk = (schema: unknown): void => {
+    if (Array.isArray(schema)) {
+      for (const item of schema) walk(item)
+      return
+    }
+    if (!isSchema(schema)) return
+    if (typeof schema.$ref === "string") {
+      const target = resolveRef(input, schema.$ref)
+      if (target && !visited.has(target.key)) {
+        visited.add(target.key)
+        walk(target.schema)
+      }
+    }
+    if (isUnion(schema)) cost.unions++
+    if (isSchema(schema.properties)) {
+      const required = Array.isArray(schema.required) ? schema.required : []
+      for (const [key, value] of Object.entries(schema.properties)) {
+        if (!required.includes(key)) cost.optional++
+        walk(value)
+      }
+    }
+    walk(schema.items)
+    walk(schema.prefixItems)
+    walk(schema.additionalItems)
+    walk(schema.additionalProperties)
+    for (const key of SCHEMA_LISTS) walk(schema[key])
+  }
+  walk(input)
+  return cost
+}
+
+const strictCosts = new WeakMap<object, StrictCost>()
+function cachedStrictCost(schema: object): StrictCost {
+  let cost = strictCosts.get(schema)
+  if (!cost) {
+    cost = strictCost(schema)
+    strictCosts.set(schema, cost)
+  }
+  return cost
+}
+
+// Greedy in tool order: a tool stays strict only if it fits every remaining
+// budget, so a heavy tool that does not fit leaves room for lighter ones.
+function budgetStrictTools(tools: CallTool[]): CallTool[] {
+  const used = { tools: 0, optional: 0, unions: 0 }
+  const max = ANTHROPIC_STRICT_BUDGET
   return tools.map((tool) => {
     if (tool.type !== "function" || tool.strict !== true) return tool
-    strict++
-    return strict > ANTHROPIC_MAX_STRICT_TOOLS
-      ? { ...tool, strict: false }
-      : tool
+    const cost = cachedStrictCost(tool.inputSchema)
+    const fits =
+      used.tools + 1 <= max.tools &&
+      used.optional + cost.optional <= max.optional &&
+      used.unions + cost.unions <= max.unions
+    if (!fits) return { ...tool, strict: false }
+    used.tools++
+    used.optional += cost.optional
+    used.unions += cost.unions
+    return tool
   })
 }
 
 // Per-provider tool limits: Gemini's $ref loop rule (Vertex BYOK and Gateway
-// google/* models) and Anthropic's strict tool cap.
+// google/* models) and Anthropic's strict grammar budget.
 export const providerToolLimitsMiddleware: LanguageModelV4Middleware = {
   specificationVersion: "v4",
   async transformParams({ params, model }) {
@@ -360,7 +425,7 @@ export const providerToolLimitsMiddleware: LanguageModelV4Middleware = {
           : tool
       )
     if (servesAnthropic(model.provider, model.modelId))
-      tools = capStrictTools(tools)
+      tools = budgetStrictTools(tools)
     return tools === params.tools ? params : { ...params, tools }
   },
 }
