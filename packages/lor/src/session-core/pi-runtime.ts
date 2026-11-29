@@ -39,7 +39,7 @@ import {
   type UserModelMessage,
 } from "ai"
 import { aiRuntimeContext, aiTelemetry } from "../ai-observability"
-import { catalogModel } from "../live-models"
+import { catalogModel, loadModelCatalog } from "../live-models"
 import {
   checkCompatibility,
   type HarnessBinding,
@@ -699,6 +699,7 @@ export async function runPiTurn(input: PiTurnInput): Promise<PiTurnResult> {
   }
 
   const provider = input.nativeProvider ?? GATEWAY_PROVIDER
+  await loadModelCatalog()
   const probe: TurnProbe = {}
   const agent = new HarnessAgent({
     harness: createPi({

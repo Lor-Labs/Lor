@@ -94,9 +94,10 @@ export async function keyFunding(
 ): Promise<Extract<InferenceFunding, { source: "byok" }> | null> {
   const picked = pick ? parseKeyModelId(pick) : null
   if (!picked) return null
+  // Only Vertex AI adds models from the live Gateway list.
   const [key] = await Promise.all([
     workspaceInferenceKeyRef(workspaceId, picked.provider),
-    loadModelCatalog(),
+    picked.provider === "google-vertex" ? loadModelCatalog() : null,
   ])
   if (!key || !keyModels(key.config).some((m) => m.id === picked.model))
     return null
