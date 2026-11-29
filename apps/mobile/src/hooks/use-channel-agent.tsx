@@ -1,5 +1,5 @@
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { TypingIndicatorEvent } from "@repo/realtime-types"
+import type { AgentNeed, TypingIndicatorEvent } from "@repo/realtime-types"
 import type { CreatureId, CreatureState } from "@repo/utils/bestiary"
 import {
   createContext,
@@ -96,6 +96,11 @@ const NO_AGENTS: ChannelAgent[] = []
 const ChannelAgentsContext = createContext<ChannelAgent[]>(NO_AGENTS)
 // Apart from who it is, so a change of state doesn't re-render every message.
 const ChannelAgentStateContext = createContext<CreatureState>("asleep")
+// What "waiting on you" points at: an approval first, else the newest question.
+const ChannelAgentNeedContext = createContext<AgentNeed | null>(null)
+// Every approval and question waiting on the person here, newest first.
+const NO_NEEDS: AgentNeed[] = []
+const ChannelAgentNeedsContext = createContext<AgentNeed[]>(NO_NEEDS)
 // A text channel with no agent: plain human chat, where nothing answers @Lor.
 const NoChannelAgentContext = createContext(false)
 // Every agent in the workspace, so one that has left the chat keeps its name.
@@ -155,8 +160,10 @@ export function ChannelAgentProvider({
   )
   const activity = useAgentActivity(workspace?.id, channelId)
   const working = useAgentWorking(channelId, Boolean(activity?.agentWorking))
-  const needsYou = Boolean(activity?.agentNeeds.length)
-  const state: CreatureState = needsYou
+  const needs = activity?.agentNeeds ?? NO_NEEDS
+  const need =
+    needs.find((item) => item.kind === "approval") ?? needs[0] ?? null
+  const state: CreatureState = need
     ? "needs_you"
     : working
       ? "working"
@@ -165,13 +172,19 @@ export function ChannelAgentProvider({
     <ChannelAgentContext value={agent}>
       <ChannelAgentsContext value={agents}>
         <ChannelAgentStateContext value={state}>
-          <NoChannelAgentContext
-            value={channel?.type === "text" && channel.agentIds.length === 0}
-          >
-            <WorkspaceAgentsContext value={workspaceAgents}>
-              {children}
-            </WorkspaceAgentsContext>
-          </NoChannelAgentContext>
+          <ChannelAgentNeedContext value={need}>
+            <ChannelAgentNeedsContext value={needs}>
+              <NoChannelAgentContext
+                value={
+                  channel?.type === "text" && channel.agentIds.length === 0
+                }
+              >
+                <WorkspaceAgentsContext value={workspaceAgents}>
+                  {children}
+                </WorkspaceAgentsContext>
+              </NoChannelAgentContext>
+            </ChannelAgentNeedsContext>
+          </ChannelAgentNeedContext>
         </ChannelAgentStateContext>
       </ChannelAgentsContext>
     </ChannelAgentContext>
@@ -214,6 +227,22 @@ export function useMessageAgent(
 
 export function useChannelAgentState() {
   return useContext(ChannelAgentStateContext)
+}
+
+export function useChannelAgentNeed() {
+  return useContext(ChannelAgentNeedContext)
+}
+
+export function useChannelAgentNeeds() {
+  return useContext(ChannelAgentNeedsContext)
+}
+
+// What waits on the person, said plainly, so nobody looks for an approval
+// card when the agent only asked them something.
+export function agentNeedText(need: AgentNeed) {
+  return need.kind === "approval"
+    ? "needs your approval"
+    : "asked you a question"
 }
 
 // False outside a channel (sessions), where Lor is the session's agent.

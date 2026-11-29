@@ -1221,7 +1221,13 @@ function agentHooks(
           }),
         }
       : {}),
-    sendMessage: async ({ content, startThread, channel: named, files }) => {
+    sendMessage: async ({
+      content,
+      startThread,
+      channel: named,
+      files,
+      awaitsReply,
+    }) => {
       const attached = files?.length
         ? await resolveAgentFiles(channel.workspaceId, files)
         : { attachments: [] }
@@ -1345,8 +1351,11 @@ function agentHooks(
         ...(attached.attachments.length
           ? { attachments: attached.attachments }
           : {}),
+        ...(awaitsReply ? { awaitsReply } : {}),
       })
       onSent()
+      // A question shows as waiting on its people now, not at the turn's end.
+      if (awaitsReply) notifyWorkspaceActivity(channel.workspaceId)
       // A reply to, or a thread under, a request's post in the chat goes on
       // with that request.
       if (conversation.kind === "request" && !threadRootId) {

@@ -46,6 +46,8 @@ import {
 import { useAuthorProfileSheet } from "@/hooks/use-author-profile-sheet"
 import {
   AGENT_STATE_TEXT,
+  agentNeedText,
+  useChannelAgentNeed,
   useChannelAgentState,
 } from "@/hooks/use-channel-agent"
 import { useChannelDetail } from "@/hooks/use-channel-detail"
@@ -129,6 +131,7 @@ function ChatDetails({
   const canManage = permissions.canUpdateChannel
   const agents = useAgents(workspaceSlug)
   const state = useChannelAgentState()
+  const need = useChannelAgentNeed()
   const people = useChatPeople(workspaceSlug, channel.id)
   const peopleChanges = useChatPeopleChanges(workspaceSlug, channel.id)
   const { archive, unarchive } = useChatArchive(workspaceSlug)
@@ -437,7 +440,9 @@ function ChatDetails({
                     trailing={
                       here.length === 1 && state !== "asleep" ? (
                         <Text className="text-xs text-accent">
-                          {AGENT_STATE_TEXT[state].replace(/^is /, "")}
+                          {need
+                            ? agentNeedText(need)
+                            : AGENT_STATE_TEXT[state].replace(/^is /, "")}
                         </Text>
                       ) : undefined
                     }
