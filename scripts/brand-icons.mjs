@@ -177,6 +177,25 @@ for (const [name, size] of [
   write(`${icons}/${name}`, await tileAt(size))
 }
 write(`${icons}/icon.ico`, await icoOf([16, 24, 32, 48, 64, 256]))
+// macOS draws an .icns as it is, with no mask: the tile sits on Apple's
+// grid (824 of 1024, clear margin) or it shows larger than every other Dock
+// icon. `tauri dev` and macOS before 26 use this file; a bundle on 26 uses
+// the Liquid Glass icon instead.
+const macSource = join(tmpdir(), "lor-icon-mac-1024.png")
+const macIcons = join(tmpdir(), "lor-icon-mac")
+writeFileSync(
+  macSource,
+  await sharp(await tileAt(824))
+    .extend({ top: 100, bottom: 100, left: 100, right: 100, background: CLEAR })
+    .png()
+    .toBuffer()
+)
+execFileSync(
+  "pnpm",
+  ["--filter", "desktop", "exec", "tauri", "icon", macSource, "-o", macIcons],
+  { cwd: root, stdio: "ignore" }
+)
+write(`${icons}/icon.icns`, readFileSync(join(macIcons, "icon.icns")))
 // The Liquid Glass source: the three as its one layer, as
 // plain paths in case Icon Composer's SVG import does not follow <use>.
 const body = icon.match(/<path id="body" d="([^"]+)"\/>/)?.[1]
