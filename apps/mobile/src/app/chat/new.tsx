@@ -32,7 +32,14 @@ import { authClient } from "@/lib/auth-client"
 // it and join. Left unnamed, it is called by who is in it. As web's
 // new-chat-view.tsx, in a sheet like a new message.
 
-const LIST = new Intl.ListFormat("en", { type: "conjunction" })
+// "Ana", "Ana and Bo", "Ana, Bo, and Cy". Not Intl.ListFormat, which Hermes
+// lacks: constructing it crashed the app on load.
+const LIST = {
+  format: (names: string[]) =>
+    names.length <= 2
+      ? names.join(" and ")
+      : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`,
+}
 // Past this many people the picker gets a search field.
 const SEARCH_FROM = 12
 
