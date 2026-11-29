@@ -289,7 +289,16 @@ is its own `channel_member` rows, each with that person's pin and hide
 (`packages/db/src/queries/chat-members.ts`, `apps/api/src/routes/v1/chats`,
 `apps/web/src/components/sidebar/chat-panel`); `db:push` moves an earlier
 `chat_member` table over (`chat-member-table.ts`) and, after the push, fills
-chats nobody is in (`chat-members.ts`). Listeners are built (decisions 40
+chats nobody is in (`chat-members.ts`). A session a person starts is bare
+and belongs to no chat (decision 56, 2026-11-29): it is kept in the
+workspace's hidden sessions home (`channel.kind = "sessions"`,
+`packages/db/src/queries/sessions-home.ts`), works with a tool profile
+picked in New session (`agent_session.agent_profile_id`) and borrows no
+agent's memory, on web and mobile; it needs `db:push`. Between Pinned and Recent the sidebar
+lists those and the sessions a person started in a chat (`isOwnSession`,
+LOR-177); the rest stay under their chat. An agent joins a session
+by mention or from its subscribers and answers there as itself (decision
+57, `addSessionMessageToAgentInbox`, `wakeSessionAgents`). Listeners are built (decisions 40
 to 42): an incoming connector event or webhook is heard by one or several
 agents (`connector_trigger.agent_id`, each with a Jev `filter` and a
 `notify` switch), set up on the connector's page with a suggested agent

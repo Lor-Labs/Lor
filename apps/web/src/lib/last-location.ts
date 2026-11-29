@@ -54,13 +54,15 @@ export function readLastSessionId(workspaceSlug: string): string | null {
   return safeGet(lastSessionKey(workspaceSlug))
 }
 
-// A session also counts as being in its channel, so New session preselects it.
+// A session in a chat also counts as being in that chat. One with no chat
+// (`channelId` null) leaves the remembered chat alone: its channel is the
+// hidden sessions home, which is no place to land.
 export function writeLastSession(
   workspaceSlug: string,
   sessionId: string,
-  channelId: string
+  channelId: string | null
 ) {
-  safeSet(lastChannelKey(workspaceSlug), channelId)
+  if (channelId) safeSet(lastChannelKey(workspaceSlug), channelId)
   safeSet(lastSessionKey(workspaceSlug), sessionId)
 }
 

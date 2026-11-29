@@ -221,7 +221,9 @@ export function ChannelSessionRows({
   onOpenSession,
   openedSessionId = null,
 }: {
-  channelId: string
+  // The Home list's own sessions come from several chats, so it passes each
+  // row's channel.
+  channelId: string | ((session: SidebarSession) => string)
   sessions: SidebarSession[] | undefined
   collapsed: boolean
   // Under the rows: the sessions_intro hint, on the first channel with any.
@@ -259,7 +261,9 @@ export function ChannelSessionRows({
           layout={LIST_REFLOW}
         >
           <SessionRow
-            channelId={channelId}
+            channelId={
+              typeof channelId === "string" ? channelId : channelId(session)
+            }
             onOpen={onOpenSession}
             selected={openedSessionId === session.id}
             session={session}

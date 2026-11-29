@@ -1,9 +1,11 @@
-import { asc, db, eq, schema } from "@repo/db"
+import { and, asc, db, eq, inArray, schema } from "@repo/db"
+import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
 import {
   addInboxMessage,
   agentsInThread,
   soloAgentFor,
 } from "@repo/lor/channel-agent"
+import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
 import type { RealtimeMessage } from "@repo/realtime-types"
 import {
   AGENT_INBOX_BATCH_MS,
@@ -111,4 +113,63 @@ export async function addChatMessageToAgentInbox(args: {
       .catch(() => {})
   }
   return addressed
+}
+
+// A message in a session that names agents, or replies to one, wakes those
+// agents there (reference/agents-and-chats.md, decision 57): any agent of
+// the workspace, in the session's chat or not. Each is added to the
+// session's followers and answers in it, in a conversation of its own for
+// the session (its thread root). The coding agent stays out of such a
+// message (sessionMessageRunsLor). A message that names nobody wakes no
+// agent. Returns the agents woken, for the typing signal.
+export async function addSessionMessageToAgentInbox(args: {
+  workspaceId: string
+  channelId: string
+  threadRootId: string
+  message: RealtimeMessage
+  queue: Queue<AgentInboxFlushJobData | AgentInboxClassifyJobData>
+}): Promise<{ id: string; name: string }[]> {
+  const wanted = new Set(
+    extractDirectMentionUserIds(args.message.content ?? "")
+  )
+  const repliedTo = args.message.referencedMessage?.author.id
+  if (repliedTo) wanted.add(repliedTo)
+  wanted.delete(args.message.author.id)
+  if (wanted.size === 0) return []
+  const agents = await db
+    .select({ id: schema.agent.id, name: schema.agent.name })
+    .from(schema.agent)
+    .where(
+      and(
+        eq(schema.agent.workspaceId, args.workspaceId),
+        inArray(schema.agent.id, [...wanted])
+      )
+    )
+  if (agents.length === 0) return []
+  await subscribeToThread(
+    args.threadRootId,
+    agents.map((agent) => agent.id)
+  )
+  const woken: { id: string; name: string }[] = []
+  for (const agent of agents) {
+    const conversationId = await addInboxMessage({
+      workspaceId: args.workspaceId,
+      channelId: args.channelId,
+      agentId: agent.id,
+      messageId: args.message.id,
+      lane: "wake",
+    })
+    if (!conversationId) continue
+    woken.push(agent)
+    await args.queue
+      .add(
+        AGENT_INBOX_FLUSH_JOB,
+        { conversationId },
+        { delay: AGENT_INBOX_BATCH_MS }
+      )
+      .catch((err: unknown) =>
+        logger.warn({ err, conversationId }, "Session agent wake failed")
+      )
+  }
+  return woken
 }

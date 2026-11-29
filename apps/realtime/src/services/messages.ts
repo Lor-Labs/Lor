@@ -64,6 +64,7 @@ export type NewSessionInput = Pick<
   | "title"
   | "contextMessageIds"
   | "subscriberIds"
+  | "agentProfileId"
 > & {
   // "Continue in Code": the source session's thread, which gets the event.
   sourceThreadRootId?: string

@@ -2,7 +2,8 @@
 // so the art is edited in one place: `pnpm brand:icons`.
 //
 //   brand/icon.svg        the app icon: three of them on black, full bleed
-//   brand/icon-small.svg  the same for 48 px and under (larger heads)
+//   brand/icon-small.svg  larger heads for 48 px and under; not used for now:
+//                         its heads sit too close, so every size takes icon.svg
 //   brand/icon-mono.svg   one colour, for themed and tinted icons
 //   brand/mark.svg        one of them: the inline mark beside Lor's name
 //   brand/huddle.svg      the three with no tile: beside Lor's name, on
@@ -28,7 +29,6 @@ const sharp = createRequire(join(root, "packages/lor/package.json"))("sharp")
 
 const master = (name) => readFileSync(join(root, "brand", name), "utf8")
 const icon = master("icon.svg")
-const iconSmall = master("icon-small.svg")
 const mono = master("icon-mono.svg")
 const mark = master("mark.svg")
 const huddle = master("huddle.svg")
@@ -95,9 +95,7 @@ function ico(images) {
   return Buffer.concat([header, ...entries, ...images.map(({ data }) => data)])
 }
 
-// Three stop being countable under about 48 px, so small sizes take the
-// larger heads.
-const tileAt = (size) => png(tile(size <= 48 ? iconSmall : icon), size)
+const tileAt = (size) => png(tile(icon), size)
 const icoOf = async (sizes) =>
   ico(
     await Promise.all(
@@ -106,13 +104,13 @@ const icoOf = async (sizes) =>
   )
 
 // Web app and marketing site.
-write("apps/web/public/favicon.svg", tile(iconSmall))
+write("apps/web/public/favicon.svg", tile(icon))
 write("apps/web/public/favicon.ico", await icoOf([16, 32, 48]))
 write("apps/web/public/lor-icon.png", await tileAt(1024))
 write("apps/web/public/lor-mark.svg", mark)
 write("apps/web/public/lor-mark.png", await png(mark, 1024))
 write("apps/web/public/lor-huddle.svg", huddle)
-write("apps/www/public/lor-icon.svg", tile(iconSmall))
+write("apps/www/public/lor-icon.svg", tile(icon))
 write("apps/www/public/lor-icon.png", await tileAt(1024))
 
 // Mobile (Expo): iOS masks the icon itself, so these are full bleed.
@@ -168,7 +166,7 @@ execFileSync(
   ],
   { cwd: root, stdio: "inherit" }
 )
-// Then the small ones again, with the larger heads.
+// Then the small ones again, drawn from the vector, not scaled by the CLI.
 for (const [name, size] of [
   ["32x32.png", 32],
   ["Square30x30Logo.png", 30],

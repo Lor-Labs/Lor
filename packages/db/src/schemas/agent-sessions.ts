@@ -12,6 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core"
 import { agentConversation } from "./agent-conversations"
+import { agentProfile } from "./agent-profiles"
 import { channel } from "./channels"
 import { connectorTrigger } from "./connector-triggers"
 import { environment } from "./environments"
@@ -97,6 +98,11 @@ export const agentSession = pgTable(
       () => agentConversation.id,
       { onDelete: "set null" }
     ),
+    // The tool profile a person picked for it in New session (decision 56).
+    // Null: the workspace default.
+    agentProfileId: uuid("agent_profile_id").references(() => agentProfile.id, {
+      onDelete: "set null",
+    }),
     mode: agentSessionModeEnum("mode").notNull().default("chat"),
     // Fixed when the session starts: each harness keeps its own native
     // conversation, so a session never switches.

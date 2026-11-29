@@ -35,7 +35,8 @@ export function SessionHeading({
   title: string
   // Lor's title types out; a person's rename shows at once.
   generatedTitle: boolean
-  channelName: string
+  // Null: the session belongs to no chat (decision 56).
+  channelName: string | null
   // A code session's repo and branch; a tap opens it on GitHub. A new
   // branch shows by name, but the link stays on its base: the branch is on
   // GitHub only after the session's first push.
@@ -64,17 +65,19 @@ export function SessionHeading({
         <TypewriterText animate={generatedTitle} text={title} />
       </Text>
       <View className="mt-three flex-row flex-wrap items-center gap-x-three gap-y-[6px]">
-        <Fact>
-          <HugeiconsIcon
-            color={muted}
-            icon={HashtagIcon}
-            size={14}
-            strokeWidth={2}
-          />
-          <Text className="shrink text-sm text-muted" numberOfLines={1}>
-            {channelName}
-          </Text>
-        </Fact>
+        {channelName ? (
+          <Fact>
+            <HugeiconsIcon
+              color={muted}
+              icon={HashtagIcon}
+              size={14}
+              strokeWidth={2}
+            />
+            <Text className="shrink text-sm text-muted" numberOfLines={1}>
+              {channelName}
+            </Text>
+          </Fact>
+        ) : null}
         <Fact>
           {starter ? (
             <Avatar

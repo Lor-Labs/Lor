@@ -6,11 +6,13 @@ import {
   db,
   desc,
   eq,
+  exists,
   inArray,
   isNotNull,
   LOR_USER_ID,
   lt,
   notExists,
+  or,
   schema,
   sql,
 } from "@repo/db"
@@ -20,11 +22,13 @@ import {
   HarnessAccountLimitError,
   PLAN_LIMIT_AGENT_HINT,
 } from "@repo/db/queries/personal-accounts"
+import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
 import type { HarnessAccountRoute } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { createSession, toRealtimeAgentSession } from "@repo/lor/agent-sessions"
 import {
   type AgentSessionTools,
+  addInboxMessage,
   addInboxNote,
   type SessionPicks,
 } from "@repo/lor/channel-agent"
@@ -50,6 +54,7 @@ import {
   sessionModelCatalog,
 } from "@repo/lor/model-catalog"
 import { loadThreadSummary } from "@repo/messaging"
+import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
 import type { ServerToClientEvents } from "@repo/realtime-types/events"
 import {
   AGENT_INBOX_BATCH_MS,
@@ -132,16 +137,39 @@ async function reposForAgent(
       }
 }
 
-// A session one of the agent's conversations started: they all see the
-// same sessions under "Open right now". Another agent's are not its own.
+// A session one of the agent's conversations started, or one it was brought
+// into and follows (decision 57). `joined`: the latter; its coding turns run
+// on the asking person's plan, as a person's message there does.
 async function agentSession(agentId: string, sessionId: string) {
   const [session] = await db
-    .select()
+    .select({
+      session: schema.agentSession,
+      started: sql<boolean>`${sessionStartedByAgent(agentId)}`,
+    })
     .from(schema.agentSession)
     .where(
-      and(eq(schema.agentSession.id, sessionId), sessionStartedByAgent(agentId))
+      and(
+        eq(schema.agentSession.id, sessionId),
+        or(
+          sessionStartedByAgent(agentId),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(schema.threadSubscription)
+              .where(
+                and(
+                  eq(
+                    schema.threadSubscription.threadRootId,
+                    schema.agentSession.threadRootId
+                  ),
+                  eq(schema.threadSubscription.userId, agentId)
+                )
+              )
+          )
+        )
+      )
     )
-  return session ?? null
+  return session ? { ...session.session, joined: !session.started } : null
 }
 
 async function activeRun(threadRootId: string) {
@@ -270,6 +298,16 @@ function routeError(err: unknown) {
     : "Couldn't select an account for this session."
 }
 
+async function agentName(agentId: string) {
+  const [row] = await db
+    .select({ name: schema.agent.name })
+    .from(schema.agent)
+    .where(eq(schema.agent.id, agentId))
+  return row?.name ?? "Agent"
+}
+
+const NO_SESSION = "No session you started or were brought into has that id."
+
 // The agent's brief or follow-up, as the session's next turn.
 async function runTask(
   deps: SessionToolDeps,
@@ -281,15 +319,21 @@ async function runTask(
   channelName: string | null,
   task: string,
   harnessAccount: TaskRoute,
-  picks: SessionPicks = {}
+  picks: SessionPicks = {},
+  // An agent brought into the session: the brief is its own message.
+  joined?: { agentId: string; name: string }
 ): Promise<"started" | "busy" | "failed"> {
   const { messageId } = await postLorMessage(deps, {
+    ...(joined ? { agentId: joined.agentId } : {}),
     channelId: session.channelId,
     threadRootId: session.threadRootId,
     content: task,
     type: "event",
     eventType: "agent_task",
-    eventPayload: { channelName },
+    eventPayload: {
+      channelName,
+      ...(joined ? { agentId: joined.agentId, agentName: joined.name } : {}),
+    },
     silent: true,
     // Read by the turn it starts, like a person's composer picks.
     turn: {
@@ -615,7 +659,7 @@ export function agentSessionExecutors(
 
     check: async ({ sessionId }) => {
       const session = await agentSession(args.agentId, sessionId)
-      if (!session) return { error: "No session you started has that id." }
+      if (!session) return { error: NO_SESSION }
       const [run, pending, lastRun, reply] = await Promise.all([
         activeRun(session.threadRootId),
         db
@@ -677,7 +721,7 @@ export function agentSessionExecutors(
 
     message: async ({ sessionId, message, ...picks }) => {
       const session = await agentSession(args.agentId, sessionId)
-      if (!session) return { error: "No session you started has that id." }
+      if (!session) return { error: NO_SESSION }
       if (session.archivedAt) {
         return { error: "That session is archived. Start a new one." }
       }
@@ -688,8 +732,10 @@ export function agentSessionExecutors(
         }
       }
       // A session from Discord goes on on its owner's plan, wherever the
-      // follow-up comes from.
+      // follow-up comes from. One the agent joined goes on as a person's
+      // message there does: on the asking person's own plan.
       const place = await isPlace(session.channelId)
+      const personal = place || session.joined
       // An earlier Pi session keeps running on Pi; nothing to resolve.
       let route: TaskRoute
       if (isCodeSessionHarness(session.harness)) {
@@ -698,9 +744,12 @@ export function agentSessionExecutors(
             await resolveCodeSessionPayer({
               workspaceId,
               agentId: args.agentId,
-              requestUserId: place ? session.creatorId : args.requestUserId,
+              requestUserId: place
+                ? session.creatorId
+                : (args.requestUserId ??
+                  (session.joined ? session.creatorId : null)),
               wanted: session.harness,
-              personalOnly: place,
+              personalOnly: personal,
             })
           ).route
         } catch (err) {
@@ -722,7 +771,11 @@ export function agentSessionExecutors(
         channelName,
         message,
         route,
-        picks
+        picks,
+        // A joined agent hears how the turn went (reportJoinedAgentTurn).
+        session.joined
+          ? { agentId: args.agentId, name: await agentName(args.agentId) }
+          : undefined
       )
       if (started === "started") {
         void updateSessionCard(session.id, { state: "working" }).catch(() => {})
@@ -739,7 +792,7 @@ export function agentSessionExecutors(
 
     stop: async ({ sessionId }) => {
       const session = await agentSession(args.agentId, sessionId)
-      if (!session) return { error: "No session you started has that id." }
+      if (!session) return { error: NO_SESSION }
       const run = await activeRun(session.threadRootId)
       if (!run) return { ok: true, note: "It was not working." }
       if (run.state === "queued") {
@@ -963,4 +1016,113 @@ export async function sweepUnreportedHelperRuns(): Promise<void> {
       logger.error({ err, runId: run.id }, "Unreported helper run sweep failed")
     )
   }
+}
+
+// A session's coding turn ended (decision 57): the agents named in its reply
+// are brought in and woken there, and so is the agent whose brief started
+// the turn when it joined rather than started the session (a started one
+// hears through reportHelperTurn). Each reads the reply in its conversation
+// for the session and answers in the session.
+export async function wakeSessionAgents(
+  queue: Queue<AgentInboxFlushJobData>,
+  args: {
+    workspaceId: string
+    channelId: string
+    threadRootId: string
+    replyMessageId: string
+    reply: string
+    briefedBy: string | null
+  }
+): Promise<void> {
+  const wanted = new Set(extractDirectMentionUserIds(args.reply))
+  if (args.briefedBy) wanted.add(args.briefedBy)
+  if (wanted.size === 0) return
+  const agents = await db
+    .select({ id: schema.agent.id })
+    .from(schema.agent)
+    .where(
+      and(
+        eq(schema.agent.workspaceId, args.workspaceId),
+        inArray(schema.agent.id, [...wanted])
+      )
+    )
+  if (agents.length === 0) return
+  await subscribeToThread(
+    args.threadRootId,
+    agents.map((agent) => agent.id)
+  )
+  // Every inbox row before any wake is queued, so one failed enqueue can't
+  // keep the others from the reply; the stranded-inbox sweep flushes it.
+  const conversations: string[] = []
+  for (const agent of agents) {
+    const conversationId = await addInboxMessage({
+      workspaceId: args.workspaceId,
+      channelId: args.channelId,
+      agentId: agent.id,
+      messageId: args.replyMessageId,
+      lane: "wake",
+    })
+    if (conversationId) conversations.push(conversationId)
+  }
+  for (const conversationId of conversations) {
+    await queue
+      .add(
+        AGENT_INBOX_FLUSH_JOB,
+        { conversationId },
+        {
+          delay: AGENT_INBOX_BATCH_MS,
+          removeOnComplete: true,
+          removeOnFail: 100,
+        }
+      )
+      .catch((err: unknown) =>
+        logger.warn({ err, conversationId }, "Session agent wake failed")
+      )
+  }
+}
+
+// The agent that wrote a turn's brief, when it joined the session rather
+// than started it (its agent_task names it).
+export async function briefingAgentId(
+  triggerMessageId: string | null | undefined
+): Promise<string | null> {
+  if (!triggerMessageId) return null
+  const [row] = await db
+    .select({ payload: schema.message.eventPayload })
+    .from(schema.message)
+    .where(
+      and(
+        eq(schema.message.id, triggerMessageId),
+        eq(schema.message.eventType, "agent_task")
+      )
+    )
+  const payload = row?.payload as { agentId?: string } | null | undefined
+  return payload?.agentId ?? null
+}
+
+const NOTED_AGENTS = 20
+
+// A session's first turn hears who the workspace's agents are, so its coding
+// agent can bring one in by writing its mention (decision 57).
+export async function sessionAgentsNote(
+  workspaceId: string
+): Promise<string | null> {
+  const agents = await db
+    .select({
+      id: schema.agent.id,
+      name: schema.agent.name,
+      role: schema.agent.role,
+    })
+    .from(schema.agent)
+    .where(eq(schema.agent.workspaceId, workspaceId))
+    .orderBy(schema.agent.createdAt)
+    .limit(NOTED_AGENTS)
+  if (agents.length === 0) return null
+  return [
+    "The workspace's agents, who know the team and its tools. Writing one's mention in your reply brings it into this session, and it answers here; do it only when you need what it knows or can do:",
+    ...agents.map(
+      (agent) =>
+        `- ${clip(agent.name, 60)} <@${agent.id}>${agent.role ? `: ${clip(agent.role, 120)}` : ""}`
+    ),
+  ].join("\n")
 }

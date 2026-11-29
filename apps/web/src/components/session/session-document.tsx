@@ -277,6 +277,7 @@ export function SessionDocument({
   const mentionCandidates = useMentionCandidates(workspaceSlug, channelId, {
     broadcasts: false,
     agent: false,
+    allAgents: true,
   })
   const channelPeople = useChannelPeople(workspaceSlug, channelId)
 
@@ -836,7 +837,11 @@ export function SessionDocument({
                       onEdit: handleEdit,
                       onJumpToMessage: scroll.jumpToMessage,
                       mentionCandidates,
-                      onForward: setForwarding,
+                      // No chat to forward into (decision 56).
+                      onForward:
+                        channel?.kind === "sessions"
+                          ? undefined
+                          : setForwarding,
                       onFork,
                       onRewind,
                       rewindRestoresFiles,

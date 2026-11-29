@@ -33,7 +33,12 @@ import {
 import { LIST_REFLOW, ROW_ENTER, ROW_EXIT } from "@/lib/motion"
 import { workspaceChannelsQueryOptions } from "@/lib/workspace-channels"
 
-type Row = { session: SidebarSession; channelId: string; channelName: string }
+// `channelName` null: the session belongs to no chat (decision 56).
+type Row = {
+  session: SidebarSession
+  channelId: string
+  channelName: string | null
+}
 
 const GROUPS = [
   { state: "needs_you", title: "Needs you" },
@@ -71,7 +76,9 @@ export default function SessionsScreen() {
       channel.sessions.map((session) => ({
         session,
         channelId: channel.channelId,
-        channelName: names.get(channel.channelId) ?? "channel",
+        channelName: channel.noChat
+          ? null
+          : (names.get(channel.channelId) ?? "channel"),
       }))
     )
     return GROUPS.map((group) => ({
@@ -198,7 +205,11 @@ function SessionListRow({
   return (
     <PressableRow
       accessibilityActions={[{ label: "Archive", name: "archive" }]}
-      accessibilityLabel={`${sessionRowLabel(session)}, in ${channelName}`}
+      accessibilityLabel={
+        channelName
+          ? `${sessionRowLabel(session)}, in ${channelName}`
+          : sessionRowLabel(session)
+      }
       accessibilityRole="button"
       className="min-h-[56px] flex-row items-center gap-three px-two py-two"
       delayLongPress={350}
@@ -225,7 +236,8 @@ function SessionListRow({
             strokeWidth={2}
           />
           <Text className="shrink text-[13px] text-muted" numberOfLines={1}>
-            #{channelName} · {timeAgo(session.lastActivityAt)}
+            {channelName ? `#${channelName} · ` : ""}
+            {timeAgo(session.lastActivityAt)}
           </Text>
         </View>
       </View>

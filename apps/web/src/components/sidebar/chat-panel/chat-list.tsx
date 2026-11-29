@@ -9,6 +9,7 @@ import {
   NotificationOff01Icon,
   PinIcon,
   PinOffIcon,
+  PlusSignIcon,
   Settings01Icon,
   SquareLock02Icon,
   ViewOffSlashIcon,
@@ -17,7 +18,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react"
 import { authClient } from "@repo/auth/client"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { AgentNeed } from "@repo/realtime-types"
+import { type AgentNeed, isOwnSession } from "@repo/realtime-types"
 import {
   ContextMenu,
   ContextMenuItem,
@@ -44,8 +45,14 @@ import { useNavigate, useParams } from "@tanstack/react-router"
 import { motion, useReducedMotion } from "motion/react"
 import { useEffect, useMemo, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
-import { useChannelActivity } from "@/components/sidebar/channel-panel/channel-activity"
-import { ChannelSessionRows } from "@/components/sidebar/channel-panel/channel-sessions"
+import {
+  useAllChannelActivity,
+  useChannelActivity,
+} from "@/components/sidebar/channel-panel/channel-activity"
+import {
+  SessionRows,
+  type SidebarSessionItem,
+} from "@/components/sidebar/channel-panel/channel-sessions"
 import { DeleteChannelDialog } from "@/components/sidebar/channel-panel/delete-channel-dialog"
 import {
   EditChannelDialog,
@@ -78,6 +85,7 @@ import {
   usePlaceChats,
   useUpdateChat,
 } from "@/hooks/use-chats"
+import { useOpenNewSession } from "@/hooks/use-open-new-session"
 import { apiClient } from "@/lib/api-client"
 import type { Channel } from "@/lib/api-types"
 import { chatDisplayName } from "@/lib/chat-name"
@@ -90,7 +98,10 @@ import { workspaceChannelsQueryOptions } from "@/lib/workspace-channels-query"
 // and agents come from the channels query, and who is in it, its last
 // message and the pin from the chats one. The filter at the top adds the
 // archived chats, greyed (decision 52), and the Discord channels agents are
-// in (decision 51), among the rest.
+// in (decision 51), among the rest. Between Pinned and Recent, a Sessions
+// section lists the sessions that belong to no chat (decision 56) and the
+// ones the person started in a chat (LOR-177): Recent has no end, so below
+// it they would be out of sight.
 
 // What the list adds is this person's choice per workspace, kept across
 // reloads: archived chats, and places (the Discord channels agents are in).
@@ -261,6 +272,24 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     ? canDeleteChannels(permissionCtx.actor, permissionCtx.workspace)
     : false
 
+  const openNewSession = useOpenNewSession()
+  const activity = useAllChannelActivity()
+  const ownSessions = useMemo(() => {
+    const items: SidebarSessionItem[] = []
+    for (const [channelId, entry] of activity) {
+      // An archived chat's sessions are not listed, as under its row.
+      if (channels.get(channelId)?.archivedAt) continue
+      for (const session of entry.sessions) {
+        // Every session with no chat that the person follows, and the ones
+        // they started in a chat.
+        if (entry.noChat || isOwnSession(session, me)) {
+          items.push({ channelId, session, noChat: entry.noChat })
+        }
+      }
+    }
+    return items
+  }, [activity, channels, me])
+
   const { pinned, recent } = useMemo(
     () =>
       orderChats([
@@ -382,6 +411,37 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     <nav aria-label="Chats" className="pb-2">
       {pinned.length > 0 && label("Pinned", true)}
       {pinned.map(row)}
+      {ownSessions.length > 0 && (
+        <motion.section
+          key="own-sessions"
+          aria-label="Your sessions"
+          layout={layout}
+          transition={SPRING}
+        >
+          <div
+            className={cn(
+              sidebarSectionLabel,
+              "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+            )}
+          >
+            <span>Sessions</span>
+            <button
+              type="button"
+              onClick={openNewSession}
+              aria-label="New session"
+              title="New session"
+              className="relative -my-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-1.5 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
+            >
+              <HugeiconsIcon
+                icon={PlusSignIcon}
+                className="size-3.5"
+                strokeWidth={2}
+              />
+            </button>
+          </div>
+          <SessionRows items={ownSessions} own />
+        </motion.section>
+      )}
       {recent.length > 0 && label("Recent", pinned.length === 0)}
       {recent.map(row)}
       {pinned.length + recent.length === 0 && (
@@ -499,7 +559,16 @@ function ChatRow({
   const unread = !quiet && !active && getUnreadCount(chat.id) > 0
   const mentionCount = active || quiet ? 0 : getMentionCount(chat.id)
   const activity = useChannelActivity(chat.id)
-  const sessions = archived ? [] : (activity?.sessions ?? [])
+  // The person's own are in the Sessions section, not under the chat.
+  const sessions = useMemo<SidebarSessionItem[]>(
+    () =>
+      archived
+        ? []
+        : (activity?.sessions ?? [])
+            .filter((session) => !isOwnSession(session, me))
+            .map((session) => ({ session, channelId: chat.id })),
+    [archived, activity, me, chat.id]
+  )
   // An approval waiting on this person: once the chat is read nothing else
   // in the list says an agent is still blocked, so the row keeps a mark
   // until it is decided (the sidebar's "Needs you" group, removed
@@ -798,11 +867,7 @@ function ChatRow({
       {/* Under the chat's name, as sessions sat under a channel. */}
       {sessions.length > 0 && (
         <div className="mb-1 pl-[26px]">
-          <ChannelSessionRows
-            channelId={chat.id}
-            sessions={sessions}
-            collapsed={false}
-          />
+          <SessionRows items={sessions} />
         </div>
       )}
       {channel && canEdit && (

@@ -74,12 +74,11 @@ async function codeSessionStart(
   if (newBranch && !isValidNewBranchName(newBranch)) {
     throw new Error(`"${newBranch}" can't be used as a branch name`)
   }
-  // A session a person starts uses the workspace default tools.
+  // Whether a person may start a session on a repo is the workspace
+  // default's call, whichever tool profile the session then works with.
   const allowed = await allowedCodeRepo(workspaceId, null, code.repo)
   if (!allowed) {
-    throw new Error(
-      `${code.repo} isn't available for code sessions in this channel`
-    )
+    throw new Error(`${code.repo} isn't available for code sessions`)
   }
   const environmentId = code.environmentId
     ? await environmentForRepo(
@@ -144,6 +143,22 @@ async function codeStartFor(
   return { code, harness: payload.harness }
 }
 
+// The tool profile picked in New session, checked to be the workspace's.
+async function sessionProfileId(workspaceId: string, profileId: string) {
+  const [profile] = await db
+    .select({ id: schema.agentProfile.id })
+    .from(schema.agentProfile)
+    .where(
+      and(
+        eq(schema.agentProfile.id, profileId),
+        eq(schema.agentProfile.workspaceId, workspaceId)
+      )
+    )
+    .limit(1)
+  if (!profile) throw new Error("That tool profile isn't in this workspace")
+  return profile.id
+}
+
 // A New session send starts a code session: one repository, one branch.
 // Anything else is a normal send: `@Lor` in the chat or a human thread wakes
 // the channel's agent (reference/always-on-agents.md, step 3.4). Undefined =
@@ -179,10 +194,14 @@ export async function sessionStartFor(args: {
   const source = payload.continueFrom
     ? await continuedSession(payload.continueFrom, payload.channelId)
     : null
+  const agentProfileId = payload.agentProfileId
+    ? await sessionProfileId(channel.workspaceId, payload.agentProfileId)
+    : null
   return {
     ...ids,
     origin: "new",
     ...start,
+    agentProfileId,
     ...(source
       ? {
           sourceSessionId: source.id,

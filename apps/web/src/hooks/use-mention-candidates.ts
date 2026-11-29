@@ -48,13 +48,16 @@ function useChannelAudience(workspaceSlug: string, channelId: string) {
 // In a text channel's chat and threads, Lor is the channel's agent and goes
 // by its name and creature (reference/always-on-agents.md, decision 32).
 // Session composers pass `agent: false`: there Lor is the session's agent.
+// They pass `allAgents` too: any agent of the workspace can be brought into
+// a session by name (decision 57).
 export function useMentionCandidates(
   workspaceSlug: string,
   channelId: string,
   {
     broadcasts = true,
     agent = true,
-  }: { broadcasts?: boolean; agent?: boolean } = {}
+    allAgents = false,
+  }: { broadcasts?: boolean; agent?: boolean; allAgents?: boolean } = {}
 ) {
   const { members, channel, audience } = useChannelAudience(
     workspaceSlug,
@@ -73,13 +76,17 @@ export function useMentionCandidates(
     // decision 32), and each is mentioned by its own id, which the server
     // routes to it. Lor's own id is not offered beside them: in a chat it
     // only ever meant the first agent.
-    const here = placed
-      ? (channel?.agentIds ?? []).flatMap((id) => agents.get(id) ?? [])
-      : []
+    const here = allAgents
+      ? [...agents.values()]
+      : placed
+        ? (channel?.agentIds ?? []).flatMap((id) => agents.get(id) ?? [])
+        : []
     const audienceIds = new Set(audience?.userIds ?? [])
     const people = (members ?? []).filter((member) =>
       member.isBot
-        ? !humanOnly && !(inChat && member.userId === LOR_USER_ID)
+        ? !humanOnly &&
+          !(inChat && member.userId === LOR_USER_ID) &&
+          !(allAgents && agents.has(member.userId))
         : audienceIds.has(member.userId)
     )
     return [
@@ -88,7 +95,7 @@ export function useMentionCandidates(
         label: item.name,
         name: item.name,
         // "@lor" still finds the agent that answers by default.
-        ...(index === 0 ? { search: "lor" } : {}),
+        ...(index === 0 && !allAgents ? { search: "lor" } : {}),
         image: null,
         creature: agentCreature(item),
       })),
@@ -100,7 +107,7 @@ export function useMentionCandidates(
       })),
       ...(broadcasts ? broadcastMentionCandidates() : []),
     ]
-  }, [members, channel, audience, broadcasts, agent, agents])
+  }, [members, channel, audience, broadcasts, agent, allAgents, agents])
 }
 
 // People who can see the channel, so who can follow its threads. Bots never

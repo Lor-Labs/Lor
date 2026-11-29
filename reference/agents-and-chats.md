@@ -87,7 +87,7 @@ objected to and should confirm.
 | 22 | No privacy promise inside an agent. Everything an agent knows is shared with the whole workspace and used wherever it works. A private channel that must stay private gets its own agent; the app does not say so. A new private channel starts with no agent, so putting one in is a choice | Jacob, 11-24 |
 | 23 | An agent owns everything it has: brief, tools, memory, loops and places. Nothing is stored on a channel except the team's instructions for the agent there | Jacob, 11-24 |
 | 24 | A Slack or Discord channel an agent is in is a place on the agent. Its messages are stored, since the agent's inbox and history need them, and it is not shown as a Lor channel. It is managed from the agent's dialog (replaced by decision 51: a place is a hidden Lor chat, managed from the Discord connector) | Jacob, 11-24 |
-| 25 | One memory under every conversation, so it is the same agent in a channel, a chat, a code session, Slack and Discord: facts in every prompt, a dated journal of what it did and heard, and the ability to read any of its conversations word for word. No shared transcript | Jacob, 11-24 |
+| 25 | One memory under every conversation, so it is the same agent in a channel, a chat, a code session, Slack and Discord: facts in every prompt, a dated journal of what it did and heard, and the ability to read any of its conversations word for word. No shared transcript (a code session no longer shares it: decision 56) | Jacob, 11-24 |
 | 26 | The check-in is automatic and hidden: about every 15 minutes, skipped when nothing is unread, reading every place the agent is in. It is not a Loop and has no setting | Jacob, 11-24 |
 | 27 | A Loop is work the agent was told to do on a schedule: when, what, some context, and optionally where to post. It runs in the agent's own conversation, and the agent starts a chat or a session itself when the work is heavy | Jacob, 11-24 |
 | 28 | The agent has one conversation of its own, for what nobody asked for (decisions 26 and 27, events, its wake-ups). Anything a person addresses to it runs in its own conversation, side by side with the others, so nobody waits behind background work or another person. A quick reply stays a thread; one that turns into work is listed as a chat | Jacob, 11-24 |
@@ -118,6 +118,8 @@ objected to and should confirm.
 | 53 | What an agent may use is the agent's, not the chat's: one tool profile per agent (`agent.agent_profile_id`, null = the workspace default), used on its own turns wherever it works (its chats, a Loop with no chat, Discord) and in the code sessions it starts (read-only connectors there, as before). A session a person starts, and work no agent does, use the workspace default; so does a turn a person writes in a session an agent started, with writes (Jacob, 11-27: accept the prompt-cache bust, rather than list write tools that fail). Chats and categories no longer carry a profile; nothing is copied over (the one workspace using profiles is reset when this ships). Later, Claude Code, Codex and an agent's own computer join the same profile as tools it may drive, not a second concept. A turn on a person's plan that is at its usage limit is refused, never moved to the agent's plan, and the person is told whose plan and when it resets | Jacob, 11-27 |
 | 54 | Subscriptions pay only for coding sessions. An agent's own turns, its memory pass and write-back run on its model, paid by Lor credits or a workspace provider key, never on a Claude or ChatGPT plan (they used to, through `agent-harness-model.ts`). A coding session it starts runs on the asker's own plan when a person asked, else on the agent's coding-agent settings (its Runs tab: Claude Code or Codex on a workspace account, or API billing), which also give its default. The agent picks per session what a person can on New session: the coding agent, model, effort, fast mode, Claude Code's mode (not bypassPermissions), the new branch, environment and sandbox size; the agent sees every repository its profile allows, a session is locked to one | Jacob, 11-27 |
 | 55 | An agent's face is one of four, in a colour picked apart from it (LOR-179): Lor's little guy from the logo (the default for a new agent), the ghost, the Clanker and the kraken, each in any of ten colours (`agent.color`, null = the creature's own; `creaturesOffered`, `FACE_COLORS`). A new agent takes the colour the workspace's other agents wear least. The other creatures are off the picker and the API, and an agent that wore one becomes the little guy in its old creature's colour (`agent-faces.ts`, run after `db:push`). Their drawing code stays until every environment has pushed | Jacob, 11-29 |
+| 56 | A session is bare and belongs to no chat. New session asks for no chat: the session is kept in the workspace's hidden sessions home (`channel.kind = "sessions"`), anyone in the workspace opens it by its link, and it is listed only for the people following it. Its coding agent works with a tool profile picked at the start (`agent_session.agent_profile_id`, null = the workspace default) and borrows no agent's memory: no facts, no journal, no `remember` or `recall`, and no line in an agent's journal. It still reads the workspace's memory and searches chats and threads with its tools. This changes decision 25 for sessions | Jacob, 11-29 |
+| 57 | An agent joins a session as a person does: mention it there, or tick it in the session's subscribers, and it follows the session and answers there as itself, with its own memory, tools and model. Only a mention or a reply wakes it. A message that names nobody goes to the coding agent; one that names an agent goes only to that agent. The agent writes to the coding agent with `message_session`, and hears back when that turn ends; the coding agent brings an agent in by writing its mention. Nothing caps agents and the coding agent waking each other beyond spend and Stop, and a coding turn an agent starts runs on the asking person's plan, as a person's message there does | Jacob, 11-29 |
 
 Considered and dropped:
 
@@ -274,8 +276,11 @@ tools all stay.
   stopping it. It is shown in Lor only: nothing about it is posted to a
   Slack or Discord thread (Jacob, 11-25).
 - **A session of your own,** one you sit in yourself with no agent watching
-  and no chat around it. The mock lists them in a Sessions section between
-  Pinned and Recent.
+  and no chat around it. Built 2026-11-29 (decision 56; §9, "Bare
+  sessions"): New session starts one with no chat, and the sidebar lists
+  them in a Sessions section between Pinned and Recent, as the mock did.
+- **Agents in a session** (decision 57). Built 2026-11-29 (§9, "Agents in
+  a session").
 - **The agent's own computer** (`always-on-agents.md`, decision 36). One
   watchable computer assumes one thing happening at a time. With chats side by
   side it needs a computer per chat, or a queue for the one.
@@ -581,14 +586,14 @@ change to how conversations are keyed, so it landed first.
   reads the agent's turns in every channel it is in, each result naming its
   channel. Steps from before the agent joined a channel were another
   agent's and are left out.
-- [x] **Code sessions** in a channel with an agent
-  (`apps/worker/src/lib/session-memory.ts`): the first turn's message
-  carries the agent's facts and recent journal, and later turns carry what
-  the agent noted elsewhere since. The session's own prompt does not change,
-  so its cache holds. They get `remember` and `recall`. A turn of a session
-  a person started adds a journal entry made from the request and the
-  answer, with no model call; the agent's own sessions report to it, and its
-  turn notes that.
+- [x] **Code sessions** in a channel with an agent shared its memory until
+  2026-11-29: the first turn's message carried the agent's facts and recent
+  journal, later turns what the agent noted elsewhere since, they had
+  `remember` and `recall`, and a turn of a session a person started added a
+  journal entry. Removed by decision 56 (`session-memory.ts`,
+  `sessionMemoryNote` and `sessionJournalText` are deleted): a session's
+  coding agent is bare. The agent's own sessions still report to it, and
+  its turn notes that.
 - [x] **API:** facts carry `archivedAt` in place of `privateTo`; `PATCH` on
   a fact takes `archived`; `GET /agents/:id/journal` lists the latest 60
   entries. An entry's link to a channel or session is left out for a person
@@ -858,6 +863,18 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   right click pins, hides, mutes, edits or deletes. Other people's messages
   move a chat up from the unread notification; the person's own send
   refetches. The default width went from 240 to 296.
+- **Your sessions** (LOR-177, built 2026-11-29): a Sessions section
+  between Pinned and Recent, as in the mock, with a plus that opens New
+  session. It lists the sessions with no chat that the person follows
+  (decision 56, below) and the ones they started in a chat (`isOwnSession`
+  in `packages/realtime-types/src/sessions.ts`: origin `new`, which is New
+  session and a fork, and the person as creator), the newest three and the
+  rest behind "N more". A session an agent, a Loop or an event started
+  stays under its chat, as does someone else's there that the person
+  follows. The section is hidden while it is empty. The activity snapshot's
+  session rows carry `origin` and `creatorId`, and its entry for the
+  sessions home is marked `noChat` (`workspace-activity.ts`); mobile is
+  unchanged.
 - **Notifications** follow the people in a chat since 2026-11-26 (see
   "Listeners and notifications" below).
   Categories, projects and voice channels are no longer in the web sidebar
@@ -878,6 +895,97 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   and drops the table. After it, `chat-members.ts` puts everyone who can see
   it in each text channel nobody is in; chats with people are left alone,
   so nobody is put back in one they left.
+
+Bare sessions (decision 56, built 2026-11-29):
+
+- **No chat.** New session
+  (`apps/web/src/components/session/new-session-view.tsx`) asks "What
+  should we work on?" with no chat picker. The session is kept in the
+  workspace's sessions home: one hidden `channel` row of kind `sessions`
+  per workspace, open to the workspace, made on first use
+  (`packages/db/src/queries/sessions-home.ts`,
+  `GET …/sessions-home`). A session's messages, plans, files and read state
+  still need a channel row, so making `agent_session.channel_id` optional
+  was not done. The home is in no list (`HIDDEN_CHANNEL_KINDS`), has no
+  people or agents, is not edited or deleted, and the realtime gateway
+  refuses a post there that isn't a session start or a reply in a session.
+  A fork keeps its source's home and profile.
+- **Who opens one.** Anyone in the workspace, by its link. It is listed, in
+  the sidebar's Sessions section, only for the people following it.
+- **A tool profile, not a chat's or an agent's.** New session's repo row
+  has a Tools picker (`tool-profile-picker.tsx`) listing the workspace's
+  agent profiles, the default picked and the pick kept per workspace on the
+  device. A pick other than the default is stored on the session
+  (`agent_session.agent_profile_id`), shown in its heading, and used on its
+  turns (`toolProfileId`, `resolveProfileCapabilities`). A session an agent
+  starts, and an Act session, keep that agent's profile. Whether a repo may
+  be used is still the workspace default's call (`allowedCodeRepo`).
+- **No agent's memory.** A session's turn no longer gets its chat's first
+  agent's facts and journal, `remember` or `recall`, and no longer writes a
+  line to that agent's journal. Its workspace tools (memory search, chats
+  and threads) are unchanged.
+- **Unchanged:** a session an agent, a Loop or an event starts still
+  belongs to its chat. "Continue in Code" stays in its source's channel,
+  since its context is that session's messages.
+- **Mobile** (caught up 2026-11-29): New session (`app/session/new.tsx`)
+  has no chat chip and a Tools chip with its sheet, kept per workspace
+  (`hooks/use-sessions-home.ts`); Home lists "Your sessions" between Pinned
+  and Recent (the Sessions row at the top still opens every session you
+  follow); a session with no chat shows no chat name and no forward.
+  Type-checked; not run on a device.
+- **Checked live** on a throwaway database: the home made on opening New
+  session and absent from the chat list; the Tools picker listing two
+  profiles and keeping the pick; a session with no chat in the Sessions
+  section while an agent-started one stays under its chat; its page with
+  no chat link and its profile named; a plain post to the home refused and
+  a reply inside the session accepted; archiving it landing on the
+  workspace; and `db:push` on a database in the earlier shape (the new
+  enum value, column and index, with no prompt). Not run: a session
+  started from New session (it needs GitHub and a Claude or ChatGPT
+  account), so the stored pick reaching a turn's tools was not seen; a
+  second person opening one by its link.
+- **Rollout:** `pnpm db:push` (`channel_kind` gains `sessions`,
+  `agent_session.agent_profile_id`, `channel_workspace_sessions_uidx`).
+  Deploy API, realtime, worker and web together: an older web client still
+  starts sessions in a chat, which keeps working.
+
+Agents in a session (decision 57, built 2026-11-29):
+
+- **Bringing one in.** A session message that names an agent of the
+  workspace, or replies to one's message, puts that agent in the session's
+  followers and wakes it there
+  (`addSessionMessageToAgentInbox` in `apps/realtime/src/services/agent-inbox.ts`);
+  such a message already keeps the coding agent out
+  (`sessionMessageRunsLor`). Ticking an agent in the session's subscribers
+  (`thread-subscribers.tsx`; the API's `addThreadSubscriber` takes a
+  workspace agent for a session) adds it without waking it. The session
+  composer offers every workspace agent as a mention (`allAgents`, web and
+  mobile), and a message renders any workspace agent's mention.
+- **Its turn.** The agent's conversation for the session is the request
+  rooted on the session's thread, so its posts go into the session. Its
+  turn may be about a channel it is not in (the sessions home, or another
+  chat) while it follows the session (`turnChannel` in
+  `apps/worker/src/lib/agent-inbox.ts`). Its wake text says it is in a code
+  session and how to reach the coding agent (`loadInboxBatch`).
+- **Directing the coding agent.** `message_session`, `check_session` and
+  `stop_session` take a session the agent follows as well as one it
+  started. A joined agent's brief is its own message (the `agent_task` line
+  carries `agentId` and `agentName`), runs on the asking person's own plan
+  (else the session's starter's), and when that coding turn ends the agent
+  is woken with its reply (`wakeSessionAgents`, `briefingAgentId`).
+- **The coding agent bringing one in.** A session's first turn lists the
+  workspace's agents with their mentions (`sessionAgentsNote`); an agent
+  named in a coding reply is brought in and woken the same way.
+- **Checked live** on a throwaway database (web, API and realtime): a
+  session message naming an agent was stored with the coding agent left
+  out, the agent was put in the followers, its wake was queued in its
+  session conversation, and its mention rendered by name; ticking a second
+  agent in the subscribers added it. Not run: the worker, so no agent turn,
+  `message_session` into a joined session, the report back, or a coding
+  reply naming an agent was seen. Mobile's subscribers sheet lists and
+  shows agents too (`thread-subscribers.tsx`, type-checked only), and a
+  mention that brings an agent in refreshes both clients' subscriber lists
+  (`workspace:activity:updated`).
 
 New chat (decisions 31 and 35, built 2026-11-26):
 

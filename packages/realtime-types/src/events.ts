@@ -23,6 +23,10 @@ export type SidebarSession = {
   state: SidebarSessionState
   loop: boolean
   code: boolean
+  // How it started and who started it: a session of the caller's own is
+  // listed apart from its chat (isOwnSession).
+  origin: RealtimeAgentSessionOrigin
+  creatorId: string | null
   // Code sessions: lines not committed yet. Null until first counted.
   uncommitted: UncommittedLines | null
   lastActivityAt: string
@@ -52,6 +56,8 @@ export type AgentNeed = {
 
 export type ChannelActivity = {
   channelId: string
+  // The workspace's sessions home: its sessions belong to no chat.
+  noChat: boolean
   // The caller's subscribed, unarchived sessions here, newest activity first.
   sessions: SidebarSession[]
   // What the channel's agent is waiting on the caller for, newest first.
@@ -223,6 +229,9 @@ export const sendMessagePayloadSchema = z
     // Code needs the sender's own Claude subscription, Codex their ChatGPT
     // plan.
     harness: z.enum(["pi", "claude_code", "codex"]).optional(),
+    // With startSession: the tool profile the session's coding agent works
+    // with. Unset: the workspace default.
+    agentProfileId: z.string().uuid().optional(),
     // In a Claude Code session: the Claude Code mode for the turn this
     // message starts (the composer's picker). Default: auto.
     claudeCodeMode: z
@@ -1207,6 +1216,8 @@ export type RealtimeAgentSession = {
   threadRootId: string
   creatorId: string | null
   origin: RealtimeAgentSessionOrigin
+  // The tool profile picked for it; null: the workspace default.
+  agentProfileId: string | null
   mode: RealtimeAgentSessionMode
   harness: "pi" | "claude_code" | "codex"
   repoFullName: string | null

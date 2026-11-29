@@ -18,6 +18,7 @@ import {
   channel,
   channelMember,
   channelReadState,
+  HIDDEN_CHANNEL_KINDS,
   message,
   messageMention,
   messageReaction,
@@ -48,6 +49,7 @@ import {
   isNull,
   max,
   ne,
+  notInArray,
   or,
   sql,
 } from "drizzle-orm"
@@ -117,10 +119,14 @@ export const listChannels: AppRouteHandler<ListChannelsRoute> = async (c) => {
     db
       .select()
       .from(channel)
-      // A place (a Slack or Discord channel an agent is in) is in no list in
-      // Lor (reference/agents-and-chats.md, decision 51).
+      // A place (a Slack or Discord channel an agent is in) and the
+      // sessions home are in no list in Lor (reference/agents-and-chats.md,
+      // decisions 51 and 56).
       .where(
-        and(eq(channel.workspaceId, workspace.id), ne(channel.kind, "place"))
+        and(
+          eq(channel.workspaceId, workspace.id),
+          notInArray(channel.kind, HIDDEN_CHANNEL_KINDS)
+        )
       )
       .orderBy(asc(channel.position)),
     listAccessibleChannelIds(currentUser.id, workspace.id),
@@ -628,7 +634,8 @@ export const updateChannel: AppRouteHandler<UpdateChannelRoute> = async (c) => {
         .limit(1)
         .for("update")
         .then((rows) => rows[0])
-      if (!prior) return null
+      // The sessions home is not a chat anyone edits.
+      if (!prior || prior.kind === "sessions") return null
       // A place's name is its Discord channel's, kept in sync from Discord.
       if (
         prior.kind === "place" &&
@@ -920,7 +927,7 @@ export const deleteChannel: AppRouteHandler<DeleteChannelRoute> = async (c) => {
       .for("update")
       .limit(1)
       .then((rows) => rows[0])
-    if (!existing) return "not_found" as const
+    if (!existing || existing.kind === "sessions") return "not_found" as const
     // A Discord place owns Discord webhooks; it is removed from the Discord
     // connector, which cleans those up (decision 51).
     if (existing.kind === "place") return "is_place" as const

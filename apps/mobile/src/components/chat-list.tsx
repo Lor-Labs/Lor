@@ -5,6 +5,7 @@ import FilterHorizontalIcon from "@hugeicons/core-free-icons/FilterHorizontalIco
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon"
 import PinIcon from "@hugeicons/core-free-icons/PinIcon"
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon"
+import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon"
 import SquareLock02Icon from "@hugeicons/core-free-icons/SquareLock02Icon"
 import ViewOffSlashIcon from "@hugeicons/core-free-icons/ViewOffSlashIcon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
@@ -14,6 +15,7 @@ import type {
   ChannelActivity,
   SidebarSession,
 } from "@repo/realtime-types"
+import { isOwnSession } from "@repo/realtime-types"
 import { router } from "expo-router"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
@@ -152,6 +154,24 @@ export function ChatList({
   const pinned = chats.filter((chat) => chat.pinnedAt && !chat.archivedAt)
   const recent = chats.filter((chat) => !(chat.pinnedAt && !chat.archivedAt))
   const allSessions = (activity ?? []).flatMap((row) => row.sessions)
+  // Between Pinned and Recent, as on web: sessions with no chat that the
+  // person follows and the ones they started in a chat (decision 56,
+  // LOR-177). They are not repeated under their chat.
+  const archivedIds = new Set(
+    chats.filter((chat) => chat.archivedAt).map((chat) => chat.id)
+  )
+  const ownChannel = new Map<string, string>()
+  for (const entry of activity ?? []) {
+    if (archivedIds.has(entry.channelId)) continue
+    for (const session of entry.sessions) {
+      if (entry.noChat || isOwnSession(session, me)) {
+        ownChannel.set(session.id, entry.channelId)
+      }
+    }
+  }
+  const ownSessions = allSessions.filter((session) =>
+    ownChannel.has(session.id)
+  )
   const filtering = filter.archived || filter.places
 
   const row = (chat: Chat) => (
@@ -188,6 +208,7 @@ export function ChatList({
         activity={activityByChat.get(chat.id)}
         archived={Boolean(chat.archivedAt)}
         chatId={chat.id}
+        me={me}
         onOpenSession={setOpenedId}
         openedId={openedId}
       />
@@ -231,6 +252,21 @@ export function ChatList({
             <SectionLabel action={filterButton} title="Pinned" />
           ) : null}
           {pinned.map(row)}
+          {ownSessions.length > 0 ? (
+            <>
+              <SectionLabel
+                action={<NewSessionButton />}
+                title="Your sessions"
+              />
+              <ChannelSessionRows
+                channelId={(session) => ownChannel.get(session.id) ?? ""}
+                collapsed={false}
+                onOpenSession={setOpenedId}
+                openedSessionId={openedId}
+                sessions={ownSessions}
+              />
+            </>
+          ) : null}
           {recent.length > 0 ? (
             <SectionLabel
               action={pinned.length === 0 ? filterButton : undefined}
@@ -698,16 +734,21 @@ function ChatSessions({
   chatId,
   activity,
   archived,
+  me,
   openedId,
   onOpenSession,
 }: {
   chatId: string
   activity: ChannelActivity | undefined
   archived: boolean
+  me: string | undefined
   openedId: string | null
   onOpenSession: (sessionId: string) => void
 }) {
-  const sessions = archived ? [] : (activity?.sessions ?? [])
+  // The person's own are in Your sessions.
+  const sessions = archived
+    ? []
+    : (activity?.sessions ?? []).filter((session) => !isOwnSession(session, me))
   if (sessions.length === 0) return null
   return (
     <View className="pb-one pl-[26px]">
@@ -719,6 +760,22 @@ function ChatSessions({
         sessions={sessions}
       />
     </View>
+  )
+}
+
+function NewSessionButton() {
+  const muted = useThemeColor("muted")
+  return (
+    <PressableScale
+      accessibilityLabel="New session"
+      accessibilityRole="button"
+      className="size-8 items-center justify-center rounded-full"
+      hitSlop={8}
+      onPress={() => router.push("/session/new")}
+      scale={0.9}
+    >
+      <HugeiconsIcon color={muted} icon={PlusSignIcon} size={17} />
+    </PressableScale>
   )
 }
 

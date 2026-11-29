@@ -1,20 +1,15 @@
-import { BottomSheetScrollView } from "@gorhom/bottom-sheet"
 import GitBranchIcon from "@hugeicons/core-free-icons/GitBranchIcon"
 import GithubIcon from "@hugeicons/core-free-icons/GithubIcon"
-import HashtagIcon from "@hugeicons/core-free-icons/HashtagIcon"
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon"
-import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon"
-import { HugeiconsIcon } from "@hugeicons/react-native"
+import Wrench01Icon from "@hugeicons/core-free-icons/Wrench01Icon"
 import { isValidNewBranchName } from "@repo/utils/github"
 import { useQuery } from "@tanstack/react-query"
 import { router, useLocalSearchParams } from "expo-router"
 import { SymbolView } from "expo-symbols"
-import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
 import { useEffect, useState } from "react"
-import { Pressable, ScrollView, Text, View } from "react-native"
-import { KeyboardController } from "react-native-keyboard-controller"
+import { ScrollView, Text, View } from "react-native"
 import { ChatKeyboardLayout } from "@/components/chat-keyboard-layout"
 import {
   ClaudeCodeModePicker,
@@ -42,42 +37,32 @@ import {
 import { useCodeEnvironment } from "@/hooks/use-environments"
 import { usePersonalAccounts } from "@/hooks/use-personal-accounts"
 import { useSendNewSession } from "@/hooks/use-session-start"
+import {
+  useSessionsHome,
+  useSessionToolProfile,
+} from "@/hooks/use-sessions-home"
 import { useWorkspaceMentionCandidates } from "@/hooks/use-workspace-mention-candidates"
 import { authClient } from "@/lib/auth-client"
-import {
-  openTextChannels,
-  workspaceChannelsQueryOptions,
-} from "@/lib/workspace-channels"
 
-type ChannelOption = { id: string; name: string | null }
+type SessionChannel = { id: string; name: string | null; noChat: boolean }
 
 // The environment sheet's value for "no environment".
 const NO_ENVIRONMENT = "none"
 // The branch sheet's "New Lor branch" row; the NUL keeps it from matching a
 // real branch.
 const AUTO_BRANCH_ITEM = "\u0000auto-branch"
-// An empty code session: a prompt with the channel it will live in,
-// preselected from where the person came from and changeable before sending,
-// and its repo. Questions go to the channel's agent in the chat
-// (reference/always-on-agents.md, step 3.4). Mirrors web's
+// An empty code session: a prompt with its repo, tool profile and how it
+// runs. A session belongs to no chat (reference/agents-and-chats.md,
+// decision 56): it starts in the workspace's sessions home. Mirrors web's
 // new-session-view.tsx.
 export default function NewSessionScreen() {
-  const params = useLocalSearchParams<{
-    channelId?: string
-    draft?: string
-  }>()
+  const params = useLocalSearchParams<{ draft?: string }>()
   const { workspace } = useWorkspace()
   const foreground = useThemeColor("foreground")
-  const { data: channels, isPending } = useQuery(
-    workspaceChannelsQueryOptions(workspace?.slug ?? "")
-  )
-  const [pickedChannelId, setPickedChannelId] = useState<string | null>(null)
-  const options: ChannelOption[] = channels ? openTextChannels(channels) : []
-  const preferred = [pickedChannelId, params.channelId].find((id) =>
-    options.some((option) => option.id === id)
-  )
-  const channel =
-    options.find((option) => option.id === preferred) ?? options[0]
+  const home = useSessionsHome(workspace?.slug ?? "")
+  const channel: SessionChannel | undefined = home.data
+    ? { id: home.data.channelId, name: null, noChat: true }
+    : undefined
 
   return (
     <Screen className="bg-background" edges={["top", "bottom"]}>
@@ -107,19 +92,19 @@ export default function NewSessionScreen() {
         <NewSessionComposer
           channel={channel}
           draft={params.draft}
-          onPickChannel={setPickedChannelId}
-          options={options}
+          // The tool profile pick is per workspace.
+          key={workspace?.slug}
         />
-      ) : isPending ? (
-        <View className="flex-1 items-center justify-center">
-          <Spinner accessibilityLabel="Loading channels" />
-        </View>
-      ) : (
+      ) : home.isError ? (
         <StatePanel
           className="flex-1"
-          detail="Sessions live in a text channel."
-          title="Create a channel to start a session"
+          detail="Go back and open New session again."
+          title="Couldn't load"
         />
+      ) : (
+        <View className="flex-1 items-center justify-center">
+          <Spinner accessibilityLabel="Loading" />
+        </View>
       )}
     </Screen>
   )
@@ -127,13 +112,9 @@ export default function NewSessionScreen() {
 
 function NewSessionComposer({
   channel,
-  options,
-  onPickChannel,
   draft,
 }: {
-  channel: ChannelOption
-  options: ChannelOption[]
-  onPickChannel: (channelId: string) => void
+  channel: SessionChannel
   draft?: string
 }) {
   const _muted = useThemeColor("muted")
@@ -141,7 +122,7 @@ function NewSessionComposer({
   const { workspace } = useWorkspace()
   const { data: auth } = authClient.useSession()
   const [sheet, setSheet] = useState<
-    "channel" | "repo" | "branch" | "base" | "environment" | null
+    "tools" | "repo" | "branch" | "base" | "environment" | null
   >(null)
   const [isSending, setIsSending] = useState(false)
   const workspaceSlug = workspace?.slug ?? ""
@@ -152,6 +133,7 @@ function NewSessionComposer({
   })
   // Which environment's env files the session writes, per repo.
   const environment = useCodeEnvironment(workspaceSlug, code.repo, true)
+  const toolProfile = useSessionToolProfile(workspaceSlug)
   // Claude Code and Codex run on the starter's own Claude subscription or
   // ChatGPT plan; connecting them is on web for now.
   const [harness, setHarness] = useSessionHarness()
@@ -203,7 +185,6 @@ function NewSessionComposer({
     currentUserId: auth?.user.id,
     broadcasts: false,
   })
-  const channelName = channel.name ?? "channel"
   const accessory = (
     <View className="mb-two gap-two">
       {needsClaude ? (
@@ -217,15 +198,8 @@ function NewSessionComposer({
           another agent.
         </ConnectOnWebNotice>
       ) : null}
-      {/* Where the session lives and works: its channel, then its repo and
-          branch. */}
+      {/* Where the session works: its repo and branch. */}
       <View className="flex-row flex-wrap items-center gap-two">
-        <TargetChip
-          hint="Chooses the channel the session lives in"
-          icon={HashtagIcon}
-          label={channelName}
-          onPress={() => setSheet("channel")}
-        />
         {code.status === "ready" && code.repo ? (
           <>
             <TargetChip
@@ -283,6 +257,21 @@ function NewSessionComposer({
           onHarness={setHarness}
         />
         {claudeCode ? <ClaudeCodeModePicker /> : null}
+        {toolProfile.failed ? (
+          <TargetChip
+            hint="Loads the workspace's tool profiles again"
+            icon={Wrench01Icon}
+            label="Tools didn't load · Retry"
+            onPress={toolProfile.retry}
+          />
+        ) : toolProfile.selected ? (
+          <TargetChip
+            hint="Chooses the tool profile the session works with"
+            icon={Wrench01Icon}
+            label={toolProfile.selected.name}
+            onPress={() => setSheet("tools")}
+          />
+        ) : null}
         {/* Only for a repo that has environments; they are made on the
             web. */}
         {code.status === "ready" && environment.loading ? (
@@ -315,7 +304,7 @@ function NewSessionComposer({
           <MessageComposer
             accessibilityLabel="Ask Lor"
             channelId={channel.id}
-            channelName={channelName}
+            channelName="session"
             initialDraft={draft ?? ""}
             inputNativeID={inputNativeID}
             isConnected={isConnected}
@@ -342,7 +331,8 @@ function NewSessionComposer({
                   {
                     ...modelChoice.turn,
                     ...(claudeCode ? { claudeCodeMode } : {}),
-                  }
+                  },
+                  toolProfile.agentProfileId
                 )
               } finally {
                 setIsSending(false)
@@ -356,7 +346,9 @@ function NewSessionComposer({
               environment.loading ||
               (environment.failed && !environment.selected) ||
               needsClaude ||
-              needsChatgpt
+              needsChatgpt ||
+              toolProfile.loading ||
+              toolProfile.failed
             }
             topAccessory={accessory}
           />
@@ -373,15 +365,23 @@ function NewSessionComposer({
           </View>
         )}
       />
-      <ChannelPickerSheet
-        isOpen={sheet === "channel"}
-        onOpenChange={(open) => setSheet(open ? "channel" : null)}
-        onPick={(channelId) => {
-          onPickChannel(channelId)
+      <PickerSheet
+        isOpen={sheet === "tools"}
+        onOpenChange={(open) => setSheet(open ? "tools" : null)}
+        onPick={(profileId) => {
+          toolProfile.select(profileId)
           setSheet(null)
         }}
-        options={options}
-        selectedId={channel.id}
+        options={toolProfile.profiles.map((profile) => ({
+          value: profile.id,
+          label: profile.name,
+          badge:
+            profile.isDefault && profile.name.toLowerCase() !== "default"
+              ? "default"
+              : null,
+        }))}
+        selected={toolProfile.selected?.id ?? null}
+        title="Tools"
       />
       <PickerSheet
         emptyText="No repositories found"
@@ -475,68 +475,5 @@ function NewSessionComposer({
         title="Environment"
       />
     </>
-  )
-}
-
-function ChannelPickerSheet({
-  isOpen,
-  onOpenChange,
-  onPick,
-  options,
-  selectedId,
-}: {
-  isOpen: boolean
-  onOpenChange: (isOpen: boolean) => void
-  onPick: (channelId: string) => void
-  options: ChannelOption[]
-  selectedId: string
-}) {
-  const accent = useThemeColor("accent")
-  return (
-    <BottomSheet isOpen={isOpen} onOpenChange={onOpenChange}>
-      <BottomSheet.Portal unstable_accessibilityContainerViewIsModal>
-        <BottomSheet.Overlay className="bg-neutral-950/50" />
-        <BottomSheet.Content
-          enableDynamicSizing={false}
-          // The composer's keyboard would cover the list.
-          onAnimate={(fromIndex, toIndex) => {
-            if (fromIndex !== -1 || toIndex < 0) return
-            requestAnimationFrame(() => {
-              void KeyboardController.dismiss().catch(() => undefined)
-            })
-          }}
-          snapPoints={["55%"]}
-        >
-          <View className="flex-row items-center px-one pb-three">
-            <BottomSheet.Title className="flex-1">Channel</BottomSheet.Title>
-            <BottomSheet.Close />
-          </View>
-          <BottomSheetScrollView
-            contentContainerStyle={{ paddingBottom: 40 }}
-            showsVerticalScrollIndicator={false}
-          >
-            {options.map((option) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: option.id === selectedId }}
-                className="min-h-12 flex-row items-center gap-two rounded-lor-sm px-three active:bg-surface-secondary"
-                key={option.id}
-                onPress={() => onPick(option.id)}
-              >
-                <Text
-                  className="min-w-0 flex-1 text-[15px] text-foreground"
-                  numberOfLines={1}
-                >
-                  # {option.name}
-                </Text>
-                {option.id === selectedId ? (
-                  <HugeiconsIcon color={accent} icon={Tick02Icon} size={18} />
-                ) : null}
-              </Pressable>
-            ))}
-          </BottomSheetScrollView>
-        </BottomSheet.Content>
-      </BottomSheet.Portal>
-    </BottomSheet>
   )
 }
