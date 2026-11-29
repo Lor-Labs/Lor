@@ -29,6 +29,7 @@ import { isLorStoppedStockText } from "@repo/utils/lor"
 import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import { useAgentById, useMessageAgent } from "@/components/agent/channel-agent"
+import { AgentAskMarker } from "@/components/chat/agent-ask"
 import { MessageApprovalCard } from "@/components/chat/approval-card"
 import type { MentionCandidate } from "@/components/chat/composer/mention-types"
 import { EmbedCard } from "@/components/chat/embed-card"
@@ -111,6 +112,8 @@ interface MessageItemProps {
   // Another conversation's message shown for context (a session's starting
   // context fold): no action bar or reply actions.
   readOnly?: boolean
+  // An agent's post waiting on this person's answer: it gets the marker.
+  asked?: boolean
 }
 
 const PREVIEW_MAX_CHARS = 100
@@ -379,6 +382,7 @@ export const MessageItem = memo(function MessageItem({
   onJumpToMessage,
   layout = "chat",
   readOnly = false,
+  asked = false,
 }: MessageItemProps) {
   const author = message.author
   // Lor in a channel's chat or thread is the channel's agent: its name and
@@ -1065,6 +1069,9 @@ export const MessageItem = memo(function MessageItem({
               isOwnMessage={isOwnMessage}
               readOnly={readOnly}
             />
+          )}
+          {asked && onReply && !readOnly && (
+            <AgentAskMarker onReply={handleReply} />
           )}
           {message.reactions.length > 0 && (
             <ReactionPills

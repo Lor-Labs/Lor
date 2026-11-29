@@ -1000,6 +1000,15 @@ clocks. Lor's check-in skips the model when nothing is unread, so its
 cadence costs nothing on a quiet channel.
 - "Answered" means the person wrote anything in that place since the
   question, which can clear a question too early.
+- A mention alone is no longer a question (LOR-180, 2026-11-29): reports
+  mention the asker, so every one read as "waiting on you". A question now
+  needs send_message's `awaitsReply` (`message.awaits_reply`, needs
+  `db:push`); posts from before it never count. Mobile's chat header says
+  what waits ("needs your approval" or "asked you a question") and opens it.
+  On web and mobile the post carries "Waiting for your answer" with Reply;
+  while it (or an approval card) is off screen or in a thread, a bar above
+  the composer shows it; chat rows get a "?" with the question as preview.
+  The snapshot's question `text` is the post's last sentence ending in "?".
 - Mobile has no Follow-ups or "Through the day" editor yet. (It has the
   Needs you group since 2026-11-21.)
 - A wake-up set in a thread turn answers in the chat.

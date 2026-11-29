@@ -4,13 +4,14 @@ import Search01Icon from "@hugeicons/core-free-icons/Search01Icon"
 import UserAdd01Icon from "@hugeicons/core-free-icons/UserAdd01Icon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { RealtimeMessage } from "@repo/realtime-types"
+import type { AgentNeed, RealtimeMessage } from "@repo/realtime-types"
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router"
 import { SymbolView } from "expo-symbols"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Alert, Text, View } from "react-native"
+import { AgentAskBar } from "@/components/agent-ask"
 import { ChannelSearchOverlay } from "@/components/channel-search-overlay"
 import { ChatAvatar } from "@/components/chat-avatar"
 import { ChatKeyboardLayout } from "@/components/chat-keyboard-layout"
@@ -31,7 +32,10 @@ import { useSocket, useSocketConnected } from "@/context/socket-context"
 import { useWorkspace } from "@/context/workspace-context"
 import { useAutoMarkRead } from "@/hooks/use-auto-mark-read"
 import {
+  agentNeedText,
   useChannelAgent,
+  useChannelAgentNeed,
+  useChannelAgentNeeds,
   useChannelAgentState,
   useChannelAgents,
   useChannelHasNoAgent,
@@ -103,6 +107,22 @@ function ChannelScreen() {
   const agent = useChannelAgent()
   const agents = useChannelAgents()
   const agentState = useChannelAgentState()
+  const agentNeed = useChannelAgentNeed()
+  const agentNeeds = useChannelAgentNeeds()
+  // Questions asked in this chat carry a marker; the composer's bar shows
+  // the header's need only while its message is off screen (LOR-180).
+  const askedMessageIds = useMemo(
+    () =>
+      new Set(
+        agentNeeds
+          .filter((need) => need.kind === "question" && !need.threadRootId)
+          .map((need) => need.messageId)
+      ),
+    [agentNeeds]
+  )
+  const [needInView, setNeedInView] = useState(false)
+  // The bar's Reply on a question not loaded yet: replied to once it is.
+  const [pendingReplyId, setPendingReplyId] = useState<string | null>(null)
   const noAgent = useChannelHasNoAgent()
   useEffect(() => {
     const pending = pendingAskRef.current
@@ -224,8 +244,19 @@ function ChannelScreen() {
     setIsSavingEdit(false)
     setIsSearchOpen(false)
     setFocusedMessageId(null)
+    setNeedInView(false)
+    setPendingReplyId(null)
     resetProfileSheet()
   }, [channelId, resetProfileSheet])
+
+  useEffect(() => {
+    if (!pendingReplyId) return
+    const message = chat.messages.find((item) => item.id === pendingReplyId)
+    if (!message) return
+    setPendingReplyId(null)
+    setEditingMessage(null)
+    setReplyingTo(message)
+  }, [pendingReplyId, chat.messages])
 
   useEffect(() => {
     if (!focusMessageId) return
@@ -309,9 +340,60 @@ function ChannelScreen() {
     : chatSubtitle({
         agents,
         state: agentState,
+        need: agentNeed,
         peopleCount: people.data?.length ?? null,
         place: isPlace,
       })
+  // The header's "needs your approval" / "asked you a question" opens what
+  // waits: the card or the post, here or in its thread.
+  const showNeed = (need: AgentNeed) => {
+    triggerHaptic("light")
+    if (need.threadRootId) {
+      router.push({
+        pathname: "/channel/[channelId]/thread/[threadRootId]",
+        params: {
+          channelId,
+          threadRootId: need.threadRootId,
+          focusMessageId: need.messageId,
+        },
+      } as never)
+      return
+    }
+    // Cleared first so a second tap on the same message jumps again.
+    setFocusedMessageId(null)
+    void chat.loadAround(need.messageId).then((loaded) => {
+      if (loaded) setFocusedMessageId(need.messageId)
+    })
+  }
+  const replyToNeed = (need: AgentNeed) => {
+    const message = chat.messages.find((item) => item.id === need.messageId)
+    if (message) {
+      startReply(message)
+      return
+    }
+    setPendingReplyId(need.messageId)
+    void chat.loadAround(need.messageId).then((loaded) => {
+      if (!loaded) setPendingReplyId(null)
+    })
+  }
+  const askBarNeed =
+    agentNeed &&
+    (agentNeed.threadRootId || !needInView) &&
+    replyingTo?.id !== agentNeed.messageId
+      ? agentNeed
+      : null
+  const subtitleText = (
+    <Text
+      className={`text-xs font-medium leading-4 ${
+        agentState === "working" || agentState === "needs_you"
+          ? "text-accent"
+          : "text-muted"
+      }`}
+      numberOfLines={1}
+    >
+      {subtitle}
+    </Text>
+  )
   const openThread = (message: Message) => {
     router.push({
       pathname: "/channel/[channelId]/thread/[threadRootId]",
@@ -409,11 +491,26 @@ function ChannelScreen() {
             />
           </IconButton>
           <PressableScale
+            accessibilityActions={
+              agentNeed
+                ? [
+                    { name: "activate" },
+                    { name: "showNeed", label: "Show what waits on you" },
+                  ]
+                : undefined
+            }
             accessibilityHint="Opens the chat's details, its people and agents"
             accessibilityLabel={`${channelName}, ${subtitle}`}
             accessibilityRole="button"
             className="min-w-0 flex-1 flex-row items-center gap-two"
             feedback="dim"
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === "showNeed" && agentNeed) {
+                showNeed(agentNeed)
+              } else if (event.nativeEvent.actionName === "activate") {
+                openDetails()
+              }
+            }}
             onPress={openDetails}
           >
             <ChatAvatar
@@ -438,16 +535,18 @@ function ChannelScreen() {
                 {isSocketConnected ? null : (
                   <View className="size-[7px] rounded-full bg-warning" />
                 )}
-                <Text
-                  className={`min-w-0 flex-1 text-xs font-medium leading-4 ${
-                    agentState === "working" || agentState === "needs_you"
-                      ? "text-accent"
-                      : "text-muted"
-                  }`}
-                  numberOfLines={1}
-                >
-                  {subtitle}
-                </Text>
+                {agentNeed && isSocketConnected ? (
+                  <PressableScale
+                    accessibilityRole="button"
+                    className="min-w-0 flex-1"
+                    feedback="dim"
+                    onPress={() => showNeed(agentNeed)}
+                  >
+                    {subtitleText}
+                  </PressableScale>
+                ) : (
+                  <View className="min-w-0 flex-1">{subtitleText}</View>
+                )}
               </View>
             </View>
           </PressableScale>
@@ -496,6 +595,20 @@ function ChannelScreen() {
                     channelId={channelId}
                     me={me}
                     workspaceSlug={workspace.slug}
+                  />
+                ) : null}
+                {askBarNeed ? (
+                  <AgentAskBar
+                    agent={agents.length === 1 ? (agents[0] ?? null) : null}
+                    need={askBarNeed}
+                    onOpen={() => showNeed(askBarNeed)}
+                    onReply={
+                      askBarNeed.kind === "question" &&
+                      !askBarNeed.threadRootId &&
+                      !readOnly
+                        ? () => replyToNeed(askBarNeed)
+                        : undefined
+                    }
                   />
                 ) : null}
                 <MessageComposer
@@ -580,6 +693,13 @@ function ChannelScreen() {
               canRemoveOthersEmbeds={permissions.canDeleteOthersMessages}
               replyingToId={replyingTo?.id}
               resolveUserName={resolveUserName}
+              askedMessageIds={askedMessageIds}
+              watchMessageId={
+                agentNeed && !agentNeed.threadRootId
+                  ? agentNeed.messageId
+                  : null
+              }
+              onWatchVisibleChange={setNeedInView}
             />
           )}
           typingIndicator={<TypingIndicator users={typingUsers} />}
@@ -617,17 +737,19 @@ function ChannelScreen() {
 function chatSubtitle({
   agents,
   state,
+  need,
   peopleCount,
   place,
 }: {
   agents: { name: string }[]
   state: string
+  need: AgentNeed | null
   peopleCount: number | null
   place: boolean
 }) {
   const names = agents.map((agent) => agent.name)
   const lead = names.length === 1 ? names[0] : "An agent"
-  if (state === "needs_you") return `${lead} is waiting on you`
+  if (need) return `${lead} ${agentNeedText(need)}`
   if (state === "working") return `${lead} is working`
   if (place)
     return names.length > 0 ? `In Discord · ${names.join(", ")}` : "In Discord"

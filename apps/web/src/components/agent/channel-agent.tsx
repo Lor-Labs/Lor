@@ -1,5 +1,6 @@
 import { LOR_USER_ID } from "@repo/db/constants"
 import type {
+  AgentNeed,
   ChannelActivity,
   TypingIndicatorEvent,
 } from "@repo/realtime-types"
@@ -107,30 +108,40 @@ function useAgentsWorking(
 // and creature, and what it is doing in this channel now
 // (reference/agents-and-chats.md, decision 32). Empty when the channel has
 // no agent.
-export function useChannelAgents(
+// The channel's row in the sidebar's activity snapshot, read without
+// becoming one of its observers, so this never changes how that query
+// fetches.
+function useChannelActivityRow(
   workspaceSlug: string | undefined,
   channelId: string
-): ChannelAgent[] {
+) {
   const { data: channel } = useQuery({
     ...channelQueryOptions(workspaceSlug ?? "", channelId),
     enabled: Boolean(workspaceSlug && channelId),
   })
-  // Read from the sidebar's snapshot without becoming one of its observers,
-  // so this hook never changes how that query fetches.
   const queryClient = useQueryClient()
   const activityKey = workspaceActivityKey(channel?.workspaceId ?? "")
   const activity = useSyncExternalStore(
     (onChange) => queryClient.getQueryCache().subscribe(onChange),
     () => queryClient.getQueryData<ChannelActivity[]>(activityKey)
   )
+  return {
+    channel,
+    row: activity?.find((item) => item.channelId === channelId),
+  }
+}
+
+export function useChannelAgents(
+  workspaceSlug: string | undefined,
+  channelId: string
+): ChannelAgent[] {
+  const { channel, row } = useChannelActivityRow(workspaceSlug, channelId)
   const agents = useAgentsById(workspaceSlug)
   const agentIds = channel?.agentIds
   const working = useAgentsWorking(channelId, agentIds?.[0] ?? null)
   // What waits on a person is the channel's, not one agent's: the first
   // agent shows it.
-  const needsYou = Boolean(
-    activity?.find((row) => row.channelId === channelId)?.agentNeeds.length
-  )
+  const needsYou = Boolean(row?.agentNeeds.length)
   return useMemo(
     () =>
       (agentIds ?? []).flatMap((id, index) => {
@@ -179,6 +190,9 @@ const NO_CHANNEL_AGENTS: ChannelAgentsValue = {
 }
 const ChannelAgentsContext =
   createContext<ChannelAgentsValue>(NO_CHANNEL_AGENTS)
+// The approvals and questions waiting on the person here, newest first.
+const NO_NEEDS: AgentNeed[] = []
+const ChannelAgentNeedsContext = createContext<AgentNeed[]>(NO_NEEDS)
 
 // Under this provider an agent's messages wear its name and creature, and
 // Lor's own are the chat's first agent's. Session views have none, so Lor
@@ -193,6 +207,8 @@ export function ChannelAgentProvider({
   children: ReactNode
 }) {
   const agents = useChannelAgents(workspaceSlug, channelId)
+  const needs =
+    useChannelActivityRow(workspaceSlug, channelId).row?.agentNeeds ?? NO_NEEDS
   const all = useAgentsById(workspaceSlug)
   const value = useMemo<ChannelAgentsValue>(() => {
     const first = agents[0] ?? null
@@ -219,7 +235,17 @@ export function ChannelAgentProvider({
       of: (agentId) => (agentId ? byId(agentId) : first),
     }
   }, [agents, all, channelId])
-  return <ChannelAgentsContext value={value}>{children}</ChannelAgentsContext>
+  return (
+    <ChannelAgentsContext value={value}>
+      <ChannelAgentNeedsContext value={needs}>
+        {children}
+      </ChannelAgentNeedsContext>
+    </ChannelAgentsContext>
+  )
+}
+
+export function useChannelAgentNeeds() {
+  return useContext(ChannelAgentNeedsContext)
 }
 
 // Every agent in the channel.

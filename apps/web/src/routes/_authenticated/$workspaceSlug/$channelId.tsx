@@ -2,6 +2,7 @@ import { Archive02Icon, DiscordIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { authClient } from "@repo/auth/client"
 import { LOR_USER_ID } from "@repo/db/constants"
+import type { AgentNeed } from "@repo/realtime-types"
 import { toast } from "@repo/ui/components/toast"
 import { isChannelFeatureEnabled } from "@repo/utils/features"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -16,6 +17,7 @@ import {
 } from "react"
 import { useDropzone } from "react-dropzone"
 import { ChannelAgentProvider } from "@/components/agent/channel-agent"
+import { AgentAskBar } from "@/components/chat/agent-ask"
 import { AgentsChatView } from "@/components/chat/agents-chat-view"
 import { ChatSkeleton } from "@/components/chat/chat-skeleton"
 import { MessageInput } from "@/components/chat/composer/message-input"
@@ -508,6 +510,9 @@ function ChannelView() {
   })
 
   const { replyingTo, setReplyingTo, clearReply } = useReplyState()
+  // The ask bar's Reply on a question not loaded yet: replied to once the
+  // feed has loaded around it (LOR-180).
+  const [pendingReplyId, setPendingReplyId] = useState<string | null>(null)
 
   // Clear reply state when switching channels. Runs before the `about`
   // effect below so it never clears the target that effect sets. The ask
@@ -515,7 +520,25 @@ function ChannelView() {
   useEffect(() => {
     clearReply()
     setAskDraft(undefined)
+    setPendingReplyId(null)
   }, [channelId, clearReply])
+
+  useEffect(() => {
+    if (!pendingReplyId || messagesLoading) return
+    const target = messages.find((message) => message.id === pendingReplyId)
+    if (target) {
+      setPendingReplyId(null)
+      setReplyingTo(target)
+    } else if (isAnchorMissing) {
+      setPendingReplyId(null)
+    }
+  }, [
+    pendingReplyId,
+    messages,
+    messagesLoading,
+    isAnchorMissing,
+    setReplyingTo,
+  ])
 
   useEffect(() => {
     if (!about || messagesLoading) return
@@ -616,6 +639,34 @@ function ChannelView() {
       }
     },
     [handleOpenThread, dismissThreadActivity, markThreadRead, navigate]
+  )
+
+  const replyToAsk = useCallback(
+    (messageId: string) => {
+      const target = messages.find((message) => message.id === messageId)
+      if (target) {
+        setReplyingTo(target)
+        return
+      }
+      setPendingReplyId(messageId)
+      void navigate({ search: (prev) => ({ ...prev, msgId: messageId }) })
+    },
+    [messages, setReplyingTo, navigate]
+  )
+
+  const openAsk = useCallback(
+    (need: AgentNeed) => {
+      if (need.threadRootId) {
+        handleOpenThread(need.threadRootId)
+        return
+      }
+      if (!scrollToMessage(need.messageId)) {
+        void navigate({
+          search: (prev) => ({ ...prev, msgId: need.messageId }),
+        })
+      }
+    },
+    [handleOpenThread, navigate]
   )
 
   const handleDismissThreadActivity = useCallback(
@@ -819,6 +870,12 @@ function ChannelView() {
                 me={currentUserId}
               />
             )}
+            <AgentAskBar
+              messagesVersion={`${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}`}
+              replyingToId={replyingTo?.id ?? null}
+              onOpen={openAsk}
+              onReply={replyToAsk}
+            />
             <MessageInput
               // One editor, draft and undo history per channel. Prefixed: the
               // sibling MessageList is keyed by the same id, and duplicate keys

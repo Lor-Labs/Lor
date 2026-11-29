@@ -1221,7 +1221,13 @@ function agentHooks(
           }),
         }
       : {}),
-    sendMessage: async ({ content, startThread, channel: named, files }) => {
+    sendMessage: async ({
+      content,
+      startThread,
+      channel: named,
+      files,
+      awaitsReply,
+    }) => {
       const attached = files?.length
         ? await resolveAgentFiles(channel.workspaceId, files)
         : { attachments: [] }
@@ -1345,6 +1351,7 @@ function agentHooks(
         ...(attached.attachments.length
           ? { attachments: attached.attachments }
           : {}),
+        ...(awaitsReply ? { awaitsReply } : {}),
       })
       onSent()
       // A reply to, or a thread under, a request's post in the chat goes on
