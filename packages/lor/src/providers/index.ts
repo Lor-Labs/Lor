@@ -9,6 +9,7 @@ import { fetchGithubSourceItem, githubProvider } from "./github"
 import { fetchGranolaSourceItem, granolaProvider } from "./granola"
 import { fetchLinearSourceItem, linearProvider } from "./linear"
 import { notionProvider } from "./notion"
+import { railwayProvider } from "./railway"
 import type { SourceFetcher, SourceProvider } from "./types"
 import { webhookProvider } from "./webhook"
 
@@ -24,6 +25,7 @@ const providers: Record<IntegrationProvider, SourceProvider> = {
   betterstack: betterstackProvider,
   granola: granolaProvider,
   circleback: circlebackProvider,
+  railway: railwayProvider,
   webhook: webhookProvider,
 }
 
@@ -109,6 +111,23 @@ export {
   NOTION_REQUIRED_CAPABILITIES,
   notionCall,
 } from "./notion"
+export {
+  connectRailway,
+  createRailwayWebhook,
+  decryptRailwayWebhookSecret,
+  deleteRailwayWebhook,
+  deleteRailwayWebhooksWithToken,
+  getRailwayAccessToken,
+  listRailwayProjects,
+  RAILWAY_WEBHOOK_HEADER,
+  RailwayApiError,
+  type RailwayProjectSummary,
+  railwayAuthorizeUrl,
+  railwayDeploymentUrl,
+  railwayProjectUrl,
+  railwayServiceUrl,
+  updateRailwayWebhook,
+} from "./railway"
 export type {
   ConnectionRef,
   SourceFetch,

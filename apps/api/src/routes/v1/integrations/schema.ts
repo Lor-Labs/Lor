@@ -341,3 +341,54 @@ export const setCirclebackWebhookSecretRequestSchema = z.object({
 export const setCirclebackWebhookSecretResponseSchema = z.object({
   success: z.literal(true),
 })
+
+export const connectRailwayRequestSchema = z.object({
+  code: z.string().min(1),
+  state: z.string().min(1),
+})
+
+export const connectRailwayResponseSchema = z.object({
+  success: z.literal(true),
+  accountLogin: z.string().nullable(),
+})
+
+export const railwayProjectParamsSchema =
+  integrationsWorkspaceParamsSchema.extend({
+    projectId: z
+      .string()
+      .min(1)
+      .max(100)
+      .openapi({ param: { name: "projectId", in: "path", required: true } }),
+  })
+
+// The Railway projects a connection reaches, each with Lor's webhook on it
+// (reference/railway-connector.md). `autoRegister` is false when Railway can't
+// reach this server (no public HTTPS API URL): the manual setup is shown.
+export const railwayProjectsResponseSchema = z.object({
+  projects: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      workspaceName: z.string(),
+      webhook: z.object({ includePreview: z.boolean() }).nullable(),
+    })
+  ),
+  // Set when Railway couldn't list the projects (expired authorization).
+  error: z.string().nullable(),
+  webhook: z.object({
+    url: z.string(),
+    headerName: z.string(),
+    autoRegister: z.boolean(),
+    receivedAt: z.string().nullable(),
+  }),
+})
+
+export const setRailwayProjectWebhookRequestSchema = z.object({
+  enabled: z.boolean(),
+  includePreview: z.boolean().default(false),
+})
+
+export const railwayWebhookSecretResponseSchema = z.object({
+  headerName: z.string(),
+  secret: z.string(),
+})

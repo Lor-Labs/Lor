@@ -346,6 +346,7 @@ export async function fetchSessionTouches(args: {
         return { ...EMPTY, url: value }
       case "betterstack_incident":
       case "betterstack_error":
+      case "railway_service":
         return EMPTY
     }
   }

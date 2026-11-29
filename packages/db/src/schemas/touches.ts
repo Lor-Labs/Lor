@@ -34,6 +34,7 @@ export const TOUCH_KINDS = [
   "betterstack_error",
   "granola_note",
   "circleback_meeting",
+  "railway_service",
   "url",
 ] as const
 export const touchKindEnum = pgEnum("touch_kind", TOUCH_KINDS)

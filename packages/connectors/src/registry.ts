@@ -99,6 +99,20 @@ export const CONNECTORS: Record<IntegrationProvider, ConnectorDescriptor> = {
     authType: "api-key",
     envKeys: ["INTEGRATION_ENCRYPTION_KEY"],
   },
+  // Login with Railway (OAuth + OIDC); project webhooks are registered from
+  // the connector page. reference/railway-connector.md.
+  railway: {
+    id: "railway",
+    label: "Railway",
+    description:
+      "Read services, deployments and logs, restart or roll back deployments, and hear when one crashes or fails.",
+    authType: "oauth",
+    envKeys: [
+      "RAILWAY_OAUTH_CLIENT_ID",
+      "RAILWAY_OAUTH_CLIENT_SECRET",
+      "INTEGRATION_ENCRYPTION_KEY",
+    ],
+  },
   // BYO inbound webhooks (reference/automation-primitives.md §3): each webhook
   // a user creates in channel settings is one connection row under this
   // provider + a channel-anchored trigger. Never listed on the connect page.
@@ -197,6 +211,11 @@ export const CONNECTOR_EVENTS: Record<
   betterstack: [],
   granola: [{ key: "meeting_ready", label: "Meeting notes ready" }],
   circleback: [{ key: "meeting_ready", label: "Meeting notes ready" }],
+  railway: [
+    { key: "deployment_crashed", label: "Deployment crashed" },
+    { key: "deployment_failed", label: "Deployment failed" },
+    { key: "resource_alert", label: "Resource alert" },
+  ],
   webhook: [{ key: "data_received", label: "Data received" }],
 }
 

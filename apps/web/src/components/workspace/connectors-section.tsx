@@ -64,6 +64,7 @@ import {
   DiscordConnectorRow,
   useDiscordConnected,
 } from "@/components/workspace/discord-connector"
+import { RailwayWebhookSetup } from "@/components/workspace/railway-webhook-setup"
 import {
   IconTile,
   PILL_BUTTON,
@@ -249,8 +250,11 @@ export function ConnectorsSection({
           onBack={() => openConnector(null)}
           onConnect={() => startConnect(selected)}
           onReconnect={() => {
-            if (selected.connectUrl) {
+            if (!selected.connectUrl) return
+            if (selected.id === "notion") {
               setNotionConnect({ url: selected.connectUrl, replacing: true })
+            } else {
+              openExternal(selected.connectUrl)
             }
           }}
           onDisconnect={() => {
@@ -625,7 +629,7 @@ function ConnectorDetail({
 
   const manageActions = p.canManage ? (
     <>
-      {p.id === "notion" && p.connectUrl && (
+      {(p.id === "notion" || p.id === "railway") && p.connectUrl && (
         <Button
           variant="secondary"
           className={PILL_BUTTON}
@@ -699,6 +703,13 @@ function ConnectorDetail({
           key={p.connectionId}
           workspaceSlug={workspaceSlug}
           webhook={p.inboundWebhook}
+        />
+      )}
+
+      {p.id === "railway" && p.connected && p.canManage && (
+        <RailwayWebhookSetup
+          key={p.connectionId}
+          workspaceSlug={workspaceSlug}
         />
       )}
 

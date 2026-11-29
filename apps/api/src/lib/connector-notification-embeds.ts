@@ -145,3 +145,27 @@ export function circlebackNotificationEmbed(input: {
     color: CIRCLEBACK_BRAND,
   }
 }
+
+const RAILWAY_BRAND = "#853bce"
+
+export function railwayNotificationEmbed(input: {
+  event: string
+  title: string
+  url?: string | null
+  body?: string | null
+  fields?: Embed["fields"]
+  timestamp?: string | null
+}): Embed {
+  const description = clipBody(input.body)
+  return {
+    type: "rich",
+    ...(input.url ? { url: input.url } : {}),
+    eventLabel: input.event,
+    title: input.title,
+    ...(description ? { description } : {}),
+    ...(input.fields?.length ? { fields: input.fields } : {}),
+    ...(input.timestamp ? { timestamp: input.timestamp } : {}),
+    siteName: "Railway",
+    color: RAILWAY_BRAND,
+  }
+}

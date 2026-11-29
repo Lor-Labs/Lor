@@ -49,6 +49,7 @@ const KIND_RANK: Record<Kind, number> = {
   artifact: 4,
   betterstack_incident: 5,
   betterstack_error: 5,
+  railway_service: 5,
   url: 6,
 }
 
@@ -65,6 +66,7 @@ const KIND_CONNECTOR: Partial<Record<Kind, ConnectorKey>> = {
   circleback_meeting: "circleback",
   betterstack_incident: "betterstack",
   betterstack_error: "betterstack",
+  railway_service: "railway",
 }
 
 const KIND_ICON: Partial<Record<Kind, IconSvgElement>> = {
@@ -140,6 +142,8 @@ function describe(item: SessionTouch): { title: string; detail: string[] } {
         title: item.value.slice(item.value.indexOf(":") + 1),
         detail: [],
       }
+    case "railway_service":
+      return { title: "Railway service", detail: [item.value.slice(0, 8)] }
     case "url":
       return { title: urlLabel(item.value), detail: [] }
   }

@@ -32,6 +32,9 @@ export type ConnectorEventKey =
   | "note_created"
   | "list_entry_created"
   | "meeting_ready"
+  | "deployment_crashed"
+  | "deployment_failed"
+  | "resource_alert"
   | "data_received"
 
 export type ConnectorEventDescriptor = {
