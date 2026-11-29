@@ -1011,6 +1011,13 @@ io.on("connection", (socket) => {
             message: createdMessage.message,
             queue: agentInboxQueue,
           })
+          // The agents now follow it: subscriber lists refetch on this.
+          if (woken.length > 0) {
+            io.to(workspaceRoom(workspaceId)).emit(
+              "workspace:activity:updated",
+              { workspaceId }
+            )
+          }
           for (const agent of woken) {
             io.to(threadRoom(session.threadRootId)).emit("typing:update", {
               channelId: parsed.channelId,

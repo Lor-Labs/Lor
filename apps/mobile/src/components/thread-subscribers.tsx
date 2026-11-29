@@ -11,8 +11,14 @@ import { useThemeColor } from "heroui-native/hooks"
 import { Fragment, useMemo, useState } from "react"
 import { Pressable, Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
+import { AgentCreature } from "@/components/agent-creature"
 import { Avatar } from "@/components/ui/avatar"
 import { triggerHaptic } from "@/components/ui/haptics"
+import {
+  agentCreature,
+  useAgentsById,
+  type WorkspaceAgent,
+} from "@/hooks/use-agents"
 import {
   type ThreadSubscriber,
   useChannelPeople,
@@ -31,6 +37,7 @@ export function ThreadSubscribers({
   channelName,
   threadRootId,
   session,
+  noChat = false,
 }: {
   workspaceSlug: string
   channelId: string
@@ -38,12 +45,17 @@ export function ThreadSubscribers({
   threadRootId: string
   // Set on a session, so following it moves its Channels-tab row at once.
   session?: AgentSession
+  // The session belongs to no chat (the sessions home, decision 55).
+  noChat?: boolean
 }) {
   const muted = useThemeColor("muted")
   const background = useThemeColor("background")
   const [isOpen, setIsOpen] = useState(false)
   const { subscribers, setSubscribed, subscribeEveryone } =
     useThreadSubscribers({ workspaceSlug, channelId, threadRootId, session })
+  // A code session lists the workspace's agents too: ticking one brings it
+  // in (decision 56). Mirrors web.
+  const agentsById = useAgentsById(session ? workspaceSlug : undefined)
   const visible = subscribers.slice(0, VISIBLE_SUBSCRIBERS)
   const overflow = subscribers.length - visible.length
 
@@ -59,18 +71,33 @@ export function ThreadSubscribers({
       >
         {subscribers.length > 0 ? (
           <>
-            {visible.map((person, index) => (
-              <Avatar
-                avatarColor={person.avatarColor}
-                className={index === 0 ? "size-6" : "-ml-two size-6"}
-                fallback={person.name.charAt(0).toUpperCase()}
-                image={person.image}
-                key={person.id}
-                name={person.name}
-                size="xs"
-                style={{ borderColor: background, borderWidth: 2 }}
-              />
-            ))}
+            {visible.map((person, index) => {
+              const agent = agentsById.get(person.id)
+              return agent ? (
+                <View
+                  className={`size-6 items-center justify-center rounded-full ${index === 0 ? "" : "-ml-two"}`}
+                  key={person.id}
+                  style={{ backgroundColor: background }}
+                >
+                  <AgentCreature
+                    creature={agentCreature(agent)}
+                    size={20}
+                    still
+                  />
+                </View>
+              ) : (
+                <Avatar
+                  avatarColor={person.avatarColor}
+                  className={index === 0 ? "size-6" : "-ml-two size-6"}
+                  fallback={person.name.charAt(0).toUpperCase()}
+                  image={person.image}
+                  key={person.id}
+                  name={person.name}
+                  size="xs"
+                  style={{ borderColor: background, borderWidth: 2 }}
+                />
+              )
+            })}
             {overflow > 0 ? (
               <Text className="ml-one text-xs font-semibold text-muted">
                 +{overflow}
@@ -82,7 +109,9 @@ export function ThreadSubscribers({
         )}
       </Pressable>
       <SubscribersSheet
+        agentsById={agentsById}
         channelId={channelId}
+        noChat={noChat}
         channelName={channelName}
         isOpen={isOpen}
         onOpenChange={setIsOpen}
@@ -96,6 +125,8 @@ export function ThreadSubscribers({
 }
 
 function SubscribersSheet({
+  agentsById,
+  noChat,
   workspaceSlug,
   channelId,
   channelName,
@@ -105,6 +136,9 @@ function SubscribersSheet({
   onToggle,
   onSubscribeEveryone,
 }: {
+  // Empty outside a code session.
+  agentsById: Map<string, WorkspaceAgent>
+  noChat: boolean
   workspaceSlug: string
   channelId: string
   channelName: string
@@ -147,6 +181,16 @@ function SubscribersSheet({
     for (const person of people) {
       if (!byId.has(person.id)) byId.set(person.id, person)
     }
+    for (const agent of agentsById.values()) {
+      if (!byId.has(agent.id)) {
+        byId.set(agent.id, {
+          id: agent.id,
+          name: agent.name,
+          image: null,
+          avatarColor: null,
+        })
+      }
+    }
     const needle = query.trim().toLowerCase()
     const all = [...byId.values()]
       .filter((person) => !needle || person.name.toLowerCase().includes(needle))
@@ -155,7 +199,7 @@ function SubscribersSheet({
       all.filter((person) => subscribedAtOpen.has(person.id)),
       all.filter((person) => !subscribedAtOpen.has(person.id)),
     ].filter((group) => group.length > 0)
-  }, [subscribers, people, query, subscribedAtOpen])
+  }, [subscribers, people, agentsById, query, subscribedAtOpen])
 
   return (
     <BottomSheet isOpen={isOpen} onOpenChange={onOpenChange}>
@@ -178,7 +222,9 @@ function SubscribersSheet({
             <View className="min-w-0 flex-1 gap-px">
               <BottomSheet.Title>Subscribers</BottomSheet.Title>
               <BottomSheet.Description>
-                They see it under #{channelName} and get its notifications.
+                {noChat
+                  ? "They see it in their sessions and get its notifications."
+                  : `They see it under #${channelName} and get its notifications.`}
               </BottomSheet.Description>
             </View>
             <BottomSheet.Close />
@@ -199,7 +245,7 @@ function SubscribersSheet({
           >
             {/* Puts it under the channel for every member without posting
                 in the chat. */}
-            {!everyoneSubscribed && people.length > 1 && !query ? (
+            {!everyoneSubscribed && people.length > 1 && !query && !noChat ? (
               <Pressable
                 accessibilityRole="button"
                 className="min-h-12 flex-row items-center gap-three rounded-lor-sm px-three active:bg-surface-secondary"
@@ -256,14 +302,26 @@ function SubscribersSheet({
                           />
                         ) : null}
                       </View>
-                      <Avatar
-                        avatarColor={person.avatarColor}
-                        className="size-7"
-                        fallback={person.name.charAt(0).toUpperCase()}
-                        image={person.image}
-                        name={person.name}
-                        size="xs"
-                      />
+                      {agentsById.get(person.id) ? (
+                        <View className="size-7 items-center justify-center">
+                          <AgentCreature
+                            creature={agentCreature(
+                              agentsById.get(person.id) as WorkspaceAgent
+                            )}
+                            size={24}
+                            still
+                          />
+                        </View>
+                      ) : (
+                        <Avatar
+                          avatarColor={person.avatarColor}
+                          className="size-7"
+                          fallback={person.name.charAt(0).toUpperCase()}
+                          image={person.image}
+                          name={person.name}
+                          size="xs"
+                        />
+                      )}
                       <Text
                         className="min-w-0 flex-1 text-[15px] text-foreground"
                         numberOfLines={1}

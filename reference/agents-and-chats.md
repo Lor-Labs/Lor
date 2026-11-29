@@ -981,8 +981,10 @@ Agents in a session (decision 56, built 2026-11-29):
   session conversation, and its mention rendered by name; ticking a second
   agent in the subscribers added it. Not run: the worker, so no agent turn,
   `message_session` into a joined session, the report back, or a coding
-  reply naming an agent was seen; mobile has no agents in its subscribers
-  list yet.
+  reply naming an agent was seen. Mobile's subscribers sheet lists and
+  shows agents too (`thread-subscribers.tsx`, type-checked only), and a
+  mention that brings an agent in refreshes both clients' subscriber lists
+  (`workspace:activity:updated`).
 
 New chat (decisions 31 and 35, built 2026-11-26):
 

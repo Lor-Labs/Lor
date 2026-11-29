@@ -753,6 +753,7 @@ export function ThreadView({
           <ThreadSubscribers
             channelId={channelId}
             channelName={channelName}
+            noChat={channelState.channel?.kind === "sessions"}
             session={lorSession}
             threadRootId={threadRootId}
             workspaceSlug={workspace.slug}
