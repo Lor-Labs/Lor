@@ -50,6 +50,7 @@ import {
   useUpdateAgentSession,
 } from "@/hooks/use-agent-session"
 import { sessionTabLink } from "@/hooks/use-session-tabs"
+import { clearLastSessionId } from "@/lib/last-location"
 
 // Each chat, and the Sessions section, lists at most this many of your
 // sessions; a "N more" row expands the rest in place.
@@ -132,8 +133,13 @@ export function SessionCollapseToggle({
 }
 
 // A session row and the chat it belongs to: the Sessions section lists rows
-// from several chats.
-export type SidebarSessionItem = { session: SidebarSession; channelId: string }
+// from several chats, and ones that belong to none (`noChat`: the channel is
+// the workspace's sessions home).
+export type SidebarSessionItem = {
+  session: SidebarSession
+  channelId: string
+  noChat?: boolean
+}
 
 // Session rows under a chat, or, with `own`, the sidebar's Sessions section:
 // the person's own sessions from every chat, flush with the section label.
@@ -163,7 +169,7 @@ export function SessionRows({
       title,
     })
   }
-  const archive = ({ session, channelId }: SidebarSessionItem) => {
+  const archive = ({ session, channelId, noChat }: SidebarSessionItem) => {
     if (!workspaceId) return
     updateSession.mutate({
       workspaceId,
@@ -171,12 +177,16 @@ export function SessionRows({
       sessionId: session.id,
       archived: true,
     })
-    // Archiving the session you're in leaves it for its chat.
+    // Archiving the session you're in leaves it for its chat, or with none
+    // for wherever the workspace lands.
     if (session.id === openSessionId && workspaceSlug) {
-      void navigate({
-        to: "/$workspaceSlug/$channelId",
-        params: { workspaceSlug, channelId },
-      })
+      clearLastSessionId(workspaceSlug)
+      void (noChat
+        ? navigate({ to: "/$workspaceSlug", params: { workspaceSlug } })
+        : navigate({
+            to: "/$workspaceSlug/$channelId",
+            params: { workspaceSlug, channelId },
+          }))
     }
   }
 
@@ -330,7 +340,7 @@ function SessionRow({
           onDismiss={sessionsHint.dismiss}
         >
           {own
-            ? "Sessions you start are listed here. Ones an agent starts sit under their chat."
+            ? "Your sessions are listed here. Ones an agent starts sit under their chat."
             : "Sessions for longer work, like code, are listed under their chat. Anyone in the chat can open one and join in."}
         </HintPopover>
         {renaming ? (

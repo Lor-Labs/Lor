@@ -420,7 +420,7 @@ async function firstTextChannelId(workspaceId: string) {
         eq(schema.channel.workspaceId, workspaceId),
         isNull(schema.channel.parentId),
         eq(schema.channel.type, "text"),
-        ne(schema.channel.kind, "place")
+        notInArray(schema.channel.kind, schema.HIDDEN_CHANNEL_KINDS)
       )
     )
     .orderBy(asc(schema.channel.position))

@@ -18,6 +18,7 @@ import {
   listChatPeopleResponseSchema,
   listChatsQuerySchema,
   listChatsResponseSchema,
+  sessionsHomeResponseSchema,
   updateChatRequestSchema,
   updateChatResponseSchema,
 } from "@/routes/v1/chats/schema"
@@ -36,6 +37,26 @@ export const listChats = createRoute({
     [HttpStatusCodes.OK]: jsonContent({
       schema: listChatsResponseSchema,
       description: "The chats",
+    }),
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+  },
+})
+
+export const getSessionsHome = createRoute({
+  path: "/workspaces/{workspaceSlug}/sessions-home",
+  method: "get",
+  summary: "The workspace's home for sessions with no chat",
+  description:
+    "The hidden channel that holds the sessions belonging to no chat, made on first use (reference/agents-and-chats.md, decision 55). New session starts its sessions there.",
+  tags: ["Chats"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: { params: chatWorkspaceParamsSchema },
+  hide: true,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: sessionsHomeResponseSchema,
+      description: "The home's channel id",
     }),
     [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
     [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
@@ -206,6 +227,7 @@ export const listAgentMessages = createRoute({
 })
 
 export type ListAgentMessagesRoute = typeof listAgentMessages
+export type GetSessionsHomeRoute = typeof getSessionsHome
 export type ListChatsRoute = typeof listChats
 export type ListChatPeopleRoute = typeof listChatPeople
 export type AddChatPeopleRoute = typeof addChatPeople

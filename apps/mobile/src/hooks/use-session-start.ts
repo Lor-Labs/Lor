@@ -109,6 +109,7 @@ export function useSessionStart(
       threadRootId: start.threadRootId,
       creatorId: user.id,
       origin: start.origin,
+      agentProfileId: null,
       mode: start.code ? "code" : "chat",
       harness: start.code?.harness ?? "pi",
       repoFullName: start.code?.repo ?? null,
@@ -138,7 +139,8 @@ export function useSessionStart(
       agentSessionKey(start.id),
       {
         session,
-        channel,
+        // Mobile starts a session in a chat the person picks.
+        channel: { ...channel, noChat: false },
         context: [],
         source: null,
         startedByAgentId: null,

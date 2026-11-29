@@ -99,8 +99,9 @@ import { workspaceChannelsQueryOptions } from "@/lib/workspace-channels-query"
 // message and the pin from the chats one. The filter at the top adds the
 // archived chats, greyed (decision 52), and the Discord channels agents are
 // in (decision 51), among the rest. Between Pinned and Recent, a Sessions
-// section lists the sessions the person started themselves, from every
-// chat (LOR-177): Recent has no end, so below it they would be out of sight.
+// section lists the sessions that belong to no chat (decision 55) and the
+// ones the person started in a chat (LOR-177): Recent has no end, so below
+// it they would be out of sight.
 
 // What the list adds is this person's choice per workspace, kept across
 // reloads: archived chats, and places (the Discord channels agents are in).
@@ -279,7 +280,11 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
       // An archived chat's sessions are not listed, as under its row.
       if (channels.get(channelId)?.archivedAt) continue
       for (const session of entry.sessions) {
-        if (isOwnSession(session, me)) items.push({ channelId, session })
+        // Every session with no chat that the person follows, and the ones
+        // they started in a chat.
+        if (entry.noChat || isOwnSession(session, me)) {
+          items.push({ channelId, session, noChat: entry.noChat })
+        }
       }
     }
     return items

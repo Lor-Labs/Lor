@@ -8,6 +8,7 @@ import {
   isNotNull,
   isNull,
   ne,
+  notInArray,
   or,
   schema,
   sql,
@@ -19,6 +20,7 @@ import {
   listAccessibleChannelIds,
   resolveChannelAccess,
 } from "@repo/db/queries/channel-access"
+import { ensureSessionsHomeChannelId } from "@repo/db/queries/sessions-home"
 import { discordChannelUrl } from "@repo/lor/discord"
 import { buildNotificationContentPreview } from "@repo/messaging"
 import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
@@ -33,6 +35,7 @@ import type { AppRouteHandler } from "@/lib/types/app-types"
 import type {
   AddChatPeopleRoute,
   ArchiveChatRoute,
+  GetSessionsHomeRoute,
   ListAgentMessagesRoute,
   ListChatPeopleRoute,
   ListChatsRoute,
@@ -45,6 +48,15 @@ import type {
 const PEOPLE_SHOWN = 4
 
 const notFound = { success: false as const, message: "Chat not found" }
+
+// Where a session with no chat is kept (decision 55), for New session.
+export const getSessionsHome: AppRouteHandler<GetSessionsHomeRoute> = async (
+  c
+) =>
+  c.json(
+    { channelId: await ensureSessionsHomeChannelId(c.var.workspace.id) },
+    HttpStatusCodes.OK
+  )
 
 // The caller's chat list (reference/agents-and-chats.md, decisions 33, 35
 // and 36): the chats they are in, minus the ones they hid and nothing was
@@ -138,7 +150,7 @@ export const listChats: AppRouteHandler<ListChatsRoute> = async (c) => {
           places
             ? and(eq(channel.kind, "place"), isNull(channel.archivedAt))
             : and(
-                ne(channel.kind, "place"),
+                notInArray(channel.kind, schema.HIDDEN_CHANNEL_KINDS),
                 archived
                   ? isNotNull(channel.archivedAt)
                   : and(
@@ -341,12 +353,12 @@ async function visibleChat(userId: string, workspaceId: string, id: string) {
   const chat = access.access.channel
   if (chat.type !== "text" || chat.workspaceId !== workspaceId) return null
   // A place (a Slack or Discord channel) has no people in Lor and is not
-  // joined, left or archived like a chat.
+  // joined, left or archived like a chat; nor is the sessions home.
   const [row] = await db
     .select({ kind: schema.channel.kind })
     .from(schema.channel)
     .where(eq(schema.channel.id, id))
-  if (row?.kind === "place") return null
+  if (row?.kind === "place" || row?.kind === "sessions") return null
   return access.access
 }
 

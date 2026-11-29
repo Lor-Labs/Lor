@@ -4,6 +4,7 @@ import {
 } from "@repo/auth/permissions"
 import { and, db, desc, eq, gt, inArray, isNull, schema, sql } from "@repo/db"
 import { listAccessibleChannelIds } from "@repo/db/queries/channel-access"
+import { sessionsHomeChannelId } from "@repo/db/queries/sessions-home"
 import {
   type AgentNeed,
   type ChannelActivity,
@@ -56,7 +57,10 @@ export async function getWorkspaceActivity(
     isOwner: membership.ownerId === userId,
   }
 
-  const accessible = await listAccessibleChannelIds(userId, workspaceId)
+  const [accessible, sessionsHomeId] = await Promise.all([
+    listAccessibleChannelIds(userId, workspaceId),
+    sessionsHomeChannelId(workspaceId),
+  ])
   if (accessible.size === 0) return []
   const channelIds = [...accessible]
 
@@ -287,6 +291,7 @@ export async function getWorkspaceActivity(
     if (!activity) {
       activity = {
         channelId,
+        noChat: channelId === sessionsHomeId,
         sessions: [],
         agentNeeds: [],
         agentWorking: agentWorking.has(channelId),

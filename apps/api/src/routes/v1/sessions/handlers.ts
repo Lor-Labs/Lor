@@ -160,6 +160,7 @@ async function findAccessibleSession(sessionId: string, userId: string) {
     .select({
       session: schema.agentSession,
       channelName: schema.channel.name,
+      channelKind: schema.channel.kind,
       channelWorkspaceId: schema.channel.workspaceId,
     })
     .from(schema.agentSession)
@@ -225,7 +226,11 @@ export const getAgentSession: AppRouteHandler<GetAgentSessionRoute> = async (
   return c.json(
     {
       session: toRealtimeAgentSession(row.session),
-      channel: { id: row.session.channelId, name: row.channelName },
+      channel: {
+        id: row.session.channelId,
+        name: row.channelName,
+        noChat: row.channelKind === "sessions",
+      },
       context: context.map((message) => ({
         id: message.id,
         createdAt: message.createdAt.toISOString(),

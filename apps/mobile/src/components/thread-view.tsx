@@ -423,7 +423,9 @@ export function ThreadView({
     const starter = memberById(lorSession.creatorId)
     return (
       <SessionHeading
-        channelName={channelName}
+        channelName={
+          channelState.channel?.kind === "sessions" ? null : channelName
+        }
         createdAt={lorSession.createdAt}
         generatedTitle={lorSession.titleEditedAt === null}
         harness={lorSession.harness === "pi" ? null : lorSession.harness}
@@ -469,6 +471,7 @@ export function ThreadView({
     lorSession,
     sourceSession,
     channelName,
+    channelState.channel?.kind,
     memberById,
     nameOf,
     sessionChannelAgent,

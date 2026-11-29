@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm"
+import { relations, sql } from "drizzle-orm"
 import {
   type AnyPgColumn,
   index,
@@ -42,11 +42,22 @@ export const channelAudienceEnum = pgEnum("channel_audience", [
 // the row holds what was said there, for the agents' inboxes, history, Loops
 // and sessions, and no list in Lor shows it. Which outside channel it is:
 // `channel_discord_link`.
+// "sessions" is a workspace's one hidden home for sessions that belong to no
+// chat (decision 55): their messages, plans and files need a channel row,
+// nobody writes in it, and anyone in the workspace opens such a session by
+// its link (queries/sessions-home.ts).
 export const channelKindEnum = pgEnum("channel_kind", [
   "chat",
   "channel",
   "place",
+  "sessions",
 ])
+
+// Kinds no list of chats shows.
+export const HIDDEN_CHANNEL_KINDS: ("place" | "sessions")[] = [
+  "place",
+  "sessions",
+]
 
 export const channel = pgTable(
   "channel",
@@ -101,6 +112,10 @@ export const channel = pgTable(
   (table) => [
     index("channel_workspaceId_idx").on(table.workspaceId),
     index("channel_parentId_idx").on(table.parentId),
+    // One sessions home per workspace.
+    uniqueIndex("channel_workspace_sessions_uidx")
+      .on(table.workspaceId)
+      .where(sql`kind = 'sessions'`),
   ]
 )
 

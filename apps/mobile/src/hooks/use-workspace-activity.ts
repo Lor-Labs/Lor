@@ -200,6 +200,7 @@ export function patchSidebarSession(
             ...channels,
             {
               channelId: target.channelId,
+              noChat: false,
               sessions: [],
               agentNeeds: [],
               agentWorking: false,

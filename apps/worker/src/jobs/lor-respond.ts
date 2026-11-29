@@ -48,7 +48,6 @@ import {
   writeBack,
 } from "@repo/lor"
 import { saveHandoffNote } from "@repo/lor/act-runs"
-import { addJournalEntry, sessionJournalText } from "@repo/lor/agent-memory"
 import type { ProposeLoopExecutor } from "@repo/lor/loops"
 import type { StartPlanInput } from "@repo/lor/plans"
 import { toRealtimePlan } from "@repo/lor/plans"
@@ -116,7 +115,6 @@ import { noopRunEventWriter } from "@/lib/run-events"
 import { drainScopeQueue } from "@/lib/run-queue"
 import { turnSandboxMode } from "@/lib/sandbox-mode"
 import { saveSessionCommands } from "@/lib/session-commands"
-import { sessionMemory } from "@/lib/session-memory"
 import { titleSessionOnFirstRun } from "@/lib/session-title"
 import { updateStreamMentionState } from "@/lib/stream-mentions"
 import { briefActEvent, loadTriggerRun } from "@/lib/trigger-session"
@@ -742,6 +740,7 @@ export function createLorRespondProcessor(
                     origin: schema.agentSession.origin,
                     creatorId: schema.agentSession.creatorId,
                     title: schema.agentSession.title,
+                    agentProfileId: schema.agentSession.agentProfileId,
                     // The agent that started it, whose tools it uses.
                     starterAgentId: schema.agentConversation.agentId,
                   })
@@ -1318,27 +1317,12 @@ export function createLorRespondProcessor(
                   ...changeInput,
                 }
               )
-            // A session in a channel with an agent shares that agent's
-            // memory (reference/agents-and-chats.md, decision 25).
-            const memory = automated
-              ? null
-              : await sessionMemory({
-                  channelId,
-                  sessionId: session.id,
-                  threadRootId,
-                  runId: job.data.runId,
-                  people: triggerUserId ? [triggerUserId] : [],
-                }).catch((err) => {
-                  logger.warn({ err, channelId }, "Session memory note failed")
-                  return null
-                })
             answer = await respond(
               {
                 workspaceId,
                 conversation,
                 backgroundConversation,
                 channelId,
-                ...(memory?.note ? { memoryNote: memory.note } : {}),
                 // Read-only only for the agent's own turns: a person writing
                 // in an agent's session gets full tools, like a session they
                 // start (the tool change busts the prompt cache; rare).
@@ -1355,7 +1339,10 @@ export function createLorRespondProcessor(
                     // person's or an unknown sender's turn, the default.
                     session.origin === "trigger" && (await sender()) === "other"
                     ? { toolAgentId: await channelAgentId(channelId) }
-                    : {}),
+                    : // The profile picked in New session (decision 55).
+                      session.agentProfileId
+                      ? { toolProfileId: session.agentProfileId }
+                      : {}),
                 ...(threadRootId ? { threadRootId } : {}),
                 triggerMessageId,
                 ...(triggerUserId ? { userId: triggerUserId } : {}),
@@ -1584,25 +1571,6 @@ export function createLorRespondProcessor(
             )
             flushPendingText()
             closeReasoningSegment()
-
-            // The agent's own sessions report to it, and its turn notes that.
-            if (memory && session.origin !== "agent" && answer.text.trim()) {
-              await addJournalEntry({
-                workspaceId,
-                agentId: memory.agentId,
-                channelId,
-                sessionId: session.id,
-                runId: job.data.runId ?? null,
-                userId:
-                  triggerUserId && triggerUserId !== LOR_USER_ID
-                    ? triggerUserId
-                    : null,
-                text: sessionJournalText(
-                  conversation.at(-1)?.content ?? "",
-                  answer.text
-                ),
-              })
-            }
 
             const turnIds = new Set(
               conversation.flatMap((t) => (t.messageId ? [t.messageId] : []))

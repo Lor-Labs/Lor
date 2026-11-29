@@ -24,6 +24,7 @@ export type ResolvedChannelAccess = {
     | "id"
     | "name"
     | "type"
+    | "kind"
     | "audience"
     | "workspaceId"
     | "parentId"
@@ -55,6 +56,7 @@ export async function resolveChannelAccess(
       id: channel.id,
       name: channel.name,
       type: channel.type,
+      kind: channel.kind,
       audience: channel.audience,
       workspaceId: channel.workspaceId,
       parentId: channel.parentId,
@@ -257,6 +259,7 @@ function toChannelShape(row: {
   id: string
   name: string | null
   type: ChannelRow["type"]
+  kind: ChannelRow["kind"]
   audience: ChannelRow["audience"]
   workspaceId: string | null
   parentId: string | null
@@ -267,6 +270,7 @@ function toChannelShape(row: {
     id: row.id,
     name: row.name,
     type: row.type,
+    kind: row.kind,
     audience: row.audience,
     workspaceId: row.workspaceId,
     parentId: row.parentId,

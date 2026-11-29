@@ -174,7 +174,13 @@ export function cancelSidebarFetch(
 // session page in the same tick and both type a new title out together.
 export function patchSidebarSession(
   queryClient: QueryClient,
-  target: { workspaceId: string; channelId: string; sessionId: string },
+  target: {
+    workspaceId: string
+    channelId: string
+    sessionId: string
+    // The channel is the sessions home, for an entry made here.
+    noChat?: boolean
+  },
   change: SidebarSessionChange
 ) {
   const queryKey = workspaceActivityKey(target.workspaceId)
@@ -188,6 +194,7 @@ export function patchSidebarSession(
           ...channels,
           {
             channelId: target.channelId,
+            noChat: target.noChat ?? false,
             sessions: [],
             agentNeeds: [],
             agentWorking: false,

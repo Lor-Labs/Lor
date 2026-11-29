@@ -722,6 +722,14 @@ io.on("connection", (socket) => {
       if (parsed.startSession && !newSession) {
         throw new Error("A session can only start in a workspace text channel")
       }
+      // The sessions home holds sessions only: nobody chats in it.
+      if (
+        accessibleChannel.kind === "sessions" &&
+        !newSession &&
+        !parsed.threadRootId
+      ) {
+        throw new Error("Channel not found")
+      }
       const createdMessage = await createMessage({
         userId: socket.data.user.id,
         payload: parsed,

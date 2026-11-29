@@ -2,13 +2,6 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { authClient } from "@repo/auth/client"
 import { Button } from "@repo/ui/components/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@repo/ui/components/menu"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { type ReactNode, useCallback, useMemo, useState } from "react"
@@ -33,6 +26,10 @@ import {
 } from "@/components/session/harness-picker"
 import { EffortPicker, ModelPicker } from "@/components/session/model-picker"
 import { SessionStartedNote } from "@/components/session/session-started-note"
+import {
+  ToolProfilePicker,
+  useSessionToolProfile,
+} from "@/components/session/tool-profile-picker"
 import { ChatgptConnectDialog } from "@/components/settings/chatgpt-connect-dialog"
 import { ClaudeConnectDialog } from "@/components/settings/claude-connect-dialog"
 import { useSocket } from "@/context/socket-context"
@@ -44,49 +41,55 @@ import { useMentionCandidates } from "@/hooks/use-mention-candidates"
 import { useMessageSending } from "@/hooks/use-message-sending"
 import { usePersonalAccounts } from "@/hooks/use-personal-accounts"
 import { useSessionStart } from "@/hooks/use-session-start"
+import { useSessionsHome } from "@/hooks/use-sessions-home"
 import { useStableCallback } from "@/hooks/use-stable-callback"
-import { readLastChannelId } from "@/lib/last-location"
 import {
   openTextChannels,
   workspaceChannelsQueryOptions,
 } from "@/lib/workspace-channels-query"
 
-type ChannelOption = { id: string; name: string | null }
+type SessionChannel = { id: string; name: string | null; noChat: boolean }
 
-// An empty code session, laid out like an agent home screen: a headline
-// naming the channel it will live in (preselected from where the person was,
-// a picker on the name), a strip on the prompt for the repo, and only
-// how-to-run controls inside the prompt. Questions go to the channel's agent
-// in the chat (reference/always-on-agents.md, step 3.4).
+// An empty code session, laid out like an agent home screen: a headline, a
+// strip on the prompt for the repo, the tool profile and the environment, and
+// only how-to-run controls inside the prompt. A session belongs to no chat
+// (reference/agents-and-chats.md, decision 55): it starts in the workspace's
+// sessions home. Continuing a session stays where that one is, since its
+// context comes from there.
 export function NewSessionView({
   workspaceSlug,
-  channelId: requestedChannelId,
+  channelId: sourceChannelId,
   continueFromSessionId,
   startHarness,
   draft,
 }: {
   workspaceSlug: string
+  // With `continueFromSessionId`: the channel of the session to continue.
   channelId?: string
   continueFromSessionId?: string
   startHarness?: SessionHarness
   draft?: string
 }) {
-  const { data: channels, isPending } = useQuery(
+  const home = useSessionsHome(workspaceSlug)
+  const { data: channels } = useQuery(
     workspaceChannelsQueryOptions(workspaceSlug)
   )
-  const [pickedChannelId, setPickedChannelId] = useState<string | null>(null)
-  const options: ChannelOption[] = channels ? openTextChannels(channels) : []
-  // A session's context must come from its own channel, so continuing a
-  // session fixes the channel to its.
-  const channelFixed = Boolean(continueFromSessionId)
-  const preferred = (
-    channelFixed
-      ? [requestedChannelId]
-      : [pickedChannelId, requestedChannelId, readLastChannelId(workspaceSlug)]
-  ).find((id) => options.some((option) => option.id === id))
-  const channel = channelFixed
-    ? options.find((option) => option.id === preferred)
-    : (options.find((option) => option.id === preferred) ?? options[0])
+  const homeId = home.data?.channelId
+  const continuedId = continueFromSessionId ? sourceChannelId : undefined
+  const channel: SessionChannel | undefined = !homeId
+    ? undefined
+    : continuedId && continuedId !== homeId
+      ? channels
+        ? {
+            id: continuedId,
+            name:
+              openTextChannels(channels).find(
+                (option) => option.id === continuedId
+              )?.name ?? null,
+            noChat: false,
+          }
+        : undefined
+      : { id: homeId, name: null, noChat: true }
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
@@ -98,8 +101,6 @@ export function NewSessionView({
         <NewSessionComposer
           workspaceSlug={workspaceSlug}
           channel={channel}
-          options={options}
-          onPickChannel={setPickedChannelId}
           continueFromSessionId={continueFromSessionId}
           startHarness={startHarness}
           draft={draft}
@@ -107,7 +108,7 @@ export function NewSessionView({
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center pb-24">
           <p className="px-4 text-center text-sm text-muted-foreground">
-            {isPending ? "Loading…" : "Create a chat to start a session."}
+            {home.isError ? "Couldn't load. Reload to try again." : "Loading…"}
           </p>
         </div>
       )}
@@ -118,16 +119,12 @@ export function NewSessionView({
 function NewSessionComposer({
   workspaceSlug,
   channel,
-  options,
-  onPickChannel,
   continueFromSessionId,
   startHarness,
   draft,
 }: {
   workspaceSlug: string
-  channel: ChannelOption
-  options: ChannelOption[]
-  onPickChannel: (channelId: string) => void
+  channel: SessionChannel
   continueFromSessionId?: string
   startHarness?: SessionHarness
   draft?: string
@@ -141,7 +138,6 @@ function NewSessionComposer({
     broadcasts: false,
     agent: false,
   })
-  const channelName = channel.name ?? "chat"
   const [composerDraft, setComposerDraft] = useState<
     { id: string; text: string } | undefined
   >(() => (draft ? { id: crypto.randomUUID(), text: draft } : undefined))
@@ -154,7 +150,6 @@ function NewSessionComposer({
     void navigate({
       to: "/$workspaceSlug/session/new",
       params: { workspaceSlug },
-      search: { channelId: channel.id },
       replace: true,
     })
 
@@ -164,6 +159,7 @@ function NewSessionComposer({
     enabled: true,
   })
   const environment = useCodeEnvironment(workspaceSlug, code.repo)
+  const toolProfile = useSessionToolProfile(workspaceSlug)
   // Claude Code and Codex run on the starter's own Claude subscription or
   // ChatGPT plan, so without one the start waits for a connect
   // (code-sessions-runbook.md chunks 7 and 8f).
@@ -186,32 +182,6 @@ function NewSessionComposer({
     currentUser: authSession?.user,
     sessionStart: sessionStart.handlers,
   })
-
-  // The channel is named in the headline; its picker is the name itself.
-  const channelPicker = continueFromSessionId ? (
-    <span>{channelName}</span>
-  ) : (
-    <DropdownMenu>
-      <DropdownMenuTrigger className="cursor-pointer underline decoration-muted-foreground/40 decoration-dotted decoration-2 underline-offset-[6px] transition-colors hover:decoration-foreground data-popup-open:decoration-foreground">
-        {channelName}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="center" className="max-h-80 w-64">
-        <p className="px-2 pt-1 pb-1.5 text-muted-foreground text-xs">
-          Everyone in the chat can see and join the session.
-        </p>
-        <DropdownMenuRadioGroup
-          value={channel.id}
-          onValueChange={(value) => onPickChannel(String(value))}
-        >
-          {options.map((option) => (
-            <DropdownMenuRadioItem key={option.id} value={option.id}>
-              {option.name}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
 
   // Files dropped anywhere on the page attach to the first message, as in a
   // channel or session.
@@ -246,6 +216,9 @@ function NewSessionComposer({
               harness,
             }
           : {}),
+        ...(toolProfile.agentProfileId
+          ? { agentProfileId: toolProfile.agentProfileId }
+          : {}),
         ...modelChoice.turn,
         ...(claudeCode ? { claudeCodeMode: claudeMode.mode } : {}),
         ...(continueFromSessionId
@@ -263,8 +236,8 @@ function NewSessionComposer({
     []
   )
   const composerContext = useMemo(
-    () => ({ type: "channel" as const, name: channelName }),
-    [channelName]
+    () => ({ type: "channel" as const, name: channel.name ?? "session" }),
+    [channel.name]
   )
   const composerNotice = useMemo(
     () => (
@@ -308,7 +281,7 @@ function NewSessionComposer({
       <DropZoneOverlay isDragActive={isDragActive} />
       <div className="w-full max-w-3xl">
         <h1 className="mb-8 px-4 text-center font-semibold text-[28px] leading-tight tracking-tight text-balance">
-          What should we work on in {channelPicker}?
+          What should we work on?
         </h1>
         {continueFromSessionId && (
           <StartContextChip
@@ -355,6 +328,7 @@ function NewSessionComposer({
             channelId={channel.id}
             code={code}
           />
+          <ToolProfilePicker profile={toolProfile} />
           {code.repo && (
             <EnvironmentPicker
               workspaceSlug={workspaceSlug}

@@ -194,6 +194,8 @@ export function useMessageSending({
         code?: SendMessagePayload["code"]
         // With code: Claude Code or Codex runs it instead of Lor's own agent.
         harness?: SendMessagePayload["harness"]
+        // With startSession: the tool profile the session works with.
+        agentProfileId?: string
         // A Claude Code session: the mode for the turn this message starts.
         claudeCodeMode?: SendMessagePayload["claudeCodeMode"]
         // In a session: the model, effort and fast mode for that turn, as
@@ -247,6 +249,7 @@ export function useMessageSending({
             ...(code ? { code } : {}),
             ...(harness ? { harness } : {}),
             ...(source ? { source } : {}),
+            agentProfileId: options?.agentProfileId ?? null,
             title: sessionTitleFromPrompt(content),
             stay: Boolean(options?.stay),
             message: {
@@ -293,6 +296,7 @@ export function useMessageSending({
         startSession: options?.startSession || undefined,
         code,
         harness,
+        agentProfileId: start ? (start.agentProfileId ?? undefined) : undefined,
         claudeCodeMode: options?.claudeCodeMode,
         model: options?.model,
         effort: options?.effort,

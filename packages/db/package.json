@@ -15,6 +15,7 @@
     "./queries/channel-agent": "./src/queries/channel-agent.ts",
     "./queries/personal-accounts": "./src/queries/personal-accounts.ts",
     "./queries/session-chat-access": "./src/queries/session-chat-access.ts",
+    "./queries/sessions-home": "./src/queries/sessions-home.ts",
     "./queries/thread-subscriptions": "./src/queries/thread-subscriptions.ts",
     "./queries/beta-access": "./src/queries/beta-access.ts",
     "./queries/inference": "./src/queries/inference.ts"

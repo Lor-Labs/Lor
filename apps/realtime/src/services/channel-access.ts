@@ -5,6 +5,7 @@ export type AccessibleChannel = {
   id: string
   name: string | null
   type: (typeof schema.channel.$inferSelect)["type"]
+  kind: (typeof schema.channel.$inferSelect)["kind"]
   workspaceId: string | null
   workspaceName: string | null
   memberRole: string | null
@@ -34,6 +35,7 @@ export async function assertUserCanAccessChannel(
     id: result.access.channel.id,
     name: result.access.channel.name,
     type: result.access.channel.type,
+    kind: result.access.channel.kind,
     workspaceId: result.access.channel.workspaceId,
     workspaceName: result.access.channel.workspaceName,
     memberRole: result.access.memberRole,

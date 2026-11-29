@@ -42,6 +42,8 @@ export type SessionStart = {
   harness?: "pi" | "claude_code" | "codex"
   // "Continue in Code": the session it continues.
   source?: { id: string; title: string }
+  // The tool profile picked for it; null: the workspace default.
+  agentProfileId: string | null
   title: string
   // The sender's message, the session's first turn.
   message: Message
@@ -64,7 +66,8 @@ export function useSessionStart({
   channel,
 }: {
   workspaceSlug: string
-  channel: { id: string; name: string | null }
+  // `noChat`: the workspace's sessions home, where New session starts them.
+  channel: { id: string; name: string | null; noChat: boolean }
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -82,6 +85,7 @@ export function useSessionStart({
     workspaceId: session.workspaceId,
     channelId: session.channelId,
     sessionId: session.id,
+    noChat: channel.noChat,
   })
   const reveal = (session: RealtimeAgentSession, stay: boolean) => {
     if (stay) note.onSessionStarted(session)
@@ -105,6 +109,7 @@ export function useSessionStart({
       threadRootId: start.threadRootId,
       creatorId: user.id,
       origin: start.origin,
+      agentProfileId: start.agentProfileId,
       mode: start.code ? "code" : "chat",
       harness: start.harness ?? "pi",
       repoFullName: start.code?.repo ?? null,
@@ -223,10 +228,16 @@ export function useSessionStart({
       { hide: true }
     )
     if (router.state.location.pathname.endsWith(`/session/${start.id}`)) {
-      void navigate({
-        to: "/$workspaceSlug/$channelId",
-        params: { workspaceSlug, channelId: channel.id },
-      })
+      // A session with no chat goes back to where it was started.
+      void (channel.noChat
+        ? navigate({
+            to: "/$workspaceSlug/session/new",
+            params: { workspaceSlug },
+          })
+        : navigate({
+            to: "/$workspaceSlug/$channelId",
+            params: { workspaceSlug, channelId: channel.id },
+          }))
     }
   }
 

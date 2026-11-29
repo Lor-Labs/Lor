@@ -836,7 +836,11 @@ export function SessionDocument({
                       onEdit: handleEdit,
                       onJumpToMessage: scroll.jumpToMessage,
                       mentionCandidates,
-                      onForward: setForwarding,
+                      // No chat to forward into (decision 55).
+                      onForward:
+                        channel?.kind === "sessions"
+                          ? undefined
+                          : setForwarding,
                       onFork,
                       onRewind,
                       rewindRestoresFiles,

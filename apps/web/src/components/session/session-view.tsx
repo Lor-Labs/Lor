@@ -52,6 +52,7 @@ import {
   SessionTabBar,
   SessionTabView,
 } from "@/components/session/session-tabs"
+import { SessionToolProfileLabel } from "@/components/session/tool-profile-picker"
 import { ChatgptConnectDialog } from "@/components/settings/chatgpt-connect-dialog"
 import { ClaudeConnectDialog } from "@/components/settings/claude-connect-dialog"
 import { useRightSidebar } from "@/components/sidebar/right-panel/right-sidebar-context"
@@ -164,8 +165,12 @@ function SessionConversation({
   const { data: auth } = authClient.useSession()
   const userId = auth?.user.id
   useEffect(() => {
-    writeLastSession(workspaceSlug, session.id, session.channelId)
-  }, [workspaceSlug, session.id, session.channelId])
+    writeLastSession(
+      workspaceSlug,
+      session.id,
+      channel.noChat ? null : session.channelId
+    )
+  }, [workspaceSlug, session.id, session.channelId, channel.noChat])
   // Reading it (SessionDocument decides when) clears the sidebar's unread
   // state now, not after the read marker round trip.
   const markSidebarRead = () =>
@@ -175,6 +180,7 @@ function SessionConversation({
         workspaceId: session.workspaceId,
         channelId: session.channelId,
         sessionId: session.id,
+        noChat: channel.noChat,
       },
       { state: "idle", from: "unread" }
     )
@@ -466,18 +472,22 @@ function SessionConversation({
             onRename={() => setRenaming(true)}
             onArchive={() => {
               updateSession.mutate({ ...change, archived: true })
-              // Nothing left to do here; back to the channel's chat.
-              void navigate({
-                to: "/$workspaceSlug/$channelId",
-                params: { workspaceSlug, channelId: session.channelId },
-              })
+              // Nothing left to do here; back to its chat, or with none to
+              // wherever the workspace lands.
+              clearLastSessionId(workspaceSlug)
+              void (channel.noChat
+                ? navigate({ to: "/$workspaceSlug", params: { workspaceSlug } })
+                : navigate({
+                    to: "/$workspaceSlug/$channelId",
+                    params: { workspaceSlug, channelId: session.channelId },
+                  }))
             }}
           />
         )}
         heading={
           <SessionHeading
             session={session}
-            channelName={channel.name ?? "chat"}
+            channelName={channel.noChat ? null : (channel.name ?? "chat")}
             source={source}
             startedBy={startedBy}
             starter={starter}
@@ -732,7 +742,8 @@ function SessionHeading({
   onRename,
 }: {
   session: RealtimeAgentSession
-  channelName: string
+  // Null: the session belongs to no chat.
+  channelName: string | null
   // "Continue in Code" or a fork: the session this one comes from.
   source: { id: string; title: string } | null
   startedBy: string
@@ -758,7 +769,7 @@ function SessionHeading({
         onRename={onRename}
       />
       <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground text-sm">
-        {workspaceSlug ? (
+        {workspaceSlug && channelName ? (
           <Link
             to="/$workspaceSlug/$channelId"
             params={{ workspaceSlug, channelId: session.channelId }}
@@ -774,7 +785,7 @@ function SessionHeading({
         ) : null}
         {session.repoFullName && session.baseBranch && (
           <>
-            <span aria-hidden="true">·</span>
+            {channelName && <span aria-hidden="true">·</span>}
             {/* A new branch is on GitHub only after its first push, so the
               link stays on the base. */}
             <a
@@ -812,6 +823,12 @@ function SessionHeading({
             </span>
           </>
         )}
+        {workspaceSlug && session.agentProfileId && (
+          <SessionToolProfileLabel
+            workspaceSlug={workspaceSlug}
+            profileId={session.agentProfileId}
+          />
+        )}
         <span aria-hidden="true">·</span>
         <span className="inline-flex items-center gap-1.5">
           {starter && (
@@ -837,7 +854,7 @@ function SessionHeading({
         <SessionContextFold
           session={session}
           source={source}
-          channelName={channelName}
+          channelName={channelName ?? "a chat"}
           workspaceSlug={workspaceSlug}
         />
       )}
