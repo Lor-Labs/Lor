@@ -987,7 +987,12 @@ export function ThreadView({
                 onEdit={archivedBar ? undefined : startEditing}
                 onPressAuthor={openAuthorProfile}
                 onReply={archivedBar ? undefined : startReply}
-                onForward={lorSession ? setForwarding : undefined}
+                // No chat to forward into (decision 55).
+                onForward={
+                  lorSession && channelState.channel?.kind !== "sessions"
+                    ? setForwarding
+                    : undefined
+                }
                 onFork={
                   // The fork endpoint refuses a switched-off harness and chat
                   // sessions.

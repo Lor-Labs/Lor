@@ -926,9 +926,13 @@ Bare sessions (decision 55, built 2026-11-29):
   and threads) are unchanged.
 - **Unchanged:** a session an agent, a Loop or an event starts still
   belongs to its chat. "Continue in Code" stays in its source's channel,
-  since its context is that session's messages. Mobile still starts a
-  session in a chat the person picks, shows no Tools picker, and lists a
-  session with no chat without a chat name.
+  since its context is that session's messages.
+- **Mobile** (caught up 2026-11-29): New session (`app/session/new.tsx`)
+  has no chat chip and a Tools chip with its sheet, kept per workspace
+  (`hooks/use-sessions-home.ts`); Home lists "Your sessions" between Pinned
+  and Recent (the Sessions row at the top still opens every session you
+  follow); a session with no chat shows no chat name and no forward.
+  Type-checked; not run on a device.
 - **Checked live** on a throwaway database: the home made on opening New
   session and absent from the chat list; the Tools picker listing two
   profiles and keeping the pick; a session with no chat in the Sessions

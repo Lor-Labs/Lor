@@ -82,12 +82,7 @@ export default function ChannelSessionsScreen() {
         </View>
         <IconButton
           accessibilityLabel="New session"
-          onPress={() =>
-            router.push({
-              pathname: "/session/new",
-              params: { channelId: channelId ?? "" },
-            })
-          }
+          onPress={() => router.push("/session/new")}
           variant="ghost"
         >
           <HugeiconsIcon color={foreground} icon={PencilEdit02Icon} size={20} />

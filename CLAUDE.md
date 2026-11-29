@@ -293,7 +293,7 @@ and belongs to no chat (decision 55, 2026-11-29): it is kept in the
 workspace's hidden sessions home (`channel.kind = "sessions"`,
 `packages/db/src/queries/sessions-home.ts`), works with a tool profile
 picked in New session (`agent_session.agent_profile_id`) and borrows no
-agent's memory; it needs `db:push`. Between Pinned and Recent the sidebar
+agent's memory, on web and mobile; it needs `db:push`. Between Pinned and Recent the sidebar
 lists those and the sessions a person started in a chat (`isOwnSession`,
 LOR-177); the rest stay under their chat. Agents joining a session by
 mention (decision 56) is not built. Listeners are built (decisions 40

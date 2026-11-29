@@ -55,6 +55,8 @@ export type SessionStart = {
     // The environment whose env files the session writes.
     environmentId?: string
   }
+  // The tool profile picked for it; unset: the workspace default.
+  agentProfileId?: string
 }
 
 export type SessionStartHandlers = {
@@ -87,7 +89,8 @@ function openSession(sessionId: string, replace: boolean) {
 // and first turn exist before the server confirms, and it opens at once.
 // Mirrors web's use-session-start.ts.
 export function useSessionStart(
-  channel: { id: string; name: string | null },
+  // `noChat`: the workspace's sessions home (decision 55).
+  channel: { id: string; name: string | null; noChat?: boolean },
   // The New session screen gives its place to the session.
   { replace = false }: { replace?: boolean } = {}
 ) {
@@ -109,7 +112,7 @@ export function useSessionStart(
       threadRootId: start.threadRootId,
       creatorId: user.id,
       origin: start.origin,
-      agentProfileId: null,
+      agentProfileId: start.agentProfileId ?? null,
       mode: start.code ? "code" : "chat",
       harness: start.code?.harness ?? "pi",
       repoFullName: start.code?.repo ?? null,
@@ -139,8 +142,7 @@ export function useSessionStart(
       agentSessionKey(start.id),
       {
         session,
-        // Mobile starts a session in a chat the person picks.
-        channel: { ...channel, noChat: false },
+        channel: { ...channel, noChat: channel.noChat ?? false },
         context: [],
         source: null,
         startedByAgentId: null,
@@ -157,6 +159,7 @@ export function useSessionStart(
           workspaceId: workspace.id,
           channelId: channel.id,
           sessionId: start.id,
+          noChat: channel.noChat,
         },
         { show: { ...sidebarRowFor(session), state: "running" } }
       )
@@ -259,10 +262,11 @@ export function useSessionStart(
 }
 
 // The New session screen: the message starts a code session in `channel`
-// with no chat context, @Lor or not.
+// (the workspace's sessions home) with no chat context, @Lor or not.
 export function useSendNewSession(channel: {
   id: string
   name: string | null
+  noChat?: boolean
 }) {
   const socket = useSocket()
   const { data: auth } = authClient.useSession()
@@ -278,7 +282,8 @@ export function useSendNewSession(channel: {
     turn?: Pick<
       SendMessagePayload,
       "model" | "effort" | "fast" | "claudeCodeMode"
-    >
+    >,
+    agentProfileId?: string
   ) => {
     const user = auth?.user
     if (!socket?.connected) {
@@ -305,6 +310,7 @@ export function useSendNewSession(channel: {
         mentions: mentionsLor(content) ? [lorMention] : [],
       },
       ...(code ? { code } : {}),
+      ...(agentProfileId ? { agentProfileId } : {}),
     }
     handlers.starting(start)
     try {
@@ -315,6 +321,7 @@ export function useSendNewSession(channel: {
         nonce,
         startSession: true,
         newSession: ids,
+        ...(agentProfileId ? { agentProfileId } : {}),
         ...(code
           ? {
               code: {
