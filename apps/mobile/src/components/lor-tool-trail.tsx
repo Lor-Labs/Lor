@@ -413,6 +413,23 @@ export function LorToolTrail({
                 ) : toolCall.status === "stopped" ? (
                   <Text className="text-xs text-muted">stopped</Text>
                 ) : null}
+                {/* A subagent or monitor this call started (LOR-137): its
+                    own state, since the call itself returned at once. */}
+                {toolCall.task ? (
+                  <Text
+                    className={
+                      toolCall.task.status === "failed"
+                        ? "text-xs font-semibold text-danger"
+                        : "text-xs text-muted"
+                    }
+                  >
+                    {toolCall.task.status === "running" && !streaming
+                      ? "stopped"
+                      : toolCall.task.status === "completed"
+                        ? "done"
+                        : toolCall.task.status}
+                  </Text>
+                ) : null}
                 {drillable ? (
                   <HugeiconsIcon
                     color={muted}

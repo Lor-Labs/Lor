@@ -800,6 +800,17 @@ export type RealtimeLorToolCall = {
     reason: string
   }
   status?: "ok" | "error" | "stopped"
+  parentToolCallId?: string
+  task?: {
+    kind: "agent" | "command" | "monitor"
+    status: "running" | "completed" | "failed" | "stopped"
+    agentType?: string
+    background?: boolean
+    toolUses?: number
+    tokens?: number
+    durationMs?: number
+    summary?: string
+  }
 }
 
 // Payloads for the lor:* streaming events.

@@ -258,6 +258,7 @@ import {
   ZERO_RUN_COUNTERS,
 } from "./run"
 import { sandboxRequest } from "./sandbox/classifier-context"
+import { createClaudeTaskTrail } from "./sandbox/claude-tasks"
 import { jevSandboxClassifier } from "./sandbox/jev-classifier"
 import {
   claudeCodeToolDetail,
@@ -4602,6 +4603,16 @@ async function respondImpl(
             ? `${PLAN_AFTER_COMPACTION}${planStateSection(planContextSnapshot(planRef.current))}`
             : null,
       }
+      // Claude Code's subagents and background tasks, from the raw SDK
+      // messages its bridge forwards (sandbox/claude-tasks.ts).
+      const claudeTasks = ctx.claudeCode
+        ? createClaudeTaskTrail({
+            label: toolLabel,
+            at: () => text.length,
+            emit: (event) => onToolEvent?.(event),
+            onSandboxTool: () => uncommitted?.changed(),
+          })
+        : null
       const onPart = async (part: TextStreamPart<ToolSet>) => {
         if (!firstPartLogged) {
           firstPartLogged = true
@@ -4627,8 +4638,11 @@ async function respondImpl(
             stepBilled = true
             await finishStep(usageTokens(part.usage))
           }
+        } else if (part.type === "raw") {
+          claudeTasks?.observe(part.rawValue)
         } else if (part.type === "tool-call") {
           toolCallCount++
+          claudeTasks?.noteCall(part.toolCallId, part.toolName)
           if (!SANDBOX_TOOL_NAMES.has(part.toolName)) {
             sandboxApproval.observe(part.toolName, parseToolInput(part.input))
           }
@@ -5144,6 +5158,7 @@ async function respondImpl(
             onPart,
           })
       ).catch(async (err: unknown) => {
+        claudeTasks?.settle()
         // A failed turn still charges the steps that finished.
         await chargeTurn(null)
         if (err instanceof HarnessTurnError && !abortSignal?.aborted) {
@@ -5188,6 +5203,9 @@ async function respondImpl(
                   : deadline.aborted
                     ? "budget_wall_clock"
                     : undefined
+      // A turn paused on an approval keeps its Claude Code process, and with
+      // it the background work; any other end closed it.
+      if (stoppedFor !== "awaiting_approval") claudeTasks?.settle()
       // Commands like /compact answer with no text; say what ran. A turn that
       // paused (approvals) or stopped has its own reply.
       if (

@@ -1,0 +1,149 @@
+import { formatWorkTime } from "@repo/utils/date"
+import type { LorToolCallView } from "@/lib/api-types"
+
+// Claude Code subagents and background tasks in a reply's trail (LOR-137):
+// the call that started one carries `task`, and each step a subagent took
+// names that call as its parent.
+
+export type LorToolTaskView = NonNullable<LorToolCallView["task"]>
+
+// A reply's calls with every subagent's steps taken out of the top level and
+// kept under the top-level call they belong to (a subagent's own subagent
+// lists under the first one).
+export function nestToolCalls(toolCalls: LorToolCallView[]): {
+  top: LorToolCallView[]
+  steps: Map<string, LorToolCallView[]>
+} {
+  const byId = new Map(toolCalls.map((call) => [call.toolCallId, call]))
+  const rootOf = (call: LorToolCallView): string | null => {
+    let parent = call.parentToolCallId
+    let root: string | null = null
+    // Bounded: a malformed trail could name a parent in a loop.
+    for (let depth = 0; parent && depth < 8; depth++) {
+      const found = byId.get(parent)
+      if (!found) break
+      root = found.toolCallId
+      parent = found.parentToolCallId
+    }
+    return root
+  }
+  const top: LorToolCallView[] = []
+  const steps = new Map<string, LorToolCallView[]>()
+  for (const call of toolCalls) {
+    const root = rootOf(call)
+    if (!root) {
+      top.push(call)
+      continue
+    }
+    const list = steps.get(root)
+    if (list) list.push(call)
+    else steps.set(root, [call])
+  }
+  return { top, steps }
+}
+
+const LABEL_PREFIXES = ["Ran a subagent: ", "Ran ", "Watched "]
+
+// What the task is for, without the trail label's verb ("Ran a subagent:").
+export function taskTitle(call: LorToolCallView): string {
+  const kind = call.task?.kind
+  if (call.label === "Ran a subagent") return "Subagent"
+  if (call.label === "Watched a command") return "Monitor"
+  const prefix = LABEL_PREFIXES.find((p) => call.label.startsWith(p))
+  const title = prefix ? call.label.slice(prefix.length) : call.label
+  return title || (kind === "agent" ? "Subagent" : "Command")
+}
+
+export function taskStatusLabel(task: LorToolTaskView): string {
+  switch (task.status) {
+    case "running":
+      return task.kind === "agent" ? "Working" : "Running"
+    case "completed":
+      return task.kind === "agent" ? "Done" : "Finished"
+    case "failed":
+      return "Failed"
+    case "stopped":
+      return "Stopped"
+  }
+}
+
+// "12 steps · 1m 20s": what the task has done so far.
+export function taskMeta(task: LorToolTaskView, stepCount: number): string {
+  const count = Math.max(task.toolUses ?? 0, stepCount)
+  return [
+    count > 0 ? `${count} step${count === 1 ? "" : "s"}` : null,
+    task.durationMs ? formatWorkTime(task.durationMs) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+// What a live reply still has running beside the main agent, for its
+// "Working for …" line: the turn stays open for these (LOR-137).
+export function runningTasksNote(
+  toolCalls: LorToolCallView[] | null | undefined
+): string | null {
+  let agents = 0
+  let commands = 0
+  for (const call of toolCalls ?? []) {
+    if (call.task?.status !== "running") continue
+    if (call.task.kind === "agent") agents++
+    else commands++
+  }
+  const parts = [
+    agents > 0 ? `${agents} subagent${agents === 1 ? "" : "s"}` : null,
+    commands > 0
+      ? `${commands} background command${commands === 1 ? "" : "s"}`
+      : null,
+  ].filter(Boolean)
+  return parts.length > 0 ? `${parts.join(" and ")} running` : null
+}
+
+export type SessionTask = {
+  call: LorToolCallView & { task: LorToolTaskView }
+  steps: LorToolCallView[]
+  messageId: string
+  // The reply it belongs to is still streaming.
+  live: boolean
+}
+
+// Every subagent and background task in the session's loaded replies, the
+// newest first.
+export function collectSessionTasks(
+  messages: {
+    id: string
+    createdAt: string
+    streaming?: boolean
+    status?: string | null
+    lorToolCalls?: LorToolCallView[] | null
+  }[]
+): SessionTask[] {
+  const tasks: SessionTask[] = []
+  const ordered = [...messages].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  )
+  for (const message of ordered) {
+    const calls = message.lorToolCalls ?? []
+    if (!calls.some((call) => call.task)) continue
+    const { steps } = nestToolCalls(calls)
+    for (const call of calls) {
+      if (!call.task) continue
+      tasks.push({
+        call: { ...call, task: call.task },
+        steps: steps.get(call.toolCallId) ?? [],
+        messageId: message.id,
+        live: message.streaming === true || message.status === "pending",
+      })
+    }
+  }
+  return tasks.reverse()
+}
+
+// A task still marked running on a reply that has settled was cut off with
+// its turn (an older reply, or one whose end was not recorded).
+export function settledTaskStatus(
+  task: LorToolTaskView,
+  live: boolean
+): LorToolTaskView["status"] {
+  return task.status === "running" && !live ? "stopped" : task.status
+}

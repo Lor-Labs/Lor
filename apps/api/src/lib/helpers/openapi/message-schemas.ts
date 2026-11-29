@@ -67,6 +67,18 @@ export const messageEmbedSchema = z.object({
     .optional(),
 })
 
+// Mirrors LorToolTask in @repo/db/schema.
+export const lorToolTaskSchema = z.object({
+  kind: z.enum(["agent", "command", "monitor"]),
+  status: z.enum(["running", "completed", "failed", "stopped"]),
+  agentType: z.string().optional(),
+  background: z.boolean().optional(),
+  toolUses: z.number().optional(),
+  tokens: z.number().optional(),
+  durationMs: z.number().optional(),
+  summary: z.string().optional(),
+})
+
 export const lorToolCallSchema = z.object({
   toolCallId: z.string(),
   toolName: z.string(),
@@ -117,6 +129,8 @@ export const lorToolCallSchema = z.object({
     })
     .optional(),
   status: z.enum(["ok", "error", "stopped"]).optional(),
+  parentToolCallId: z.string().optional(),
+  task: lorToolTaskSchema.optional(),
 })
 
 export const lorReasoningSegmentSchema = z.object({

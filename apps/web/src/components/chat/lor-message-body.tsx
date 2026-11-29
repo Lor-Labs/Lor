@@ -13,6 +13,7 @@ import type {
   LorToolCallView,
   Message,
 } from "@/lib/api-types"
+import { nestToolCalls } from "@/lib/lor-subagents"
 
 type Segment =
   | { kind: "text"; key: string; text: string }
@@ -183,7 +184,7 @@ export const LorMessageBody = memo(function LorMessageBody({
 }) {
   const wasStreaming = useRef(false)
   if (streaming) wasStreaming.current = true
-  const { segments, deliverables, setups } = useMemo(() => {
+  const { segments, steps, deliverables, setups } = useMemo(() => {
     // Files this answer produced, presented as cards at the end of the
     // message — deduped by artifact so a re-run keeps the latest version.
     const files = new Map<
@@ -195,8 +196,11 @@ export const LorMessageBody = memo(function LorMessageBody({
         files.set(file.artifactId, file)
       }
     }
+    // A subagent's steps sit inside its row, not in the reply's own order.
+    const nested = nestToolCalls(toolCalls)
     return {
-      segments: buildSegments(content ?? "", toolCalls, reasoningSegments),
+      segments: buildSegments(content ?? "", nested.top, reasoningSegments),
+      steps: nested.steps,
       deliverables: [...files.values()],
       setups: toolCalls.flatMap((toolCall) =>
         toolCall.setup
@@ -301,6 +305,7 @@ export const LorMessageBody = memo(function LorMessageBody({
                     <LorToolTrail
                       key={segment.key}
                       toolCalls={segment.tools}
+                      steps={steps}
                       streaming={streaming}
                       embedded
                     />

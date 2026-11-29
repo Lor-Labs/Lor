@@ -620,6 +620,27 @@ export type LorToolCall = {
   }
   // "stopped": cut off by the person's Stop, not a failure.
   status?: "ok" | "error" | "stopped"
+  // The call that started this one: a step a Claude Code subagent took points
+  // at its Agent call, and the trail nests it there.
+  parentToolCallId?: string
+  // Background work this call started in Claude Code (LOR-137): a subagent,
+  // or a command or monitor left running. The turn stays open while it is
+  // "running", so it can report back.
+  task?: LorToolTask
+}
+
+export type LorToolTask = {
+  kind: "agent" | "command" | "monitor"
+  status: "running" | "completed" | "failed" | "stopped"
+  // The subagent's type, as Claude Code names it ("Explore").
+  agentType?: string
+  // The main agent went on without waiting for it.
+  background?: boolean
+  toolUses?: number
+  tokens?: number
+  durationMs?: number
+  // Its latest progress line, then what it reported back.
+  summary?: string
 }
 
 // Streamed tool-trail frame: a start/result frame carries the full row, a

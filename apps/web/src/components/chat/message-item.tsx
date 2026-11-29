@@ -68,6 +68,7 @@ import {
   connectorForName,
   connectorLogo,
 } from "@/lib/connector-ui"
+import { runningTasksNote } from "@/lib/lor-subagents"
 import { toSearchPreviewText } from "@/lib/search-preview"
 
 interface MessageItemProps {
@@ -948,7 +949,12 @@ export const MessageItem = memo(function MessageItem({
             (message.content ||
               message.lorReasoning ||
               hasReasoningSegments ||
-              hasToolCalls) && <LorWorkingFor since={lorWorkStart(message)} />}
+              hasToolCalls) && (
+              <LorWorkingFor
+                since={lorWorkStart(message)}
+                background={runningTasksNote(message.lorToolCalls)}
+              />
+            )}
           {message.lorReasoning && !hasReasoningSegments && !hasToolCalls ? (
             <LorReasoning
               text={message.lorReasoning}

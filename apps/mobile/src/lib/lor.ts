@@ -33,6 +33,13 @@ export function buildLorSegments(
   reasoningSegments: LorReasoningSegment[]
 ): LorBodySegment[] {
   const clamp = (value: number) => Math.min(Math.max(value, 0), content.length)
+  // A Claude Code subagent's own steps stay out of the phone's trail: the
+  // row of the Agent call that started it stands for them (the web trail
+  // nests them there, LOR-137).
+  const ids = new Set(toolCalls.map((tool) => tool.toolCallId))
+  const topLevel = toolCalls.filter(
+    (tool) => !(tool.parentToolCallId && ids.has(tool.parentToolCallId))
+  )
   const events: TimelineEvent[] = [
     ...reasoningSegments.map((reasoning, sequence) => ({
       kind: "reasoning" as const,
@@ -41,7 +48,7 @@ export function buildLorSegments(
       sequence,
       reasoning,
     })),
-    ...toolCalls.map((tool, sequence) => ({
+    ...topLevel.map((tool, sequence) => ({
       kind: "tool" as const,
       at: clamp(tool.at ?? content.length),
       order: tool.order ?? Number.MAX_SAFE_INTEGER,

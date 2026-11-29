@@ -74,17 +74,18 @@ export const CLAUDE_CODE_BINDING: HarnessBinding = {
 export const CLAUDE_CODE_DEFAULT_MODEL = "opus"
 
 // Claude Code's own tools that Lor switches off: worktrees leave the work
-// folder that checkpoints and the Changes panel read; schedules and
-// notifications would outlive the turn's process (Loops do this in Lor);
-// plan mode is the sender's pick in the composer, so the model does not
-// enter it itself; the rest publish outside Lor.
+// folder that checkpoints and the Changes panel read; cron schedules recur
+// for days, longer than a turn's process lives (Loops do this in Lor); plan
+// mode is the sender's pick in the composer, so the model does not enter it
+// itself; the rest publish outside Lor. Background subagents, background
+// commands, Monitor and ScheduleWakeup stay on: the turn stays open until
+// they report back (LOR-137, the bridge patch's createBackgroundWork).
 const CLAUDE_CODE_INACTIVE_TOOLS = [
   "EnterWorktree",
   "ExitWorktree",
   "CronCreate",
   "CronDelete",
   "CronList",
-  "ScheduleWakeup",
   "RemoteTrigger",
   "PushNotification",
   "EnterPlanMode",
@@ -93,6 +94,14 @@ const CLAUDE_CODE_INACTIVE_TOOLS = [
   "SendUserFile",
   "ShareOnboardingGuide",
 ]
+
+// How long a background command or monitor keeps a turn open after the main
+// agent last worked, so a build or a test run can wake it. A background
+// subagent holds the turn until it reports back. The app's dev servers (a
+// command listening on a port .lor/environment.json gives a service) are
+// not waited for; any other command that never exits delays its turn's end
+// by this long.
+const CLAUDE_CODE_BACKGROUND_WAIT_MS = 5 * 60_000
 
 type ClaudeEffort = NonNullable<ClaudeCodeHarnessSettings["effort"]>
 // The adapter's effort names; which ones a model takes comes from Claude
@@ -232,6 +241,7 @@ export async function runClaudeCodeTurn(
       ...(rewindTo ? { resumeSessionAt: rewindTo } : {}),
       ...(effort ? { effort } : {}),
       ...(input.fast ? { fastMode: true } : {}),
+      backgroundWaitMs: CLAUDE_CODE_BACKGROUND_WAIT_MS,
     }),
     model: input.model ?? CLAUDE_CODE_DEFAULT_MODEL,
     instructions: input.instructions,

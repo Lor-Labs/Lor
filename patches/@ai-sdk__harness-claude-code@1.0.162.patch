@@ -1,8 +1,36 @@
 diff --git a/dist/bridge/index.mjs b/dist/bridge/index.mjs
-index e21cffa448869313e6b9a136c91b69c60850cb26..54d966f9e4782039b4d4cd0cc901366f982b0f77 100644
+index e21cffa448869313e6b9a136c91b69c60850cb26..15230ebabcd4c21e3becf09de8c9b1a0ef55cb68 100644
 --- a/dist/bridge/index.mjs
 +++ b/dist/bridge/index.mjs
-@@ -1461,25 +1461,35 @@ const mcpModule = mcpServerModule;
+@@ -1,5 +1,5 @@
+ import { appendFile, mkdir, writeFile } from "node:fs/promises";
+-import { existsSync, readFileSync } from "node:fs";
++import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+ import { randomUUID } from "node:crypto";
+ import { argv, env, pid, stdout } from "node:process";
+ import { WebSocketServer } from "ws";
+@@ -707,6 +707,7 @@ function createClaudeStreamEventState() {
+ 		hostInputWaitingToolUseIds: /* @__PURE__ */ new Set(),
+ 		earlyFinishStepToolUseIds: /* @__PURE__ */ new Set(),
+ 		emittedToolCallIds: /* @__PURE__ */ new Set(),
++		backgroundTaskIds: /* @__PURE__ */ new Set(),
+ 		modelResponseStreaming: false
+ 	};
+ }
+@@ -751,7 +752,11 @@ function createEmitStreamEvent({ state, emit, emitWarning, emitTerminalError, on
+ 			emitTerminalError(msg.error);
+ 			return;
+ 		}
+-		if (type === "system" && msg.subtype === "task_updated" && msg.patch?.status === "failed" && typeof msg.patch.error === "string") {
++		// Lor patch: a background task that fails is reported to the main
++		// agent, which answers it. Only a failure the turn itself waits on
++		// ends the turn.
++		if (type === "system" && typeof msg.task_id === "string" && (msg.subtype === "task_started" && msg.is_backgrounded === true || msg.subtype === "task_updated" && msg.patch?.is_backgrounded === true)) state.backgroundTaskIds.add(msg.task_id);
++		if (type === "system" && msg.subtype === "task_updated" && msg.patch?.status === "failed" && typeof msg.patch.error === "string" && !state.backgroundTaskIds.has(msg.task_id)) {
+ 			emitTerminalError(msg.patch.error);
+ 			return;
+ 		}
+@@ -1461,25 +1466,35 @@ const mcpModule = mcpServerModule;
  * so the latest observation is the one a later resume must name.
  */
  let lastClaudeSessionId;
@@ -42,7 +70,7 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..54d966f9e4782039b4d4cd0cc901366f
  		...baseOptions,
  		permissionPromptToolName: "stdio"
  	};
-@@ -1490,7 +1500,7 @@ function createPermissionOptions(input) {
+@@ -1490,7 +1505,7 @@ function createPermissionOptions(input) {
  				behavior: "allow",
  				updatedInput: toolInput
  			};
@@ -51,7 +79,7 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..54d966f9e4782039b4d4cd0cc901366f
  				nativeName: toolName,
  				permissionMode
  			})) return {
-@@ -1520,10 +1530,18 @@ function createPermissionOptions(input) {
+@@ -1520,10 +1535,18 @@ function createPermissionOptions(input) {
  			});
  			input.markWaitingOnHostInput(approvalId);
  			const decision = await decisionPromise.finally(() => input.clearWaitingOnHostInput(approvalId));
@@ -71,7 +99,24 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..54d966f9e4782039b4d4cd0cc901366f
  			} : {
  				behavior: "deny",
  				message: decision.reason ?? "Denied",
-@@ -1757,7 +1775,15 @@ async function runTurn(start, turn) {
+@@ -1731,10 +1754,13 @@ async function runTurn(start, turn) {
+ 			...start.maxTurns !== void 0 ? { maxTurns: start.maxTurns } : {},
+ 			...start.agentProgressSummaries !== void 0 ? { agentProgressSummaries: start.agentProgressSummaries } : {},
+ 			...start.forwardSubagentText !== void 0 ? { forwardSubagentText: start.forwardSubagentText } : {},
+-			...start.env !== void 0 ? { env: {
++			// Lor patch: the CLI then reports session_state_changed, which says
++			// whether the main agent is about to take a background report.
++			env: {
+ 				...env,
+-				...start.env
+-			} } : {},
++				...start.env,
++				CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1"
++			},
+ 			...skillsOption ? { skills: skillsOption } : {},
+ 			...nativeTools !== void 0 ? { tools: nativeTools } : {},
+ 			...inactiveNativeTools.length > 0 ? { disallowedTools: inactiveNativeTools } : {},
+@@ -1757,7 +1783,15 @@ async function runTurn(start, turn) {
  				}] }]
  			},
  			...start.resumeSessionId ?? lastClaudeSessionId ? { resume: start.resumeSessionId ?? lastClaudeSessionId } : start.continue === true || !turn.firstTurn ? { continue: true } : {},
@@ -87,7 +132,7 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..54d966f9e4782039b4d4cd0cc901366f
  			mcpServers,
  			cwd: workdir,
  			abortSignal: abortCtl.signal
-@@ -1770,6 +1796,11 @@ async function runTurn(start, turn) {
+@@ -1770,6 +1804,11 @@ async function runTurn(start, turn) {
  	};
  	let turnUsage;
  	let totalCostUsd;
@@ -99,7 +144,46 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..54d966f9e4782039b4d4cd0cc901366f
  	let emittedTerminalError = false;
  	let emittedTerminalFinish = false;
  	const emitTerminalError = (message) => {
-@@ -1799,6 +1830,11 @@ async function runTurn(start, turn) {
+@@ -1792,13 +1831,49 @@ async function runTurn(start, turn) {
+ 		onCompactionBoundary: (boundary) => compaction.onBoundary(boundary),
+ 		toCommonName
+ 	});
++	// Lor patch: background work keeps the turn open (createBackgroundWork).
++	// The messages are read one at a time so the wait can end on a deadline.
++	const backgroundWork = createBackgroundWork({
++		waitMs: start.backgroundWaitMs,
++		workdir
++	});
++	const messages = q[Symbol.asyncIterator]();
++	let nextMessage;
+ 	try {
+-		for await (const msg of q) {
++		while (true) {
+ 			if (abortCtl.signal.aborted) break;
++			// The turn's own work is done: it goes on only while background
++			// work holds it. With none, it ends here as before, with no read
++			// left pending.
++			const holdMs = queryInput.hasObservedResult && !queryInput.hasActiveUserMessages() ? backgroundWork.holdMs(Date.now()) : null;
++			let step;
++			if (holdMs !== 0) {
++				nextMessage ??= messages.next();
++				// Looked at again every so often: a dev server may have
++				// started listening since.
++				step = await nextOrElapsed(nextMessage, holdMs === null ? null : Math.min(holdMs, BACKGROUND_RECHECK_MS));
++				if (step === void 0 && backgroundWork.holdMs(Date.now()) !== 0) continue;
++			}
++			if (step === void 0) {
++				contextUsage = await readContextUsage(q);
++				models = await readModels(q);
++				commands = await readCommands(q);
++				queryInput.close();
++				break;
++			}
++			nextMessage = void 0;
++			if (step.done) break;
++			const msg = step.value;
++			backgroundWork.observe(msg);
+ 			const type = msg.type;
  			if (type === "command_lifecycle") queryInput.handleLifecycle(msg);
  			const sessionId = msg.session_id;
  			if (typeof sessionId === "string" && sessionId.length > 0) lastClaudeSessionId = sessionId;
@@ -111,27 +195,39 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..54d966f9e4782039b4d4cd0cc901366f
  			emitStreamEvent(msg);
  			if (type === "result") {
  				if (msg.subtype === "success") {
-@@ -1838,6 +1874,9 @@ async function runTurn(start, turn) {
+@@ -1837,17 +1912,9 @@ async function runTurn(start, turn) {
+ 					});
  					if (!queryInput.answersSentMessage(msg)) continue;
  					queryInput.observeResult();
- 					if (!queryInput.hasActiveUserMessages()) {
-+						contextUsage = await readContextUsage(q);
-+						models = await readModels(q);
-+				commands = await readCommands(q);
- 						queryInput.close();
- 						break;
- 					}
-@@ -1845,6 +1884,9 @@ async function runTurn(start, turn) {
+-					if (!queryInput.hasActiveUserMessages()) {
+-						queryInput.close();
+-						break;
+-					}
+ 				} else emitTerminalError((Array.isArray(msg.errors) ? msg.errors.join("\n") : void 0) || streamEventState.observedTerminalError || msg.result || "Unknown error");
  				continue;
  			}
- 			if (queryInput.hasObservedResult && !queryInput.hasActiveUserMessages()) {
-+				contextUsage = await readContextUsage(q);
-+				models = await readModels(q);
-+				commands = await readCommands(q);
- 				queryInput.close();
- 				break;
- 			}
-@@ -1873,12 +1915,91 @@ async function runTurn(start, turn) {
+-			if (queryInput.hasObservedResult && !queryInput.hasActiveUserMessages()) {
+-				queryInput.close();
+-				break;
+-			}
+ 		}
+ 	} catch (err) {
+ 		if (!turn.abortSignal.aborted && !(abortCtl.signal.aborted && emittedTerminalError)) turn.emitError({
+@@ -1860,8 +1927,12 @@ async function runTurn(start, turn) {
+ 		if (hardAbortTimer != null) clearTimeout(hardAbortTimer);
+ 		turn.abortSignal.removeEventListener("abort", onHostAbort);
+ 		queryInput.close();
++		// Lor patch: a read the background wait left pending settles only
++		// once the transport closes, so closing is not waited on for long.
++		const pendingMessage = nextMessage;
++		pendingMessage?.catch(() => {});
+ 		try {
+-			await q.return?.(void 0);
++			await (pendingMessage ? nextOrElapsed(q.return?.(void 0), 5e3) : q.return?.(void 0));
+ 		} catch {}
+ 	}
+ 	if (emittedTerminalError) return;
+@@ -1873,12 +1944,280 @@ async function runTurn(start, turn) {
  			raw: "stop"
  		},
  		totalUsage: turnUsage ?? streamEventState.stepUsage ?? defaultUsage(),
@@ -150,6 +246,195 @@ index e21cffa448869313e6b9a136c91b69c60850cb26..54d966f9e4782039b4d4cd0cc901366f
  		} } } : {}
  	});
  }
++// Lor patch: background work keeps the turn open, as it does in `claude -p`
++// (LOR-137). The turn used to end at the main agent's first result, which
++// closed Claude Code and took its background subagents and commands with it,
++// so "it will report back when it is done" never happened. Now a background
++// subagent or workflow holds the turn until it has reported back and the main
++// agent has answered; background commands and monitors hold it for `waitMs`
++// after the main agent last worked, except the app's own dev servers, which
++// never exit (countServerCommands); ScheduleWakeup holds it until the wake-up
++// is due. A turn that started none ends as before.
++const BACKGROUND_WAIT_MS = 5 * 6e4;
++const BACKGROUND_RECHECK_MS = 15e3;
++// After the last message, before a turn that had background work ends: the
++// report of a task that just finished is queued a moment after it leaves the
++// live set. Longer when the CLI reports no session state, which would say
++// that the main agent is about to take the report.
++const BACKGROUND_SETTLE_MS = 2e3;
++const BACKGROUND_SETTLE_NO_STATE_MS = 15e3;
++// "running" with nothing live is a report about to be taken; this long with
++// no message is a stale state, not work.
++const BACKGROUND_STALE_MS = 6e4;
++// A subagent that sends nothing at all for this long is not waited on.
++const BACKGROUND_SILENCE_MS = 30 * 6e4;
++const WAKEUP_GRACE_MS = 2 * 6e4;
++// Subagents and workflows end by themselves and report back. A command, a
++// monitor or a backgrounded MCP call may never end, so its wait is bounded.
++// Claude Code's other task types (its own housekeeping) hold nothing.
++const REPORTING_TASK_TYPES = /* @__PURE__ */ new Set(["local_agent", "local_workflow"]);
++const BOUNDED_TASK_TYPES = /* @__PURE__ */ new Set([
++	"local_bash",
++	"monitor_mcp",
++	"monitor_ws",
++	"mcp_task"
++]);
++function createBackgroundWork({ waitMs, workdir }) {
++	const boundedWaitMs = typeof waitMs === "number" && waitMs >= 0 ? waitMs : BACKGROUND_WAIT_MS;
++	let servers = {
++		at: 0,
++		count: 0
++	};
++	const serverCommands = (now) => {
++		if (now - servers.at >= 5e3) servers = {
++			at: now,
++			count: countServerCommands(workdir)
++		};
++		return servers.count;
++	};
++	// Set once the turn has started background work: only then is its end held.
++	let seen = false;
++	// background_tasks_changed is the whole live set each time (replace).
++	let tasks = [];
++	let sessionState;
++	let mainTurnOpen = true;
++	let lastMessageAt = Date.now();
++	let lastMainWorkAt = lastMessageAt;
++	const wakeups = /* @__PURE__ */ new Map();
++	return {
++		observe(msg) {
++			const now = Date.now();
++			lastMessageAt = now;
++			if (msg.type === "system") {
++				if (msg.subtype === "background_tasks_changed" && Array.isArray(msg.tasks)) {
++					tasks = msg.tasks.filter((task) => task != null && task.ambient !== true && (REPORTING_TASK_TYPES.has(task.task_type) || BOUNDED_TASK_TYPES.has(task.task_type)));
++					if (tasks.length > 0) seen = true;
++				} else if (msg.subtype === "session_state_changed" && typeof msg.state === "string") sessionState = msg.state;
++				return;
++			}
++			if (msg.type === "result") {
++				mainTurnOpen = false;
++				lastMainWorkAt = now;
++				return;
++			}
++			if (msg.parent_tool_use_id != null) return;
++			if (msg.type === "assistant" || msg.type === "stream_event") {
++				// The main agent works again: a wake-up that was due has fired.
++				if (!mainTurnOpen) {
++					for (const [id, dueAt] of wakeups) if (now >= dueAt - 15e3) wakeups.delete(id);
++				}
++				mainTurnOpen = true;
++				lastMainWorkAt = now;
++			}
++			const content = msg.message?.content;
++			if (!Array.isArray(content)) return;
++			for (const block of content) {
++				if (msg.type === "assistant" && block?.type === "tool_use" && block.name === "ScheduleWakeup" && typeof block.id === "string") {
++					// Claude Code clamps the delay to one minute to one hour.
++					const seconds = Number(block.input?.delaySeconds);
++					wakeups.set(block.id, now + Math.min(Math.max(Number.isFinite(seconds) ? seconds : 60, 60), 3600) * 1e3);
++					seen = true;
++				} else if (msg.type === "user" && block?.type === "tool_result" && block.is_error) wakeups.delete(block.tool_use_id);
++			}
++		},
++		// How long to wait for another message before the turn ends: 0 ends
++		// it now, null waits with no deadline.
++		holdMs(now) {
++			if (!seen) return 0;
++			if (mainTurnOpen || sessionState === "requires_action") return null;
++			let deadline = lastMessageAt + (sessionState === void 0 ? BACKGROUND_SETTLE_NO_STATE_MS : BACKGROUND_SETTLE_MS);
++			if (tasks.some((task) => REPORTING_TASK_TYPES.has(task.task_type))) deadline = lastMessageAt + BACKGROUND_SILENCE_MS;
++			else {
++				// A build, a test run or a monitor is waited for; the app's
++				// dev servers are not.
++				const commands = tasks.filter((task) => task.task_type === "local_bash").length;
++				if (tasks.length > commands || commands > 0 && commands > serverCommands(now)) deadline = Math.max(deadline, lastMainWorkAt + boundedWaitMs);
++				if (sessionState === "running") deadline = Math.max(deadline, lastMessageAt + BACKGROUND_STALE_MS);
++			}
++			for (const dueAt of wakeups.values()) deadline = Math.max(deadline, dueAt + WAKEUP_GRACE_MS);
++			return Math.max(deadline - now, 0);
++		}
++	};
++}
++// How many of Claude Code's background commands are the app's dev servers:
++// a command whose process tree listens on a port that the repo's
++// .lor/environment.json gives a service. Reads Linux /proc (listening TCP
++// sockets by inode, then who holds them). Anything unreadable counts no
++// server, which keeps the bounded wait.
++function countServerCommands(workdir) {
++	try {
++		const setup = JSON.parse(readFileSync(`${workdir}/.lor/environment.json`, "utf8"));
++		const ports = new Set((Array.isArray(setup?.services) ? setup.services : []).map((service) => service?.port).filter((port) => Number.isInteger(port)));
++		if (ports.size === 0) return 0;
++		const sockets = /* @__PURE__ */ new Set();
++		for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
++			let lines;
++			try {
++				lines = readFileSync(file, "utf8").split("\n").slice(1);
++			} catch {
++				continue;
++			}
++			for (const line of lines) {
++				// sl local_address rem_address st ... inode; 0A is LISTEN.
++				const fields = line.trim().split(/\s+/);
++				if (fields[3] !== "0A" || !fields[9]) continue;
++				if (ports.has(Number.parseInt(fields[1]?.split(":").pop() ?? "", 16))) sockets.add(fields[9]);
++			}
++		}
++		if (sockets.size === 0) return 0;
++		const parents = /* @__PURE__ */ new Map();
++		for (const name of readdirSync("/proc")) {
++			if (!/^\d+$/.test(name)) continue;
++			try {
++				// "pid (comm) state ppid ...": comm may hold spaces and brackets.
++				const stat = readFileSync(`/proc/${name}/stat`, "utf8");
++				parents.set(Number(name), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]));
++			} catch {}
++		}
++		const found = /* @__PURE__ */ new Set();
++		for (const processId of parents.keys()) {
++			// The command a process belongs to: its ancestor that Claude Code,
++			// this bridge's child, started.
++			let command;
++			for (let current = processId, depth = 0; current !== void 0 && current > 1 && depth < 64; current = parents.get(current), depth++) if (parents.get(parents.get(current)) === pid) {
++				command = current;
++				break;
++			}
++			if (command === void 0 || found.has(command)) continue;
++			let descriptors;
++			try {
++				descriptors = readdirSync(`/proc/${processId}/fd`);
++			} catch {
++				continue;
++			}
++			for (const descriptor of descriptors) {
++				let link;
++				try {
++					link = readlinkSync(`/proc/${processId}/fd/${descriptor}`);
++				} catch {
++					continue;
++				}
++				const inode = /^socket:\[(\d+)\]$/.exec(link)?.[1];
++				if (inode !== void 0 && sockets.has(inode)) {
++					found.add(command);
++					break;
++				}
++			}
++		}
++		return found.size;
++	} catch {
++		return 0;
++	}
++}
++// The next message, or undefined once `ms` passed without one (null: no
++// deadline).
++function nextOrElapsed(next, ms) {
++	if (ms === null) return next;
++	let timer;
++	return Promise.race([next, new Promise((resolve) => {
++		timer = setTimeout(resolve, ms);
++	})]).finally(() => clearTimeout(timer));
++}
 +// Lor patch: the models this person's Claude Code offers (their account
 +// decides the list), with each model's effort levels and fast mode, for the
 +// host's model picker. initializationResult() is the cached init response.
@@ -550,10 +835,10 @@ index 719cf20d9b12324f7244c4e0d715ce6023d9e9d7..baddcd8e9149e1f54f4bf90e2145f9ed
  
    ajv@8.20.0:
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 35c09984546c68938d5fed6ba90a829e9091662a..341b08aec1541f8fd58ee3e7596988ce95bb4d54 100644
+index 35c09984546c68938d5fed6ba90a829e9091662a..d9601369185f6f8154d14f554635bd6be9dcebd1 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -22,6 +22,23 @@ type ClaudeCodeHarnessSettings = {
+@@ -22,6 +22,29 @@ type ClaudeCodeHarnessSettings = {
     * discover, read, or otherwise access in the host process.
     */
    readonly credentialForwarding?: HarnessV1CredentialForwarding;
@@ -574,34 +859,42 @@ index 35c09984546c68938d5fed6ba90a829e9091662a..341b08aec1541f8fd58ee3e7596988ce
 +   * reports whether it served, and the models the account offers.
 +   */
 +  readonly fastMode?: boolean;
++  /**
++   * Lor patch: how long background commands and monitors keep a turn open
++   * after the main agent last worked, in ms (background subagents hold it
++   * until they report back). Unset, the bridge's default applies.
++   */
++  readonly backgroundWaitMs?: number;
    /**
     * MCP server definitions keyed by server name. Each definition uses the
     * underlying runtime's native MCP server configuration format.
 diff --git a/dist/index.js b/dist/index.js
-index 25fa866a95d96c9a3d2c3f0e338c6f525db01ef6..ef337a0ecad888145f33ec0c3107098da793f99d 100644
+index 25fa866a95d96c9a3d2c3f0e338c6f525db01ef6..a1f2055d0f8596bec8b242a4c141ceba9e31f799 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1106,6 +1106,9 @@ function createClaudeCode(settings = {}) {
+@@ -1106,6 +1106,10 @@ function createClaudeCode(settings = {}) {
  					sandboxCredentialEnvironment,
  					debug: startOpts.observability?.debug,
  					permissionMode: startOpts.permissionMode,
 +					nativePermissionMode: settings.nativePermissionMode,
 +					resumeSessionAt: settings.resumeSessionAt,
 +					fastMode: settings.fastMode,
++					backgroundWaitMs: settings.backgroundWaitMs,
  					builtinToolFiltering: startOpts.builtinToolFiltering,
  					sandbox: toolSafeSandboxSession,
  					sandboxHomeDir,
-@@ -1221,6 +1224,9 @@ function createClaudeCode(settings = {}) {
+@@ -1221,6 +1225,10 @@ function createClaudeCode(settings = {}) {
  				sandboxCredentialEnvironment,
  				debug: startOpts.observability?.debug,
  				permissionMode: startOpts.permissionMode,
 +				nativePermissionMode: settings.nativePermissionMode,
 +				resumeSessionAt: settings.resumeSessionAt,
 +				fastMode: settings.fastMode,
++				backgroundWaitMs: settings.backgroundWaitMs,
  				builtinToolFiltering: startOpts.builtinToolFiltering,
  				sandbox: toolSafeSandboxSession,
  				sandboxHomeDir,
-@@ -1278,6 +1284,24 @@ async function resolveBridgeEndpoint({ sandboxSession, override, port }) {
+@@ -1278,6 +1286,24 @@ async function resolveBridgeEndpoint({ sandboxSession, override, port }) {
  * `bridge-hello` the instant it accepts the connection, so receiving it
  * is the only reliable evidence that the end-to-end link is live.
  */
@@ -626,7 +919,7 @@ index 25fa866a95d96c9a3d2c3f0e338c6f525db01ef6..ef337a0ecad888145f33ec0c3107098d
  function openWebSocketAndWaitForBridgeHello({ endpoint, openTimeoutMs, getHelloTimeoutMs, abortSignal, onHello }) {
  	return new Promise((resolve, reject) => {
  		const abortReason = () => abortSignal.reason ?? /* @__PURE__ */ new Error("WebSocket connection aborted");
-@@ -1316,6 +1340,7 @@ function openWebSocketAndWaitForBridgeHello({ endpoint, openTimeoutMs, getHelloT
+@@ -1316,6 +1342,7 @@ function openWebSocketAndWaitForBridgeHello({ endpoint, openTimeoutMs, getHelloT
  				reject(err);
  			} else {
  				cleanup();
@@ -634,12 +927,12 @@ index 25fa866a95d96c9a3d2c3f0e338c6f525db01ef6..ef337a0ecad888145f33ec0c3107098d
  				resolve(ws);
  			}
  		};
-@@ -1406,11 +1431,13 @@ function formatUnknownError(error) {
+@@ -1406,11 +1433,13 @@ function formatUnknownError(error) {
  	if (error instanceof Error) return error.message;
  	return String(error);
  }
 -function createSession({ sessionId, channel, finishListenerAttachment, proc, maxTurns, agentProgressSummaries, forwardSubagentText, env, thinking, effort, isResume, continueOnFirstPrompt, resumeSessionId, rerunContinue, bridgePort, bridgeToken, sandboxId, sandboxCredentialEnvironment, debug, permissionMode, builtinToolFiltering, sandbox, sandboxHomeDir, mcpServers, supportsUserMessageResponses }) {
-+function createSession({ sessionId, channel, finishListenerAttachment, proc, maxTurns, agentProgressSummaries, forwardSubagentText, env, thinking, effort, isResume, continueOnFirstPrompt, resumeSessionId, rerunContinue, bridgePort, bridgeToken, sandboxId, sandboxCredentialEnvironment, debug, permissionMode, nativePermissionMode, resumeSessionAt, fastMode, builtinToolFiltering, sandbox, sandboxHomeDir, mcpServers, supportsUserMessageResponses }) {
++function createSession({ sessionId, channel, finishListenerAttachment, proc, maxTurns, agentProgressSummaries, forwardSubagentText, env, thinking, effort, isResume, continueOnFirstPrompt, resumeSessionId, rerunContinue, bridgePort, bridgeToken, sandboxId, sandboxCredentialEnvironment, debug, permissionMode, nativePermissionMode, resumeSessionAt, fastMode, backgroundWaitMs, builtinToolFiltering, sandbox, sandboxHomeDir, mcpServers, supportsUserMessageResponses }) {
  	let stopped = false;
  	let stopPromise;
  	let pendingResumeFlag = continueOnFirstPrompt;
@@ -649,12 +942,13 @@ index 25fa866a95d96c9a3d2c3f0e338c6f525db01ef6..ef337a0ecad888145f33ec0c3107098d
  	const wireTurn = (turnOpts) => {
  		let pendingResolve;
  		let pendingReject;
-@@ -1566,10 +1593,14 @@ function createSession({ sessionId, channel, finishListenerAttachment, proc, max
+@@ -1566,10 +1595,15 @@ function createSession({ sessionId, channel, finishListenerAttachment, proc, max
  				...promptOpts.skills.length > 0 ? { skills: promptOpts.skills.map((skill) => skill.name) } : {},
  				...mcpServers == null ? {} : { mcpServers },
  				...permissionMode ? { permissionMode } : {},
 +				...nativePermissionMode ? { nativePermissionMode } : {},
 +				...fastMode ? { fastMode } : {},
++				...backgroundWaitMs == null ? {} : { backgroundWaitMs },
  				...builtinToolFiltering ? { builtinToolFiltering } : {},
  				...debug ? { debug } : {},
 -				...lastClaudeSessionId ? { resumeSessionId: lastClaudeSessionId } : pendingResumeFlag ? { continue: true } : {}
@@ -665,12 +959,13 @@ index 25fa866a95d96c9a3d2c3f0e338c6f525db01ef6..ef337a0ecad888145f33ec0c3107098d
  			pendingResumeFlag = false;
  			rerunContinue = false;
  			channel.send(startMessage);
-@@ -1600,6 +1631,8 @@ function createSession({ sessionId, channel, finishListenerAttachment, proc, max
+@@ -1600,6 +1634,9 @@ function createSession({ sessionId, channel, finishListenerAttachment, proc, max
  					...continueOpts.skills.length > 0 ? { skills: continueOpts.skills.map((skill) => skill.name) } : {},
  					...mcpServers == null ? {} : { mcpServers },
  					...permissionMode ? { permissionMode } : {},
 +					...nativePermissionMode ? { nativePermissionMode } : {},
 +					...fastMode ? { fastMode } : {},
++					...backgroundWaitMs == null ? {} : { backgroundWaitMs },
  					...builtinToolFiltering ? { builtinToolFiltering } : {},
  					...debug ? { debug } : {},
  					...lastClaudeSessionId ? { resumeSessionId: lastClaudeSessionId } : { continue: true }
