@@ -1,12 +1,14 @@
 import {
   ArrowRight01Icon,
   BookOpen01Icon,
+  BotIcon,
   BrowserIcon,
   ComputerTerminal01Icon,
   Download01Icon,
   LinkSquare02Icon,
   PencilEdit02Icon,
   Search01Icon,
+  ViewIcon,
   Wrench01Icon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
@@ -27,6 +29,7 @@ import {
   ChainOfThoughtStepTitle,
   ChainOfThoughtTrigger,
 } from "@repo/ui/components/nexus-ui/chain-of-thought"
+import { Spinner } from "@repo/ui/components/spinner"
 import { cn } from "@repo/ui/lib/utils"
 import { browserStep } from "@repo/utils/browser-step"
 import { type ComponentType, useState } from "react"
@@ -41,6 +44,13 @@ import {
   connectorLogo,
   GlobeMark,
 } from "@/lib/connector-ui"
+import {
+  type LorToolTaskView,
+  settledTaskStatus,
+  taskMeta,
+  taskStatusLabel,
+  taskTitle,
+} from "@/lib/lor-subagents"
 
 // Codex/Cursor-style tool trail: a collapsible summary of the tools Lor used
 // to answer, each row drillable into its result. Built on Nexus's Chain of
@@ -66,6 +76,8 @@ const WriteGlyph = glyph(PencilEdit02Icon)
 const WrenchGlyph = glyph(Wrench01Icon)
 const BrowserGlyph = glyph(BrowserIcon)
 const ExternalLinkGlyph = glyph(LinkSquare02Icon)
+const AgentGlyph = glyph(BotIcon)
+const MonitorGlyph = glyph(ViewIcon)
 
 export function toolIcon(toolName: string): TrailIcon {
   // Connector tools wear their brand mark; built-in tools get an action glyph.
@@ -95,6 +107,11 @@ export function toolIcon(toolName: string): TrailIcon {
       return ReadGlyph
     case "bash":
       return TerminalGlyph
+    // Claude Code's subagents and watchers.
+    case "Agent":
+      return AgentGlyph
+    case "Monitor":
+      return MonitorGlyph
     case "write":
     case "edit":
     case "NotebookEdit":
@@ -226,9 +243,11 @@ function deliveredFile(path: string | null, delivered: DeliveredFile[]) {
 function SandboxRow({
   toolCall,
   delivered,
+  streaming,
 }: {
   toolCall: LorToolCallView
   delivered: DeliveredFile[]
+  streaming?: boolean
 }) {
   const openFile = useOpenFile()
   const sidebar = useOptionalRightSidebar()
@@ -243,7 +262,9 @@ function SandboxRow({
   const Icon = browser ? BrowserGlyph : toolIcon(toolCall.toolName)
   const diff = toolCall.diff
   const file = deliveredFile(diff?.path ?? target, delivered)
-  const summary = toolCall.detail?.summary
+  // A background command that kept no output still has its task's notice
+  // (how it ended).
+  const summary = toolCall.detail?.summary ?? toolCall.task?.summary
   const expandable = Boolean(diff?.patch || summary)
 
   return (
@@ -300,6 +321,9 @@ function SandboxRow({
           </span>
         )}
         {toolCall.status === "stopped" && <StoppedBadge />}
+        {toolCall.task && (
+          <TaskStatus task={toolCall.task} live={Boolean(streaming)} />
+        )}
         {expandable && (
           <HugeiconsIcon
             icon={ArrowRight01Icon}
@@ -423,12 +447,266 @@ function stepStatus(
   return streaming ? "active" : "completed"
 }
 
+// A background task's state on the row of the call that started it: a
+// subagent, or a command or monitor left running (LOR-137).
+export function TaskStatus({
+  task,
+  live,
+}: {
+  task: LorToolTaskView
+  // The reply is still streaming; a settled one cannot have running work.
+  live: boolean
+}) {
+  const status = settledTaskStatus(task, live)
+  const label =
+    status === "running" && task.background && task.kind !== "agent"
+      ? "In background"
+      : taskStatusLabel({ ...task, status })
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded px-1 text-[11px]",
+        status === "failed"
+          ? "bg-destructive/10 text-destructive"
+          : status === "running"
+            ? "bg-info/10 text-info"
+            : "bg-muted text-muted-foreground"
+      )}
+    >
+      {status === "running" && <Spinner className="size-2.5" />}
+      {label}
+    </span>
+  )
+}
+
+// A step that is not a sandbox call, outside the trail's own timeline (a
+// subagent's steps, the Agents panel): its label, opening its result.
+function PlainRow({
+  toolCall,
+  streaming,
+}: {
+  toolCall: LorToolCallView
+  streaming?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const Icon = toolIcon(toolCall.toolName)
+  const summary = toolCall.detail?.summary ?? toolCall.task?.summary
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="min-w-0 w-full">
+      <div className="relative flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground text-xs hover:text-foreground">
+        {summary && (
+          <CollapsibleTrigger
+            aria-label={toolCall.label}
+            className="absolute inset-0 cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        )}
+        <Icon className="size-3 shrink-0" />
+        <span className="min-w-0 truncate">{toolCall.label}</span>
+        {toolCall.status === "error" && (
+          <span className="shrink-0 rounded bg-destructive/10 px-1 text-destructive">
+            Failed
+          </span>
+        )}
+        {toolCall.status === "stopped" && <StoppedBadge />}
+        {toolCall.task && (
+          <TaskStatus task={toolCall.task} live={Boolean(streaming)} />
+        )}
+        {summary && (
+          <HugeiconsIcon
+            icon={ArrowRight01Icon}
+            className={cn(
+              "size-3 shrink-0 transition-transform duration-150 ease-out",
+              open && "rotate-90"
+            )}
+            strokeWidth={2}
+          />
+        )}
+      </div>
+      {summary && (
+        <CollapsibleContent>
+          <pre className="mt-1 mb-1 ml-4.5 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border/50 bg-muted/30 p-2 font-mono text-[11px] leading-4 [overflow-wrap:anywhere]">
+            {summary}
+          </pre>
+        </CollapsibleContent>
+      )}
+    </Collapsible>
+  )
+}
+
+// The steps a subagent took, as it takes them, then what it reported back.
+// A long run shows its latest steps first; the earlier ones open on request.
+const RECENT_STEPS = 8
+
+export function SubagentSteps({
+  toolCall,
+  steps,
+  delivered = [],
+  streaming,
+  all = false,
+}: {
+  toolCall: LorToolCallView
+  steps: LorToolCallView[]
+  delivered?: DeliveredFile[]
+  streaming?: boolean
+  // Every step from the start (the Agents panel).
+  all?: boolean
+}) {
+  const [showAll, setShowAll] = useState(all)
+  const hidden = showAll ? 0 : Math.max(steps.length - RECENT_STEPS, 0)
+  const report = toolCall.detail?.summary ?? toolCall.task?.summary
+  const running =
+    toolCall.task !== undefined &&
+    settledTaskStatus(toolCall.task, Boolean(streaming)) === "running"
+  return (
+    <div className="min-w-0 space-y-1.5">
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="cursor-pointer rounded-sm text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Show {hidden} earlier step{hidden === 1 ? "" : "s"}
+        </button>
+      )}
+      {steps
+        .slice(hidden)
+        .map((step) =>
+          SANDBOX_TOOLS.has(step.toolName) ? (
+            <SandboxRow
+              key={step.toolCallId}
+              toolCall={step}
+              delivered={delivered}
+              streaming={streaming}
+            />
+          ) : (
+            <PlainRow
+              key={step.toolCallId}
+              toolCall={step}
+              streaming={streaming}
+            />
+          )
+        )}
+      {steps.length === 0 && running && (
+        <p className="text-[11px] text-muted-foreground/70">Starting…</p>
+      )}
+      {report && !running && (
+        <div className="max-h-80 overflow-y-auto rounded-md border border-border/50 bg-muted/30 px-2 py-1.5">
+          <MessageMarkdown
+            content={report}
+            mentions={[]}
+            className="text-muted-foreground text-xs [&_*]:!text-xs"
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+// A Claude Code subagent in the trail: what it is for, its state, and its own
+// steps inside. Closed, a working one still shows the step it is on.
+function SubagentRow({
+  toolCall,
+  steps,
+  delivered,
+  streaming,
+}: {
+  toolCall: LorToolCallView
+  steps: LorToolCallView[]
+  delivered: DeliveredFile[]
+  streaming?: boolean
+}) {
+  const sidebar = useOptionalRightSidebar()
+  const [open, setOpen] = useState(false)
+  const task = toolCall.task
+  const running =
+    task !== undefined &&
+    settledTaskStatus(task, Boolean(streaming)) === "running"
+  const latest = steps.at(-1)
+  const meta = task ? taskMeta(task, steps.length) : ""
+  const sessionView =
+    sidebar?.view && "sessionId" in sidebar.view ? sidebar.view : null
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="min-w-0 w-full">
+      <div className="relative flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground text-xs hover:text-foreground">
+        <CollapsibleTrigger
+          aria-label={toolCall.label}
+          className="absolute inset-0 cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <AgentGlyph className="size-3 shrink-0" />
+        <span className="min-w-0 truncate text-foreground/90">
+          {taskTitle(toolCall)}
+        </span>
+        {task?.agentType && (
+          <span className="shrink-0 rounded bg-muted px-1 text-[11px]">
+            {task.agentType}
+          </span>
+        )}
+        {meta && <span className="shrink-0 tabular-nums">{meta}</span>}
+        {task ? (
+          <TaskStatus task={task} live={Boolean(streaming)} />
+        ) : (
+          toolCall.status === "error" && (
+            <span className="shrink-0 rounded bg-destructive/10 px-1 text-destructive">
+              Failed
+            </span>
+          )
+        )}
+        {sessionView && sidebar && sessionView.type !== "session-agents" && (
+          <button
+            type="button"
+            title="Open in the Agents tab"
+            onClick={() =>
+              sidebar.openView({
+                type: "session-agents",
+                workspaceSlug: sessionView.workspaceSlug,
+                channelId: sessionView.channelId,
+                sessionId: sessionView.sessionId,
+                threadRootId: sessionView.threadRootId,
+                focus: toolCall.toolCallId,
+              })
+            }
+            className="relative z-10 shrink-0 cursor-pointer rounded bg-muted px-1 py-px text-[11px] text-foreground transition-colors hover:bg-accent"
+          >
+            View
+          </button>
+        )}
+        <HugeiconsIcon
+          icon={ArrowRight01Icon}
+          className={cn(
+            "size-3 shrink-0 transition-transform duration-150 ease-out",
+            open && "rotate-90"
+          )}
+          strokeWidth={2}
+        />
+      </div>
+      {!open && running && latest && (
+        <p className="ml-4.5 truncate text-[11px] text-muted-foreground/70">
+          {displayLabel(latest)}
+        </p>
+      )}
+      <CollapsibleContent>
+        <div className="mt-1.5 mb-1 ml-1.5 border-border/60 border-l pl-3">
+          <SubagentSteps
+            toolCall={toolCall}
+            steps={steps}
+            delivered={delivered}
+            streaming={streaming}
+          />
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
 export function LorToolTrail({
   toolCalls,
+  steps,
   streaming,
   embedded = false,
 }: {
   toolCalls: LorToolCallView[]
+  // Each subagent's own steps, by the call that started it (nestToolCalls).
+  steps?: Map<string, LorToolCallView[]>
   streaming?: boolean
   embedded?: boolean
 }) {
@@ -452,11 +730,34 @@ export function LorToolTrail({
       {!embedded && <ChainOfThoughtTrigger>{summary}</ChainOfThoughtTrigger>}
       <ChainOfThoughtContent className="mt-1.5 space-y-1.5">
         {toolCalls.map((t) => {
+          const own = steps?.get(t.toolCallId)
+          if (t.task?.kind === "agent" || (own && own.length > 0)) {
+            return (
+              <SubagentRow
+                key={t.toolCallId}
+                toolCall={t}
+                steps={own ?? []}
+                delivered={shared}
+                streaming={streaming}
+              />
+            )
+          }
           // Lor's sandbox work reads as flat rows (session-files-runbook.md
           // decision 5).
           if (SANDBOX_TOOLS.has(t.toolName)) {
             return (
-              <SandboxRow key={t.toolCallId} toolCall={t} delivered={shared} />
+              <SandboxRow
+                key={t.toolCallId}
+                toolCall={t}
+                delivered={shared}
+                streaming={streaming}
+              />
+            )
+          }
+          // A monitor left running reads as a flat row too, with its state.
+          if (t.task) {
+            return (
+              <PlainRow key={t.toolCallId} toolCall={t} streaming={streaming} />
             )
           }
           const Icon = toolIcon(t.toolName)

@@ -16,10 +16,10 @@ import type { SessionFilesSidebarView } from "@/components/sidebar/right-panel/r
 import {
   FolderGapNote,
   PanelNote,
-  SessionPanelTabs,
   StatusMark,
   splitPath,
 } from "@/components/sidebar/right-panel/session-changes-panel"
+import { SessionPanelTabs } from "@/components/sidebar/right-panel/session-panel-tabs"
 import {
   type ChangedFile,
   useRepoTree,

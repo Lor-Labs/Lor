@@ -187,7 +187,8 @@ function SessionConversation({
 
   // The right panel shows this session's details while the page is open, the
   // way a channel page sets its own panel view. A code session's panel opens
-  // on the tab it was left on (Changes at first); Details is its last tab.
+  // on the tab it was left on (Changes at first); its details are the
+  // Context tab.
   const {
     view,
     setView,

@@ -11,6 +11,7 @@ import type {
   RightSidebarView,
   WorkspaceMembersSidebarView,
 } from "@/components/sidebar/right-panel/right-sidebar-types"
+import { SessionAgentsPanel } from "@/components/sidebar/right-panel/session-agents-panel"
 import { SessionBrowserPanel } from "@/components/sidebar/right-panel/session-browser-panel"
 import { SessionChangesPanel } from "@/components/sidebar/right-panel/session-changes-panel"
 import { SessionFilesPanel } from "@/components/sidebar/right-panel/session-files-panel"
@@ -39,7 +40,8 @@ export function RightSidebarPanel({ view }: { view: RightSidebarView | null }) {
           view.type === "session-changes" ||
           view.type === "session-files" ||
           view.type === "session-terminal" ||
-          view.type === "session-browser"
+          view.type === "session-browser" ||
+          view.type === "session-agents"
         ? `${view.type}:${view.threadRootId}`
         : view.type === "loop"
           ? `loop:${view.loopId}`
@@ -85,6 +87,9 @@ export function RightSidebarPanel({ view }: { view: RightSidebarView | null }) {
               )}
               {view?.type === "session-browser" && (
                 <SessionBrowserPanel view={view} />
+              )}
+              {view?.type === "session-agents" && (
+                <SessionAgentsPanel view={view} />
               )}
               {view?.type === "sessions" && <SessionsListPanel view={view} />}
             </>

@@ -10,6 +10,7 @@ import {
 } from "@repo/ui/components/message-scroller"
 import { cn } from "@repo/ui/lib/utils"
 import { isHarnessEnabled } from "@repo/utils/features"
+import { takesLiveMessages } from "@repo/utils/lor"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   type DragEvent,
@@ -228,6 +229,21 @@ export function SessionDocument({
   })
   const { pendingLorMessage, queuedIds, queuedMessages, removeOptimistic } =
     lorRun
+  // Send now (LOR-137) is for the person whose turn Lor is on, since the
+  // turn runs on their plan, and where the harness takes a message mid-turn.
+  const turnStarterId = useMemo(() => {
+    const triggerId = pendingLorMessage?.lorTriggerMessageId
+    if (!triggerId) return undefined
+    const trigger =
+      rootMessage?.id === triggerId
+        ? rootMessage
+        : messages.find((message) => message.id === triggerId)
+    return trigger?.authorId
+  }, [pendingLorMessage?.lorTriggerMessageId, rootMessage, messages])
+  const canSendNow =
+    takesLiveMessages(harness) &&
+    currentUserId !== undefined &&
+    turnStarterId === currentUserId
   useEffect(() => {
     removeQueuedOptimisticRef.current = removeOptimistic
   }, [removeOptimistic])
@@ -454,8 +470,20 @@ export function SessionDocument({
   const [composerDraft, setComposerDraft] = useState<{
     id: string
     text: string
-    lines: true
+    lines?: true
+    stored?: true
   }>()
+  // Edit on a queued message: withdrawn already, its text goes back into
+  // the composer as it was written.
+  const editQueued = useStableCallback((message: Message) => {
+    if (!message.content) return
+    setComposerDraft({
+      id: crypto.randomUUID(),
+      text: message.content,
+      stored: true,
+    })
+    if (cover) onShowChat?.()
+  })
   useSessionComposerInbox(
     threadRootId,
     (text) => {
@@ -563,7 +591,9 @@ export function SessionDocument({
   const onComposerSend = useStableCallback(send)
   const onComposerStop = useStableCallback(lorRun.onStop)
   const onComposerSteer = useStableCallback(
-    lorRun.steering.steerLatestOwnMessage
+    canSendNow
+      ? lorRun.steering.sendLatestOwnMessageNow
+      : lorRun.steering.steerLatestOwnMessage
   )
   const onComposerDraftConsumed = useCallback(
     (id: string) =>
@@ -683,6 +713,9 @@ export function SessionDocument({
         currentUserId={currentUserId}
         pendingNonces={pendingNonces}
         onSteer={lorRun.steering.steerMessage}
+        onSendNow={lorRun.steering.sendMessageNow}
+        canSendNow={canSendNow}
+        onEdit={editQueued}
         steeringMessageId={lorRun.steering.steeringMessageId}
         variant="document"
       />

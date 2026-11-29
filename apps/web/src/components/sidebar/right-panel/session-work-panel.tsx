@@ -31,7 +31,7 @@ import {
 } from "@/components/session/review-threads"
 import { RightPanelHeader } from "@/components/sidebar/right-panel/right-panel-header"
 import type { SessionWorkSidebarView } from "@/components/sidebar/right-panel/right-sidebar-types"
-import { SessionPanelTabs } from "@/components/sidebar/right-panel/session-changes-panel"
+import { SessionPanelTabs } from "@/components/sidebar/right-panel/session-panel-tabs"
 import { SessionTouchedList } from "@/components/sidebar/right-panel/session-touched-list"
 import { MorphText } from "@/components/ui/morph-text"
 import { useSocket } from "@/context/socket-context"
@@ -101,10 +101,11 @@ function collectSessionWork(pages: ThreadPage[]) {
 }
 
 // The session's details beside the session page: its starting context, what
-// Lor touched, plan and files stay in view while the transcript scrolls (a
-// code session, where this is the Details tab, shows no files). Lor's tool
-// activity shows on its replies; approval and proposal cards render inline
-// there too.
+// Lor touched, plan and files stay in view while the transcript scrolls. In
+// a code session this is the Context tab (LOR-137): the repo's files have
+// their own tab, so it lists only what people attached and Lor shared.
+// Lor's tool activity shows on its replies; approval and proposal cards
+// render inline there too.
 export function SessionWorkPanel({ view }: { view: SessionWorkSidebarView }) {
   const queryClient = useQueryClient()
   // Same query as the session page, so it shares the cache, live replies and
@@ -125,7 +126,7 @@ export function SessionWorkPanel({ view }: { view: SessionWorkSidebarView }) {
   const showPlan = !code || detail?.session.harness === "pi"
   const { data: files } = useQuery({
     ...sessionFilesQueryOptions(view.sessionId),
-    enabled: detail !== undefined && !code,
+    enabled: detail !== undefined,
   })
   const plan = usePlanForThread(view.channelId, view.threadRootId)
   const doneCount = !plan
@@ -189,7 +190,7 @@ export function SessionWorkPanel({ view }: { view: SessionWorkSidebarView }) {
       />
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4">
         {detail && hasContext && (
-          <PanelSection title="Context">
+          <PanelSection title={code ? "Started from" : "Context"}>
             {detail.source ? (
               <Link
                 to="/$workspaceSlug/session/$sessionId"
@@ -276,9 +277,9 @@ export function SessionWorkPanel({ view }: { view: SessionWorkSidebarView }) {
             )}
           </PanelSection>
         )}
-        {!code && (
+        {(!code || fileCount > 0) && (
           <PanelSection
-            title="Files"
+            title={code ? "Attachments" : "Files"}
             meta={fileCount > 0 ? String(fileCount) : undefined}
           >
             {fileCount > 0 ? (

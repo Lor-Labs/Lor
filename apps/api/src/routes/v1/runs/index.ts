@@ -7,6 +7,7 @@ const runsRouter = createRouter()
   .openapi(routes.getThreadContext, handlers.getThreadContext)
   .openapi(routes.stopRun, handlers.stopRun)
   .openapi(routes.steerQueuedMessage, handlers.steerQueuedMessage)
+  .openapi(routes.sendQueuedMessageNow, handlers.sendQueuedMessageNow)
   .openapi(routes.removeQueuedMessage, handlers.removeQueuedMessage)
 
 export default runsRouter

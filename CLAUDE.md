@@ -212,7 +212,10 @@ import. Keep its
 internal session core separate from Lor policy/UI; SDK publication is deferred.
 It covers only the main Lor loop's Pi conversion and shared foundation;
 built 2026-10-22 (as built: `reference/agent-harness.md`), with `db:push`,
-live QA and both evals still owed. Lor reads code with `clone_repo` in its
+live QA and both evals still owed. A Claude Code turn stays open while its background
+subagents, commands and monitors are due to report back (LOR-137, built
+2026-11-29, live QA owed: `reference/planned/code-sessions-runbook.md` 7h).
+Lor reads code with `clone_repo` in its
 session sandbox; the coding child agent is deleted and Lor never commits or
 opens PRs itself. Update its slices and gates as
 they land. Official provider adapters, Git checkpoints and fork/rewind remain

@@ -74,17 +74,18 @@ export const CLAUDE_CODE_BINDING: HarnessBinding = {
 export const CLAUDE_CODE_DEFAULT_MODEL = "opus"
 
 // Claude Code's own tools that Lor switches off: worktrees leave the work
-// folder that checkpoints and the Changes panel read; schedules and
-// notifications would outlive the turn's process (Loops do this in Lor);
-// plan mode is the sender's pick in the composer, so the model does not
-// enter it itself; the rest publish outside Lor.
+// folder that checkpoints and the Changes panel read; cron schedules recur
+// for days, longer than a turn's process lives (Loops do this in Lor); plan
+// mode is the sender's pick in the composer, so the model does not enter it
+// itself; the rest publish outside Lor. Background subagents, background
+// commands, Monitor and ScheduleWakeup stay on: the turn stays open until
+// they report back (LOR-137, the bridge patch's createBackgroundWork).
 const CLAUDE_CODE_INACTIVE_TOOLS = [
   "EnterWorktree",
   "ExitWorktree",
   "CronCreate",
   "CronDelete",
   "CronList",
-  "ScheduleWakeup",
   "RemoteTrigger",
   "PushNotification",
   "EnterPlanMode",
@@ -93,6 +94,14 @@ const CLAUDE_CODE_INACTIVE_TOOLS = [
   "SendUserFile",
   "ShareOnboardingGuide",
 ]
+
+// How long a background command or monitor keeps a turn open after the main
+// agent last worked, so a build or a test run can wake it. A background
+// subagent holds the turn until it reports back. The app's dev servers (a
+// command listening on a port .lor/environment.json gives a service) are
+// not waited for; any other command that never exits delays its turn's end
+// by this long.
+const CLAUDE_CODE_BACKGROUND_WAIT_MS = 5 * 60_000
 
 type ClaudeEffort = NonNullable<ClaudeCodeHarnessSettings["effort"]>
 // The adapter's effort names; which ones a model takes comes from Claude
@@ -142,11 +151,137 @@ export type ClaudeCodeTurnInput = {
   // Claude Code reads the waiting calls as interrupted (7d-4a spike).
   dropPaused?: boolean
   prompt?: UserModelMessage
+  // Messages sent into the live turn (Send now, LOR-137), asked for every
+  // couple of seconds while the turn streams. Claude Code reads each at its
+  // next safe point, in the same turn; `refuse` takes back one it did not
+  // accept (the turn ended first).
+  steer?: () => Promise<{
+    text: string
+    accepted: () => void
+    refuse: () => Promise<void>
+  } | null>
   tools: ToolSet
   toolsContext?: Record<string, unknown>
   toolApproval?: Record<string, ToolApprovalStatus>
   abortSignal?: AbortSignal
   onPart: (part: TextStreamPart<ToolSet>) => void | Promise<void>
+}
+
+const STEER_POLL_MS = 2_000
+// Claude Code answers a message at once; this only bounds the wait for an
+// answer still out when the stream ends.
+const STEER_SETTLE_MS = 20_000
+
+type Steering = {
+  // The stream ended: no more messages are asked for.
+  stop: () => void
+  // Waits, bounded, for the answers still out.
+  answers: () => Promise<void>
+  // The turn is being parked on an approval. Its bridge keeps what was
+  // handed to it, and the adapter rejects what is unanswered as it closes
+  // the channel: from here a rejection is not the bridge's answer.
+  parking: () => void
+  // Parked: a message still unanswered stays with the paused turn, which
+  // reads it when it goes on. Requeued, it would be answered twice.
+  parked: () => void
+  // The session is stopped or destroyed, so its bridge takes nothing more:
+  // a message still unanswered goes back to the queue.
+  closed: () => Promise<void>
+}
+
+// Hands steered messages to the live turn. Each has one owner, decided
+// once: the turn, when Claude Code takes it or the turn is parked with it
+// (LOR-137, PR #331 review); else the queue, when Claude Code refuses it or
+// the turn ends. Never on a timer while the bridge can still take it.
+function steerWhileStreaming(
+  session: { experimental_steerTurn: (text: string) => Promise<void> },
+  next: NonNullable<ClaudeCodeTurnInput["steer"]>,
+  sessionId: string
+): Steering {
+  let stopped = false
+  let parking = false
+  let asking: Promise<void> | null = null
+  // Handed over and not decided yet.
+  const undecided = new Set<{
+    answer: Promise<void>
+    take: () => void
+    refuse: (err: unknown) => Promise<void>
+  }>()
+  const deliver = async () => {
+    const message = await next()
+    if (!message) return
+    const requeue = async (err: unknown) => {
+      logger.info(
+        { err, sessionId },
+        "Claude Code did not take a steered message; requeued"
+      )
+      await message.refuse()
+    }
+    if (stopped) {
+      await requeue(new Error("The turn ended"))
+      return
+    }
+    const entry = {
+      answer: Promise.resolve(),
+      take: () => {
+        if (undecided.delete(entry)) message.accepted()
+      },
+      refuse: async (err: unknown) => {
+        if (undecided.delete(entry)) await requeue(err)
+      },
+    }
+    undecided.add(entry)
+    entry.answer = Promise.resolve()
+      .then(() => session.experimental_steerTurn(message.text))
+      .then(entry.take, (err: unknown) =>
+        parking ? undefined : entry.refuse(err)
+      )
+      .catch((err: unknown) =>
+        logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
+      )
+  }
+  const poll = setInterval(() => {
+    if (stopped || asking) return
+    asking = deliver()
+      .catch((err: unknown) =>
+        logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
+      )
+      .finally(() => {
+        asking = null
+      })
+  }, STEER_POLL_MS)
+  return {
+    stop: () => {
+      stopped = true
+      clearInterval(poll)
+    },
+    answers: async () => {
+      await asking
+      if (undecided.size === 0) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        Promise.all([...undecided].map((entry) => entry.answer)),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, STEER_SETTLE_MS)
+        }),
+      ])
+      clearTimeout(timer)
+    },
+    parking: () => {
+      parking = true
+    },
+    parked: () => {
+      for (const entry of [...undecided]) entry.take()
+    },
+    closed: async () => {
+      await asking
+      await Promise.all(
+        [...undecided].map((entry) =>
+          entry.refuse(new Error("Claude Code did not answer the message"))
+        )
+      )
+    },
+  }
 }
 
 export async function runClaudeCodeTurn(
@@ -232,6 +367,7 @@ export async function runClaudeCodeTurn(
       ...(rewindTo ? { resumeSessionAt: rewindTo } : {}),
       ...(effort ? { effort } : {}),
       ...(input.fast ? { fastMode: true } : {}),
+      backgroundWaitMs: CLAUDE_CODE_BACKGROUND_WAIT_MS,
     }),
     model: input.model ?? CLAUDE_CODE_DEFAULT_MODEL,
     instructions: input.instructions,
@@ -287,6 +423,7 @@ export async function runClaudeCodeTurn(
 
   // Set once stop() or suspendTurn() ran; otherwise the session is destroyed.
   let settled = false
+  const steering: Steering[] = []
   try {
     let aborted = false
     let failure: ClaudeCodeTurnError | null = null
@@ -294,24 +431,35 @@ export async function runClaudeCodeTurn(
     const results: Awaited<ReturnType<typeof agent.stream>>[] = []
     const drain = async (result: Awaited<ReturnType<typeof agent.stream>>) => {
       results.push(result)
-      for await (const part of result.stream) {
-        if (part.type === "error") {
-          failure ??= new ClaudeCodeTurnError(part.error)
-          continue
+      const steer = input.steer
+        ? steerWhileStreaming(session, input.steer, input.sessionId)
+        : null
+      if (steer) steering.push(steer)
+      try {
+        for await (const part of result.stream) {
+          if (part.type === "error") {
+            failure ??= new ClaudeCodeTurnError(part.error)
+            continue
+          }
+          if (part.type === "abort") aborted = true
+          if (part.type === "finish") {
+            // The harness sets it on finish; the AI SDK type does not declare it.
+            const metadata = (part as { providerMetadata?: unknown })
+              .providerMetadata
+            contextUsage = claudeContextUsage(metadata) ?? contextUsage
+            // The SDK's initializationResult().models, per person.
+            const models = reportedModels(metadata, "claude-code")
+            if (models) input.onModels?.(models)
+            const commands = reportedCommands(metadata)
+            if (commands) input.onCommands?.(commands)
+          }
+          await input.onPart(part)
         }
-        if (part.type === "abort") aborted = true
-        if (part.type === "finish") {
-          // The harness sets it on finish; the AI SDK type does not declare it.
-          const metadata = (part as { providerMetadata?: unknown })
-            .providerMetadata
-          contextUsage = claudeContextUsage(metadata) ?? contextUsage
-          // The SDK's initializationResult().models, per person.
-          const models = reportedModels(metadata, "claude-code")
-          if (models) input.onModels?.(models)
-          const commands = reportedCommands(metadata)
-          if (commands) input.onCommands?.(commands)
-        }
-        await input.onPart(part)
+      } finally {
+        steer?.stop()
+        // One handed over just before the stream ended is answered in a
+        // moment.
+        await steer?.answers()
       }
     }
     if (paused) {
@@ -366,7 +514,9 @@ export async function runClaudeCodeTurn(
     // the process and returns how to reattach. Otherwise stop() returns the
     // conversation's id; a turn resumed by id keeps it.
     const waiting = !aborted && session.hasUnfinishedTurn()
+    if (waiting) for (const steer of steering) steer.parking()
     const continuation = waiting ? await session.suspendTurn() : null
+    if (continuation) for (const steer of steering) steer.parked()
     const state = continuation ?? (await session.stop())
     settled = true
     const named = (state.data as { claudeSessionId?: unknown } | null)
@@ -424,6 +574,15 @@ export async function runClaudeCodeTurn(
   } finally {
     // Lor supplies the sandbox, so neither leaves it running down.
     if (!settled) await session.destroy().catch(() => {})
+    // Stopped or destroyed (a parked turn kept its own): the messages not
+    // taken are back in the queue before the run ends.
+    await Promise.all(steering.map((steer) => steer.closed())).catch(
+      (err: unknown) =>
+        logger.warn(
+          { err, sessionId: input.sessionId },
+          "Settling the messages sent into the Claude Code turn failed"
+        )
+    )
   }
 }
 

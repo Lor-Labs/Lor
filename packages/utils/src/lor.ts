@@ -67,3 +67,14 @@ export function isLorStoppedStockText(text: string | null | undefined) {
     trimmed === LOR_STOPPED_QUEUED_TEXT || trimmed === LOR_STOPPED_EMPTY_TEXT
   )
 }
+
+// Harnesses whose running turn takes a message sent mid-turn (Send now,
+// LOR-137): Pi at its step boundaries, Claude Code at its own next safe
+// point. Codex turns cannot yet, so their queued messages wait or stop it.
+export function takesLiveMessages(harness: string | null | undefined) {
+  return harness === "pi" || harness === "claude_code"
+}
+
+// The trail row that marks where a reply read a message sent mid-turn;
+// clients show it as a quoted line, not as a tool step.
+export const LOR_STEER_MARKER_TOOL = "steer_message"

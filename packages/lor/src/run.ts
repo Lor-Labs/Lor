@@ -4,6 +4,7 @@ import type {
   ClaudeCodeAnswers,
   ClaudeCodeMode,
   HarnessAccountRoute,
+  LorToolCall,
   TurnSandboxMode,
 } from "@repo/db/schema"
 import { env } from "@repo/env/server"
@@ -161,6 +162,10 @@ export type RunHarness = {
   // The run only finishes the paused turn (the last approval was decided):
   // no new prompt.
   continueOnly: boolean
+  // Calls of the paused turn whose subagent or background task still ran
+  // when it paused: Claude Code keeps them going, so the reply that
+  // finishes the turn shows their rows again (LOR-137).
+  pausedTasks?: LorToolCall[]
   // How the turn's `bash`, `write` and `edit` calls are approved, frozen at
   // its start (the worker resolves it; respond() saves it with the request).
   sandboxMode: TurnSandboxMode
@@ -218,6 +223,16 @@ export type RunHandle = {
   // consumed, emits their events). Called at step boundaries; absent for
   // legacy/eval invocations.
   drainConversation?: () => Promise<ConversationUpdate>
+  // Send now (LOR-137), for a harness with no step boundary of Lor's own
+  // (Claude Code): whether a steered message waits, asked every couple of
+  // seconds while the turn streams.
+  hasSteered?: () => Promise<boolean>
+  // Steered messages the live turn did not take (it had just ended) go
+  // back to the queue, where the follow-up run answers them.
+  requeueSteered?: (messageIds: string[]) => Promise<void>
+  // The turn only waits on background work: this person's queued messages
+  // are steered too, since there is no answer in flight to interrupt.
+  steerQueued?: (senderId: string) => Promise<void>
   // Explicit user stop, observed at step boundaries — the loop ends
   // gracefully and the worker settles the run as stopped_by_user.
   stopRequested?: () => boolean

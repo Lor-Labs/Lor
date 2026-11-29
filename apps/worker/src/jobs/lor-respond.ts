@@ -345,6 +345,22 @@ export function createLorRespondProcessor(
         // Claim the durable run: lease + attempt accounting + event writer.
         // Legacy jobs (no run row) proceed with a no-op writer, exactly as
         // before durable runs existed.
+        const emitRouted = (
+          messageIds: string[],
+          outcome: "steered" | "queued"
+        ) => {
+          if (!job.data.runId) return
+          for (const messageId of messageIds) {
+            emitter.to(room).emit("message:routed", {
+              channelId,
+              threadRootId,
+              messageId,
+              outcome,
+              runId: job.data.runId,
+              lorMessageId,
+            })
+          }
+        }
         const claim = await claimAgentRun(job.data.runId, {
           // Live frame for a steer injection — the placeholder chip flips to
           // "applying new direction"; the event log already has the durable copy.
@@ -363,6 +379,11 @@ export function createLorRespondProcessor(
               saveTouches(recordPromptTouches(touchTarget, [e.text]))
             }
           },
+          // The run took queued messages while it only waited on background
+          // work: they leave the queue row and show in the transcript.
+          onSteerQueued: (messageIds) => emitRouted(messageIds, "steered"),
+          // The live turn did not take them: back in the queue row.
+          onSteerRefused: (messageIds) => emitRouted(messageIds, "queued"),
         })
         if (claim.kind === "busy") {
           await delayJobUntil(job, token, claim.retryAt)
@@ -1273,6 +1294,43 @@ export function createLorRespondProcessor(
               })
             }
             if (paused?.closed.length) notifyWorkspaceActivity(workspaceId)
+            // A paused Claude Code turn keeps its subagents and background
+            // tasks going. Their rows are on the paused run's reply; this
+            // run's reply gets them again, so the steps and report that
+            // follow have a row to land on (LOR-137). A retried attempt
+            // takes its own trail's copy, which may have ended since.
+            const pausedRunId = harnessState?.lastRunId
+            const pausedTasks =
+              paused &&
+              !paused.dropped &&
+              pausedRunId &&
+              session.harness === "claude_code"
+                ? await db
+                    .select({ toolCalls: schema.message.lorToolCalls })
+                    .from(schema.agentRun)
+                    .innerJoin(
+                      schema.message,
+                      eq(schema.agentRun.messageId, schema.message.id)
+                    )
+                    .where(eq(schema.agentRun.id, pausedRunId))
+                    .then((rows) => {
+                      const retried = new Map(
+                        (execution.resume?.trail.toolCalls ?? []).map(
+                          (call) => [call.toolCallId, call]
+                        )
+                      )
+                      return (rows[0]?.toolCalls ?? [])
+                        .map((call) => retried.get(call.toolCallId) ?? call)
+                        .filter((call) => call.task?.status === "running")
+                    })
+                    .catch((err: unknown) => {
+                      logger.warn(
+                        { err, lorMessageId },
+                        "Loading the paused turn's running tasks failed"
+                      )
+                      return []
+                    })
+                : []
             const sandboxMode = await turnSandboxMode({
               saved: execution.resume?.context.sandboxMode,
               paused: continueOnly ? paused?.sandboxMode : undefined,
@@ -1598,6 +1656,7 @@ export function createLorRespondProcessor(
                     paused && !paused.dropped ? paused.decisions : null,
                   pausedDropped: paused?.dropped ?? null,
                   continueOnly,
+                  pausedTasks,
                   sandboxMode,
                   pausedSandboxContext: paused?.sandboxContext,
                   pausedSandboxMode: paused?.sandboxMode,

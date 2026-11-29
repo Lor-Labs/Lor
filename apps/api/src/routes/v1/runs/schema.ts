@@ -5,6 +5,7 @@ import {
   agentRunStateEnum,
   agentRunStopReasonEnum,
 } from "@repo/db/schema"
+import { lorToolTaskSchema } from "@/lib/helpers/openapi/message-schemas"
 
 export const runEventsParamsSchema = z.object({
   messageId: z
@@ -58,6 +59,8 @@ const toolCallSchema = z.object({
     })
     .optional(),
   status: z.enum(["ok", "error", "stopped"]).optional(),
+  parentToolCallId: z.string().optional(),
+  task: lorToolTaskSchema.optional(),
 })
 
 // Mirrors AgentRunEventPayload in @repo/db/schema (zod needed for OpenAPI).
@@ -104,6 +107,10 @@ export const stopRunResponseSchema = z.object({
 
 export const removeQueuedResponseSchema = z.object({
   removed: z.boolean(),
+})
+
+export const sendQueuedNowResponseSchema = z.object({
+  sent: z.boolean(),
 })
 
 export const threadContextParamsSchema = z.object({

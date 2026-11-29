@@ -861,6 +861,107 @@ may lag web), a Lor-offered "Continue in Code" card.
       their own tab; uploads stay in the transcript), and Plan only in Pi
       sessions (Claude Code and Codex do not get Lor's plan tools). Context
       stays.
+  - [x] **7h** background work and subagents (LOR-137), built 2026-11-29
+    (checked by reading Claude Code 2.1.322 and its SDK, and against the
+    bridge event log of a real session; not yet run live):
+    - Why: the bridge ended a turn at the main agent's first result and
+      closed Claude Code, which stopped its background subagents and
+      commands with it (subagents start in the background by default). So
+      "it will report back when it is done" never happened, and a
+      subagent's own messages reached Lor only as raw parts, which it
+      dropped.
+    - Bridge patch (`createBackgroundWork`): a turn that started background
+      work stays open with its input open, as `claude -p` does. A
+      background subagent or workflow holds it until it has reported back
+      and the main agent has answered. A background command or monitor
+      holds it for `backgroundWaitMs` after the main agent last worked
+      (5 minutes, `CLAUDE_CODE_BACKGROUND_WAIT_MS`: a build or a test run
+      can wake it). The app's dev servers are not waited for
+      (`countServerCommands`): a command whose process tree listens on a
+      port that `.lor/environment.json` gives a service, read from `/proc`
+      (checked by hand in a session sandbox: a background command is a
+      child of Claude Code, and its socket's inode is in `/proc/net/tcp`).
+      A server on another port, or a repo with no environment file yet,
+      still delays its turn's end by the wait; a background test run that
+      itself serves the app on a service's port is not waited for.
+      `ScheduleWakeup` holds it until the wake-up is due. What is live comes from `background_tasks_changed` (the whole
+      set each time) and `session_state_changed`
+      (`CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`); the turn ends 2 seconds
+      after nothing holds it. A turn that started none ends as before. A
+      background task that fails is reported to the main agent, which
+      answers it; before, any failed task ended the turn with an error.
+    - Limits: one Claude Code process per run, so background work cannot
+      outlive its turn. Stop ends the turn and the work with it, a
+      follow-up message queues behind the turn, and the run's wall-clock
+      budget still applies. A subagent that sends nothing for 30 minutes
+      is not waited on.
+    - `ScheduleWakeup` is on again. The cron tools stay off (they recur
+      for days: Loops).
+    - Trail (`sandbox/claude-tasks.ts`): the raw parts become rows. A
+      subagent's steps carry `parentToolCallId` (its Agent call), and the
+      call that started a subagent, background command or monitor carries
+      `task` (running, completed, failed or stopped, with its step count
+      and time). Both are in `lor_tool_calls`: no migration. A task still
+      running when its turn ends is saved as stopped.
+    - Web: a subagent's row in a reply opens to its own steps as it takes
+      them, then its report. The panel has an Agents tab (it shows while
+      the session has any), "+" adds Terminal, Browser, Agents and
+      Context, which stay until closed, and Details is named Context in
+      code sessions, with what people attached and Lor shared back in it.
+    - Mobile (2026-11-30): a subagent's row in a reply opens a sheet with
+      its steps as it takes them, then its report; background commands
+      and monitors show their state on their rows; the session sheet
+      ("…") lists them all under Agents, the working ones first; the
+      "Working for" line says what still runs; a message sent in mid-turn
+      starts a new stretch after its marker line; and the queued row
+      reads as on web (Send now, Interrupt, Edit). The rules and wording
+      are shared with web in `packages/utils/src/lor-tasks.ts`. Checked
+      in the app's web build with mock data, not on a device.
+    - A live reply's "Working for" line says what still runs ("1 subagent
+      running"), so a turn that only waits does not read as stuck. A
+      subagent's steps keep shorter results and diffs than the main
+      agent's (1,500 and 4,000 characters), since a long run saves
+      hundreds on the reply.
+    - Send now (2026-11-30, decided with Jacob after looking at Claude
+      Code, Codex, VS Code and Cursor, which all let a message join the
+      running turn): a queued message's row reads "Queued · Send now ·
+      Interrupt · Edit" (Interrupt is the stop and reprompt that "Steer
+      now" did; named for what differs, that Lor stops). Edit withdraws the message and puts its text
+      back into the composer as it was written, to reword or drop (a
+      message with attachments keeps Remove: its files cannot follow). Send now makes its queue row `steered`
+      (`POST /runs/queued-messages/{id}/send-now`); the worker asks for
+      steered rows every 2 seconds while a Claude Code turn streams and
+      hands them to the live session (`experimental_steerTurn`), which
+      reads them at its next safe point. Background subagents keep
+      working, and the answer continues in the open reply after a marker
+      line (`steer_message` in the trail, which also starts a new stretch
+      of the reply so the answer before it stays in view). Pi takes
+      steered rows at its step boundaries as before; Codex cannot, so it
+      keeps only Interrupt. Only the person
+      whose turn it is can send into it: the turn runs on their plan.
+      While a Claude Code turn only waits on background work (the bridge
+      says so, `lor_background_wait`), that person's messages go straight
+      in with no click. Enter on an empty composer uses Send now where it
+      is offered. A message the turn did not take (it had just ended)
+      goes back to the queue, and its queue row shows again
+      (`message:routed`, queued). Whether it was taken is decided once,
+      when Claude Code answers or the turn closes, not on a timer
+      (PR #331 review): a message taken back and read after all would be
+      answered twice. One still unanswered when the turn is parked on an
+      approval stays with the paused turn, whose bridge keeps it and reads
+      it when the turn goes on (the adapter rejects it as it closes the
+      channel; that is not the bridge's answer). Edit and Remove on a
+      queued message succeed only once its delete is confirmed.
+    - A subagent or background task still running when the turn pauses
+      on an approval is shown again on the reply that continues it
+      (`RunHarness.pausedTasks`): its later steps and report name a call
+      on the paused run's reply, which that run cannot write to. The
+      paused reply reads it as stopped; the Agents list shows it once.
+    - Owed: a live turn with a background subagent, a background build
+      and a dev server; a Send now into one; a subagent across an
+      approval pause; whether 5 minutes is the right wait; the sandbox
+      image (`harness-bootstrap.ts`, then `bl push`), until which each new
+      sandbox installs the changed bridge on its first turn.
 - [x] **8. Codex** (built 2026-10-26; live QA in Lor owed), the same way.
   Decided with Jacob 2026-10-26 (adapter `@ai-sdk/harness-codex@1.0.160`,
   read the same day; it matches our harness 1.0.158 and bundles Codex CLI

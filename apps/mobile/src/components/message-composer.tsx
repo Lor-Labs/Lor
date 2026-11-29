@@ -75,6 +75,9 @@ export type MessageComposerMentionHandle = {
   insertMention: (mention: { id: string; label: string }) => void
   // Replaces the draft, e.g. a review card's Fix with Lor.
   replaceDraft: (markdown: string) => void
+  // Adds to the draft after what is already typed: a queued message taken
+  // back to edit.
+  appendDraft: (markdown: string) => Promise<void>
 }
 
 export function MessageComposer({
@@ -483,6 +486,13 @@ export function MessageComposer({
         inputRef.current?.insertMention(`@${label}`, `${MENTION_SCHEME}${id}`)
       },
       replaceDraft: writeDraft,
+      appendDraft: async (markdown) => {
+        const current =
+          (await inputRef.current?.getMarkdown()) ?? contentRef.current
+        writeDraft(
+          current.trim() ? `${current.trimEnd()}\n\n${markdown}` : markdown
+        )
+      },
     }),
     [writeDraft]
   )

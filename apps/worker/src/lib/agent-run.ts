@@ -155,6 +155,12 @@ export type ClaimHooks = {
     text: string
     seq?: number
   }) => void
+  // Queued messages the run took as steered while it only waited on
+  // background work (LOR-137): they leave the queue row for the transcript.
+  onSteerQueued?: (messageIds: string[]) => void
+  // Steered messages the live turn did not take went back to the queue:
+  // clients show their queue rows again.
+  onSteerRefused?: (messageIds: string[]) => void
 }
 
 export type ClaimOutcome =
@@ -885,6 +891,55 @@ export async function claimAgentRun(
       runContext = context
     },
     drainConversation,
+    hasSteered: async () => {
+      const row = await db
+        .select({ id: schema.agentRunQueue.id })
+        .from(schema.agentRunQueue)
+        .where(
+          and(
+            eq(schema.agentRunQueue.runId, runId),
+            eq(schema.agentRunQueue.state, "steered")
+          )
+        )
+        .limit(1)
+        .then((rows) => rows[0])
+      return row !== undefined
+    },
+    requeueSteered: async (messageIds) => {
+      if (messageIds.length === 0) return
+      const rows = await db
+        .update(schema.agentRunQueue)
+        .set({ state: "queued", consumedAtStep: null })
+        .where(
+          and(
+            eq(schema.agentRunQueue.runId, runId),
+            eq(schema.agentRunQueue.state, "consumed"),
+            inArray(schema.agentRunQueue.messageId, messageIds)
+          )
+        )
+        .returning({ messageId: schema.agentRunQueue.messageId })
+      if (rows.length > 0) {
+        hooks.onSteerRefused?.(rows.map((row) => row.messageId))
+      }
+    },
+    steerQueued: async (senderId) => {
+      // A decided approval set rides the queue too; it is not a message.
+      const rows = await db
+        .update(schema.agentRunQueue)
+        .set({ state: "steered" })
+        .where(
+          and(
+            eq(schema.agentRunQueue.runId, runId),
+            eq(schema.agentRunQueue.state, "queued"),
+            eq(schema.agentRunQueue.senderId, senderId),
+            isNull(schema.agentRunQueue.resumeApprovalId)
+          )
+        )
+        .returning({ messageId: schema.agentRunQueue.messageId })
+      if (rows.length > 0) {
+        hooks.onSteerQueued?.(rows.map((row) => row.messageId))
+      }
+    },
     stopRequested: () => stopRequested,
     toolResults: {
       get: async (toolKey) => {

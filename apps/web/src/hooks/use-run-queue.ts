@@ -27,6 +27,28 @@ export function takeFromRunQueue(
   return previous
 }
 
+// Puts back a message whose request failed, where it was, and leaves alone
+// whatever else left or joined the queue while the request was out
+// (restoring the earlier list whole would undo those).
+export function returnToRunQueue(
+  queryClient: QueryClient,
+  message: { id: string; channelId: string; threadRootId: string | null },
+  previous: string[] | undefined
+) {
+  if (!previous?.includes(message.id)) return
+  const after = new Set(previous.slice(previous.indexOf(message.id) + 1))
+  queryClient.setQueryData<string[]>(
+    runQueueKey(message.channelId, message.threadRootId),
+    (current = []) => {
+      if (current.includes(message.id)) return current
+      const at = current.findIndex((id) => after.has(id))
+      return at < 0
+        ? [...current, message.id]
+        : [...current.slice(0, at), message.id, ...current.slice(at)]
+    }
+  )
+}
+
 // Queued-message ids for one scope (thread, or channel when threadRootId is
 // null), in arrival order — the composer pill's state. It lives in the query
 // cache so Steer and Remove can take a row out optimistically; gcTime 0

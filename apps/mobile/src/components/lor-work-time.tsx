@@ -18,7 +18,15 @@ export function lorWorkedMs(message: Message): number | null {
 }
 
 // "Working for 1m 12s" above an in-flight Lor reply, ticking each second.
-export function LorWorkingFor({ since }: { since: string }) {
+// `background` says what else still runs (a subagent, a background command),
+// so a turn that is only waiting on it does not read as stuck.
+export function LorWorkingFor({
+  since,
+  background = null,
+}: {
+  since: string
+  background?: string | null
+}) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -29,9 +37,11 @@ export function LorWorkingFor({ since }: { since: string }) {
     <Shimmer>
       <Text
         className="mb-one text-xs text-muted"
+        numberOfLines={2}
         style={{ fontVariant: ["tabular-nums"] }}
       >
         Working for {formatWorkTime(now - Date.parse(since))}
+        {background ? ` · ${background}` : null}
       </Text>
     </Shimmer>
   )
