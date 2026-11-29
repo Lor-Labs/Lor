@@ -275,6 +275,14 @@ export const markChannelReadPayloadSchema = z.object({
   lastReadMessageId: z.string().uuid().optional(),
 })
 
+// The X on an agent's question: it stops waiting on this person (LOR-180).
+export const dismissQuestionPayloadSchema = z.object({
+  messageId: z.string().uuid(),
+})
+export type DismissQuestionPayload = z.infer<
+  typeof dismissQuestionPayloadSchema
+>
+
 export type ChannelRoomPayload = z.infer<typeof channelRoomPayloadSchema>
 export type ThreadRoomPayload = z.infer<typeof threadRoomPayloadSchema>
 export type SendMessagePayload = z.infer<typeof sendMessagePayloadSchema>
@@ -655,6 +663,8 @@ export type ChannelReadState = {
   mentionCount: number
 }
 
+export type DismissQuestionAck = (result: OkResult | ErrorResult) => void
+
 export type MarkChannelReadAck = (
   result: { ok: true; state: ChannelReadState } | ErrorResult
 ) => void
@@ -914,6 +924,10 @@ export interface ClientToServerEvents {
     ack?: WorkspaceMemberJoinedAck
   ) => void
   "typing:start": (payload: TypingStartPayload) => void
+  "agent:question:dismiss": (
+    payload: DismissQuestionPayload,
+    ack?: DismissQuestionAck
+  ) => void
 }
 
 export interface ServerToClientEvents {

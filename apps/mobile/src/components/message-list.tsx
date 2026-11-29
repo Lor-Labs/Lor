@@ -3,6 +3,7 @@ import { formatDateDivider } from "@repo/utils/date"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Pressable, View } from "react-native"
 import Animated, { FadeInUp, FadeOutUp } from "react-native-reanimated"
+import { AgentAskMarker, useDismissQuestion } from "@/components/agent-ask"
 import {
   ChannelEventRow,
   isCollapsibleChannelEvent,
@@ -51,6 +52,9 @@ export function MessageList({
   keyboardProps,
   listKey,
   resolveUserName,
+  askedMessageIds,
+  watchMessageId,
+  onWatchVisibleChange,
 }: {
   avatarColorByUserId?: ReadonlyMap<string, string>
   messages: Message[]
@@ -82,6 +86,12 @@ export function MessageList({
   listKey: string
   // Resolves event-payload user ids to display names (channel events).
   resolveUserName?: ResolveUserName
+  // Agent posts waiting on this person's answer: each gets its marker.
+  askedMessageIds?: ReadonlySet<string>
+  // Says whether this message is on screen, as it scrolls in and out (the
+  // composer's bar shows what waits on the person only while it is not).
+  watchMessageId?: string | null
+  onWatchVisibleChange?: (visible: boolean) => void
 }) {
   const [selectedMessage, setSelectedMessage] = useState<Message | null>(null)
   const [jumpTargetId, setJumpTargetId] = useState<string | null>(null)
@@ -92,6 +102,27 @@ export function MessageList({
   const orderedMessages = useMemo(() => [...messages].reverse(), [messages])
   const { handleLongPress, highlightedMessageId } =
     useMessageActionPress(setSelectedMessage)
+  const dismissQuestion = useDismissQuestion()
+
+  const viewableIdsRef = useRef<ReadonlySet<string>>(new Set())
+  const watchRef = useRef({ watchMessageId, onWatchVisibleChange })
+  useEffect(() => {
+    watchRef.current = { watchMessageId, onWatchVisibleChange }
+    if (watchMessageId && onWatchVisibleChange) {
+      onWatchVisibleChange(viewableIdsRef.current.has(watchMessageId))
+    }
+  }, [watchMessageId, onWatchVisibleChange])
+  const handleViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: { item: Message }[] }) => {
+      viewableIdsRef.current = new Set(
+        viewableItems.map((token) => token.item.id)
+      )
+      const { watchMessageId: id, onWatchVisibleChange: report } =
+        watchRef.current
+      if (id && report) report(viewableIdsRef.current.has(id))
+    },
+    []
+  )
 
   const handleFirstVisibleItemChanged = useCallback(
     ({ index, item }: { index: number; item: Message }) => {
@@ -228,6 +259,7 @@ export function MessageList({
           keyboardProps={keyboardProps}
           newestItemKey={orderedMessages.at(-1)?.id}
           onFirstVisibleItemChanged={handleFirstVisibleItemChanged}
+          onViewableItemsChanged={handleViewableItemsChanged}
           renderItem={({ item, index }) => {
             const older = orderedMessages[index - 1]
             const withinGroupWindow =
@@ -310,6 +342,14 @@ export function MessageList({
                 name: "open-thread",
               })
             }
+            // The marker's X sits inside this row, out of VoiceOver's reach.
+            const asked = Boolean(onReply && askedMessageIds?.has(item.id))
+            if (asked) {
+              accessibilityActions.push({
+                label: "Dismiss question",
+                name: "dismiss-question",
+              })
+            }
             if (canManageMessage && item.content?.trim() && onEdit) {
               accessibilityActions.push({
                 label: "Edit message",
@@ -338,6 +378,10 @@ export function MessageList({
                     }
                     if (event.nativeEvent.actionName === "open-thread") {
                       onOpenThread?.(item)
+                      return
+                    }
+                    if (event.nativeEvent.actionName === "dismiss-question") {
+                      dismissQuestion(item.id)
                       return
                     }
                     if (event.nativeEvent.actionName === "edit") {
@@ -369,6 +413,14 @@ export function MessageList({
                       onToggleReaction?.(message.id, emoji)
                     }
                     showHeader={showHeader}
+                    footer={
+                      onReply && asked ? (
+                        <AgentAskMarker
+                          messageId={item.id}
+                          onReply={() => onReply(item)}
+                        />
+                      ) : undefined
+                    }
                   />
                 </Pressable>
               </View>

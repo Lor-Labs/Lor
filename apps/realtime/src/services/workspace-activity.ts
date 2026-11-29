@@ -26,6 +26,23 @@ function clipNeedText(text: string | null): string {
     : flat
 }
 
+// What an agent's question post asks, for "Asked you: …": its last sentence
+// ending in "?", else its start, without mention tokens or Markdown marks.
+function questionText(content: string | null): string {
+  const plain = (content ?? "")
+    .replace(/<@[^>]+>/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+  // Sentences end at ". ", "! " or "? ", so "v0.11.0" stays whole.
+  const asked = plain
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => sentence.endsWith("?"))
+    .at(-1)
+  return clipNeedText(asked && asked.length > 3 ? asked : plain)
+}
+
 // The sidebar's session rows: the user's subscribed sessions in channels they
 // can access, grouped by channel, each with its own state.
 export async function getWorkspaceActivity(
@@ -186,9 +203,10 @@ export async function getWorkspaceActivity(
       )
       .orderBy(desc(lastActivityAt))
       .limit(SESSION_LIMIT),
-    // The channel agent's posts that mention the user, with nothing from
-    // the user in that place since (the chat, or the thread it is in or
-    // started).
+    // The channel agent's questions to the user: posts that mention them
+    // and await a reply (a mention alone is a report, not a question), with
+    // nothing from the user in that place since (the chat, or the thread it
+    // is in or started).
     db
       .select({
         id: schema.message.id,
@@ -202,6 +220,8 @@ export async function getWorkspaceActivity(
         and(
           inArray(schema.message.channelId, channelIds),
           eq(schema.message.type, "agent_post"),
+          eq(schema.message.awaitsReply, true),
+          sql`not exists (select 1 from question_dismissal d where d.message_id = ${schema.message.id} and d.user_id = ${userId}::uuid)`,
           gt(
             schema.message.createdAt,
             sql`now() - make_interval(days => ${QUESTION_DAYS})`
@@ -303,7 +323,7 @@ export async function getWorkspaceActivity(
       kind: "question",
       messageId: question.id,
       threadRootId: question.threadRootId,
-      text: clipNeedText(question.content),
+      text: questionText(question.content),
       createdAt: question.createdAt.toISOString(),
     })
   }

@@ -402,17 +402,27 @@ function Preview({
   agent,
   me,
   unread,
+  question,
 }: {
   chat: Chat
   // The agent that wrote the last message, when one did.
   agent: WorkspaceAgent | undefined
   me: string | undefined
   unread: boolean
+  // An agent's question waiting on this person replaces the last message.
+  question?: string
 }) {
   const last = chat.lastMessage
   const mine = last?.authorId === me
   // Alone with one agent there is nobody else to name.
   const direct = chat.agentIds.length === 1 && chat.peopleCount === 1
+  if (question !== undefined) {
+    return (
+      <span className="min-w-0 flex-1 truncate text-[13px] text-agent">
+        Asked you: {question}
+      </span>
+    )
+  }
   return (
     <span
       className={cn(
@@ -497,6 +507,12 @@ function ChatRow({
   const approval = archived
     ? undefined
     : activity?.agentNeeds.find((need) => need.kind === "approval")
+  // A question an agent asked this person, until they answer it there: a
+  // "?" mark, and the question in place of the last message (LOR-180).
+  const question =
+    archived || approval
+      ? undefined
+      : activity?.agentNeeds.find((need) => need.kind === "question")
   const running = archived ? 0 : (activity?.runningSessions ?? 0)
   const runningLabel = `${running} ${running === 1 ? "session" : "sessions"} running`
 
@@ -607,10 +623,16 @@ function ChatRow({
             <span
               className={cn(
                 "mt-0.5 flex items-center gap-2",
-                approval && "pr-6"
+                (approval || question) && "pr-6"
               )}
             >
-              <Preview chat={chat} agent={lastAgent} me={me} unread={unread} />
+              <Preview
+                chat={chat}
+                agent={lastAgent}
+                me={me}
+                unread={unread}
+                question={question?.text}
+              />
               {running > 0 && (
                 <span
                   role="img"
@@ -644,6 +666,17 @@ function ChatRow({
               className="absolute right-2 bottom-1.5 z-10 flex size-[18px] cursor-pointer items-center justify-center rounded-full bg-warning/15 font-semibold text-[11px] text-warning-foreground outline-none transition-[transform,background-color] duration-150 ease-out hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.92]"
             >
               !
+            </button>
+          )}
+          {question && (
+            <button
+              type="button"
+              onClick={() => onOpenNeed(question)}
+              aria-label={`Asked you a question in ${name}`}
+              title="Asked you a question"
+              className="absolute right-2 bottom-1.5 z-10 flex size-[18px] cursor-pointer items-center justify-center rounded-full bg-agent/12 font-semibold text-[11px] text-agent outline-none transition-[transform,background-color] duration-150 ease-out hover:bg-agent/20 focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.92]"
+            >
+              ?
             </button>
           )}
           {!quiet && (

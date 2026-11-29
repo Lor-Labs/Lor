@@ -164,8 +164,9 @@ export const threadSummarySchema = z
 
 export const messageWithAuthorSchema = selectMessageSchema
   // Raw memory column is reshaped into `remembered` below; the memory
-  // exclusion flag, send-idempotency key, Claude Code mode and the turn's
-  // model, effort and fast mode are plumbing the client never needs.
+  // exclusion flag, send-idempotency key, Claude Code mode, the turn's
+  // model, effort and fast mode, and an agent post's awaitsReply (read by
+  // the activity snapshot) are plumbing the client never needs.
   .omit({
     lorMemories: true,
     excludedFromMemory: true,
@@ -174,6 +175,7 @@ export const messageWithAuthorSchema = selectMessageSchema
     turnModel: true,
     turnEffort: true,
     turnFast: true,
+    awaitsReply: true,
   })
   .extend({
     author: messageAuthorSchema,

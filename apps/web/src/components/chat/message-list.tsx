@@ -22,7 +22,10 @@ import {
   useMemo,
   useRef,
 } from "react"
-import { useChannelAgentContext } from "@/components/agent/channel-agent"
+import {
+  useChannelAgentContext,
+  useChannelAgentNeeds,
+} from "@/components/agent/channel-agent"
 import {
   ChannelEventRow,
   isCollapsibleChannelEvent,
@@ -257,6 +260,17 @@ export function MessageList({
   const ownedCommandRef = useRef<MessageScrollCommand | null>(null)
 
   const orderedMessages = useMemo(() => [...messages].reverse(), [messages])
+  // Agent posts in this chat waiting on the person's answer (LOR-180).
+  const agentNeeds = useChannelAgentNeeds()
+  const askedIds = useMemo(
+    () =>
+      new Set(
+        agentNeeds
+          .filter((need) => need.kind === "question" && !need.threadRootId)
+          .map((need) => need.messageId)
+      ),
+    [agentNeeds]
+  )
   const appended = useAppendedIds(
     orderedMessages.map((msg) => msg.id),
     !hasNewer
@@ -640,6 +654,7 @@ export function MessageList({
                     canPin={canPin}
                     mentionCandidates={mentionCandidates}
                     onJumpToMessage={handleMessageJump}
+                    asked={askedIds.has(msg.id)}
                   />
                 </MessageScrollerItem>
               )
