@@ -186,13 +186,16 @@ function QueuedTurn({
               <button
                 type="button"
                 // Withdrawn first: if Lor already took it, nothing is put
-                // back into the composer to be sent twice.
+                // back into the composer to be sent twice. mutateAsync, since
+                // this row unmounts as the message leaves the queue and
+                // callbacks given to mutate() do not run after that.
                 onClick={() =>
-                  remove.mutate(
-                    undefined,
-                    editable
-                      ? { onSuccess: () => onEdit?.(message) }
-                      : undefined
+                  void remove.mutateAsync().then(
+                    () => {
+                      if (editable) onEdit?.(message)
+                    },
+                    // useRemoveQueued reports the failure and restores the row.
+                    () => {}
                   )
                 }
                 disabled={pending}

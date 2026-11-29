@@ -154,7 +154,7 @@ export type ClaudeCodeTurnInput = {
   // Messages sent into the live turn (Send now, LOR-137), asked for every
   // couple of seconds while the turn streams. Claude Code reads each at its
   // next safe point, in the same turn; `refuse` takes back one it did not
-  // accept (the turn had just ended).
+  // accept (the turn ended or paused first).
   steer?: () => Promise<{
     text: string
     accepted: () => void
@@ -168,62 +168,93 @@ export type ClaudeCodeTurnInput = {
 }
 
 const STEER_POLL_MS = 2_000
-// Claude Code confirms a message it queued at once; past this it is taken
-// back, so the follow-up run answers it.
-const STEER_ACCEPT_MS = 20_000
+// Claude Code answers a message at once, and a stopped or suspended session
+// has answered them all; this only bounds a wait for an answer.
+const STEER_SETTLE_MS = 20_000
 
-// Hands steered messages to the live turn until the returned function is
-// called, which also waits for one still on its way.
+type Steering = {
+  // The stream ended: no more messages are asked for.
+  stop: () => void
+  // Waits for the answers still out. `closed`: the session is stopped or
+  // suspended, so one that never came is given up and its message goes
+  // back to the queue.
+  settle: (closed: boolean) => Promise<void>
+}
+
+// Hands steered messages to the live turn. Each is decided once, when Claude
+// Code answers or the turn closes (the adapter then rejects the ones still
+// waiting). Never on a timer while the turn is live: a message taken back
+// that Claude Code reads after all would be answered twice.
 function steerWhileStreaming(
   session: { experimental_steerTurn: (text: string) => Promise<void> },
   next: NonNullable<ClaudeCodeTurnInput["steer"]>,
   sessionId: string
-): () => Promise<void> {
+): Steering {
   let stopped = false
-  let inFlight: Promise<void> | null = null
+  let asking: Promise<void> | null = null
+  // Handed over and not answered yet, each with how to give it up.
+  const waiting = new Map<Promise<void>, () => Promise<void>>()
   const deliver = async () => {
     const message = await next()
     if (!message) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      if (stopped) throw new Error("The turn ended")
-      const sent = session.experimental_steerTurn(message.text)
-      // Past the timeout nobody waits on it; its own failure is not news.
-      sent.catch(() => {})
-      await Promise.race([
-        sent,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("Claude Code did not confirm the message")),
-            STEER_ACCEPT_MS
-          )
-        }),
-      ])
-      message.accepted()
-    } catch (err) {
+    let decided = false
+    const refuse = async (err: unknown) => {
+      if (decided) return
+      decided = true
       logger.info(
         { err, sessionId },
         "Claude Code did not take a steered message; requeued"
       )
       await message.refuse()
-    } finally {
-      clearTimeout(timer)
     }
+    if (stopped) {
+      await refuse(new Error("The turn ended"))
+      return
+    }
+    const answer: Promise<void> = Promise.resolve()
+      .then(() => session.experimental_steerTurn(message.text))
+      .then(() => {
+        if (decided) return
+        decided = true
+        message.accepted()
+      }, refuse)
+      .catch((err: unknown) =>
+        logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
+      )
+      .finally(() => waiting.delete(answer))
+    waiting.set(answer, () =>
+      refuse(new Error("Claude Code did not answer the message"))
+    )
   }
   const poll = setInterval(() => {
-    if (stopped || inFlight) return
-    inFlight = deliver()
+    if (stopped || asking) return
+    asking = deliver()
       .catch((err: unknown) =>
         logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
       )
       .finally(() => {
-        inFlight = null
+        asking = null
       })
   }, STEER_POLL_MS)
-  return async () => {
-    stopped = true
-    clearInterval(poll)
-    await inFlight
+  return {
+    stop: () => {
+      stopped = true
+      clearInterval(poll)
+    },
+    settle: async (closed) => {
+      await asking
+      if (waiting.size === 0) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const unanswered = await Promise.race([
+        Promise.all(waiting.keys()).then(() => false),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(true), STEER_SETTLE_MS)
+        }),
+      ])
+      clearTimeout(timer)
+      if (!unanswered || !closed) return
+      await Promise.all([...waiting.values()].map((giveUp) => giveUp()))
+    },
   }
 }
 
@@ -366,6 +397,7 @@ export async function runClaudeCodeTurn(
 
   // Set once stop() or suspendTurn() ran; otherwise the session is destroyed.
   let settled = false
+  const steering: Steering[] = []
   try {
     let aborted = false
     let failure: ClaudeCodeTurnError | null = null
@@ -373,9 +405,10 @@ export async function runClaudeCodeTurn(
     const results: Awaited<ReturnType<typeof agent.stream>>[] = []
     const drain = async (result: Awaited<ReturnType<typeof agent.stream>>) => {
       results.push(result)
-      const stopSteering = input.steer
+      const steer = input.steer
         ? steerWhileStreaming(session, input.steer, input.sessionId)
         : null
+      if (steer) steering.push(steer)
       try {
         for await (const part of result.stream) {
           if (part.type === "error") {
@@ -397,7 +430,11 @@ export async function runClaudeCodeTurn(
           await input.onPart(part)
         }
       } finally {
-        await stopSteering?.()
+        steer?.stop()
+        // A message handed over just before a pause is answered in a
+        // moment; suspending first would take it back while the paused
+        // turn still holds it.
+        await steer?.settle(false)
       }
     }
     if (paused) {
@@ -510,6 +547,15 @@ export async function runClaudeCodeTurn(
   } finally {
     // Lor supplies the sandbox, so neither leaves it running down.
     if (!settled) await session.destroy().catch(() => {})
+    // The session is closed, so the messages sent into it have their answer:
+    // the ones not taken are back in the queue before the run ends.
+    await Promise.all(steering.map((steer) => steer.settle(true))).catch(
+      (err: unknown) =>
+        logger.warn(
+          { err, sessionId: input.sessionId },
+          "Settling the messages sent into the Claude Code turn failed"
+        )
+    )
   }
 }
 

@@ -4,6 +4,7 @@ import type {
   ClaudeCodeAnswers,
   ClaudeCodeMode,
   HarnessAccountRoute,
+  LorToolCall,
   TurnSandboxMode,
 } from "@repo/db/schema"
 import { env } from "@repo/env/server"
@@ -161,6 +162,10 @@ export type RunHarness = {
   // The run only finishes the paused turn (the last approval was decided):
   // no new prompt.
   continueOnly: boolean
+  // Calls of the paused turn whose subagent or background task still ran
+  // when it paused: Claude Code keeps them going, so the reply that
+  // finishes the turn shows their rows again (LOR-137).
+  pausedTasks?: LorToolCall[]
   // How the turn's `bash`, `write` and `edit` calls are approved, frozen at
   // its start (the worker resolves it; respond() saves it with the request).
   sandboxMode: TurnSandboxMode

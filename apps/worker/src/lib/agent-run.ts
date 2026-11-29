@@ -158,6 +158,9 @@ export type ClaimHooks = {
   // Queued messages the run took as steered while it only waited on
   // background work (LOR-137): they leave the queue row for the transcript.
   onSteerQueued?: (messageIds: string[]) => void
+  // Steered messages the live turn did not take went back to the queue:
+  // clients show their queue rows again.
+  onSteerRefused?: (messageIds: string[]) => void
 }
 
 export type ClaimOutcome =
@@ -904,7 +907,7 @@ export async function claimAgentRun(
     },
     requeueSteered: async (messageIds) => {
       if (messageIds.length === 0) return
-      await db
+      const rows = await db
         .update(schema.agentRunQueue)
         .set({ state: "queued", consumedAtStep: null })
         .where(
@@ -914,6 +917,10 @@ export async function claimAgentRun(
             inArray(schema.agentRunQueue.messageId, messageIds)
           )
         )
+        .returning({ messageId: schema.agentRunQueue.messageId })
+      if (rows.length > 0) {
+        hooks.onSteerRefused?.(rows.map((row) => row.messageId))
+      }
     },
     steerQueued: async (senderId) => {
       // A decided approval set rides the queue too; it is not a message.

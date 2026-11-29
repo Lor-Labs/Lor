@@ -262,7 +262,9 @@ function SandboxRow({
   const Icon = browser ? BrowserGlyph : toolIcon(toolCall.toolName)
   const diff = toolCall.diff
   const file = deliveredFile(diff?.path ?? target, delivered)
-  const summary = toolCall.detail?.summary
+  // A background command that kept no output still has its task's notice
+  // (how it ended).
+  const summary = toolCall.detail?.summary ?? toolCall.task?.summary
   const expandable = Boolean(diff?.patch || summary)
 
   return (
@@ -488,7 +490,7 @@ function PlainRow({
 }) {
   const [open, setOpen] = useState(false)
   const Icon = toolIcon(toolCall.toolName)
-  const summary = toolCall.detail?.summary
+  const summary = toolCall.detail?.summary ?? toolCall.task?.summary
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="min-w-0 w-full">
       <div className="relative flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground text-xs hover:text-foreground">

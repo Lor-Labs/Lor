@@ -943,10 +943,20 @@ may lag web), a Lor-offered "Continue in Code" card.
       says so, `lor_background_wait`), that person's messages go straight
       in with no click. Enter on an empty composer uses Send now where it
       is offered. A message the turn did not take (it had just ended)
-      goes back to the queue.
+      goes back to the queue, and its queue row shows again
+      (`message:routed`, queued). Whether it was taken is decided once,
+      when Claude Code answers or the turn closes, not on a timer
+      (PR #331 review): a message taken back and read after all would be
+      answered twice. One left unanswered at an approval pause is still
+      taken back, though the paused turn may read it.
+    - A subagent or background task still running when the turn pauses
+      on an approval is shown again on the reply that continues it
+      (`RunHarness.pausedTasks`): its later steps and report name a call
+      on the paused run's reply, which that run cannot write to. The
+      paused reply reads it as stopped; the Agents list shows it once.
     - Owed: a live turn with a background subagent, a background build
-      and a dev server; a Send now into one; whether 5 minutes is the
-      right wait; the sandbox
+      and a dev server; a Send now into one; a subagent across an
+      approval pause; whether 5 minutes is the right wait; the sandbox
       image (`harness-bootstrap.ts`, then `bl push`), until which each new
       sandbox installs the changed bridge on its first turn.
 - [x] **8. Codex** (built 2026-10-26; live QA in Lor owed), the same way.

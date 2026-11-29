@@ -4639,6 +4639,9 @@ async function respondImpl(
             at: () => text.length,
             emit: (event) => onToolEvent?.(event),
             onSandboxTool: () => uncommitted?.changed(),
+            ...(finishingPaused && harness.pausedTasks
+              ? { carried: harness.pausedTasks }
+              : {}),
           })
         : null
       // Send now (LOR-137): messages sent into the live Claude Code turn.

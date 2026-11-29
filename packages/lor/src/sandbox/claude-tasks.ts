@@ -1,4 +1,8 @@
-import type { LorToolCallUpdate, LorToolTask } from "@repo/db/schema"
+import type {
+  LorToolCall,
+  LorToolCallUpdate,
+  LorToolTask,
+} from "@repo/db/schema"
 import { claudeCodeToolDetail } from "./pi-events"
 
 // Claude Code subagents and background tasks in the run trail (LOR-137). The
@@ -139,6 +143,10 @@ export function createClaudeTaskTrail(input: {
   emit: (event: LorToolCallUpdate) => void
   // A subagent's tool ran in the sandbox (the work folder may have changed).
   onSandboxTool?: () => void
+  // Calls whose task still ran when the turn paused on an approval. The run
+  // that finishes the turn has a reply of its own, so their rows are put on
+  // it at once: the steps, state and report that follow name these calls.
+  carried?: LorToolCall[]
 }): ClaudeTaskTrail {
   // `mainStream`: the call's result arrives on the main stream, not here.
   const calls = new Map<
@@ -154,6 +162,22 @@ export function createClaudeTaskTrail(input: {
     if (current && JSON.stringify(current) === JSON.stringify(next)) return
     tasks.set(toolCallId, next)
     input.emit({ toolCallId, task: next })
+  }
+
+  for (const call of input.carried ?? []) {
+    if (!call.task) continue
+    calls.set(call.toolCallId, { toolName: call.toolName, mainStream: true })
+    tasks.set(call.toolCallId, call.task)
+    input.emit({
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      label: call.label,
+      at: input.at(),
+      task: call.task,
+      ...(call.parentToolCallId
+        ? { parentToolCallId: call.parentToolCallId }
+        : {}),
+    })
   }
 
   const subagentMessage = (message: Json, parent: string) => {

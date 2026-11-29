@@ -1,7 +1,11 @@
 import { toast } from "@repo/ui/components/toast"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { runQueueKey, takeFromRunQueue } from "@/hooks/use-run-queue"
+import {
+  returnToRunQueue,
+  runQueueKey,
+  takeFromRunQueue,
+} from "@/hooks/use-run-queue"
 import { apiClient } from "@/lib/api-client"
 import type { Message } from "@/lib/api-types"
 
@@ -21,10 +25,13 @@ export function useQueuedMessageSteering({
   const steerWhenReadyNonceRef = useRef<string | null>(null)
   const steerWhenReadyScopeRef = useRef<string | null>(null)
   const steerWhenReadyKnownIdsRef = useRef<Set<string>>(new Set())
+  // What the deferred Enter asked for: to interrupt Lor, or Send now.
+  const steerWhenReadyActionRef = useRef<"interrupt" | "send">("interrupt")
   steerWhenReadyRef.current = steerWhenReady
 
   const clearDeferredSteering = useCallback(() => {
     steerWhenReadyRef.current = false
+    steerWhenReadyActionRef.current = "interrupt"
     steerWhenReadyNonceRef.current = null
     steerWhenReadyScopeRef.current = null
     steerWhenReadyKnownIdsRef.current = new Set()
@@ -96,10 +103,7 @@ export function useQueuedMessageSteering({
       previous: takeFromRunQueue(queryClient, message),
     }),
     onError: (error, message, context) => {
-      queryClient.setQueryData(
-        runQueueKey(message.channelId, message.threadRootId),
-        context?.previous
-      )
+      returnToRunQueue(queryClient, message, context?.previous)
       toast.error(error.message)
     },
   })
@@ -110,19 +114,14 @@ export function useQueuedMessageSteering({
     },
     [pendingNonces, sendNow]
   )
-  // Enter on an empty composer, where Send now is offered: the gentle way
-  // first, so it does not stop a subagent.
-  const sendLatestOwnMessageNow = useCallback(() => {
-    if (latestOwnMessage) sendMessageNow(latestOwnMessage)
-  }, [latestOwnMessage, sendMessageNow])
-
-  const steerLatestOwnMessage = useCallback(() => {
-    if (!latestOwnMessage || steer.isPending || steerWhenReadyRef.current) {
-      return
-    }
-    if (pendingNonces?.current.has(latestOwnMessage.id)) {
+  // The latest own message still has its optimistic id: remember what Enter
+  // asked for until the server echo gives it the real one.
+  const deferLatestOwnMessage = useCallback(
+    (action: "interrupt" | "send") => {
+      if (!latestOwnMessage) return
       const scope = `${latestOwnMessage.channelId}:${latestOwnMessage.threadRootId ?? "channel"}`
       steerWhenReadyRef.current = true
+      steerWhenReadyActionRef.current = action
       steerWhenReadyNonceRef.current = latestOwnMessage.id
       steerWhenReadyScopeRef.current = scope
       steerWhenReadyKnownIdsRef.current = new Set(
@@ -136,14 +135,37 @@ export function useQueuedMessageSteering({
           .map((message) => message.id)
       )
       setSteerWhenReady(true)
+    },
+    [currentUserId, latestOwnMessage, messages]
+  )
+
+  // Enter on an empty composer, where Send now is offered: the gentle way
+  // first, so it does not stop a subagent.
+  const sendLatestOwnMessageNow = useCallback(() => {
+    if (!latestOwnMessage || sendNow.isPending || steerWhenReadyRef.current) {
+      return
+    }
+    if (pendingNonces?.current.has(latestOwnMessage.id)) {
+      deferLatestOwnMessage("send")
+      return
+    }
+    sendNow.mutate(latestOwnMessage)
+  }, [deferLatestOwnMessage, latestOwnMessage, pendingNonces, sendNow])
+
+  const steerLatestOwnMessage = useCallback(() => {
+    if (!latestOwnMessage || steer.isPending || steerWhenReadyRef.current) {
+      return
+    }
+    if (pendingNonces?.current.has(latestOwnMessage.id)) {
+      deferLatestOwnMessage("interrupt")
       return
     }
     steer.mutate(latestOwnMessage)
-  }, [currentUserId, latestOwnMessage, messages, pendingNonces, steer])
+  }, [deferLatestOwnMessage, latestOwnMessage, pendingNonces, steer])
 
   // A thread send appears in the queue immediately under its optimistic
   // nonce. If Enter is pressed again before the server echo swaps in the real
-  // id, remember the intent and steer as soon as that id is actionable.
+  // id, remember the intent and act on it as soon as that id is actionable.
   useEffect(() => {
     if (!steerWhenReady) return
     const timeout = setTimeout(
@@ -167,27 +189,34 @@ export function useQueuedMessageSteering({
         !pendingNonces?.current.has(message.id)
     )
 
+    const action = steerWhenReadyActionRef.current
     clearDeferredSteering()
-    if (replacement) steer.mutate(replacement)
+    if (!replacement) return
+    if (action === "send") sendNow.mutate(replacement)
+    else steer.mutate(replacement)
   }, [
     clearDeferredSteering,
     currentUserId,
     messages,
     pendingNonces,
+    sendNow,
     steer,
     steerWhenReady,
   ])
 
+  // A deferred Send now stops nothing, so it does not read as "Stopping Lor".
+  const interruptWhenReady =
+    steerWhenReady && steerWhenReadyActionRef.current === "interrupt"
   return {
     canSteerLatestOwnMessage: Boolean(latestOwnMessage),
-    isSteering: steer.isPending || steerWhenReady,
+    isSteering: steer.isPending || interruptWhenReady,
     steerLatestOwnMessage,
     steerMessage,
     sendMessageNow,
     sendLatestOwnMessageNow,
     steeringMessageId: steer.isPending
       ? (steer.variables?.id ?? null)
-      : steerWhenReady
+      : interruptWhenReady
         ? steerWhenReadyNonceRef.current
         : null,
   }

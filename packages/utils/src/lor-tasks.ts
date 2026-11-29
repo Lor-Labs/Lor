@@ -111,6 +111,30 @@ export function runningTasksNote(
   return parts.length > 0 ? `${parts.join(" and ")} running` : null
 }
 
+// Every call made under each call, in the reply's order: a subagent's own
+// steps and those of the subagents it started in turn.
+function callsUnder<
+  T extends { toolCallId: string; parentToolCallId?: string | null },
+>(toolCalls: T[]): Map<string, T[]> {
+  const byId = new Map(toolCalls.map((call) => [call.toolCallId, call]))
+  const under = new Map<string, T[]>()
+  for (const call of toolCalls) {
+    const seen = new Set([call.toolCallId])
+    let parent = call.parentToolCallId
+    // Bounded: a malformed trail could name a parent in a loop.
+    for (let depth = 0; parent && depth < 8 && !seen.has(parent); depth++) {
+      const found = byId.get(parent)
+      if (!found) break
+      seen.add(parent)
+      const list = under.get(parent)
+      if (list) list.push(call)
+      else under.set(parent, [call])
+      parent = found.parentToolCallId
+    }
+  }
+  return under
+}
+
 export type SessionTask<T extends TaskCall> = {
   call: T & { task: NonNullable<T["task"]> }
   steps: T[]
@@ -120,7 +144,9 @@ export type SessionTask<T extends TaskCall> = {
 }
 
 // Every subagent and background task in the session's loaded replies, the
-// newest first.
+// newest first. A task that outlived an approval pause has a row on each
+// reply of its turn: it is one entry, with the steps from all of them and
+// the newest reply's state.
 export function collectSessionTasks<T extends TaskCall>(
   messages: {
     id: string
@@ -130,26 +156,35 @@ export function collectSessionTasks<T extends TaskCall>(
     lorToolCalls?: T[] | null
   }[]
 ): SessionTask<T>[] {
-  const tasks: SessionTask<T>[] = []
+  const tasks = new Map<string, SessionTask<T>>()
   const ordered = [...messages].sort(
     (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   )
   for (const message of ordered) {
     const calls = message.lorToolCalls ?? []
     if (!calls.some((call) => call.task)) continue
-    const { steps } = nestToolCalls(calls)
+    // Each card lists what ran under its own call: a subagent started by
+    // another subagent keeps its steps (nestToolCalls files those under the
+    // outer one, for the chat trail).
+    const steps = callsUnder(calls)
     for (const call of calls) {
       const task = call.task
       if (!task) continue
-      tasks.push({
+      const earlier = tasks.get(call.toolCallId)
+      // Deleted first, so it takes the newest reply's place in the order.
+      tasks.delete(call.toolCallId)
+      tasks.set(call.toolCallId, {
         call: { ...call, task: task as NonNullable<T["task"]> },
-        steps: steps.get(call.toolCallId) ?? [],
+        steps: [
+          ...(earlier?.steps ?? []),
+          ...(steps.get(call.toolCallId) ?? []),
+        ],
         messageId: message.id,
         live: message.streaming === true || message.status === "pending",
       })
     }
   }
-  return tasks.reverse()
+  return [...tasks.values()].reverse()
 }
 
 // A task still marked running on a reply that has settled was cut off with

@@ -47,6 +47,19 @@ export function SessionAgentsPanel({
     settledTaskStatus(task.call.task, task.live) === "running"
   const working = tasks.filter(isRunning)
   const finished = tasks.filter((task) => !isRunning(task))
+  // Which cards are open, by task: kept above the two sections so a card
+  // stays as it was when its task moves from Working to Finished.
+  const [open, setOpen] = useState<Record<string, boolean>>(() =>
+    view.focus ? { [view.focus]: true } : {}
+  )
+  // Opened from a reply's trail: show that one.
+  useEffect(() => {
+    const focus = view.focus
+    if (focus) setOpen((current) => ({ ...current, [focus]: true }))
+  }, [view.focus])
+  const onOpenChange = (id: string, next: boolean) =>
+    setOpen((current) => ({ ...current, [id]: next }))
+  const sections = { focus: view.focus, open, onOpenChange }
 
   return (
     <div className="flex h-full w-full flex-col">
@@ -72,10 +85,10 @@ export function SessionAgentsPanel({
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-3">
           {working.length > 0 && (
-            <TaskSection title="Working" tasks={working} focus={view.focus} />
+            <TaskSection title="Working" tasks={working} {...sections} />
           )}
           {finished.length > 0 && (
-            <TaskSection title="Finished" tasks={finished} focus={view.focus} />
+            <TaskSection title="Finished" tasks={finished} {...sections} />
           )}
         </div>
       )}
@@ -87,10 +100,14 @@ function TaskSection({
   title,
   tasks,
   focus,
+  open,
+  onOpenChange,
 }: {
   title: string
   tasks: SessionTask[]
   focus: string | undefined
+  open: Record<string, boolean>
+  onOpenChange: (id: string, open: boolean) => void
 }) {
   return (
     <section className="flex flex-col gap-1.5">
@@ -105,21 +122,30 @@ function TaskSection({
           key={task.call.toolCallId}
           task={task}
           focused={focus === task.call.toolCallId}
+          open={open[task.call.toolCallId] ?? false}
+          onOpenChange={(next) => onOpenChange(task.call.toolCallId, next)}
         />
       ))}
     </section>
   )
 }
 
-function TaskCard({ task, focused }: { task: SessionTask; focused: boolean }) {
+function TaskCard({
+  task,
+  focused,
+  open,
+  onOpenChange,
+}: {
+  task: SessionTask
+  focused: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
   const { call, steps, live } = task
-  const [open, setOpen] = useState(focused)
   const ref = useRef<HTMLDivElement>(null)
-  // Opened from a reply's trail: show that one.
+  // Opened from a reply's trail: bring it into view.
   useEffect(() => {
-    if (!focused) return
-    setOpen(true)
-    ref.current?.scrollIntoView({ block: "nearest" })
+    if (focused) ref.current?.scrollIntoView({ block: "nearest" })
   }, [focused])
   const goToMessage = useMessageIdNavigation()
   const meta = taskMeta(call.task, steps.length)
@@ -136,7 +162,7 @@ function TaskCard({ task, focused }: { task: SessionTask; focused: boolean }) {
     <Collapsible
       ref={ref}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={onOpenChange}
       className="min-w-0 rounded-lg border border-border/70 bg-card"
     >
       <CollapsibleTrigger className="flex w-full min-w-0 cursor-pointer flex-col gap-1 rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
