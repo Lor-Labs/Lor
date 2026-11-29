@@ -23,7 +23,7 @@ export function AnimatedSplashOverlay() {
       exiting={FadeOut.duration(180)}
     >
       <Animated.View entering={ZoomIn.duration(280)}>
-        <Image source={splashMark} style={{ width: 76, height: 46 }} />
+        <Image source={splashMark} style={{ width: 92, height: 82 }} />
       </Animated.View>
     </Animated.View>
   )

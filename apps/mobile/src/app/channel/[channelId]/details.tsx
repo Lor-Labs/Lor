@@ -334,23 +334,20 @@ function ChatDetails({
                   : ""}
                 . Its agents are set up in Connectors on the web.
               </Text>
-            ) : (
+            ) : isPrivate ? (
+              // An open chat is the usual kind and says nothing.
               <View className="flex-row items-center gap-one">
-                {isPrivate ? (
-                  <HugeiconsIcon
-                    color={warning}
-                    icon={SquareLock02Icon}
-                    size={13}
-                    strokeWidth={2}
-                  />
-                ) : null}
+                <HugeiconsIcon
+                  color={warning}
+                  icon={SquareLock02Icon}
+                  size={13}
+                  strokeWidth={2}
+                />
                 <Text className="text-center text-[13px] text-muted">
-                  {isPrivate
-                    ? "Private: only the people in it can see it"
-                    : "Anyone in the workspace can find it and join"}
+                  Private: only the people in it can see it
                 </Text>
               </View>
-            )}
+            ) : null}
           </View>
           {place && discord.data?.link ? (
             <PressableScale

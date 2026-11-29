@@ -247,6 +247,7 @@ export async function addAgentToDiscordChannel(input: {
       id: schema.agent.id,
       name: schema.agent.name,
       creature: schema.agent.creature,
+      color: schema.agent.color,
     })
     .from(schema.agent)
     .where(
@@ -319,6 +320,7 @@ export async function addAgentToDiscordChannel(input: {
         discordChannelId: input.discordChannelId,
         name: identity.name,
         creature: identity.creature,
+        color: identity.color,
       })
     } catch (err) {
       if (!(err instanceof DiscordApiError)) throw err

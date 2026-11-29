@@ -21,9 +21,14 @@ import {
 } from "@repo/ui/components/alert-dialog"
 import { Button } from "@repo/ui/components/button"
 import { toast } from "@repo/ui/components/toast"
-import { agentIdentityFor, type CreatureState } from "@repo/utils/bestiary"
+import {
+  agentIdentityFor,
+  type CreatureState,
+  wornColor,
+} from "@repo/utils/bestiary"
+import { faceRef, leastWornColor } from "@repo/utils/faces"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
   type AgentDraft,
@@ -54,6 +59,8 @@ import { type AgentDialogTab, useAgentDialog } from "@/hooks/use-agent-dialog"
 import { useAgentState } from "@/hooks/use-agent-state"
 import {
   agentCreature,
+  agentCreatureId,
+  agentsQueryOptions,
   useAgents,
   type WorkspaceAgent,
 } from "@/hooks/use-agents"
@@ -99,13 +106,17 @@ function Identity({
   state,
   caption,
 }: {
-  draft: Pick<AgentDraft, "name" | "creature" | "role">
+  draft: Pick<AgentDraft, "name" | "creature" | "color" | "role">
   state: CreatureState
   caption?: string
 }) {
   return (
     <div className="flex items-center gap-3 sm:flex-col sm:items-start">
-      <AgentCreature creature={draft.creature} state={state} size={48} />
+      <AgentCreature
+        creature={faceRef(draft.creature, draft.color)}
+        state={state}
+        size={48}
+      />
       <div className="min-w-0">
         <div className="truncate font-semibold text-[15px] leading-5">
           {draft.name.trim() || "New agent"}
@@ -253,6 +264,7 @@ function AgentDialog({
                 onChange={setDraft}
                 disabled={!canEditIdentity}
                 briefDisabled={!canManage}
+                saved={agentCreatureId(agent)}
                 idPrefix={`agent-${agent.id}`}
               />
             </PaneBody>
@@ -583,9 +595,15 @@ const NEW_TABS: PaneTab<"profile">[] = [
   { id: "profile", label: "Profile", icon: UserCircleIcon },
 ]
 
-// A name and a face to start from, new each time the dialog opens.
-function newDraft(): AgentDraft {
-  return { ...agentIdentityFor(crypto.randomUUID()), role: "", brief: "" }
+// A name and a face to start from, new each time the dialog opens: the
+// little guy, in the colour the workspace's other agents wear least.
+function newDraft(agents: WorkspaceAgent[]): AgentDraft {
+  const worn = agents.map(wornColor)
+  return {
+    ...agentIdentityFor(crypto.randomUUID(), {}, worn),
+    role: "",
+    brief: "",
+  }
 }
 
 // Nothing is made until Create: the draft is only a suggestion.
@@ -600,16 +618,37 @@ function NewAgentDialog({
 }) {
   const queryClient = useQueryClient()
   const dialog = useAgentDialog()
-  const [draft, setDraft] = useState<AgentDraft>(newDraft)
+  const agents = useAgents(workspaceSlug)
+  const { isSuccess: loaded } = useQuery(agentsQueryOptions(workspaceSlug))
+  const [draft, setDraft] = useState<AgentDraft>(() => newDraft(agents))
+  // The colour last suggested, to tell it from one the person picked.
+  const suggested = useRef(draft.color)
+  // Only when it opens: an agents refetch under an open dialog must not
+  // replace what the person is typing.
   useEffect(() => {
-    if (open) setDraft(newDraft())
+    if (!open) return
+    const next = newDraft(agents)
+    suggested.current = next.color
+    setDraft(next)
   }, [open])
+  // Opened from a link before the agents loaded: the least-worn colour is
+  // only known now. Once, and only over a colour nobody picked.
+  useEffect(() => {
+    if (!open || !loaded) return
+    const color = leastWornColor(agents.map(wornColor))
+    const before = suggested.current
+    suggested.current = color
+    setDraft((now) =>
+      now.creature === "lor" && now.color === before ? { ...now, color } : now
+    )
+  }, [loaded])
   const valid = draft.name.trim().length > 0
   const create = useMutation({
     mutationFn: () =>
       createAgent(workspaceSlug, {
         name: draft.name.trim(),
         creature: draft.creature,
+        color: draft.color,
         role: draft.role.trim() || null,
         brief: draft.brief.trim() || null,
       }),

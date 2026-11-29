@@ -1,5 +1,6 @@
 import type { InferResponseType } from "@repo/api-client"
 import { type CreatureId, isCreatureId } from "@repo/utils/bestiary"
+import { type FaceRef, faceRef } from "@repo/utils/faces"
 import {
   type QueryClient,
   queryOptions,
@@ -89,10 +90,18 @@ export function channelAgentOf(
   return (first && agents.get(first)) || null
 }
 
-// An agent's face. A stored creature is always one of the bestiary's; the
+// The creature an agent is. A stored one is always the bestiary's; the
 // fallback only satisfies the type.
-export function agentCreature(agent: { creature: string }): CreatureId {
-  return isCreatureId(agent.creature) ? agent.creature : "kraken"
+export function agentCreatureId(agent: { creature: string }): CreatureId {
+  return isCreatureId(agent.creature) ? agent.creature : "lor"
+}
+
+// An agent's face: its creature in the colour it wears (LOR-179).
+export function agentCreature(agent: {
+  creature: string
+  color?: string | null
+}): FaceRef {
+  return faceRef(agentCreatureId(agent), agent.color)
 }
 
 // Which agents are in a chat. An empty list leaves plain human chat.

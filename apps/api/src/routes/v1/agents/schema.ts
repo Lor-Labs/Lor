@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi"
-import { CREATURES, type CreatureId } from "@repo/utils/bestiary"
+import { type CreatureId, creaturesOffered } from "@repo/utils/bestiary"
 
 const uuidParam = (name: string) =>
   z
@@ -28,9 +28,20 @@ export const agentFactParamsSchema = agentParamsSchema.extend({
   factId: uuidParam("factId"),
 })
 
+// The faces a person can pick (decision 55). An agent's stored creature is
+// read as any string: one from before the set shrank still loads.
 const creatureSchema = z.enum(
-  CREATURES.map((creature) => creature.id) as [CreatureId, ...CreatureId[]]
+  creaturesOffered().map((creature) => creature.id) as [
+    CreatureId,
+    ...CreatureId[],
+  ]
 )
+
+// The colour an agent wears (LOR-179): any `#rrggbb`, stored lowercase.
+const faceColorSchema = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/)
+  .transform((value) => value.toLowerCase())
 
 // An agent as every member sees it (reference/agents-and-chats.md): a
 // teammate apart from channels, with the channels it is in that the caller
@@ -39,6 +50,8 @@ export const agentSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
   creature: z.string(),
+  // Null: its creature's own colour.
+  color: z.string().nullable(),
   role: z.string().nullable(),
   brief: z.string().nullable(),
   model: z.string().nullable(),
@@ -72,6 +85,8 @@ export const listAgentOverviewResponseSchema = z.object({
 const agentFieldsSchema = z.object({
   name: z.string().trim().min(1).max(100),
   creature: creatureSchema,
+  // Null goes back to the creature's own colour.
+  color: faceColorSchema.nullable(),
   // What it looks after, in a few words. Empty or null removes it.
   role: z.string().max(40).nullable(),
   // Standing instructions (reference/always-on-agents.md §7). Empty or null

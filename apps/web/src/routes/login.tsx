@@ -98,7 +98,7 @@ function LoginPage() {
           to="/login"
           className="flex items-center gap-2 self-center font-medium"
         >
-          <img src="/lor-mark.svg" alt="Lor" className="size-6" />
+          <img src="/lor-huddle.svg" alt="" className="h-8 w-auto" />
           Lor
         </Link>
         <div className="flex flex-col gap-6">

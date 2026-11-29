@@ -285,7 +285,7 @@ function OnboardingFlow({ email }: { email: string }) {
   return (
     <div className="flex min-h-svh flex-col items-center bg-background px-6 pt-[14vh] pb-10">
       <div className="flex w-full max-w-[360px] flex-col items-center">
-        <img src="/lor-mark.svg" alt="Lor" className="mb-8 size-8" />
+        <img src="/lor-huddle.svg" alt="Lor" className="mb-8 h-10 w-auto" />
 
         <AnimatePresence mode="popLayout" initial={false} custom={direction}>
           <motion.div

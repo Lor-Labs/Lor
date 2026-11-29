@@ -1,6 +1,7 @@
 import { LOR_USER_ID } from "@repo/db/constants"
 import type { AgentNeed, TypingIndicatorEvent } from "@repo/realtime-types"
-import type { CreatureId, CreatureState } from "@repo/utils/bestiary"
+import type { CreatureState } from "@repo/utils/bestiary"
+import type { FaceRef } from "@repo/utils/faces"
 import {
   createContext,
   type ReactNode,
@@ -24,7 +25,8 @@ export type ChannelAgent = {
   id: string
   channelId: string
   name: string
-  creature: CreatureId
+  // Its creature in its colour (agentCreature).
+  creature: FaceRef
 }
 
 const WORKING_FOR_MS = 15_000

@@ -1,5 +1,5 @@
 import { getAvatarColorStyle } from "@repo/utils/avatar-colors"
-import type { CreatureId } from "@repo/utils/bestiary"
+import type { FaceRef } from "@repo/utils/faces"
 import { Text, View } from "react-native"
 import Animated, { ZoomIn, ZoomOut } from "react-native-reanimated"
 import { AgentCreature } from "@/components/agent-creature"
@@ -13,7 +13,7 @@ export type ChatAvatarPerson = {
   avatarColor: string | null
 }
 
-export type ChatAvatarAgent = { id: string; creature: CreatureId }
+export type ChatAvatarAgent = { id: string; creature: FaceRef }
 
 // Where the faces of a chat sit inside its round avatar, by how many show.
 // Laid out for a 44pt circle and scaled to the size asked for. As web's

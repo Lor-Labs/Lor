@@ -50,7 +50,7 @@
         {
           "backgroundColor": "#FDFCF9",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76,
+          "imageWidth": 92,
           "dark": {
             "backgroundColor": "#0E0D0B",
             "image": "./assets/images/splash-icon.png"

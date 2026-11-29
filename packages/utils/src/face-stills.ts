@@ -1,5 +1,13 @@
 import type { CreatureId } from "./bestiary"
-import { DARK_EYE, FACE_BOX, LIGHT_EYE } from "./faces"
+import {
+  DARK_EYE,
+  darkEyesOn,
+  FACE_BOX,
+  type FaceRef,
+  faceCreature,
+  LIGHT_EYE,
+  lighten,
+} from "./faces"
 
 // The channel agents' faces as flat stills (reference/always-on-agents.md,
 // decision 42): what a chat app shows as an avatar, Discord today and Slack
@@ -20,6 +28,9 @@ type Paint = {
   // The shape's colour where it isn't the face's own (a second tone), or
   // "none" for a line.
   fill?: string
+  // A lighter tone of the face's colour, this far toward white (a shine):
+  // it follows the face into another colour.
+  tone?: number
   // The rounding stroke: the shape's colour unless set, "none" for a hard
   // edge.
   stroke?: string
@@ -56,6 +67,9 @@ export type StillSpec = {
   darkEyes?: boolean
   // Eyes of another colour.
   eyeColor?: string
+  // They sit on a shape with its own colour (the owl's discs, the robot's
+  // screen), so they keep theirs whatever colour the body takes.
+  fixedEyes?: boolean
   // Width and height of an eye, where a face needs them bigger.
   eyeSize?: [width: number, height: number]
   // Between the two eyes' centres, where a face needs them wider apart.
@@ -66,6 +80,17 @@ const EYE_SIZE: [number, number] = [1.6, 3.5]
 const EYE_GAP = 3.6
 
 export const STILLS: Record<CreatureId, StillSpec> = {
+  // Lor's own, the little guy in the logo: a plain block with two tall eyes.
+  lor: {
+    color: "#8e5bff",
+    soft: 6,
+    eyes: [12, 10.9],
+    eyeGap: 4.3,
+    eyeSize: [2, 4.4],
+    rest: [0.6, -0.2],
+    darkEyes: true,
+    shapes: [{ rect: [8, 8.2, 8, 8.4] }],
+  },
   // A round head with a crest swept to one side.
   dragon: {
     color: "#10c06a",
@@ -111,6 +136,7 @@ export const STILLS: Record<CreatureId, StillSpec> = {
     eyeGap: 6,
     rest: [0, 0.1],
     darkEyes: true,
+    fixedEyes: true,
     shapes: [
       {
         path: "M6.2 8.2 4.2 3.6l5.2 2.2ZM17.8 8.2l2-4.6-5.2 2.2Z",
@@ -187,8 +213,8 @@ export const STILLS: Record<CreatureId, StillSpec> = {
       {
         path: "M3.4 18.6C3.2 12 6.6 6.8 11.8 6.8c5.6 0 9 5.4 8.8 11.8Z",
       },
-      { circle: [8, 10.8, 1.2], fill: "#ffa3cf", stroke: "none" },
-      { circle: [6.7, 13.3, 0.6], fill: "#ffa3cf", stroke: "none" },
+      { circle: [8, 10.8, 1.2], tone: 0.48, stroke: "none" },
+      { circle: [6.7, 13.3, 0.6], tone: 0.48, stroke: "none" },
     ],
   },
   // Two ears over wide cheeks, down to a pale muzzle with a dark nose.
@@ -228,6 +254,7 @@ export const STILLS: Record<CreatureId, StillSpec> = {
     soft: 2.6,
     eyes: [12, 13.8],
     rest: [0.5, -0.3],
+    fixedEyes: true,
     shapes: [
       { path: "M3.4 12v3.6M20.6 12v3.6", fill: "none", strokeWidth: 2 },
       { rect: [5.2, 8, 13.6, 11.6] },
@@ -279,7 +306,8 @@ function shapeShift(
 }
 
 function shapePaint(face: StillSpec, shape: StillShape) {
-  const fill = shape.fill ?? face.color
+  const fill =
+    shape.fill ?? (shape.tone ? lighten(face.color, shape.tone) : face.color)
   return {
     fill,
     stroke: shape.stroke ?? (fill === "none" ? face.color : fill),
@@ -310,6 +338,25 @@ function attrs(values: Record<string, string | number | undefined>) {
     .filter(([, value]) => value !== undefined)
     .map(([name, value]) => ` ${name}="${value}"`)
     .join("")
+}
+
+// A still in another colour, as `tintFace` does for the 3D face.
+function tintStill(still: StillSpec, color: string): StillSpec {
+  if (color === still.color) return still
+  return {
+    ...still,
+    color,
+    darkEyes: still.fixedEyes
+      ? still.darkEyes
+      : darkEyesOn(color, still.darkEyes),
+  }
+}
+
+// The still a face ref names: its creature's, in the agent's colour.
+export function stillOf(ref: FaceRef): StillSpec {
+  const cut = ref.indexOf("#")
+  const still = STILLS[faceCreature(ref)]
+  return cut < 0 ? still : tintStill(still, ref.slice(cut))
 }
 
 // A face as a still SVG, eyes open and at rest. `pad` adds room around the

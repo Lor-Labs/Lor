@@ -63,9 +63,14 @@ const BEFORE_PUSH = [
   "src/scripts/loop-agents.ts",
 ]
 
-// After the push, which creates their tables: one-time fills. Linked
-// Discord chats become places before chats nobody is in are filled.
-const AFTER_PUSH = ["src/scripts/discord-places.ts"]
+// After the push, which creates their tables and columns: one-time fills.
+// Linked Discord chats become places before chats nobody is in are filled,
+// and agents on a face no longer offered become the little guy
+// (agent-faces.ts needs `agent.color`).
+const AFTER_PUSH = [
+  "src/scripts/discord-places.ts",
+  "src/scripts/agent-faces.ts",
+]
 
 // The chat members fill runs only on the push that brings chat lists
 // (asked before the push, which adds channel_member.hidden_at): later, a
