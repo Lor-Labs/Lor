@@ -254,11 +254,18 @@ function decrypt(value: string, key: string): string | null {
 // A refresh token that may already be spent is dropped, never resent:
 // reusing a rotated one revokes the whole authorization on Railway's side.
 // The connection then asks for a reconnect.
-async function quarantineRefreshToken(externalId: string) {
+// Only the refresh token that was read (`stored`, its ciphertext): a
+// reconnect may have replaced it meanwhile, and its tokens must stay.
+async function quarantineRefreshToken(externalId: string, stored: string) {
   await db
     .update(schema.integrationConnection)
     .set({ refreshToken: null })
-    .where(activeRailway(externalId))
+    .where(
+      and(
+        activeRailway(externalId),
+        eq(schema.integrationConnection.refreshToken, stored)
+      )
+    )
     .catch((err) =>
       logger.error(
         { err, externalId },
@@ -289,9 +296,15 @@ export async function getRailwayAccessToken(
     return decrypt(row.accessToken, key)
   }
 
-  // Set once Railway has answered with rotated tokens: from then on a failed
-  // save means the stored refresh token is spent.
-  const progress = { rotated: false }
+  // `spent`: the stored refresh token may be used up (Railway rotated it, or
+  // the outcome is unknown), so a failed save must quarantine it. `stored` is
+  // the refresh token's ciphertext as read under the lock; every write below
+  // is conditioned on it, so a reconnect that replaced the credentials
+  // meanwhile is never overwritten.
+  const progress: { spent: boolean; stored: string | null } = {
+    spent: false,
+    stored: null,
+  }
   try {
     return await db.transaction(async (tx) => {
       await tx.execute(
@@ -315,7 +328,12 @@ export async function getRailwayAccessToken(
       const refreshToken = current.refreshToken
         ? decrypt(current.refreshToken, key)
         : null
-      if (!refreshToken) return null
+      if (!refreshToken || !current.refreshToken) return null
+      progress.stored = current.refreshToken
+      const unchanged = and(
+        eq(schema.integrationConnection.id, current.id),
+        eq(schema.integrationConnection.refreshToken, current.refreshToken)
+      )
       const result = await requestTokens({
         grant_type: "refresh_token",
         refresh_token: refreshToken,
@@ -323,10 +341,11 @@ export async function getRailwayAccessToken(
       if (!result.ok) {
         // invalid_grant: the token is dead anyway.
         if (result.kind === "unknown" || result.error === "invalid_grant") {
+          progress.spent = true
           await tx
             .update(schema.integrationConnection)
             .set({ refreshToken: null })
-            .where(eq(schema.integrationConnection.id, current.id))
+            .where(unchanged)
         }
         logger.warn(
           { externalId, kind: result.kind, error: result.error },
@@ -334,9 +353,9 @@ export async function getRailwayAccessToken(
         )
         return null
       }
-      progress.rotated = true
+      progress.spent = true
       const { tokens } = result
-      await tx
+      const saved = await tx
         .update(schema.integrationConnection)
         .set({
           accessToken: encryptSecret(tokens.accessToken, key),
@@ -346,12 +365,20 @@ export async function getRailwayAccessToken(
           tokenExpiresAt: tokens.expiresAt,
           scope: tokens.scope,
         })
-        .where(eq(schema.integrationConnection.id, current.id))
+        .where(unchanged)
+        .returning({ id: schema.integrationConnection.id })
+      // A reconnect replaced the credentials meanwhile: keep its tokens. This
+      // access token (from the old authorization) still serves this call.
+      if (saved.length === 0) {
+        logger.info({ externalId }, "Railway refresh superseded by a reconnect")
+      }
       return tokens.accessToken
     })
   } catch (err) {
     logger.error({ err, externalId }, "Railway token refresh not saved")
-    if (progress.rotated) await quarantineRefreshToken(externalId)
+    if (progress.spent && progress.stored) {
+      await quarantineRefreshToken(externalId, progress.stored)
+    }
     return null
   }
 }

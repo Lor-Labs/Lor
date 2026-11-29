@@ -1,5 +1,6 @@
-import { timingSafeEqual } from "node:crypto"
+import { randomUUID, timingSafeEqual } from "node:crypto"
 import { and, db, eq, isNull, schema } from "@repo/db"
+import type { TriggerSourceMessage } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import {
   decryptRailwayWebhookSecret,
@@ -26,15 +27,21 @@ import { getRedisClient } from "@/lib/redis"
 // one deployment. Classify from the top-level `type`, never `details.status`.
 //
 // An event is acknowledged only once every listener has it: listeners that
-// got it are remembered in Redis and skipped on Railway's retry, and the
-// dedupe marker that silences repeats is set only after all of them did.
+// got it, and the cards posted per chat, are remembered in Redis and reused
+// on Railway's retry, and the dedupe marker that silences repeats is set only
+// after all of them did.
 
 const railwayRouter = createRouter()
 
 const MAX_WEBHOOK_BYTES = 256 * 1024
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // Holds one in-flight delivery of an event; a crash mid-delivery frees it.
+// The owner renews it while dispatching and only ever releases its own claim.
 const IN_FLIGHT_SECONDS = 120
+const RENEW_EVERY_MS = 40_000
+
+const RELEASE_IF_OWNER = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`
+const RENEW_IF_OWNER = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("expire", KEYS[1], ARGV[2]) else return 0 end`
 
 type RailwayEventKey =
   | "deployment_crashed"
@@ -401,14 +408,16 @@ railwayRouter.post("/integrations/railway/webhook/:connectionId", async (c) => {
   const key = dedupKey(connection.id, kind.event, payload, ids)
   const doneKey = `${key}:done`
   const heardKey = `${key}:heard`
+  const cardsKey = `${key}:cards`
   const lockKey = `${key}:lock`
+  const claim = randomUUID()
   const ttl = DEDUP_TTL_SECONDS[kind.event]
   // Redis trouble → deliver anyway: a duplicate beats a dropped event.
   const redis = await redisOrNull()
   if (redis) {
     try {
       if (await redis.exists(doneKey)) return c.json({ ok: true })
-      const locked = await redis.set(lockKey, "1", {
+      const locked = await redis.set(lockKey, claim, {
         NX: true,
         EX: IN_FLIGHT_SECONDS,
       })
@@ -418,12 +427,39 @@ railwayRouter.post("/integrations/railway/webhook/:connectionId", async (c) => {
       logger.warn({ err, key }, "Railway webhook dedup unavailable")
     }
   }
+  const renew = redis
+    ? setInterval(() => {
+        void redis
+          .eval(RENEW_IF_OWNER, {
+            keys: [lockKey],
+            arguments: [claim, String(IN_FLIGHT_SECONDS)],
+          })
+          .then((renewed) => {
+            if (renewed !== 1) {
+              logger.warn({ key }, "Railway delivery lost its in-flight claim")
+            }
+          })
+          .catch(() => {})
+      }, RENEW_EVERY_MS)
+    : null
   const unlock = async () => {
-    await redis?.del(lockKey).catch(() => {})
+    if (renew) clearInterval(renew)
+    await redis
+      ?.eval(RELEASE_IF_OWNER, { keys: [lockKey], arguments: [claim] })
+      .catch(() => {})
   }
   let heard: string[] = []
+  const cards = new Map<string, TriggerSourceMessage>()
   if (redis) {
     heard = await redis.sMembers(heardKey).catch(() => [])
+    const saved = await redis.hGetAll(cardsKey).catch(() => ({}))
+    for (const [chatId, json] of Object.entries(saved)) {
+      try {
+        cards.set(chatId, JSON.parse(json) as TriggerSourceMessage)
+      } catch {
+        // A card that can't be read is posted again.
+      }
+    }
   }
 
   const info = describe(payload, kind, ids)
@@ -455,7 +491,7 @@ railwayRouter.post("/integrations/railway/webhook/:connectionId", async (c) => {
       subject: ids.serviceId
         ? `railway:${ids.serviceId}:${ids.environmentId}`
         : info.url,
-      skipTriggerIds: new Set(heard),
+      retry: { delivered: new Set(heard), cards },
     })
   } catch (err) {
     logger.error({ err }, "Railway webhook dispatch failed")
@@ -463,14 +499,28 @@ railwayRouter.post("/integrations/railway/webhook/:connectionId", async (c) => {
     return c.json({ ok: false, retry: true }, 503)
   }
 
-  if (redis && outcome?.delivered.length) {
-    await redis
-      .multi()
-      .sAdd(heardKey, outcome.delivered)
-      .expire(heardKey, ttl)
+  if (redis && outcome) {
+    const save = redis.multi()
+    if (outcome.delivered.length > 0) {
+      save.sAdd(heardKey, outcome.delivered).expire(heardKey, ttl)
+    }
+    if (outcome.cards.size > 0) {
+      save
+        .hSet(
+          cardsKey,
+          Object.fromEntries(
+            [...outcome.cards].map(([chatId, card]) => [
+              chatId,
+              JSON.stringify(card),
+            ])
+          )
+        )
+        .expire(cardsKey, ttl)
+    }
+    await save
       .exec()
       .catch((err) =>
-        logger.warn({ err, key }, "Railway delivered listeners not saved")
+        logger.warn({ err, key }, "Railway delivery progress not saved")
       )
   }
   if (outcome?.failed.length) {

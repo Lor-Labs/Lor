@@ -113,7 +113,9 @@ What was checked is listed at the end.
 `packages/lor/src/providers/railway.ts`):
 - Refreshes a minute before expiry, under a per-connection advisory lock
   (`railway-refresh:<externalId>`). The newest `refresh_token` is always
-  stored.
+  stored. Every refresh write is conditioned on the refresh token read under
+  the lock, so a reconnect that replaced the credentials meanwhile is never
+  overwritten.
 - Outcomes are classified:
   - A 4xx answer means Railway refused, and the old refresh token was not
     spent.
@@ -134,7 +136,7 @@ What was checked is listed at the end.
 | Tool | GraphQL | Default |
 |---|---|---|
 | `list_railway_projects` | `me.workspaces` → `workspace.projects` (paged) + `externalWorkspaces`, then `projectsByIds` in batches of 50 | on |
-| `list_railway_services` | `environments(projectId)` (paged), then each `environment.serviceInstances` (paged) with `latestDeployment` | on |
+| `list_railway_services` | `environments(projectId)` (paged), then `environment.serviceInstances` with `latestDeployment`; up to 100 services per call across environments, with a `nextCursor` (environment + service cursor) for the rest | on |
 | `list_railway_deployments` | `deployments(input, first, after)`; returns `nextCursor` | on |
 | `get_railway_logs` | `deploymentLogs` / `buildLogs` / `httpLogs` / `environmentLogs`; 100 lines default, 500 max, 60k chars | on |
 | `restart_railway_service` | `deploymentRestart` | off |
@@ -157,12 +159,15 @@ What was checked is listed at the end.
     `meta.image` / `meta.repo` / `serviceManifest.source`, for restarts and
     rollbacks of other deployments.
   - It is also needed when the check itself fails.
+  - The target and the running deployment are checked independently.
 - **Write receipts:**
   - A mutation counts only when it returns `true`.
   - `false` is a failure.
   - A missing receipt, a timeout or a 5xx returns
     `{ error, outcome: "unknown" }`, telling the agent to check the deployment
     and never repeat automatically, as Attio does.
+  - All three are in `SIDE_EFFECT_TOOLS`: a retried step replays them, and
+    `export_tool_result` refuses them.
 
 Also part of the tools wiring:
 - The prompt line `RAILWAY_PROMPT_LINE` is in `packages/lor/src/index.ts`,
@@ -179,6 +184,11 @@ Also part of the tools wiring:
   - When `NEXT_PUBLIC_API_URL` isn't public HTTPS, the project is tracked with
     no rule (`rule_id` null, "Webhook set up by hand"). The manual setup shows
     the URL, the header name and, on request, its value.
+  - When Railway refuses Lor's own rule (for example, the role is too low),
+    the "by hand" panel lists untracked projects; marking one sends
+    `manual: true`, which tracks it without creating a rule.
+  - A rule created before a failed save is kept until the database says
+    whether the save landed, then deleted only if no row has it.
 - **Switching a project off** removes Railway's rule first. The row goes only
   once Railway confirmed.
   - Otherwise the row stays with `removing_since` set: it is ignored by the
@@ -187,7 +197,9 @@ Also part of the tools wiring:
 - **Disconnect** removes rules before deleting the connection. Any that
   Railway kept are named in a warning toast.
 - **Serialized:** every change runs under a per-connection advisory lock
-  (`railway-webhook:<connectionId>`) and returns the saved state.
+  (`railway-webhook:<connectionId>`) and returns the saved state. Turning a
+  project on rechecks under the lock that the connection is still active, and
+  disconnect deletes the connection under the same lock.
 
 **Receiver** (`apps/api/src/routes/v1/integrations/railway/index.ts`,
 `POST /v1/integrations/railway/webhook/{connectionId}`):
@@ -205,9 +217,14 @@ Also part of the tools wiring:
 4. Classifies from `type`: `deployment_crashed` (crashed, oom_killed),
    `deployment_failed`, `resource_alert` (Monitor, VolumeAlert).
 5. **No dropped alerts:**
-   - An in-flight Redis lock (120 s) holds one delivery per event.
+   - An in-flight Redis lock (120 s) holds one delivery per event. It carries a
+     per-attempt token: it is renewed while dispatching and released only by
+     its owner (compare-and-delete).
    - The listeners that already have the event are kept in a Redis set and
-     skipped on Railway's retry (`skipTriggerIds`).
+     skipped on Railway's retry, and the card posted to each chat is kept and
+     reused (`retry` in `dispatchConnectorEvent`), so a retry never posts or
+     pings twice. On a retry, a listener that needs a card does no inbox or
+     Act work until it has one.
    - If any listener's card, delivery log, inbox or Act run failed
      (`DispatchOutcome.failed`, new in `connector-triggers.ts`), the lock is
      released and Railway gets a 503, so it retries.
@@ -270,8 +287,8 @@ Also part of the tools wiring:
   an id for. The error tells the manager to check the project's Settings →
   Webhooks. If it did land, it is harmless: the receiver ignores untracked
   projects.
-- **Retries after a partial delivery:** a listener in the same chat as one that
-  already got the event can post a second card.
+- **Disabling during an in-flight delivery** doesn't stop that delivery; the
+  next event is ignored.
 - **Quarantine needs a database:** if the database is down when a rotated token
   can't be saved, the quarantine write fails too (it is logged).
 

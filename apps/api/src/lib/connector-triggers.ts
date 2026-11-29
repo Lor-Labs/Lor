@@ -62,6 +62,8 @@ export type DispatchOutcome = {
   delivered: string[]
   // Listeners whose card, delivery log, inbox or Act run failed.
   failed: string[]
+  // The card each chat has, by chat id (posted now or reused), for retries.
+  cards: Map<string, TriggerSourceMessage>
 }
 
 // The Act run's user turn: everything the event gave us, most readable first.
@@ -110,8 +112,15 @@ type DispatchInput = {
   ingested?: boolean
   // Raw inbound payload for the delivery log (BYO webhooks only).
   payload?: string
-  // Listeners that already have this event, from an earlier attempt.
-  skipTriggerIds?: ReadonlySet<string>
+  // Set by a caller that retries failed listeners (Railway): who already has
+  // the event, and the cards earlier attempts posted, by chat id. A retry
+  // skips the first, reuses the second (no second card or ping), and a
+  // listener that needs a card does no inbox or Act work until it has one,
+  // so a retry never wakes the same event twice.
+  retry?: {
+    delivered: ReadonlySet<string>
+    cards: ReadonlyMap<string, TriggerSourceMessage>
+  }
 }
 
 async function listListeners(input: DispatchInput) {
@@ -403,7 +412,7 @@ export async function dispatchConnectorEvent(
   input: DispatchInput
 ): Promise<DispatchOutcome | null> {
   const listeners = (await listListeners(input)).filter(
-    (target) => !input.skipTriggerIds?.has(target.trigger.id)
+    (target) => !input.retry?.delivered.has(target.trigger.id)
   )
   const first = listeners[0]
   if (!first) return null
@@ -417,6 +426,7 @@ export async function dispatchConnectorEvent(
     acted: null,
     delivered: [],
     failed: [],
+    cards: new Map(input.retry?.cards ?? []),
   }
   const heard = (
     await Promise.all(
@@ -430,7 +440,7 @@ export async function dispatchConnectorEvent(
 
   // Listeners that post into the same chat share one message, which pings
   // people when any of them asks for it.
-  const cards = new Map<string, TriggerSourceMessage | null>()
+  const cards = new Map<string, TriggerSourceMessage | null>(outcome.cards)
   for (const target of heard) {
     const chatId = target.channel.id
     if (!target.trigger.post || cards.has(chatId)) continue
@@ -440,13 +450,19 @@ export async function dispatchConnectorEvent(
         other.trigger.post &&
         other.trigger.notify
     )
-    cards.set(chatId, await postEventCard(target, input, !notify))
+    const card = await postEventCard(target, input, !notify)
+    cards.set(chatId, card)
+    if (card) outcome.cards.set(chatId, card)
   }
 
   for (const target of heard) {
     const card = target.trigger.post
       ? (cards.get(target.channel.id) ?? null)
       : null
+    if (input.retry && target.trigger.post && !card) {
+      outcome.failed.push(target.trigger.id)
+      continue
+    }
     const delivered = await deliverToListener(target, input, card)
     outcome.posted ??= delivered.posted
     outcome.acted ??= delivered.acted

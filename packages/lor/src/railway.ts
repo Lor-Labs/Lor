@@ -18,6 +18,8 @@ const PAGE = 100
 // Bounds on paging through environments, services and volumes; past them a
 // result says it is incomplete.
 const PAGES_MAX = 5
+// Service summaries per list_railway_services call, across all environments.
+const SERVICES_MAX = 100
 const DEPLOYMENTS_DEFAULT = 10
 const DEPLOYMENTS_MAX = 50
 const LOGS_DEFAULT = 100
@@ -216,15 +218,19 @@ async function statefulReason(
   if (volume === null) {
     return "Lor couldn't check all of the environment's volumes"
   }
-  const meta = target?.meta ?? instance.latestDeployment?.meta ?? null
+  // The target and the running deployment are both checked: either one
+  // being a database is reason enough.
+  const metas = [target?.meta, instance.latestDeployment?.meta]
   const candidates = [
     instance.source?.image,
     instance.source?.repo,
     instance.serviceName,
-    meta?.image,
-    meta?.repo,
-    meta?.serviceManifest?.source?.image,
-    meta?.serviceManifest?.source?.repo,
+    ...metas.flatMap((meta) => [
+      meta?.image,
+      meta?.repo,
+      meta?.serviceManifest?.source?.image,
+      meta?.serviceManifest?.source?.repo,
+    ]),
   ].filter((value): value is string => typeof value === "string")
   const hit = candidates.find((value) => DATABASE_HINT.test(value))
   return hit ? `it looks like a database (${clip(hit, 80)})` : null
@@ -378,11 +384,16 @@ async function projectEnvironments(externalId: string, projectId: string) {
   return { environments, truncated: true }
 }
 
-// One environment's services, paged within PAGES_MAX.
-async function environmentServices(externalId: string, environmentId: string) {
+// Up to `limit` of one environment's services from `after`; `next` is the
+// cursor for the rest, or null when the environment is done.
+async function environmentServices(
+  externalId: string,
+  environmentId: string,
+  after: string | null,
+  limit: number
+) {
   const services: ServiceInstanceNode[] = []
-  let after: string | null = null
-  for (let page = 0; page < PAGES_MAX; page++) {
+  while (services.length < limit) {
     const data: {
       environment: {
         serviceInstances: {
@@ -399,16 +410,34 @@ async function environmentServices(externalId: string, environmentId: string) {
           }
         }
       }`,
-      { environmentId, first: PAGE, after }
+      { environmentId, first: Math.min(PAGE, limit - services.length), after }
     )
     const { edges, pageInfo } = data.environment.serviceInstances
     services.push(...edges.map((e) => e.node))
     if (!(pageInfo.hasNextPage && pageInfo.endCursor)) {
-      return { services, truncated: false }
+      return { services, next: null }
     }
     after = pageInfo.endCursor
   }
-  return { services, truncated: true }
+  return { services, next: after }
+}
+
+// list_railway_services' continuation: the environment to resume in and the
+// service cursor inside it.
+const servicesCursor = z.object({ e: z.string(), a: z.string().nullable() })
+
+function encodeServicesCursor(value: z.infer<typeof servicesCursor>) {
+  return Buffer.from(JSON.stringify(value)).toString("base64url")
+}
+
+function decodeServicesCursor(raw: string) {
+  try {
+    return servicesCursor.parse(
+      JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))
+    )
+  } catch {
+    return null
+  }
 }
 
 export const railwayTools = {
@@ -495,7 +524,7 @@ export const railwayTools = {
 
   list_railway_services: tool({
     description:
-      "List a Railway project's services per environment with each one's latest deployment (status, commit, branch, time) and source image or repo. Use it to check what is up, crashed or failing before acting. When truncated is true some environments or services are missing; narrow with environmentId.",
+      "List a Railway project's services per environment with each one's latest deployment (status, commit, branch, time) and source image or repo. Use it to check what is up, crashed or failing before acting. Returns up to 100 services per call; when nextCursor is set, pass it as cursor for the rest. When truncated is true some environments are missing; narrow with environmentId.",
     inputSchema: z.object({
       projectId: idInput("the project's id from list_railway_projects"),
       environmentId: idInput("only this environment").optional(),
@@ -503,12 +532,21 @@ export const railwayTools = {
         .boolean()
         .optional()
         .describe("also include PR (ephemeral) environments"),
+      cursor: z
+        .string()
+        .max(2000)
+        .optional()
+        .describe("nextCursor from a previous call, with the same filters"),
     }),
     contextSchema: railwayContext,
     execute: async (
-      { projectId, environmentId, includePreview },
+      { projectId, environmentId, includePreview, cursor },
       { context }
     ) => {
+      const resume = cursor ? decodeServicesCursor(cursor) : null
+      if (cursor && !resume) {
+        return { error: "That cursor isn't valid; start again without it." }
+      }
       try {
         const listed = await projectEnvironments(context.externalId, projectId)
         const environments = listed.environments.filter((e) =>
@@ -523,18 +561,38 @@ export const railwayTools = {
               : "That environment isn't in this project.",
           }
         }
-        let truncated = listed.truncated && !environmentId
+        const truncated = listed.truncated && !environmentId
+        let start = 0
+        if (resume) {
+          start = environments.findIndex((e) => e.id === resume.e)
+          if (start < 0) {
+            return {
+              error:
+                "That cursor's environment is gone; start again without it.",
+            }
+          }
+        }
         const result = []
-        for (const env of environments) {
-          const { services, truncated: more } = await environmentServices(
+        let budget = SERVICES_MAX
+        let nextCursor: string | null = null
+        for (let i = start; i < environments.length; i++) {
+          const env = environments[i]
+          if (!env) break
+          if (budget === 0) {
+            nextCursor = encodeServicesCursor({ e: env.id, a: null })
+            break
+          }
+          const { services, next } = await environmentServices(
             context.externalId,
-            env.id
+            env.id,
+            i === start ? (resume?.a ?? null) : null,
+            budget
           )
-          if (more) truncated = true
+          budget -= services.length
+          if (next) nextCursor = encodeServicesCursor({ e: env.id, a: next })
           result.push({
             id: env.id,
             name: env.name,
-            ...(more ? { servicesTruncated: true } : {}),
             services: services.map((node) => ({
               id: node.serviceId,
               name: node.serviceName,
@@ -545,11 +603,13 @@ export const railwayTools = {
                 : null,
             })),
           })
+          if (next) break
         }
         return {
           url: railwayProjectUrl(projectId),
           environments: result,
           truncated,
+          nextCursor,
         }
       } catch (err) {
         return errorOf(err)

@@ -30,6 +30,10 @@ export const SIDE_EFFECT_TOOLS = new Set([
   "add_notion_comment",
   "resolve_betterstack_incident",
   "update_betterstack_error_state",
+  // Railway deployments: a retried step must not restart or redeploy twice.
+  "restart_railway_service",
+  "redeploy_railway_service",
+  "rollback_railway_deployment",
   "propose_instructions",
   "react_to_message",
   // Adopts the run's thread as a plan; replay must not create a duplicate.

@@ -54,12 +54,17 @@ export function RailwayWebhookSetup({
       projectId: string
       enabled: boolean
       includePreview: boolean
+      manual?: boolean
     }) => {
       const res = await apiClient.v1.workspaces[
         ":workspaceSlug"
       ].integrations.railway.projects[":projectId"].webhook.$put({
         param: { workspaceSlug, projectId: input.projectId },
-        json: { enabled: input.enabled, includePreview: input.includePreview },
+        json: {
+          enabled: input.enabled,
+          includePreview: input.includePreview,
+          manual: input.manual ?? false,
+        },
       })
       if (!res.ok) {
         throw new Error(await errorMessage(res, "Couldn't save the change"))
@@ -206,6 +211,27 @@ export function RailwayWebhookSetup({
             url={data.webhook.url}
             headerName={data.webhook.headerName}
             open={!data.webhook.autoRegister}
+            // Without auto-registration the switch above already tracks a
+            // project for a hand-made webhook; with it, projects whose own
+            // webhook Railway refused are marked here.
+            untracked={
+              data.webhook.autoRegister
+                ? data.projects.filter((p) => p.webhook === null)
+                : []
+            }
+            marking={
+              toggle.isPending && toggle.variables?.manual
+                ? toggle.variables.projectId
+                : null
+            }
+            onMark={(projectId) =>
+              toggle.mutate({
+                projectId,
+                enabled: true,
+                includePreview: false,
+                manual: true,
+              })
+            }
           />
         </div>
       )}
@@ -259,11 +285,17 @@ function ManualSetup({
   url,
   headerName,
   open: initiallyOpen,
+  untracked,
+  marking,
+  onMark,
 }: {
   workspaceSlug: string
   url: string
   headerName: string
   open: boolean
+  untracked: { id: string; name: string }[]
+  marking: string | null
+  onMark: (projectId: string) => void
 }) {
   const [open, setOpen] = useState(initiallyOpen)
   const reveal = useMutation({
@@ -318,6 +350,26 @@ function ManualSetup({
           {reveal.isPending && <Spinner className="size-3.5" />}
           Show the header value
         </Button>
+      )}
+      {untracked.length > 0 && (
+        <div className="space-y-2">
+          <p>Then tell Lor which project it's for, so its events are heard:</p>
+          <div className="flex flex-wrap gap-2">
+            {untracked.map((project) => (
+              <Button
+                key={project.id}
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={marking !== null}
+                onClick={() => onMark(project.id)}
+              >
+                {marking === project.id && <Spinner className="size-3.5" />}
+                {project.name}
+              </Button>
+            ))}
+          </div>
+        </div>
       )}
       <p className="text-xs text-muted-foreground">
         Press <strong>Test Webhook</strong> in Railway; the status above changes

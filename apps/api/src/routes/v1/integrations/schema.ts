@@ -407,6 +407,9 @@ export const railwayProjectsResponseSchema = z.object({
 export const setRailwayProjectWebhookRequestSchema = z.object({
   enabled: z.boolean(),
   includePreview: z.boolean().default(false),
+  // Track the project for a webhook the manager made in Railway by hand,
+  // without Lor creating one (when Railway refused Lor's).
+  manual: z.boolean().default(false),
 })
 
 export const railwayWebhookSecretResponseSchema = z.object({
