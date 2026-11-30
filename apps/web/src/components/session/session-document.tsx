@@ -817,11 +817,15 @@ export function SessionDocument({
       />
       {header({ lorRunning: Boolean(pendingLorMessage), headingVisible })}
 
+      {/* Follow output only from the very end. The scroller resumes following
+      on any scroll that ends within this threshold, scrolling up included, so
+      with 64 a trackpad (a few px per event) could never leave the bottom
+      while a reply streamed (LOR-195). */}
       <MessageScrollerProvider
         key={threadRootId}
         autoScroll
         defaultScrollPosition="last-anchor"
-        scrollEdgeThreshold={64}
+        scrollEdgeThreshold={1}
         scrollPreviousItemPeek={64}
       >
         <MessageScrollerCommandBridge
@@ -834,12 +838,14 @@ export function SessionDocument({
             className={cn("flex min-h-0 flex-1 flex-col", cover && "invisible")}
           >
             <MessageScroller className="min-h-0 flex-1">
+              {/* Native scroll anchoring stays on: images and link previews
+              load after layout with no reserved height, and without it each
+              one above the reader pushed the transcript down (LOR-195). */}
               <MessageScrollerViewport
                 ref={scrollRef}
                 onPointerDown={scroll.onReaderPointerDown}
                 reconcileFollowOutput
                 followOutputThreshold={64}
-                className="[overflow-anchor:none]"
                 aria-label="Session messages"
               >
                 <MessageScrollerContent
@@ -887,12 +893,17 @@ export function SessionDocument({
                   {showInputLine && (
                     <div
                       ref={setInputLineElement}
-                      className="sticky bottom-0 z-30 bg-background pt-3"
+                      className="sticky bottom-0 z-30 bg-background pt-3 [overflow-anchor:none]"
                     >
                       {jumpToLatest("bottom-full mb-2")}
                       {composer}
                     </div>
                   )}
+                  {/* Marks the transcript's real end. The scroller measures it
+                  from its children's boxes, and the stuck input line's box
+                  sits at the viewport edge, so without this a reader the
+                  line's height above the end counted as at the end (LOR-195). */}
+                  {showInputLine && <div aria-hidden />}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
               {!showInputLine && jumpToLatest()}

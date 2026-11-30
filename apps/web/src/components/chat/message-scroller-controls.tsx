@@ -337,12 +337,24 @@ export function signalMessageScrollerInteraction(
   )
   if (!viewport) return
   const viewportRect = viewport.getBoundingClientRect()
+  // The primitive's "nearest" counts the content's padding as out of view, so
+  // a row inside it wasn't a no-op: every click nudged the transcript up by
+  // as much as that padding (LOR-195).
+  const content = viewport.querySelector<HTMLElement>(
+    '[data-slot="message-scroller-content"]'
+  )
+  const contentStyle = content ? window.getComputedStyle(content) : null
+  const viewTop =
+    viewportRect.top + (Number.parseFloat(contentStyle?.paddingTop ?? "") || 0)
+  const viewBottom =
+    viewportRect.bottom -
+    (Number.parseFloat(contentStyle?.paddingBottom ?? "") || 0)
   const targetRow = target.closest<HTMLElement>(
     '[data-slot="message-scroller-item"][data-message-id]'
   )
   const isFullyVisible = (row: HTMLElement) => {
     const rect = row.getBoundingClientRect()
-    return rect.top >= viewportRect.top && rect.bottom <= viewportRect.bottom
+    return rect.top >= viewTop && rect.bottom <= viewBottom
   }
   const firstRow =
     targetRow && isFullyVisible(targetRow)
@@ -351,16 +363,34 @@ export function signalMessageScrollerInteraction(
           viewport.querySelectorAll<HTMLElement>(
             '[data-slot="message-scroller-item"][data-message-id]'
           ),
-          viewportRect.top,
+          viewTop,
           false
         )
   const stableRow = firstRow && isFullyVisible(firstRow) ? firstRow : null
   const messageId = stableRow?.dataset.messageId
-  if (!messageId) return
   // A nearest no-op still changes the primitive from follow-output to an
   // explicit message jump, so selection, links, reactions, and menus count as
   // reader intent without visually moving the transcript.
-  command?.(messageId, { align: "nearest", behavior: "auto" })
+  if (messageId) {
+    command?.(messageId, { align: "nearest", behavior: "auto" })
+    return
+  }
+  // No row wholly in view (a tall one, or the top one in the padding band):
+  // align the top row to where it already sits, a jump that doesn't move.
+  const topRow = findRowAtTop(
+    viewport.querySelectorAll<HTMLElement>(
+      '[data-slot="message-scroller-item"][data-message-id]'
+    ),
+    viewportRect.top,
+    true
+  )
+  const topId = topRow?.dataset.messageId
+  if (!topRow || !topId) return
+  command?.(topId, {
+    align: "start",
+    behavior: "auto",
+    scrollMargin: topRow.getBoundingClientRect().top - viewTop,
+  })
 }
 
 export function MessageScrollerCommandBridge({
