@@ -207,6 +207,11 @@ function closesFence(line: string, fence: string): boolean {
   )
 }
 
+// A fence inside a blockquote ends with the blockquote, closed or not.
+function leavesFence(line: string, fence: string): boolean {
+  return quoteDepth(line) < quoteDepth(fence)
+}
+
 // Leftover HTML outside code: a suggestion's JSX and a `<div>` in backticks
 // stay as written.
 function stripLeftoverTags(text: string, stripAlerts = true): string {
@@ -219,6 +224,7 @@ function stripLeftoverTags(text: string, stripAlerts = true): string {
     paragraph = []
   }
   for (const line of text.split("\n")) {
+    if (fence && leavesFence(line, fence)) fence = null
     const mark: string | undefined = fence ? undefined : fenceMark(line)
     if (fence) {
       out.push(line)
@@ -243,6 +249,7 @@ function stripLeftoverTags(text: string, stripAlerts = true): string {
 function endsInFence(lines: string[]): boolean {
   let fence: string | null = null
   for (const line of lines) {
+    if (fence && leavesFence(line, fence)) fence = null
     if (fence) {
       if (closesFence(line, fence)) fence = null
     } else {

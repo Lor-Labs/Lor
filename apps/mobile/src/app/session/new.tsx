@@ -145,16 +145,19 @@ function NewSessionComposer({
   const { data: accounts } = usePersonalAccounts(claudeCode || codex)
   const noClaude = claudeCode && accounts?.claude.account === null
   const noChatgpt = codex && accounts?.chatgpt.account === null
-  const modelsKnown =
-    modelChoice.catalog !== undefined || modelChoice.catalogFailed
-  // Unknown while the accounts or the models load.
-  const needsOwnPlan = modelsKnown && !modelChoice.option?.keyProvider
+  const catalogLoaded = modelChoice.catalog !== undefined
+  const catalogFailed = modelChoice.catalogFailed
+  // Unknown while the accounts or the models load. A failed catalog shows
+  // its retry instead of the connect notice; a send with no model is still
+  // valid, and the server checks who pays.
+  const needsOwnPlan = catalogLoaded && !modelChoice.option?.keyProvider
   const needsClaude = noClaude && needsOwnPlan
   const needsChatgpt = noChatgpt && needsOwnPlan
-  // With no plan and the models still loading, whether the picked model is
-  // a workspace AI provider's is not known yet: nothing sends, and the
-  // connect notice waits for the answer.
-  const payerUnknown = (noClaude || noChatgpt) && !modelsKnown
+  // Nothing sends until the accounts are known, or, with no plan, until the
+  // models say whether a workspace AI provider pays.
+  const payerUnknown =
+    ((claudeCode || codex) && accounts === undefined) ||
+    ((noClaude || noChatgpt) && !catalogLoaded && !catalogFailed)
   const claudeCodeMode = useClaudeCodeMode()
   const [branchQuery, setBranchQuery] = useState("")
   const [debouncedBranchQuery, setDebouncedBranchQuery] = useState("")
@@ -266,6 +269,13 @@ function NewSessionComposer({
           harnesses={harnessOptions}
           onHarness={setHarness}
         />
+        {catalogFailed ? (
+          <TargetChip
+            hint="Loads the models again"
+            label="Models didn't load · Retry"
+            onPress={modelChoice.retryCatalog}
+          />
+        ) : null}
         {claudeCode ? <ClaudeCodeModePicker /> : null}
         {toolProfile.failed ? (
           <TargetChip

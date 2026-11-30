@@ -65,6 +65,12 @@ export const conflictSchema = jsonContent({
   description: "Conflict",
 })
 
+// The shared default hook's body for a request that fails validation.
+export const validationErrorSchema = jsonContent({
+  schema: z.object({ success: z.literal(false), error: z.unknown() }),
+  description: "Validation error",
+})
+
 export const serviceUnavailableSchema = jsonContent({
   schema: errorSchema.openapi({
     example: { success: false, message: "Service unavailable" },

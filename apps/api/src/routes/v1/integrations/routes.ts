@@ -8,6 +8,7 @@ import {
   internalServerErrorSchema,
   notFoundSchema,
   unauthorizedSchema,
+  validationErrorSchema,
 } from "@/lib/helpers/openapi/schemas"
 import { sessionAuthMiddleware } from "@/middleware/session-auth"
 import { workspaceAuthMiddleware } from "@/middleware/workspace-auth"
@@ -611,6 +612,7 @@ export const listRailwayProjects = createRoute({
     [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
     [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
     [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.UNPROCESSABLE_ENTITY]: validationErrorSchema,
   },
 })
 export type ListRailwayProjectsRoute = typeof listRailwayProjects

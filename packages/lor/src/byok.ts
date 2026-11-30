@@ -25,6 +25,7 @@ import {
   HARNESS_KEY_PROVIDERS,
   type HarnessApiBilling,
   harnessBillingProvider,
+  harnessKeyPick,
   harnessKeyProblem,
   type InferenceCredential,
   type InferenceFunding,
@@ -123,6 +124,25 @@ export function harnessKeyUnusable(config: InferenceKeyConfig): string | null {
   return config.provider === "azure"
     ? "Codex needs an Azure OpenAI deployment of a Responses API model, and this workspace's Azure OpenAI has none. Add one in Workspace settings → AI providers."
     : `The workspace's ${KEY_PROVIDER_NAMES[config.provider]} has no model this coding agent can run. Check Workspace settings → AI providers.`
+}
+
+// Whether a session's model pick runs on a saved provider instead of the
+// sender's own Claude or ChatGPT plan (LOR-190): a "key:…" pick for a
+// provider that coding agent can use, set up so it can pay, and running the
+// picked model, as harnessApiFunding will require.
+export async function harnessKeyPickPays(
+  workspaceId: string,
+  harness: string,
+  pick: string | null | undefined
+) {
+  const picked = harnessKeyPick(harness, pick)
+  if (!picked) return false
+  const key = await workspaceInferenceKeyRef(workspaceId, picked.provider)
+  return Boolean(
+    key &&
+      !harnessKeyUnusable(key.config) &&
+      harnessKeyModels(key.config).some((model) => model.id === picked.model)
+  )
 }
 
 // What a coding agent runs on a saved provider when the turn picked no model

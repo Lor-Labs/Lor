@@ -64,6 +64,19 @@ export class ClaudeCodeTurnError extends HarnessTurnError {
   }
 }
 
+// The turn finished, but a steered message it never took could not be put
+// back in the queue. The finished turn rides along so the caller saves it.
+export class ClaudeCodeSteeringError extends HarnessTurnError {
+  constructor(
+    cause: unknown,
+    readonly result: PiTurnResult
+  ) {
+    super(cause)
+    this.name = "ClaudeCodeSteeringError"
+    this.save = result.save
+  }
+}
+
 export const CLAUDE_CODE_BINDING: HarnessBinding = {
   kind: "claude_code",
   adapterVersion: CLAUDE_CODE_ADAPTER_VERSION,
@@ -317,7 +330,8 @@ function steerWhileStreaming(
             refunds.set(entry, null)
             if (message.recover) {
               await message.recover()
-              refunds.delete(entry)
+              // A retry that started meanwhile tracks its own entry.
+              if (refunds.get(entry) === null) refunds.delete(entry)
               return
             }
             throw failure
@@ -398,8 +412,9 @@ function steerWhileStreaming(
       clearInterval(poll)
       try {
         const deadline = Date.now() + STEER_SETTLE_MS
-        // A claim already in flight must finish so its late refusal is tracked.
-        await asking
+        // A claim still in flight past the deadline lands in deliver()'s
+        // stopped branch, which refuses it (and recovers on failure).
+        await bounded(Promise.resolve(asking), deadline)
         await bounded(
           Promise.all([...undecided].map((entry) => entry.answer)),
           deadline
@@ -658,6 +673,8 @@ async function runClaudeCodeAttempt(
   try {
     let aborted = false
     let failure: ClaudeCodeTurnError | null = null
+    // The turn itself finished; only putting a message back failed.
+    let steerFailure: unknown = null
     let contextUsage: PiContextUsage | null = null
     const results: Awaited<ReturnType<typeof agent.stream>>[] = []
     const drain = async (result: Awaited<ReturnType<typeof agent.stream>>) => {
@@ -695,7 +712,10 @@ async function runClaudeCodeAttempt(
         // One handed over just before the stream ended is answered in a
         // moment.
         await steer?.answers().catch((err: unknown) => {
-          if (!failure && !streamFailed) throw err
+          if (!failure && !streamFailed) {
+            steerFailure ??= err
+            return
+          }
           logger.error(
             { err, sessionId: input.sessionId },
             "Claude Code steering refund failed after stream failure"
@@ -714,7 +734,13 @@ async function runClaudeCodeAttempt(
       )
     }
     // A continued turn that paused again leaves the prompt for a later turn.
-    if (input.prompt && !aborted && !failure && !session.hasUnfinishedTurn()) {
+    if (
+      input.prompt &&
+      !aborted &&
+      !failure &&
+      !steerFailure &&
+      !session.hasUnfinishedTurn()
+    ) {
       await drain(
         await agent.stream({ session, messages: [input.prompt], ...abort })
       )
@@ -780,6 +806,7 @@ async function runClaudeCodeAttempt(
       pendingToolResults: [...(continuation?.pendingToolResults ?? [])],
       contextUsage,
     }
+    if (steerFailure) throw new ClaudeCodeSteeringError(steerFailure, outcome)
   } catch (err) {
     primaryError = err
     hasPrimaryError = true

@@ -48,7 +48,7 @@ import {
   connectDatadog as verifyDatadogKeys,
 } from "@repo/lor/providers"
 import { decryptSecret, encryptSecret } from "@repo/utils/crypto"
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm"
 import { actCodeChanged, actCodeOf, checkActTarget } from "@/lib/act-target"
 import {
   githubAccountToken,
@@ -1984,19 +1984,46 @@ async function railwayRegistrations(
     .where(eq(railwayWebhook.connectionId, connectionId))
 }
 
+// Thrown under the lock when rows about to be removed have no committed
+// removing_since yet: the lock is let go, the intent committed, and the
+// locked step runs again.
+class RailwayRemovalIntentNeeded extends Error {
+  constructor(readonly rowIds: string[]) {
+    super("Railway webhook removal intent not committed")
+  }
+}
+
 // Every change to a connection's project webhooks (turning one on or off,
 // reconnecting, disconnecting) runs under this lock, so two requests can't
-// both create a rule or report a state that the other overwrote.
-function withRailwayWebhookLock<T>(
+// both create a rule or report a state that the other overwrote. The lock
+// holder only uses its own transaction client.
+async function withRailwayWebhookLock<T>(
   workspaceId: string,
   fn: (tx: Tx) => Promise<T>
 ): Promise<T> {
-  return db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:railway`}, 0))`
-    )
-    return fn(tx)
-  })
+  for (;;) {
+    try {
+      return await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:railway`}, 0))`
+        )
+        return fn(tx)
+      })
+    } catch (err) {
+      if (!(err instanceof RailwayRemovalIntentNeeded)) throw err
+      // Committed on its own, before Railway is asked: a later rollback
+      // cannot revive a rule Railway has already deleted.
+      await db
+        .update(railwayWebhook)
+        .set({ removingSince: new Date() })
+        .where(
+          and(
+            inArray(railwayWebhook.id, err.rowIds),
+            isNull(railwayWebhook.removingSince)
+          )
+        )
+    }
+  }
 }
 
 type RemoveRule = (ruleId: string) => Promise<void>
@@ -2010,20 +2037,19 @@ const removeWithToken =
 
 // Removes each registration: Railway's rule first, the row only once Railway
 // confirmed. A rule Railway didn't confirm removing keeps its row, marked
-// removing_since (the receiver ignores it), and is returned.
+// removing_since (the receiver ignores it), and is returned. Call it before
+// any other write in the locked step: it may restart that step.
 async function removeRailwayRegistrations(
   tx: Tx,
   rows: RailwayRegistration[],
   removers: RemoveRule[]
 ): Promise<RailwayRegistration[]> {
+  const unmarked = rows.filter((row) => row.removingSince === null)
+  if (unmarked.length > 0) {
+    throw new RailwayRemovalIntentNeeded(unmarked.map((row) => row.id))
+  }
   const failed: RailwayRegistration[] = []
   for (const row of rows) {
-    // Commit intent independently: a later transaction rollback cannot revive
-    // a rule Railway has already deleted.
-    await db
-      .update(railwayWebhook)
-      .set({ removingSince: row.removingSince ?? new Date() })
-      .where(eq(railwayWebhook.id, row.id))
     let removed = row.ruleId === null
     for (const remove of removers) {
       if (removed || !row.ruleId) break
@@ -2041,10 +2067,6 @@ async function removeRailwayRegistrations(
     if (removed) {
       await tx.delete(railwayWebhook).where(eq(railwayWebhook.id, row.id))
     } else {
-      await tx
-        .update(railwayWebhook)
-        .set({ removingSince: row.removingSince ?? new Date() })
-        .where(eq(railwayWebhook.id, row.id))
       failed.push(row)
     }
   }
@@ -2108,88 +2130,102 @@ export const connectRailway: AppRouteHandler<ConnectRailwayRoute> = async (
   if (beforeLock) {
     await getRailwayAccessToken(beforeLock.externalId).catch(() => null)
   }
-  const shared = await listRailwayProjectsWithToken(
-    result.plainAccessToken
-  ).catch((err) => {
-    logger.warn({ err }, "Railway projects unreadable at reconnect")
-    return null
-  })
+  // Read only when the same account reconnects, outside the lock; undefined
+  // until then. The lock rechecks the active row each time.
+  let shared:
+    | Awaited<ReturnType<typeof listRailwayProjectsWithToken>>
+    | null
+    | undefined
   const leftovers: RailwayRegistration[] = []
-  const ok = await withRailwayWebhookLock(workspace.id, async (tx) => {
-    const rows = await tx
-      .select({
-        id: integrationConnection.id,
-        externalId: integrationConnection.externalId,
-        accessToken: integrationConnection.accessToken,
-        webhookSecret: integrationConnection.webhookSecret,
-      })
-      .from(integrationConnection)
-      .where(
-        and(
-          eq(integrationConnection.workspaceId, workspace.id),
-          eq(integrationConnection.provider, "railway"),
-          eq(integrationConnection.status, "active")
+  let ok: boolean | undefined
+  while (ok === undefined) {
+    const attempt = await withRailwayWebhookLock(workspace.id, async (tx) => {
+      const rows = await tx
+        .select({
+          id: integrationConnection.id,
+          externalId: integrationConnection.externalId,
+          accessToken: integrationConnection.accessToken,
+          webhookSecret: integrationConnection.webhookSecret,
+        })
+        .from(integrationConnection)
+        .where(
+          and(
+            eq(integrationConnection.workspaceId, workspace.id),
+            eq(integrationConnection.provider, "railway"),
+            eq(integrationConnection.status, "active")
+          )
         )
-      )
-    const same = rows.find((row) => row.externalId === result.externalId)
-    const outgoing = rows.find((row) => row.externalId !== result.externalId)
+      const same = rows.find((row) => row.externalId === result.externalId)
+      const outgoing = rows.find((row) => row.externalId !== result.externalId)
+      if (same && shared === undefined) return { needsProjects: true } as const
 
-    // Same account: projects the person stopped sharing lose their webhook.
-    // Removed with the old token while it is still stored (the new one may not
-    // reach those projects), falling back to the new one. An incomplete list
-    // removes nothing: the receiver still hears only tracked projects.
-    // Another account: the old account's rules go, with its token, before the
-    // swap wipes it.
-    let removers: RemoveRule[] = []
-    let removeIf: ((row: RailwayRegistration) => boolean) | null = null
-    if (same) {
-      if (shared && !shared.truncated) {
-        const sharedIds = new Set(shared.projects.map((p) => p.id))
-        const oldToken = railwayCleanupToken(same.accessToken)
-        removers = [
-          ...(oldToken ? [removeWithToken(oldToken)] : []),
-          removeWithToken(result.plainAccessToken),
-        ]
-        removeIf = (row) => !sharedIds.has(row.projectId)
+      // Same account: projects the person stopped sharing lose their webhook.
+      // Removed with the old token while it is still stored (the new one may not
+      // reach those projects), falling back to the new one. An incomplete list
+      // removes nothing: the receiver still hears only tracked projects.
+      // Another account: the old account's rules go, with its token, before the
+      // swap wipes it.
+      let removers: RemoveRule[] = []
+      let removeIf: ((row: RailwayRegistration) => boolean) | null = null
+      if (same) {
+        if (shared && !shared.truncated) {
+          const sharedIds = new Set(shared.projects.map((p) => p.id))
+          const oldToken = railwayCleanupToken(same.accessToken)
+          removers = [
+            ...(oldToken ? [removeWithToken(oldToken)] : []),
+            removeWithToken(result.plainAccessToken),
+          ]
+          removeIf = (row) => !sharedIds.has(row.projectId)
+        }
+      } else if (outgoing) {
+        const outgoingToken = railwayCleanupToken(outgoing.accessToken)
+        removers = outgoingToken ? [removeWithToken(outgoingToken)] : []
+        removeIf = () => true
       }
-    } else if (outgoing) {
-      const outgoingToken = railwayCleanupToken(outgoing.accessToken)
-      removers = outgoingToken ? [removeWithToken(outgoingToken)] : []
-      removeIf = () => true
-    }
 
-    // A reconnect keeps the webhook secret its Railway rules already send.
-    const replace = () =>
-      replaceActiveConnection({
-        workspaceId: workspace.id,
-        provider: "railway",
-        connectedById: c.var.user.id,
-        externalId: result.externalId,
-        reclaimRevoked: true,
-        clearOnRevoke: OAUTH_TOKEN_WIPE,
-        values: {
-          accountLogin: result.accountLabel,
-          accessToken: result.accessToken,
-          refreshToken: result.refreshToken,
-          tokenExpiresAt: result.tokenExpiresAt,
-          scope: result.scope,
-          webhookSecret: result.webhookSecret,
-        },
-        preserveWebhookSecret: true,
-        tx,
-      })
-    const prior = same ?? outgoing
-    if (prior && removeIf) {
-      leftovers.push(
-        ...(await removeRailwayRegistrations(
+      // A reconnect keeps the webhook secret its Railway rules already send.
+      const replace = () =>
+        replaceActiveConnection({
+          workspaceId: workspace.id,
+          provider: "railway",
+          connectedById: c.var.user.id,
+          externalId: result.externalId,
+          reclaimRevoked: true,
+          clearOnRevoke: OAUTH_TOKEN_WIPE,
+          values: {
+            accountLogin: result.accountLabel,
+            accessToken: result.accessToken,
+            refreshToken: result.refreshToken,
+            tokenExpiresAt: result.tokenExpiresAt,
+            scope: result.scope,
+            webhookSecret: result.webhookSecret,
+          },
+          preserveWebhookSecret: true,
           tx,
-          (await railwayRegistrations(prior.id, tx)).filter(removeIf),
-          removers
-        ))
-      )
+        })
+      const prior = same ?? outgoing
+      const failed =
+        prior && removeIf
+          ? await removeRailwayRegistrations(
+              tx,
+              (await railwayRegistrations(prior.id, tx)).filter(removeIf),
+              removers
+            )
+          : []
+      return { ok: await replace(), failed }
+    })
+    if ("needsProjects" in attempt) {
+      shared = await listRailwayProjectsWithToken(
+        result.plainAccessToken
+      ).catch((err) => {
+        logger.warn({ err }, "Railway projects unreadable at reconnect")
+        return null
+      })
+      continue
     }
-    return replace()
-  })
+    leftovers.push(...attempt.failed)
+    ok = attempt.ok
+  }
   if (!ok) {
     return c.json(
       {

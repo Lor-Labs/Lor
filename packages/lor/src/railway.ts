@@ -243,23 +243,28 @@ async function statefulReason(
 // A model flag is not consent. Either the paused tool itself was approved,
 // or a discretionary request with the exact action+target was approved in this
 // run. The worker has checked the resolver and claimed that decision for it.
-async function hasConfirmation(
+// Claimed atomically (executed_at) before Railway is called, so one approval
+// authorizes at most one write attempt whatever its outcome; null: none left.
+async function claimConfirmation(
   context: z.infer<typeof railwayContext>,
   toolCallId: string,
   toolName: string,
   action: string
 ): Promise<string | null> {
   if (!context.workspaceId || !context.runId) return null
-  const row = await db
+  const unused = and(
+    eq(schema.approval.workspaceId, context.workspaceId),
+    eq(schema.approval.consumedByRunId, context.runId),
+    eq(schema.approval.status, "approved"),
+    isNotNull(schema.approval.resolvedBy),
+    isNull(schema.approval.executedAt)
+  )
+  const candidates = await db
     .select({ id: schema.approval.id })
     .from(schema.approval)
     .where(
       and(
-        eq(schema.approval.workspaceId, context.workspaceId),
-        eq(schema.approval.consumedByRunId, context.runId),
-        eq(schema.approval.status, "approved"),
-        isNotNull(schema.approval.resolvedBy),
-        isNull(schema.approval.executedAt),
+        unused,
         or(
           and(
             eq(schema.approval.kind, "policy"),
@@ -273,9 +278,16 @@ async function hasConfirmation(
         )
       )
     )
-    .limit(1)
-    .then((rows) => rows[0])
-  return row?.id ?? null
+    .limit(5)
+  for (const candidate of candidates) {
+    const claimed = await db
+      .update(schema.approval)
+      .set({ executedAt: new Date() })
+      .where(and(eq(schema.approval.id, candidate.id), unused))
+      .returning({ id: schema.approval.id })
+    if (claimed[0]) return claimed[0].id
+  }
+  return null
 }
 
 function needsConfirmation(service: string, reason: string, action: string) {
@@ -298,31 +310,21 @@ const confirmDatabaseInput = z
   )
 
 // One write mutation, never retried automatically: a timeout or 5xx may
-// follow an applied change. Railway returns true when it accepted it.
+// follow an applied change. Railway returns true when it accepted it. A
+// claimed approval stays spent on every outcome.
 async function runWrite(
   externalId: string,
   query: string,
   variables: Record<string, unknown>,
-  field: string,
-  approvalId: string | null = null
+  field: string
 ): Promise<{ ok: true } | { error: string; outcome: "failed" | "unknown" }> {
-  let applied = false
   try {
     const data = await railwayGraphql<Record<string, unknown>>(
       externalId,
       query,
       variables
     )
-    if (data[field] === true) {
-      applied = true
-      if (approvalId) {
-        await db
-          .update(schema.approval)
-          .set({ executedAt: new Date() })
-          .where(eq(schema.approval.id, approvalId))
-      }
-      return { ok: true }
-    }
+    if (data[field] === true) return { ok: true }
     if (data[field] === false) {
       return { error: "Railway declined the change.", outcome: "failed" }
     }
@@ -332,9 +334,9 @@ async function runWrite(
       outcome: "unknown",
     }
   } catch (err) {
-    if (applied || (err instanceof RailwayApiError && err.unknownOutcome)) {
+    if (err instanceof RailwayApiError && err.unknownOutcome) {
       return {
-        error: `${err instanceof Error ? err.message : "Saving the approval receipt failed."} The change may or may not have applied. Check the service's latest deployment with list_railway_deployments before doing anything else; do not automatically repeat this action.`,
+        error: `${err.message} The change may or may not have applied. Check the service's latest deployment with list_railway_deployments before doing anything else; do not automatically repeat this action.`,
         outcome: "unknown",
       }
     }
@@ -971,7 +973,7 @@ export const railwayTools = {
       }
       const action = `railway_restart:${target.deployment.id}`
       const approvalId = target.reason
-        ? await hasConfirmation(
+        ? await claimConfirmation(
             context,
             toolCallId,
             "restart_railway_service",
@@ -989,8 +991,7 @@ export const railwayTools = {
         context.externalId,
         "mutation LorRailwayRestart($id: String!) { deploymentRestart(id: $id) }",
         { id: target.deployment.id },
-        "deploymentRestart",
-        approvalId
+        "deploymentRestart"
       )
       if (!("ok" in written)) return written
       return {
@@ -1039,7 +1040,7 @@ export const railwayTools = {
       }
       const action = `railway_redeploy:${input.serviceId}:${input.environmentId}`
       const approvalId = reason
-        ? await hasConfirmation(
+        ? await claimConfirmation(
             context,
             toolCallId,
             "redeploy_railway_service",
@@ -1055,8 +1056,7 @@ export const railwayTools = {
           serviceInstanceRedeploy(serviceId: $serviceId, environmentId: $environmentId)
         }`,
         { serviceId: input.serviceId, environmentId: input.environmentId },
-        "serviceInstanceRedeploy",
-        approvalId
+        "serviceInstanceRedeploy"
       )
       if (!("ok" in written)) return written
       return {
@@ -1117,7 +1117,7 @@ export const railwayTools = {
       }
       const action = `railway_rollback:${deployment.id}`
       const approvalId = reason
-        ? await hasConfirmation(
+        ? await claimConfirmation(
             context,
             toolCallId,
             "rollback_railway_deployment",
@@ -1133,8 +1133,7 @@ export const railwayTools = {
         context.externalId,
         "mutation LorRailwayRollback($id: String!) { deploymentRollback(id: $id) }",
         { id: deployment.id },
-        "deploymentRollback",
-        approvalId
+        "deploymentRollback"
       )
       if (!("ok" in written)) return written
       return {

@@ -10,13 +10,13 @@ import {
 import { LOR_USER_ID } from "@repo/db/constants"
 import { findAgentSessionByThreadRoot } from "@repo/db/queries/agent-sessions"
 import { agentAuthorId } from "@repo/db/queries/agents"
-import { harnessKeyPickPays } from "@repo/db/queries/inference"
 import { hasPersonalAccount } from "@repo/db/queries/personal-accounts"
 import { canSeeSessionChat } from "@repo/db/queries/session-chat-access"
 import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
 import type { AgentSession, ForwardedMessage } from "@repo/db/schema"
 import { type CreateSessionArgs, createSession } from "@repo/lor/agent-sessions"
 import { validateMessageAttachments } from "@repo/lor/attachment-storage"
+import { harnessKeyPickPays } from "@repo/lor/byok"
 import {
   buildReactionNotification,
   channelEventContent,

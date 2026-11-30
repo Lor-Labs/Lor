@@ -2,8 +2,6 @@ import { randomUUID } from "node:crypto"
 import { readServerEnv } from "@repo/env/server-fields"
 import { decryptSecret, encryptSecret } from "@repo/utils/crypto"
 import {
-  harnessKeyPick,
-  harnessKeyProblem,
   type InferenceCredential,
   type InferenceFunding,
   type InferenceKeyConfig,
@@ -72,21 +70,6 @@ export async function workspaceInferenceKeyRef(
     .then((rows) => rows[0])
   const config = row ? (row.config ?? legacyConfig(provider)) : null
   return row && config ? { keyId: row.keyId, config } : null
-}
-
-// Whether a session's model pick runs on a saved provider instead of the
-// sender's own Claude or ChatGPT plan: a "key:…" pick for a provider that
-// coding agent can use and the workspace set up (LOR-190). The model itself
-// is checked when the turn's funding is pinned.
-export async function harnessKeyPickPays(
-  workspaceId: string,
-  harness: string,
-  pick: string | null | undefined
-) {
-  const picked = harnessKeyPick(harness, pick)
-  if (!picked) return false
-  const key = await workspaceInferenceKeyRef(workspaceId, picked.provider)
-  return Boolean(key && !harnessKeyProblem(key.config))
 }
 
 // Rows saved before config existed are Anthropic/OpenAI keys.

@@ -78,7 +78,8 @@ export const approval = pgTable(
       onDelete: "set null",
     }),
     resolvedAt: timestamp("resolved_at"),
-    // Successful stateful writes consume the authorization, retaining its audit.
+    // Spent by a stateful write (Railway) when its attempt starts, before the
+    // provider is called: whatever the outcome, it authorizes no second write.
     executedAt: timestamp("executed_at"),
     // Rejected because someone sent a new message instead of deciding, not
     // by a person's explicit reject.

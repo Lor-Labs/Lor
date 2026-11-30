@@ -205,7 +205,13 @@ function NewSessionComposer({
   // With no plan and the models still loading, whether the picked model is
   // a workspace AI provider's is not known yet: nothing sends, and the
   // connect notice waits for the answer.
-  const payerUnknown = (noClaude || noChatgpt) && modelsPending
+  // The accounts still loading block the send too, unless the loaded model
+  // is one a workspace AI provider pays for.
+  const keyPays = !modelsPending && Boolean(modelChoice.option?.keyProvider)
+  const accountsPending =
+    (claudeCode || harness === "codex") && accounts === undefined && !keyPays
+  const payerUnknown =
+    ((noClaude || noChatgpt) && modelsPending) || accountsPending
   const sessionStart = useSessionStart({ workspaceSlug, channel })
   const { handleSend } = useMessageSending({
     socket,

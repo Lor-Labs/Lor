@@ -413,10 +413,10 @@ export function ThreadView({
     scope: modelScope,
   })
   // With no plan, the picker offers only models a workspace AI provider pays
-  // for (LOR-190), and those are answered. Unknown while the models load.
+  // for (LOR-190), and those are answered. People-only until the models load
+  // and offer one.
   const withoutSubscription =
     withoutPlan &&
-    (modelChoice.catalog !== undefined || modelChoice.catalogFailed) &&
     !modelChoice.catalog?.models.some((model) => model.keyProvider !== null)
   // The session's agent answers this person's messages, which carry the
   // model, effort and fast mode picked in the composer.

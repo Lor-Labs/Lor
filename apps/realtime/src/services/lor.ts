@@ -10,9 +10,9 @@ import {
   schema,
 } from "@repo/db"
 import { assertHostedHarness } from "@repo/db/queries/beta-access"
-import { harnessKeyPickPays } from "@repo/db/queries/inference"
 import { hasPersonalAccount } from "@repo/db/queries/personal-accounts"
 import { env } from "@repo/env/server"
+import { harnessKeyPickPays } from "@repo/lor/byok"
 import { allowedCodeRepo, isSafeBranch } from "@repo/lor/code-repo"
 import { environmentForRepo } from "@repo/lor/dev-env/environments"
 import { extractDirectMentionUserIds } from "@repo/messaging"
