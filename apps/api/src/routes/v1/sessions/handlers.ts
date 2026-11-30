@@ -72,7 +72,10 @@ import {
   openTerminal,
 } from "@repo/lor/dev-env/terminal"
 import { updateSessionCard } from "@repo/lor/discord-sessions"
-import { sessionPullRequestReview } from "@repo/lor/pr-reviews"
+import {
+  githubErrorDetails,
+  sessionPullRequestReview,
+} from "@repo/lor/pr-reviews"
 import {
   BranchRefusedError,
   forkSession,
@@ -359,7 +362,18 @@ export const getSessionReview: AppRouteHandler<GetSessionReviewRoute> = async (
     const review = await sessionPullRequestReview(row.session)
     return c.json({ review }, HttpStatusCodes.OK)
   } catch (err) {
-    logger.warn({ err, sessionId }, "Pull request review read failed")
+    // Error level so Better Stack Errors gets the cause, not only the 500
+    // request line (warn is never reported).
+    logger.error(
+      {
+        err,
+        sessionId,
+        repo: row.session.repoFullName,
+        branch: row.session.newBranch,
+        ...githubErrorDetails(err),
+      },
+      "Pull request review read failed"
+    )
     return c.json(
       {
         success: false as const,

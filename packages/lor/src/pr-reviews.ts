@@ -9,6 +9,7 @@ import {
 export {
   fetchBranchPullRequest,
   fetchCommitChecks,
+  githubErrorDetails,
   reviewStartsThreads,
 } from "./providers/github"
 

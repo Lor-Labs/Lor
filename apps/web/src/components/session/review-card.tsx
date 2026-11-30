@@ -70,6 +70,8 @@ export function ReviewCard({ message }: { message: Message }) {
     data: review,
     isPending,
     isError,
+    isFetching,
+    refetch,
   } = useSessionReview(payload.sessionId, threadRootId)
   const own = review?.reviews.find((item) => item.id === payload.reviewId)
   const threads =
@@ -156,9 +158,17 @@ export function ReviewCard({ message }: { message: Message }) {
             {isPending ? (
               <Skeleton className="mx-2 my-1 h-4 w-48" />
             ) : isError ? (
-              <p className="px-2 py-1 text-muted-foreground text-xs">
+              <div className="flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs">
                 Couldn't load the review from GitHub
-              </p>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={isFetching}
+                  onClick={() => void refetch()}
+                >
+                  {isFetching ? "Retrying…" : "Retry"}
+                </Button>
+              </div>
             ) : !review ? (
               <p className="px-2 py-1 text-muted-foreground text-xs">
                 The pull request isn't available

@@ -487,6 +487,8 @@ function SessionReviewSection({
     data: review,
     isPending,
     isError,
+    isFetching,
+    refetch,
   } = useSessionReview(sessionId, threadRootId)
   const threads = review?.threads ?? []
   const open = threads.filter((thread) => !thread.resolved)
@@ -516,7 +518,17 @@ function SessionReviewSection({
       {isPending ? (
         <PanelEmpty>Loading…</PanelEmpty>
       ) : isError ? (
-        <PanelEmpty>Couldn't load from GitHub</PanelEmpty>
+        <div className="flex items-center gap-2">
+          <PanelEmpty>Couldn't load from GitHub</PanelEmpty>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+          >
+            {isFetching ? "Retrying…" : "Retry"}
+          </Button>
+        </div>
       ) : !review ? (
         <PanelEmpty>No pull request yet</PanelEmpty>
       ) : (

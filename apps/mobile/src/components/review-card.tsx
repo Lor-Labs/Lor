@@ -357,6 +357,8 @@ export function ReviewCard({ message }: { message: Message }) {
     data: review,
     isPending,
     isError,
+    isFetching,
+    refetch,
   } = useSessionReview(payload.sessionId, threadRootId)
   const fix = useFixWithLor(threadRootId, review?.pullRequest)
   const own = review?.reviews.find((item) => item.id === payload.reviewId)
@@ -440,9 +442,21 @@ export function ReviewCard({ message }: { message: Message }) {
             {isPending ? (
               <Skeleton className="m-three h-4 w-48" />
             ) : isError ? (
-              <Text className="p-three text-[13px] text-muted">
-                Couldn't load the review from GitHub
-              </Text>
+              <View className="flex-row items-center gap-two p-three">
+                <Text className="flex-1 text-[13px] text-muted">
+                  Couldn't load the review from GitHub
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={isFetching}
+                  onPress={() => void refetch()}
+                  hitSlop={8}
+                >
+                  <Text className="text-[13px] font-medium text-foreground">
+                    {isFetching ? "Retrying…" : "Retry"}
+                  </Text>
+                </Pressable>
+              </View>
             ) : !review ? (
               <Text className="p-three text-[13px] text-muted">
                 The pull request isn't available
