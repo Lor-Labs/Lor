@@ -838,12 +838,14 @@ export function SessionDocument({
             className={cn("flex min-h-0 flex-1 flex-col", cover && "invisible")}
           >
             <MessageScroller className="min-h-0 flex-1">
+              {/* Native scroll anchoring stays on: images and link previews
+              load after layout with no reserved height, and without it each
+              one above the reader pushed the transcript down (LOR-195). */}
               <MessageScrollerViewport
                 ref={scrollRef}
                 onPointerDown={scroll.onReaderPointerDown}
                 reconcileFollowOutput
                 followOutputThreshold={64}
-                className="[overflow-anchor:none]"
                 aria-label="Session messages"
               >
                 <MessageScrollerContent
@@ -891,7 +893,7 @@ export function SessionDocument({
                   {showInputLine && (
                     <div
                       ref={setInputLineElement}
-                      className="sticky bottom-0 z-30 bg-background pt-3"
+                      className="sticky bottom-0 z-30 bg-background pt-3 [overflow-anchor:none]"
                     >
                       {jumpToLatest("bottom-full mb-2")}
                       {composer}
