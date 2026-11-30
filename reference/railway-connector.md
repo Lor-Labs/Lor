@@ -167,7 +167,8 @@ What was checked is listed at the end.
     `{ error, outcome: "unknown" }`, telling the agent to check the deployment
     and never repeat automatically, as Attio does.
   - All three are in `SIDE_EFFECT_TOOLS`: a retried step replays them, and
-    `export_tool_result` refuses them.
+    `export_tool_result` refuses them. An identical call made while one is
+    running in the same run joins it instead of running again.
 
 Also part of the tools wiring:
 - The prompt line `RAILWAY_PROMPT_LINE` is in `packages/lor/src/index.ts`,
@@ -188,7 +189,11 @@ Also part of the tools wiring:
     the "by hand" panel lists untracked projects; marking one sends
     `manual: true`, which tracks it without creating a rule.
   - A rule created before a failed save is kept until the database says
-    whether the save landed, then deleted only if no row has it.
+    whether the save landed, then deleted only if no row has it (with a token
+    taken before the change, so a disconnect in between doesn't block it). If
+    Railway keeps it, the error tells the manager to remove it by hand.
+  - Turning off a project whose webhook was made by hand warns that Lor
+    doesn't remove it: delete it in Railway's Settings → Webhooks.
 - **Switching a project off** removes Railway's rule first. The row goes only
   once Railway confirmed.
   - Otherwise the row stays with `removing_since` set: it is ignored by the
@@ -198,8 +203,10 @@ Also part of the tools wiring:
   Railway kept are named in a warning toast.
 - **Serialized:** every change runs under a per-connection advisory lock
   (`railway-webhook:<connectionId>`) and returns the saved state. Turning a
-  project on rechecks under the lock that the connection is still active, and
-  disconnect deletes the connection under the same lock.
+  project on rechecks under the lock that the connection is still active and
+  reads its secret there. Disconnect deletes the connection under the same
+  lock, and a reconnect holds the prior connection's lock through cleanup and
+  the credential swap.
 
 **Receiver** (`apps/api/src/routes/v1/integrations/railway/index.ts`,
 `POST /v1/integrations/railway/webhook/{connectionId}`):
@@ -219,12 +226,17 @@ Also part of the tools wiring:
 5. **No dropped alerts:**
    - An in-flight Redis lock (120 s) holds one delivery per event. It carries a
      per-attempt token: it is renewed while dispatching and released only by
-     its owner (compare-and-delete).
+     its owner (compare-and-delete). `done` is checked again once the claim is
+     taken, and a failed read of the retry state answers 503 instead of
+     delivering again.
    - The listeners that already have the event are kept in a Redis set and
      skipped on Railway's retry, and the card posted to each chat is kept and
      reused (`retry` in `dispatchConnectorEvent`), so a retry never posts or
-     pings twice. On a retry, a listener that needs a card does no inbox or
-     Act work until it has one.
+     pings twice. Saved cards are scoped to the Railway type, so an
+     `oom_killed` retry never reuses a "crashed" card. On a retry, a listener
+     that needs a card does no inbox or Act work until it has one, and its
+     inbox note is keyed by a per-event id (Redis, until the event is done),
+     so a retry reuses the note an earlier attempt added and still flushes it.
    - If any listener's card, delivery log, inbox or Act run failed
      (`DispatchOutcome.failed`, new in `connector-triggers.ts`), the lock is
      released and Railway gets a 503, so it retries.

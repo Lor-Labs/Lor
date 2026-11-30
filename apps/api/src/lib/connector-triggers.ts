@@ -58,7 +58,7 @@ export type DispatchOutcome = {
   // The Act run id, when the Act effect started.
   acted: string | null
   // Listeners (trigger ids) that have the event: delivered, or turned away
-  // by their filter. A caller that retries can skip these (skipTriggerIds).
+  // by their filter. A caller that retries skips these (`retry.delivered`).
   delivered: string[]
   // Listeners whose card, delivery log, inbox or Act run failed.
   failed: string[]
@@ -120,6 +120,9 @@ type DispatchInput = {
   retry?: {
     delivered: ReadonlySet<string>
     cards: ReadonlyMap<string, TriggerSourceMessage>
+    // Stable across attempts of one event: keys each listener's inbox note,
+    // so a retry reuses the note an earlier attempt added.
+    eventId?: string
   }
 }
 
@@ -340,6 +343,9 @@ async function deliverToListener(
       event: input.event,
       body: inboxBody(input),
       cardMessageId: postedMessageId,
+      noteId: input.retry?.eventId
+        ? `${input.retry.eventId}:${target.trigger.id}`
+        : null,
     }).catch((err) => {
       logger.error(
         { err, triggerId: target.trigger.id, deliveryId: delivery.id },
@@ -520,6 +526,8 @@ async function deliverToInbox(input: {
   event: string
   body: string
   cardMessageId: string | null
+  // Stable note identity across retries; else the delivery id.
+  noteId: string | null
 }): Promise<string> {
   const { trigger } = input
   const note = triggerInboxNote({
@@ -551,13 +559,15 @@ async function deliverToInbox(input: {
     channelId: input.channelId,
     conversationId,
     source: "trigger",
-    sourceId: input.deliveryId,
+    sourceId: input.noteId ?? input.deliveryId,
     deliveryId: input.deliveryId,
     lane,
     note,
   })
-  if (added && lane === "wake") {
-    await flushAgentInbox(added, AGENT_INBOX_BATCH_MS)
+  // A retry whose note already exists (its earlier flush failed) still
+  // flushes it.
+  if (lane === "wake" && (added || input.noteId)) {
+    await flushAgentInbox(added ?? conversationId, AGENT_INBOX_BATCH_MS)
   }
   return lane
 }

@@ -105,6 +105,10 @@ export function guardTools<T extends Record<string, unknown>>(
 ): { tools: T; guard: ToolGuard } {
   const perCallBytes = env.AGENT_RUN_MAX_TOOL_OUTPUT_BYTES_PER_CALL
   let stepBytes = 0
+  // Side-effecting calls in flight, by execution key: an identical call made
+  // while one runs (the same call twice in one step) waits for it and gets
+  // its result instead of running the action again.
+  const inFlight = new Map<string, Promise<unknown>>()
 
   const guard: ToolGuard = {
     takeStepBytes: () => {
@@ -133,6 +137,25 @@ export function guardTools<T extends Record<string, unknown>>(
             return cached
           }
         }
+        const running = key ? inFlight.get(key) : undefined
+        if (running) {
+          logger.info({ tool: name }, "Tool call joined an identical one")
+          return running
+        }
+        const run = runGuarded(original, input, options)
+        if (key) {
+          inFlight.set(key, run)
+          void run.finally(() => inFlight.delete(key)).catch(() => {})
+        }
+        return run
+      }
+      const runGuarded = async (
+        original: AnyToolExecute,
+        input: unknown,
+        options: unknown
+      ) => {
+        const sideEffect = SIDE_EFFECT_TOOLS.has(name)
+        const key = sideEffect ? toolExecutionKey(name, input) : null
         let output = await original(input, options)
         // Preserve the execution outcome even if the receipt exceeds the cap.
         const failed =

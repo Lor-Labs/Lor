@@ -38,6 +38,16 @@ export function RailwayWebhookSetup({
   workspaceSlug: string
 }) {
   const queryClient = useQueryClient()
+  // Projects with a change in flight: one mutation's state only describes its
+  // latest call, so several projects changing at once are tracked here.
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set())
+  const setProjectPending = (projectId: string, busy: boolean) =>
+    setPending((prev) => {
+      const next = new Set(prev)
+      if (busy) next.add(projectId)
+      else next.delete(projectId)
+      return next
+    })
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: projectsKey(workspaceSlug),
     queryFn: async () => {
@@ -71,11 +81,16 @@ export function RailwayWebhookSetup({
       }
       return res.json()
     },
+    onMutate: (input) => setProjectPending(input.projectId, true),
     onSuccess: (result) => {
       if ("warning" in result && result.warning) toast.warning(result.warning)
     },
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: projectsKey(workspaceSlug) }),
+    onSettled: async (_result, _error, input) => {
+      await queryClient.invalidateQueries({
+        queryKey: projectsKey(workspaceSlug),
+      })
+      setProjectPending(input.projectId, false)
+    },
     onError: (error) => toast.error(error.message),
   })
 
@@ -138,8 +153,7 @@ export function RailwayWebhookSetup({
           {data.projects.length > 0 ? (
             <SettingsGroup>
               {data.projects.map((project) => {
-                const busy =
-                  toggle.isPending && toggle.variables?.projectId === project.id
+                const busy = pending.has(project.id)
                 return (
                   <div
                     key={project.id}
@@ -219,11 +233,7 @@ export function RailwayWebhookSetup({
                 ? data.projects.filter((p) => p.webhook === null)
                 : []
             }
-            marking={
-              toggle.isPending && toggle.variables?.manual
-                ? toggle.variables.projectId
-                : null
-            }
+            pending={pending}
             onMark={(projectId) =>
               toggle.mutate({
                 projectId,
@@ -286,7 +296,7 @@ function ManualSetup({
   headerName,
   open: initiallyOpen,
   untracked,
-  marking,
+  pending,
   onMark,
 }: {
   workspaceSlug: string
@@ -294,7 +304,7 @@ function ManualSetup({
   headerName: string
   open: boolean
   untracked: { id: string; name: string }[]
-  marking: string | null
+  pending: ReadonlySet<string>
   onMark: (projectId: string) => void
 }) {
   const [open, setOpen] = useState(initiallyOpen)
@@ -361,10 +371,10 @@ function ManualSetup({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={marking !== null}
+                disabled={pending.has(project.id)}
                 onClick={() => onMark(project.id)}
               >
-                {marking === project.id && <Spinner className="size-3.5" />}
+                {pending.has(project.id) && <Spinner className="size-3.5" />}
                 {project.name}
               </Button>
             ))}
@@ -373,7 +383,9 @@ function ManualSetup({
       )}
       <p className="text-xs text-muted-foreground">
         Press <strong>Test Webhook</strong> in Railway; the status above changes
-        when Lor receives it.
+        when Lor receives it. Lor only removes webhooks it made: if you turn
+        such a project off later, delete its webhook in Railway's Settings →
+        Webhooks yourself.
       </p>
     </div>
   )
