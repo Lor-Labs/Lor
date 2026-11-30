@@ -8,6 +8,7 @@ import {
   LOR_USER_ID,
   ne,
   or,
+  pgSafe,
   schema,
   sql,
 } from "@repo/db"
@@ -781,18 +782,44 @@ export function createLorRespondProcessor(
             // One paragraph, so clients can split it from the kept output
             // (splitFailedReply).
             const failureDelta = `${streamedContent ? "\n\n" : ""}${failureText.replace(/\n{2,}/g, "\n").trim()}`
-            await db
-              .update(schema.message)
-              .set({
-                content: streamedContent + failureDelta,
-                status: "failed",
-                lorToolCalls: toolCalls,
-                lorReasoning: reasoning || null,
-                lorReasoningSegments: reasoningSegments,
-                lorMemories: remembered,
-              })
-              .where(eq(schema.message.id, lorMessageId))
-              .catch(() => {})
+            try {
+              await db
+                .update(schema.message)
+                .set(
+                  pgSafe({
+                    content: streamedContent + failureDelta,
+                    status: "failed" as const,
+                    lorToolCalls: toolCalls,
+                    lorReasoning: reasoning || null,
+                    lorReasoningSegments: reasoningSegments,
+                    lorMemories: remembered,
+                  })
+                )
+                .where(eq(schema.message.id, lorMessageId))
+            } catch (err) {
+              // Last resort: settle the row as failed without the trail, so
+              // it never stays "streaming".
+              logger.error(
+                { err, lorMessageId },
+                "Saving the failed Lor reply failed; saving the notice only"
+              )
+              await db
+                .update(schema.message)
+                .set({
+                  content: failureDelta.trim(),
+                  status: "failed",
+                  lorToolCalls: [],
+                  lorReasoning: null,
+                  lorReasoningSegments: [],
+                })
+                .where(eq(schema.message.id, lorMessageId))
+                .catch((fallbackErr) =>
+                  logger.error(
+                    { err: fallbackErr, lorMessageId },
+                    "Saving the Lor failure notice failed"
+                  )
+                )
+            }
             emit(failureDelta, true, "failed")
           }
           try {
@@ -1723,14 +1750,16 @@ export function createLorRespondProcessor(
               try {
                 await db
                   .update(schema.message)
-                  .set({
-                    content,
-                    status: "complete",
-                    lorToolCalls: toolCalls,
-                    lorReasoning: reasoning || null,
-                    lorReasoningSegments: reasoningSegments,
-                    lorMemories: remembered,
-                  })
+                  .set(
+                    pgSafe({
+                      content,
+                      status: "complete" as const,
+                      lorToolCalls: toolCalls,
+                      lorReasoning: reasoning || null,
+                      lorReasoningSegments: reasoningSegments,
+                      lorMemories: remembered,
+                    })
+                  )
                   .where(eq(schema.message.id, lorMessageId))
               } catch (persistErr) {
                 // Same recovery as a failed save of a finished reply.
@@ -1922,16 +1951,18 @@ export function createLorRespondProcessor(
 
             await db
               .update(schema.message)
-              .set({
-                content: finalText,
-                status: "complete",
-                lorToolCalls: persistedToolCalls,
-                lorReasoning: reasoning || null,
-                lorReasoningSegments: persistedReasoningSegments,
-                // Explicit "remember this" saves so far; write-back may add more
-                // after this and re-persists then.
-                lorMemories: remembered,
-              })
+              .set(
+                pgSafe({
+                  content: finalText,
+                  status: "complete" as const,
+                  lorToolCalls: persistedToolCalls,
+                  lorReasoning: reasoning || null,
+                  lorReasoningSegments: persistedReasoningSegments,
+                  // Explicit "remember this" saves so far; write-back may add
+                  // more after this and re-persists then.
+                  lorMemories: remembered,
+                })
+              )
               .where(eq(schema.message.id, lorMessageId))
           } catch (err) {
             logger.error(
@@ -2182,7 +2213,7 @@ export function createLorRespondProcessor(
             if (remembered.length > 0) {
               await db
                 .update(schema.message)
-                .set({ lorMemories: remembered })
+                .set({ lorMemories: pgSafe(remembered) })
                 .where(eq(schema.message.id, lorMessageId))
                 .catch((err) =>
                   logger.error(

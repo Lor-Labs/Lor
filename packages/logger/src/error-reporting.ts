@@ -3,6 +3,11 @@ import * as Sentry from "@sentry/node-core/light"
 import type { LogFn } from "pino"
 import { getAllContext } from "./context.js"
 import {
+  postgresErrorFields,
+  replaceQueryMessage,
+  withoutQueryParams,
+} from "./db-error.js"
+import {
   errorAlertsEnabled,
   flushErrorAlerts,
   initErrorAlerts,
@@ -174,13 +179,6 @@ function errorParts(
   return { name, message: error.message, stack }
 }
 
-// Drizzle query errors end with the bound values ("\nparams: …"), which can
-// hold customer data.
-function withoutQueryParams(message: string): string {
-  const index = message.indexOf("\nparams:")
-  return index === -1 ? message : message.slice(0, index)
-}
-
 // Runs before Pino serializes Errors, preserving their original stack traces.
 export function reportLog(
   args: Parameters<LogFn>,
@@ -205,7 +203,16 @@ export function reportLog(
     const error = isNativeError(first)
       ? first
       : (fields.err ?? fields.error ?? bindings.err ?? bindings.error)
-    const parts = errorParts(error)
+    const raw = errorParts(error)
+    // Drizzle errors: no bound params; the Postgres error from `cause`
+    // joins the message so error groups name the real failure.
+    const db = postgresErrorFields(error)
+    const dbSummary = db?.code ? ` [${db.code}] ${db.message ?? ""}` : ""
+    const parts = raw && {
+      name: raw.name,
+      message: `${withoutQueryParams(raw.message)}${dbSummary}`.trimEnd(),
+      stack: raw.stack && replaceQueryMessage(raw.stack, raw.message),
+    }
     const response = fields.res
     const context = operationContext({
       ...bindings,
@@ -223,7 +230,7 @@ export function reportLog(
         title: scrubText(withoutQueryParams(message)),
         error: parts && {
           name: parts.name,
-          message: scrubText(withoutQueryParams(parts.message)),
+          message: scrubText(parts.message),
           stack: parts.stack && scrubText(parts.stack),
         },
         context: scrub(context) as Record<string, string | number>,
@@ -235,10 +242,11 @@ export function reportLog(
     const captureContext = {
       level: level >= 60 ? ("fatal" as const) : ("error" as const),
       tags: { logger: String(bindings.service ?? service) },
-      contexts: { operation: context },
+      contexts: { operation: context, ...(db ? { postgres: db } : {}) },
       extra: { logMessage: message },
     }
-    if (isNativeError(error) || typeof error === "string") {
+    const rebuilt = parts && (db || parts.message !== raw?.message)
+    if (!rebuilt && (isNativeError(error) || typeof error === "string")) {
       Sentry.captureException(error, captureContext)
     } else if (parts) {
       const exception = new Error(parts.message)
