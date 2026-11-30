@@ -68,7 +68,8 @@ sidebar, and "Fix with Lor" on each comment.
   PR #231", state, comment count, Collapse. Expanded: one row per comment of
   that review, with file and line (opens the Changes panel diff at the line),
   the finding, Outdated and Resolved marks (resolved rows dimmed), "Fix with
-  Lor", and "Fix all open" in the header.
+  Lor" on the row's hover (always shown on touch), and one "Fix all with Lor"
+  in the header (2026-11-30, LOR-188).
 - **Sidebar Review section** (Details tab, `session-work-panel.tsx`, beside
   Touched; or its own section in `session-changes-panel.tsx`, decide in step
   3): every unresolved thread across reviews, newest review first, resolved
@@ -105,12 +106,16 @@ sidebar, and "Fix with Lor" on each comment.
   Review section (`session-work-panel.tsx`), live refresh
   (`use-session-review.ts`). `postSessionEvent` moved to
   `apps/api/src/lib/session-events.ts`.
-- [x] **4. Fix with Lor.** Per comment and Fix all open, put in the session
-  composer after @Lor as plain lines, no Markdown parsing, each comment
+- [x] **4. Fix with Lor.** Per comment and Fix all with Lor, put in the
+  session composer as plain lines with no mention (an agent mentioned in a
+  session joins it, LOR-188), no Markdown parsing, each comment
   between start and end lines with a random tag (`lib/session-composer-inbox.ts`,
   `composerDraft.lines` in `message-input.tsx`; the composer has no
-  blockquotes, so `>` quoting did not survive sending). Bots' prompts only; a
-  bot review's own prompt adds "Fix the whole review with Lor" on its card.
+  blockquotes, so `>` quoting did not survive sending). Bots' prompts only,
+  without their HTML wrapper and boilerplate (CodeRabbit's own preamble and
+  CLI ad, Greptile's closing lines). On a bot review with its own prompt for
+  the whole review, the card's Fix all with Lor sends that prompt instead of
+  the open comments, since it also covers findings with no thread.
 - [x] **5. Checks (2026-11-26).** CI on the pull request's head commit,
   beside reviews. `fetchCommitChecks` (`packages/lor/src/providers/github.ts`)
   reads check runs and commit statuses; `GET /v1/sessions/{id}/review` returns

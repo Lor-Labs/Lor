@@ -548,7 +548,7 @@ function SessionReviewSection({
               }
             >
               <HugeiconsIcon icon={AiMagicIcon} className="size-3.5" />
-              Fix all open
+              Fix all with Lor
             </Button>
           )}
           {shown.map((thread) => (

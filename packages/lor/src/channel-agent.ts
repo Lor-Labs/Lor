@@ -11,7 +11,12 @@ import { tool } from "ai"
 import { z } from "zod"
 import type { DbTransaction } from "./retrieval"
 import type { ApprovalDecision, RunCounters, RunStepRecord } from "./run"
-import { formatSpeakerLine, sanitizeInlineLabel } from "./transcript"
+import {
+  codingAgentName,
+  formatSpeakerLine,
+  sanitizeInlineLabel,
+  sessionAuthorName,
+} from "./transcript"
 
 // The always-on agent (reference/always-on-agents.md). Its turns start from
 // an inbox, run on its own loop (agent-loop.ts), keep their own text private
@@ -895,6 +900,7 @@ export async function loadInboxBatch(
       channelName: schema.channel.name,
       messageId: schema.message.id,
       authorId: schema.message.authorId,
+      messageType: schema.message.type,
       authorIsBot: schema.user.isBot,
       threadRootId: schema.message.threadRootId,
     })
@@ -975,6 +981,19 @@ export async function loadInboxBatch(
   // Tagged only when its fire is in this batch, not left for the next turn.
   const takenLoop = [...unread, ...woke].find((row) => row.loopId)
   const shown = [...unread, ...woke].map((row) => row.id)
+  // A code session's thread (decision 57): the agent is one voice in it,
+  // beside the coding agent.
+  const [session] = place
+    ? await db
+        .select({
+          id: schema.agentSession.id,
+          title: schema.agentSession.title,
+          repo: schema.agentSession.repoFullName,
+          harness: schema.agentSession.harness,
+        })
+        .from(schema.agentSession)
+        .where(eq(schema.agentSession.threadRootId, place))
+    : []
   const payloads = new Map(
     (
       await db
@@ -999,7 +1018,10 @@ export async function loadInboxBatch(
         .where(inArray(schema.agentInbox.id, shown))
     ).map((payload) => [payload.id, payload])
   )
-  const replies = await repliedTo([...payloads.values()])
+  const replies = await repliedTo(
+    [...payloads.values()],
+    session && place ? { threadRootId: place, harness: session.harness } : null
+  )
 
   const line = (head: (typeof rows)[number]) => {
     const row = payloads.get(head.id)
@@ -1015,24 +1037,16 @@ export async function loadInboxBatch(
     // The message id lets the agent read around the message. People's
     // mention ids come from the roster, never from text in a message.
     return formatSpeakerLine(
-      row.authorName ?? "Someone",
+      sessionAuthorName(
+        { authorId: head.authorId, type: head.messageType },
+        row.authorName ?? "Someone",
+        session?.harness
+      ),
       `${row.content ?? ""}${files.join("")}\n(message ${head.messageId}${reply ? `, replying to ${reply}` : ""}${head.inferred ? "; not addressed to you by name: it reads as meant for you. Answer if it is yours, otherwise end the turn without sending" : ""})`
     )
   }
   const hash = (name: string | null) =>
     `#${sanitizeInlineLabel(name ?? "channel")}`
-  // A code session's thread (decision 57): the agent is one voice in it,
-  // beside the coding agent.
-  const [session] = place
-    ? await db
-        .select({
-          id: schema.agentSession.id,
-          title: schema.agentSession.title,
-          repo: schema.agentSession.repoFullName,
-        })
-        .from(schema.agentSession)
-        .where(eq(schema.agentSession.threadRootId, place))
-    : []
   // The own conversation reads every channel the agent is in, so what waited
   // is listed channel by channel.
   const own = conversation.kind === "own"
@@ -1057,7 +1071,7 @@ export async function loadInboxBatch(
         }\n${unreadText}`
       : null,
     session
-      ? `What woke you, in the code session "${sanitizeInlineLabel(session.title)}" (session ${session.id}${session.repo ? `, ${session.repo}` : ""}). You were brought in by name; your send_message posts go to the session this turn, and read_thread with message ${place} reads all of it. Its coding agent (its messages are Lor's) answers what names nobody, not you: to have it do something, use message_session with this session's id, and check_session shows how it is doing. You hear back when its turn ends. Mention a person or agent to bring them in:\n${woke.map(line).join("\n")}`
+      ? `What woke you, in the code session "${sanitizeInlineLabel(session.title)}" (session ${session.id}${session.repo ? `, ${session.repo}` : ""}). You were brought in by name; your send_message posts go to the session this turn, and read_thread with message ${place} reads all of it. Its coding agent, ${codingAgentName(session.harness)}, answers what names nobody, not you: to have it do something, use message_session with this session's id, and check_session shows how it is doing. You hear back when its turn ends. Mention a person or agent to bring them in:\n${woke.map(line).join("\n")}`
       : place
         ? `What woke you, in the thread on message ${place}. Your send_message posts go to that thread this turn; read_thread reads all of it:\n${woke.map(line).join("\n")}`
         : `What woke you:\n${woke.map(line).join("\n")}`,
@@ -1094,7 +1108,8 @@ const REPLIED_TO_CHARS = 400
 // The messages the batch's messages reply to, as one short line each, so a
 // reply ("Ask Lor about this") carries what it is about.
 async function repliedTo(
-  rows: { referencedMessageId: string | null }[]
+  rows: { referencedMessageId: string | null }[],
+  session: { threadRootId: string; harness: string } | null
 ): Promise<Map<string, string>> {
   const ids = [...new Set(rows.flatMap((row) => row.referencedMessageId ?? []))]
   if (ids.length === 0) return new Map()
@@ -1102,6 +1117,9 @@ async function repliedTo(
     .select({
       id: schema.message.id,
       content: schema.message.content,
+      authorId: schema.message.authorId,
+      type: schema.message.type,
+      threadRootId: schema.message.threadRootId,
       authorName: sql<
         string | null
       >`coalesce(${schema.agent.name}, ${schema.user.name})`,
@@ -1113,13 +1131,16 @@ async function repliedTo(
   return new Map(
     found.map((message) => {
       const content = (message.content ?? "").replace(/\s+/g, " ").trim()
+      const inSession = Boolean(
+        session && (message.threadRootId ?? message.id) === session.threadRootId
+      )
       const short =
         content.length > REPLIED_TO_CHARS
           ? `${content.slice(0, REPLIED_TO_CHARS)}…`
           : content
       return [
         message.id,
-        `${sanitizeInlineLabel(message.authorName ?? "someone")}'s message ${message.id}: "${short}"`,
+        `${sanitizeInlineLabel(sessionAuthorName(message, message.authorName ?? "someone", inSession ? session?.harness : null))}'s message ${message.id}: "${short}"`,
       ]
     })
   )
