@@ -729,7 +729,18 @@ export const MessageInput = memo(function MessageInput({
           content: [{ type: "text", text }],
         })
       }
-      if (destination === "session" && !stored) setManualToPeople(false)
+      // The server keeps the agent out of a reply to a person, so the fix
+      // drops one along with the people switch.
+      if (destination === "session" && !stored) {
+        setManualToPeople(false)
+        const replyAuthorId = replyingTo?.author.id
+        if (
+          replyAuthorId &&
+          replyAuthorId !== LOR_USER_ID &&
+          replyAuthorId !== currentUserId
+        )
+          onCancelReply?.()
+      }
       // Sent as escaped text, so the review's lines arrive as written.
       if (lines && !stored) {
         chain.insertContent(
@@ -759,6 +770,9 @@ export const MessageInput = memo(function MessageInput({
     destination,
     lorLabel,
     lorMentionId,
+    replyingTo,
+    currentUserId,
+    onCancelReply,
   ])
 
   const appliedFileReferenceRef = useRef<string | null>(null)

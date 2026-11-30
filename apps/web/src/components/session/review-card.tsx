@@ -80,18 +80,17 @@ export function ReviewCard({ message }: { message: Message }) {
     []
   const open = threads.filter((thread) => !thread.resolved)
   // One fix for everything open: a review bot's prompt for the whole review
-  // also covers findings with no thread (nitpicks, outside the diff).
+  // also covers findings with no thread (nitpicks, outside the diff), so it
+  // stays once every thread is resolved; Lor skips what no longer applies.
   const fixAll: FixItem[] = own?.agentPrompt
-    ? open.length > 0 || threads.length === 0
-      ? [
-          {
-            where: "the whole review",
-            author: own.author.login,
-            url: own.url,
-            text: own.agentPrompt,
-          },
-        ]
-      : []
+    ? [
+        {
+          where: "the whole review",
+          author: own.author.login,
+          url: own.url,
+          text: own.agentPrompt,
+        },
+      ]
     : open.length > 1
       ? open.map(threadFixItem)
       : []
