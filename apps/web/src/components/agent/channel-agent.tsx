@@ -17,7 +17,11 @@ import {
   useSyncExternalStore,
 } from "react"
 import { useSocket } from "@/context/socket-context"
-import { agentCreature, useAgentsById } from "@/hooks/use-agents"
+import {
+  agentCreature,
+  useAgentsById,
+  type WorkspaceAgent,
+} from "@/hooks/use-agents"
 import { workspaceActivityKey } from "@/hooks/use-workspace-activity"
 import { channelQueryOptions } from "@/lib/channel-query"
 
@@ -199,9 +203,20 @@ const ChannelAgentNeedsContext = createContext<{
   workspaceId: string | null
 }>({ needs: NO_NEEDS, workspaceId: null })
 
+// An agent that isn't one of the channel's own, with nothing running here.
+function restingAgent(agent: WorkspaceAgent, channelId: string): ChannelAgent {
+  return {
+    id: agent.id,
+    channelId,
+    name: agent.name,
+    creature: agentCreature(agent),
+    state: "asleep",
+  }
+}
+
 // Under this provider an agent's messages wear its name and creature, and
-// Lor's own are the chat's first agent's. Session views have none, so Lor
-// stays Lor there.
+// Lor's own are the chat's first agent's. Session views use
+// WorkspaceAgentsProvider, so Lor stays Lor there.
 export function ChannelAgentProvider({
   workspaceSlug,
   channelId,
@@ -228,15 +243,7 @@ export function ChannelAgentProvider({
       const placed = agents.find((agent) => agent.id === id)
       if (placed) return placed
       const gone = all.get(id)
-      return gone
-        ? {
-            id: gone.id,
-            channelId,
-            name: gone.name,
-            creature: agentCreature(gone),
-            state: "asleep",
-          }
-        : null
+      return gone ? restingAgent(gone, channelId) : null
     }
     // A deleted agent's posts keep their bot user's name, not the first agent's.
     return {
@@ -252,6 +259,30 @@ export function ChannelAgentProvider({
       </ChannelAgentNeedsContext>
     </ChannelAgentsContext>
   )
+}
+
+// A session view: an agent that joins a session by mention answers there as
+// itself (reference/agents-and-chats.md, decision 57), so its posts, typing
+// and subscriber face resolve by its id across the workspace. Lor's own
+// messages belong to no agent here: they are the session's coding agent's.
+export function WorkspaceAgentsProvider({
+  workspaceSlug,
+  channelId,
+  children,
+}: {
+  workspaceSlug: string | undefined
+  channelId: string
+  children: ReactNode
+}) {
+  const all = useAgentsById(workspaceSlug)
+  const value = useMemo<ChannelAgentsValue>(() => {
+    const byId: ChannelAgentsValue["byId"] = (id) => {
+      const agent = id ? all.get(id) : undefined
+      return agent ? restingAgent(agent, channelId) : null
+    }
+    return { agents: NO_CHANNEL_AGENTS.agents, byId, of: byId }
+  }, [all, channelId])
+  return <ChannelAgentsContext value={value}>{children}</ChannelAgentsContext>
 }
 
 export function useChannelAgentNeeds() {

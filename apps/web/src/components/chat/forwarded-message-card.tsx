@@ -8,6 +8,8 @@ import { cn } from "@repo/ui/lib/utils"
 import { getAvatarInitials } from "@repo/utils/avatar-colors"
 import { formatDateTime } from "@repo/utils/date"
 import { useLayoutEffect, useRef, useState } from "react"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
+import { useAgentById } from "@/components/agent/channel-agent"
 import { MessageMarkdown } from "@/components/chat/message-markdown"
 import { useMessageIdNavigation } from "@/hooks/use-message-search-navigation"
 
@@ -34,6 +36,8 @@ export function ForwardedMessageCard({
   }, [expanded])
 
   const { author, source } = forwarded
+  // An agent's id is its bot user's.
+  const agent = useAgentById()(author.id)
   const where = [source.channelName ?? "chat", source.sessionTitle].filter(
     Boolean
   )
@@ -49,16 +53,22 @@ export function ForwardedMessageCard({
         Forwarded
       </p>
       <div className="mt-1.5 flex items-center gap-1.5 text-[13px]">
-        <Avatar className="size-4">
-          {author.image && <AvatarImage src={author.image} alt={author.name} />}
-          <AvatarFallback
-            fallbackSeed={author.name}
-            className="font-semibold text-[8px]"
-          >
-            {getAvatarInitials(author.name)}
-          </AvatarFallback>
-        </Avatar>
-        <span className="font-medium">{author.name}</span>
+        {agent ? (
+          <AgentAvatar creature={agent.creature} size={16} />
+        ) : (
+          <Avatar className="size-4">
+            {author.image && (
+              <AvatarImage src={author.image} alt={author.name} />
+            )}
+            <AvatarFallback
+              fallbackSeed={author.name}
+              className="font-semibold text-[8px]"
+            >
+              {getAvatarInitials(author.name)}
+            </AvatarFallback>
+          </Avatar>
+        )}
+        <span className="font-medium">{agent?.name ?? author.name}</span>
       </div>
       <HeightTransition contentKey={expanded ? "full" : "clamped"}>
         <div

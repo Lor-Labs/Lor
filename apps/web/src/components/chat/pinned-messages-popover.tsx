@@ -1,5 +1,6 @@
 import { Cancel01Icon, Pin02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { LOR_USER_ID } from "@repo/db/constants"
 import { Avatar, AvatarFallback, AvatarImage } from "@repo/ui/components/avatar"
 import { Button } from "@repo/ui/components/button"
 import {
@@ -18,6 +19,8 @@ import { getAvatarInitials } from "@repo/utils/avatar-colors"
 import { formatDateTime } from "@repo/utils/date"
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
+import { useAgentOf } from "@/components/agent/channel-agent"
 import { EmbedCard } from "@/components/chat/embed-card"
 import { MessageMarkdown } from "@/components/chat/message-markdown"
 import { useMessageSearchNavigation } from "@/hooks/use-message-search-navigation"
@@ -34,6 +37,7 @@ export function PinnedMessagesPopover({
 }) {
   const [open, setOpen] = useState(false)
   const navigateToMessage = useMessageSearchNavigation()
+  const agentOf = useAgentOf()
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ["pinned-messages", channelId],
     queryFn: async () => {
@@ -141,7 +145,11 @@ export function PinnedMessagesPopover({
           ) : (
             <div className="space-y-2">
               {data?.data.map((msg) => {
-                const name = msg.overrideName ?? msg.author.name
+                const agent =
+                  msg.author.id === LOR_USER_ID || msg.agentId
+                    ? agentOf(msg.agentId)
+                    : null
+                const name = agent?.name ?? msg.overrideName ?? msg.author.name
                 const image = msg.overrideAvatarUrl ?? msg.author.image
                 return (
                   <article
@@ -149,16 +157,20 @@ export function PinnedMessagesPopover({
                     className="rounded-lg border border-border/70 bg-foreground/[0.02] p-3"
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <Avatar size="sm">
-                        {image && <AvatarImage src={image} alt={name} />}
-                        <AvatarFallback
-                          avatarColor={msg.author.avatarColor}
-                          className="text-[9px] font-semibold"
-                          fallbackSeed={name}
-                        >
-                          {getAvatarInitials(name)}
-                        </AvatarFallback>
-                      </Avatar>
+                      {agent ? (
+                        <AgentAvatar creature={agent.creature} size={24} />
+                      ) : (
+                        <Avatar size="sm">
+                          {image && <AvatarImage src={image} alt={name} />}
+                          <AvatarFallback
+                            avatarColor={msg.author.avatarColor}
+                            className="text-[9px] font-semibold"
+                            fallbackSeed={name}
+                          >
+                            {getAvatarInitials(name)}
+                          </AvatarFallback>
+                        </Avatar>
+                      )}
                       <span className="min-w-0 truncate text-xs font-semibold">
                         {name}
                       </span>
