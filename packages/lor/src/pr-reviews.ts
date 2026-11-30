@@ -178,14 +178,29 @@ function stripParagraphTags(text: string): string {
 
 // A code fence's opening mark. A backtick fence's info string holds no
 // backticks (CommonMark), so "```a``` b" is inline code, not a fence.
+function unquote(line: string): string {
+  return line.replace(/^(?: {0,3}>[ \t]?)+/, "")
+}
+
+function quoteDepth(line: string): number {
+  return line.match(/^(?: {0,3}>[ \t]?)+/)?.[0].match(/>/g)?.length ?? 0
+}
+
 function fenceMark(line: string): string | undefined {
+  const depth = quoteDepth(line)
+  line = unquote(line)
   const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
   if (!match) return undefined
   const [, mark = "", info = ""] = match
-  return mark[0] === "`" && info.includes("`") ? undefined : mark
+  return mark[0] === "`" && info.includes("`")
+    ? undefined
+    : ">".repeat(depth) + mark
 }
 
 function closesFence(line: string, fence: string): boolean {
+  if (quoteDepth(line) !== quoteDepth(fence)) return false
+  line = unquote(line)
+  fence = unquote(fence)
   const mark = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1]
   return (
     mark !== undefined && mark[0] === fence[0] && mark.length >= fence.length
@@ -194,7 +209,7 @@ function closesFence(line: string, fence: string): boolean {
 
 // Leftover HTML outside code: a suggestion's JSX and a `<div>` in backticks
 // stay as written.
-function stripLeftoverTags(text: string): string {
+function stripLeftoverTags(text: string, stripAlerts = true): string {
   const out: string[] = []
   let paragraph: string[] = []
   let fence: string | null = null
@@ -212,7 +227,7 @@ function stripLeftoverTags(text: string): string {
       flush()
       fence = mark
       out.push(line)
-    } else if (ALERT_MARKER.test(line)) {
+    } else if (stripAlerts && ALERT_MARKER.test(line)) {
       flush()
     } else if (line.trim()) {
       paragraph.push(line)
@@ -319,7 +334,10 @@ function innermostDetails(text: string) {
 // Review bots fold their extras into <details> blocks and leave HTML
 // comments and badges; the card shows the finding and keeps the agent
 // prompt. An unknown format comes through as its own Markdown.
-export function cleanReviewBody(raw: string): {
+export function cleanReviewBody(
+  raw: string,
+  preserveAlerts = false
+): {
   body: string
   agentPrompt: string | null
 } {
@@ -336,13 +354,15 @@ export function cleanReviewBody(raw: string): {
     }
     body = body.slice(0, block.start) + body.slice(block.end)
   }
-  body = trimRules(stripLeftoverTags(body).replace(/\n{3,}/g, "\n\n")).trim()
+  body = trimRules(
+    stripLeftoverTags(body, !preserveAlerts).replace(/\n{3,}/g, "\n\n")
+  ).trim()
   return { body, agentPrompt }
 }
 
 // A person's comment shows as written; only a bot's prompt goes to Lor.
 function commentText(raw: string, author: ReviewAuthor) {
-  const cleaned = cleanReviewBody(raw)
+  const cleaned = cleanReviewBody(raw, !author.bot)
   if (!author.bot) return { body: cleaned.body, agentPrompt: null }
   return {
     body: dropBotBoilerplate(cleaned.body),

@@ -648,6 +648,8 @@ async function listProjectsWith(
     }>("query LorRailwayWorkspaces { me { workspaces { id name } } }")
     if (me.workspaces.length > WORKSPACES_MAX) truncated = true
     const found: [{ id: string; name: string }, ProjectNode][] = []
+    let usable = me.workspaces.length === 0
+    let pageError: unknown
     for (const workspace of me.workspaces.slice(0, WORKSPACES_MAX)) {
       try {
         let after: string | null = null
@@ -674,12 +676,14 @@ async function listProjectsWith(
           }`,
             { workspaceId: workspace.id, first: PROJECT_PAGE, after }
           )
+          usable = true
           const { edges, pageInfo } = data.workspace.projects
           for (const edge of edges) found.push([workspace, edge.node])
           if (!(pageInfo.hasNextPage && pageInfo.endCursor)) break
           after = pageInfo.endCursor
         }
       } catch (err) {
+        pageError = err
         truncated = true
         logger.warn(
           { err, workspaceId: workspace.id },
@@ -687,6 +691,7 @@ async function listProjectsWith(
         )
       }
     }
+    if (!usable && pageError) throw pageError
     return found
   }
   const viaProjects = async () => {

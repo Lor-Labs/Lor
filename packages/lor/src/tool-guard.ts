@@ -133,6 +133,7 @@ export function guardTools<T extends Record<string, unknown>>(
   // while one runs (the same call twice in one step) waits for it and gets
   // its result instead of running the action again.
   const inFlight = new Map<string, Promise<unknown>>()
+  const normalizing = new Map<string, Promise<unknown>>()
 
   const guard: ToolGuard = {
     takeStepBytes: () => {
@@ -148,7 +149,22 @@ export function guardTools<T extends Record<string, unknown>>(
       if (typeof original !== "function") return [name, t]
       const execute: AnyToolExecute = async (input, options) => {
         const normalize = (t as WrappableTool).normalizeExecutionInput
-        if (normalize) input = await normalize(input, options)
+        if (normalize) {
+          const targetKey = `target:${toolExecutionKey(name, input)}`
+          let pending = normalizing.get(targetKey)
+          if (!pending) {
+            pending = (async () => {
+              const saved = await opts.store?.get(targetKey)
+              if (saved !== undefined) return saved
+              const resolved = await normalize(input, options)
+              await opts.store?.put(targetKey, name, resolved)
+              return resolved
+            })()
+            normalizing.set(targetKey, pending)
+            void pending.catch(() => normalizing.delete(targetKey))
+          }
+          input = await pending
+        }
         const sideEffect = SIDE_EFFECT_TOOLS.has(name)
         const key = sideEffect ? toolExecutionKey(name, input) : null
         if (key && opts.store) {

@@ -712,7 +712,7 @@ export async function claimAgentRun(
       hooks.onSteered?.({
         messageId: m.messageId,
         authorName: m.authorName,
-        text: m.content,
+        text: m.text ?? m.content,
         seq,
       })
     }
@@ -725,7 +725,11 @@ export async function claimAgentRun(
       // a takeover requeues consumed rows past the last durable step.
       const consumed = await tx
         .update(schema.agentRunQueue)
-        .set({ state: "consumed", consumedAtStep: counters.steps + 1 })
+        .set({
+          state: "consumed",
+          consumedAtStep: counters.steps + 1,
+          refundAttempt: null,
+        })
         .where(
           and(
             eq(schema.agentRunQueue.runId, runId),
@@ -914,16 +918,40 @@ export async function claimAgentRun(
         .then((rows) => rows[0])
       return row !== undefined
     },
-    requeueSteered: async (messageIds) => {
+    recoverSteered: async (messageIds) => {
       if (messageIds.length === 0) return
       const rows = await db
         .update(schema.agentRunQueue)
-        .set({ state: "queued", consumedAtStep: null })
+        .set({
+          state: "queued",
+          refundAttempt: claimed.attempt,
+          consumedAtStep: null,
+        })
         .where(
           and(
             eq(schema.agentRunQueue.runId, runId),
             eq(schema.agentRunQueue.state, "consumed"),
-            inArray(schema.agentRunQueue.messageId, messageIds)
+            isNotNull(schema.agentRunQueue.consumedAtStep),
+            inArray(schema.agentRunQueue.messageId, messageIds),
+            sql`exists (select 1 from ${schema.agentRun} where ${schema.agentRun.id} = ${runId} and ${schema.agentRun.attempt} = ${claimed.attempt})`
+          )
+        )
+        .returning({ messageId: schema.agentRunQueue.messageId })
+      if (rows.length > 0)
+        hooks.onSteerRefused?.(rows.map((row) => row.messageId))
+    },
+    requeueSteered: async (messageIds) => {
+      if (messageIds.length === 0) return
+      const rows = await db
+        .update(schema.agentRunQueue)
+        .set({ state: "queued", consumedAtStep: null, refundAttempt: null })
+        .where(
+          and(
+            eq(schema.agentRunQueue.runId, runId),
+            eq(schema.agentRunQueue.state, "consumed"),
+            isNotNull(schema.agentRunQueue.consumedAtStep),
+            inArray(schema.agentRunQueue.messageId, messageIds),
+            sql`exists (select 1 from ${schema.agentRun} where ${schema.agentRun.id} = ${runId} and ${schema.agentRun.attempt} = ${claimed.attempt})`
           )
         )
         .returning({ messageId: schema.agentRunQueue.messageId })
@@ -1037,7 +1065,7 @@ export async function claimAgentRun(
         if (messageIds.length === 0) return
         await db
           .update(schema.agentRunQueue)
-          .set({ state: "consumed", consumedAtStep: 0 })
+          .set({ state: "consumed", consumedAtStep: 0, refundAttempt: null })
           .where(
             and(
               eq(schema.agentRunQueue.runId, runId),

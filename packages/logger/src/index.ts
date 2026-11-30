@@ -11,7 +11,7 @@ const APP_VERSION =
 const LOG_LEVEL = process.env.LOG_LEVEL ?? (isProd ? "info" : "debug")
 
 // Drizzle query errors: drop the bound `params` (huge, customer data) and add
-// the Postgres error from `cause` (code, detail, hint, constraint…) as `db`.
+// the Postgres error from `cause` (code, hint, constraint…) as `db`.
 function serializeError(err: Error) {
   const out = pino.stdSerializers.err(err)
   // Not error-like: returned as is, never mutate it.
@@ -24,7 +24,10 @@ function serializeError(err: Error) {
     }
   }
   const db = postgresErrorFields(err)
-  if (db) out.db = db
+  if (db) {
+    delete out.detail
+    out.db = db
+  }
   return out
 }
 

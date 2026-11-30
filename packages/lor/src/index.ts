@@ -4845,6 +4845,12 @@ async function respondImpl(
                   run.acceptSteered?.(steered)
                   markSteered(steered)
                 },
+                recover: run.recoverSteered
+                  ? () =>
+                      run.recoverSteered?.(
+                        steered.map((message) => message.messageId)
+                      ) ?? Promise.resolve()
+                  : undefined,
                 refuse: async () => {
                   await run.requeueSteered?.(
                     steered.map((message) => message.messageId)

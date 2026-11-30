@@ -67,7 +67,10 @@ export function RailwayWebhookSetup({
     queryFn: async () => {
       const res = await apiClient.v1.workspaces[
         ":workspaceSlug"
-      ].integrations.railway.projects.$get({ param: { workspaceSlug } })
+      ].integrations.railway.projects.$get({
+        param: { workspaceSlug },
+        query: { connectionId },
+      })
       if (!res.ok) throw new Error("Couldn't load Railway projects")
       return res.json()
     },
@@ -85,6 +88,7 @@ export function RailwayWebhookSetup({
       ].integrations.railway.projects[":projectId"].webhook.$put({
         param: { workspaceSlug, projectId: input.projectId },
         json: {
+          connectionId,
           enabled: input.enabled,
           includePreview: input.includePreview,
           manual: input.manual ?? false,

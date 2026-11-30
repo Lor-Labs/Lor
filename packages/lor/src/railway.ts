@@ -1,4 +1,4 @@
-import { and, db, eq, isNotNull, or, schema } from "@repo/db"
+import { and, db, eq, isNotNull, isNull, or, schema } from "@repo/db"
 import { tool } from "ai"
 import { z } from "zod"
 import {
@@ -248,8 +248,8 @@ async function hasConfirmation(
   toolCallId: string,
   toolName: string,
   action: string
-): Promise<boolean> {
-  if (!context.workspaceId || !context.runId) return false
+): Promise<string | null> {
+  if (!context.workspaceId || !context.runId) return null
   const row = await db
     .select({ id: schema.approval.id })
     .from(schema.approval)
@@ -259,6 +259,7 @@ async function hasConfirmation(
         eq(schema.approval.consumedByRunId, context.runId),
         eq(schema.approval.status, "approved"),
         isNotNull(schema.approval.resolvedBy),
+        isNull(schema.approval.executedAt),
         or(
           and(
             eq(schema.approval.kind, "policy"),
@@ -274,7 +275,7 @@ async function hasConfirmation(
     )
     .limit(1)
     .then((rows) => rows[0])
-  return !!row
+  return row?.id ?? null
 }
 
 function needsConfirmation(service: string, reason: string, action: string) {
@@ -302,15 +303,26 @@ async function runWrite(
   externalId: string,
   query: string,
   variables: Record<string, unknown>,
-  field: string
+  field: string,
+  approvalId: string | null = null
 ): Promise<{ ok: true } | { error: string; outcome: "failed" | "unknown" }> {
+  let applied = false
   try {
     const data = await railwayGraphql<Record<string, unknown>>(
       externalId,
       query,
       variables
     )
-    if (data[field] === true) return { ok: true }
+    if (data[field] === true) {
+      applied = true
+      if (approvalId) {
+        await db
+          .update(schema.approval)
+          .set({ executedAt: new Date() })
+          .where(eq(schema.approval.id, approvalId))
+      }
+      return { ok: true }
+    }
     if (data[field] === false) {
       return { error: "Railway declined the change.", outcome: "failed" }
     }
@@ -320,9 +332,9 @@ async function runWrite(
       outcome: "unknown",
     }
   } catch (err) {
-    if (err instanceof RailwayApiError && err.unknownOutcome) {
+    if (applied || (err instanceof RailwayApiError && err.unknownOutcome)) {
       return {
-        error: `${err.message} The change may or may not have applied. Check the service's latest deployment with list_railway_deployments before doing anything else; do not automatically repeat this action.`,
+        error: `${err instanceof Error ? err.message : "Saving the approval receipt failed."} The change may or may not have applied. Check the service's latest deployment with list_railway_deployments before doing anything else; do not automatically repeat this action.`,
         outcome: "unknown",
       }
     }
@@ -958,15 +970,15 @@ export const railwayTools = {
         return { ...errorOf(err), outcome: "failed" as const }
       }
       const action = `railway_restart:${target.deployment.id}`
-      if (
-        target.reason &&
-        !(await hasConfirmation(
-          context,
-          toolCallId,
-          "restart_railway_service",
-          action
-        ))
-      ) {
+      const approvalId = target.reason
+        ? await hasConfirmation(
+            context,
+            toolCallId,
+            "restart_railway_service",
+            action
+          )
+        : null
+      if (target.reason && !approvalId) {
         return needsConfirmation(
           target.instance.serviceName,
           target.reason,
@@ -977,7 +989,8 @@ export const railwayTools = {
         context.externalId,
         "mutation LorRailwayRestart($id: String!) { deploymentRestart(id: $id) }",
         { id: target.deployment.id },
-        "deploymentRestart"
+        "deploymentRestart",
+        approvalId
       )
       if (!("ok" in written)) return written
       return {
@@ -1025,15 +1038,15 @@ export const railwayTools = {
         return { ...errorOf(err), outcome: "failed" as const }
       }
       const action = `railway_redeploy:${input.serviceId}:${input.environmentId}`
-      if (
-        reason &&
-        !(await hasConfirmation(
-          context,
-          toolCallId,
-          "redeploy_railway_service",
-          action
-        ))
-      ) {
+      const approvalId = reason
+        ? await hasConfirmation(
+            context,
+            toolCallId,
+            "redeploy_railway_service",
+            action
+          )
+        : null
+      if (reason && !approvalId) {
         return needsConfirmation(instance.serviceName, reason, action)
       }
       const written = await runWrite(
@@ -1042,7 +1055,8 @@ export const railwayTools = {
           serviceInstanceRedeploy(serviceId: $serviceId, environmentId: $environmentId)
         }`,
         { serviceId: input.serviceId, environmentId: input.environmentId },
-        "serviceInstanceRedeploy"
+        "serviceInstanceRedeploy",
+        approvalId
       )
       if (!("ok" in written)) return written
       return {
@@ -1102,15 +1116,15 @@ export const railwayTools = {
         return { ...errorOf(err), outcome: "failed" as const }
       }
       const action = `railway_rollback:${deployment.id}`
-      if (
-        reason &&
-        !(await hasConfirmation(
-          context,
-          toolCallId,
-          "rollback_railway_deployment",
-          action
-        ))
-      ) {
+      const approvalId = reason
+        ? await hasConfirmation(
+            context,
+            toolCallId,
+            "rollback_railway_deployment",
+            action
+          )
+        : null
+      if (reason && !approvalId) {
         return needsConfirmation(instance.serviceName, reason, action)
       }
       const serviceId = deployment.serviceId
@@ -1119,7 +1133,8 @@ export const railwayTools = {
         context.externalId,
         "mutation LorRailwayRollback($id: String!) { deploymentRollback(id: $id) }",
         { id: deployment.id },
-        "deploymentRollback"
+        "deploymentRollback",
+        approvalId
       )
       if (!("ok" in written)) return written
       return {

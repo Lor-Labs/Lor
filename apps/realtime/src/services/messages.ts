@@ -560,10 +560,11 @@ export async function createMessage(
         ? sessionMessageRunsLor({
             content: input.payload.content,
             toPeople:
-              input.payload.toPeople ||
               withoutSubscription ||
               (existingSession != null &&
-                !isHarnessEnabled(existingSession.harness)),
+                !isHarnessEnabled(existingSession.harness))
+                ? true
+                : input.payload.toPeople,
             replyAuthorId,
             senderId: input.userId,
             startsSession: Boolean(input.newSession),

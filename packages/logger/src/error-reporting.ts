@@ -17,6 +17,7 @@ import {
 let client: Sentry.LightNodeClient | undefined
 let service = "backend"
 const capturedErrors = new WeakSet<object>()
+const sanitizedErrors = new WeakMap<object, Error>()
 const CONTEXT_KEYS = [
   "requestId",
   "method",
@@ -249,9 +250,17 @@ export function reportLog(
     if (!rebuilt && (isNativeError(error) || typeof error === "string")) {
       Sentry.captureException(error, captureContext)
     } else if (parts) {
-      const exception = new Error(parts.message)
-      exception.name = parts.name
-      if (parts.stack) exception.stack = parts.stack
+      let exception =
+        error && typeof error === "object"
+          ? sanitizedErrors.get(error)
+          : undefined
+      if (!exception) {
+        exception = new Error(parts.message)
+        exception.name = parts.name
+        if (parts.stack) exception.stack = parts.stack
+        if (error && typeof error === "object")
+          sanitizedErrors.set(error, exception)
+      }
       Sentry.captureException(exception, captureContext)
     } else {
       Sentry.captureMessage(message, {

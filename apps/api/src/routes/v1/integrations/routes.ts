@@ -42,6 +42,7 @@ import {
   listenerParamsSchema,
   listenerSuggestionsResponseSchema,
   listIntegrationsResponseSchema,
+  railwayConnectionQuerySchema,
   railwayProjectParamsSchema,
   railwayProjectsResponseSchema,
   railwayWebhookSecretResponseSchema,
@@ -598,7 +599,10 @@ export const listRailwayProjects = createRoute({
   summary: "List Railway projects and Lor's webhook on each",
   tags: ["Integrations"],
   middleware: [workspaceAuthMiddleware] as const,
-  request: { params: integrationsWorkspaceParamsSchema },
+  request: {
+    params: integrationsWorkspaceParamsSchema,
+    query: railwayConnectionQuerySchema,
+  },
   responses: {
     [HttpStatusCodes.OK]: jsonContent({
       schema: railwayProjectsResponseSchema,

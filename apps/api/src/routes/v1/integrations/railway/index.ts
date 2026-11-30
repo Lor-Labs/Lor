@@ -421,7 +421,7 @@ railwayRouter.post(
     // One id per event until it is done, so a retried listener's inbox note
     // is the same note, not a second one.
     const idKey = `${key}:id`
-    const lockKey = `${key}:lock`
+    const lockKey = `${suppressionKey}:lock`
     const claim = randomUUID()
     const ttl = DEDUP_TTL_SECONDS[kind.event]
     // Redis trouble → deliver anyway: a duplicate beats a dropped event.
@@ -429,27 +429,23 @@ railwayRouter.post(
     if (redis) {
       try {
         if (await redis.exists(doneKey)) return c.json({ ok: true })
-        // An incomplete payload always resumes, even if a later crash completed.
-        if (
-          !(await redis.exists(idKey)) &&
-          (await redis.exists(suppressionKey))
-        ) {
-          return c.json({ ok: true })
-        }
-        await redis.set(idKey, eventId, { NX: true, EX: ttl })
         const locked = await redis.set(lockKey, claim, {
           NX: true,
           EX: IN_FLIGHT_SECONDS,
         })
         // Another delivery of this event is in flight; Railway retries later.
         if (locked !== "OK") return c.json({ ok: false, retry: true }, 503)
-        // It may have finished just before the claim was taken.
-        if (await redis.exists(doneKey)) {
+        // Quieting is checked under the group claim; admitted retries resume.
+        if (
+          (await redis.exists(doneKey)) ||
+          (!(await redis.exists(idKey)) && (await redis.exists(suppressionKey)))
+        ) {
           await redis
             .eval(RELEASE_IF_OWNER, { keys: [lockKey], arguments: [claim] })
             .catch(() => {})
           return c.json({ ok: true })
         }
+        await redis.set(idKey, eventId, { NX: true, EX: ttl })
       } catch (err) {
         logger.warn({ err, key }, "Railway webhook dedup unavailable")
       }

@@ -2018,6 +2018,12 @@ async function removeRailwayRegistrations(
 ): Promise<RailwayRegistration[]> {
   const failed: RailwayRegistration[] = []
   for (const row of rows) {
+    // Commit intent independently: a later transaction rollback cannot revive
+    // a rule Railway has already deleted.
+    await db
+      .update(railwayWebhook)
+      .set({ removingSince: row.removingSince ?? new Date() })
+      .where(eq(railwayWebhook.id, row.id))
     let removed = row.ruleId === null
     for (const remove of removers) {
       if (removed || !row.ruleId) break
@@ -2102,6 +2108,12 @@ export const connectRailway: AppRouteHandler<ConnectRailwayRoute> = async (
   if (beforeLock) {
     await getRailwayAccessToken(beforeLock.externalId).catch(() => null)
   }
+  const shared = await listRailwayProjectsWithToken(
+    result.plainAccessToken
+  ).catch((err) => {
+    logger.warn({ err }, "Railway projects unreadable at reconnect")
+    return null
+  })
   const leftovers: RailwayRegistration[] = []
   const ok = await withRailwayWebhookLock(workspace.id, async (tx) => {
     const rows = await tx
@@ -2131,12 +2143,6 @@ export const connectRailway: AppRouteHandler<ConnectRailwayRoute> = async (
     let removers: RemoveRule[] = []
     let removeIf: ((row: RailwayRegistration) => boolean) | null = null
     if (same) {
-      const shared = await listRailwayProjectsWithToken(
-        result.plainAccessToken
-      ).catch((err) => {
-        logger.warn({ err }, "Railway projects unreadable at reconnect")
-        return null
-      })
       if (shared && !shared.truncated) {
         const sharedIds = new Set(shared.projects.map((p) => p.id))
         const oldToken = railwayCleanupToken(same.accessToken)
@@ -2307,7 +2313,7 @@ export const listRailwayProjects: AppRouteHandler<
 > = async (c) => {
   assertWorkspaceAuthority(c.var.authority, { connector: ["manage"] })
   const connection = await activeRailwayConnection(c.var.workspace.id)
-  if (!connection) {
+  if (!connection || connection.id !== c.req.valid("query").connectionId) {
     return c.json(
       { success: false, message: "Railway isn't connected" },
       HttpStatusCodes.NOT_FOUND
@@ -2318,17 +2324,19 @@ export const listRailwayProjects: AppRouteHandler<
     (row) => row.removingSince !== null
   )
   if (pending.length > 0) {
-    const token = await getRailwayAccessToken(connection.externalId).catch(
-      () => null
-    )
-    await withRailwayWebhookLock(c.var.workspace.id, async (tx) =>
-      removeRailwayRegistrations(
-        tx,
-        (await railwayRegistrations(connection.id, tx)).filter(
-          (row) => row.removingSince !== null
-        ),
-        token ? [removeWithToken(token)] : []
-      )
+    await withRailwaySettingsLock(
+      c.var.workspace.id,
+      connection.id,
+      async (tx, active, currentToken) =>
+        active
+          ? removeRailwayRegistrations(
+              tx,
+              (await railwayRegistrations(connection.id, tx)).filter(
+                (row) => row.removingSince !== null
+              ),
+              currentToken ? [removeWithToken(currentToken)] : []
+            )
+          : []
     ).catch((err) =>
       logger.warn({ err }, "Railway webhook removal retry failed")
     )
@@ -2366,6 +2374,17 @@ export const listRailwayProjects: AppRouteHandler<
       webhook: railwayWebhookState(row),
     })
   }
+  if (
+    (await activeRailwayConnection(c.var.workspace.id))?.id !== connection.id
+  ) {
+    return c.json(
+      {
+        success: false,
+        message: "Railway connection changed; reload settings",
+      },
+      HttpStatusCodes.NOT_FOUND
+    )
+  }
   return c.json(
     {
       projects,
@@ -2382,6 +2401,60 @@ export const listRailwayProjects: AppRouteHandler<
   )
 }
 
+async function withRailwaySettingsLock<T>(
+  workspaceId: string,
+  connectionId: string,
+  fn: (
+    tx: Tx,
+    connection: { externalId: string; webhookSecret: string } | null,
+    token: string | null
+  ) => Promise<T>
+): Promise<T> {
+  let failedRefresh: string | null | undefined
+  for (;;) {
+    const result = await withRailwayWebhookLock(workspaceId, async (tx) => {
+      const row = await tx
+        .select({
+          externalId: integrationConnection.externalId,
+          webhookSecret: integrationConnection.webhookSecret,
+          accessToken: integrationConnection.accessToken,
+          tokenExpiresAt: integrationConnection.tokenExpiresAt,
+        })
+        .from(integrationConnection)
+        .where(
+          and(
+            eq(integrationConnection.id, connectionId),
+            eq(integrationConnection.workspaceId, workspaceId),
+            eq(integrationConnection.provider, "railway"),
+            eq(integrationConnection.status, "active")
+          )
+        )
+        .limit(1)
+        .then((rows) => rows[0])
+      if (!row?.webhookSecret)
+        return { kind: "result" as const, value: await fn(tx, null, null) }
+      const fresh =
+        row.tokenExpiresAt && row.tokenExpiresAt.getTime() > Date.now() + 60_000
+      if (!fresh && failedRefresh !== row.accessToken) {
+        return { kind: "refresh" as const, refresh: row }
+      }
+      return {
+        kind: "result" as const,
+        value: await fn(
+          tx,
+          { externalId: row.externalId, webhookSecret: row.webhookSecret },
+          fresh ? railwayCleanupToken(row.accessToken) : null
+        ),
+      }
+    })
+    if (result.kind === "result") return result.value
+    const refreshed = await getRailwayAccessToken(
+      result.refresh.externalId
+    ).catch(() => null)
+    if (!refreshed) failedRefresh = result.refresh.accessToken
+  }
+}
+
 type WebhookChange =
   | {
       ok: true
@@ -2395,49 +2468,38 @@ export const setRailwayProjectWebhook: AppRouteHandler<
 > = async (c) => {
   assertWorkspaceAuthority(c.var.authority, { connector: ["manage"] })
   const { projectId } = c.req.valid("param")
-  const { enabled, includePreview, manual } = c.req.valid("json")
+  const { enabled, includePreview, manual, connectionId } = c.req.valid("json")
   const connection = await activeRailwayConnection(c.var.workspace.id)
-  if (!connection) {
+  if (!connection || connection.id !== connectionId) {
     return c.json(
       { success: false, message: "Railway isn't connected" },
       HttpStatusCodes.NOT_FOUND
     )
   }
-  // Taken up front so a failed save can still take its new rule back off
-  // Railway if a disconnect deletes the connection right after.
-  const compensationToken = await getRailwayAccessToken(
-    connection.externalId
-  ).catch(() => null)
-  const removeRule: RemoveRule = compensationToken
-    ? removeWithToken(compensationToken)
-    : async () => {
-        throw new Error("Reconnect Railway before changing its webhooks")
-      }
+  let compensationToken: string | null = null
   // A rule created in Railway before the save's outcome is known; checked
   // against the database after a failure before it is deleted.
   let createdRuleId: string | null = null
 
   let change: WebhookChange
   try {
-    change = await withRailwayWebhookLock(
+    change = await withRailwaySettingsLock(
       c.var.workspace.id,
-      async (tx): Promise<WebhookChange> => {
-        // A disconnect or account switch may have won the lock first; the
-        // secret is read here too, so the rule sends the one now stored.
-        const webhookSecret = await tx
-          .select({ webhookSecret: integrationConnection.webhookSecret })
-          .from(integrationConnection)
-          .where(
-            and(
-              eq(integrationConnection.id, connection.id),
-              eq(integrationConnection.status, "active")
-            )
-          )
-          .limit(1)
-          .then((rows) => rows[0]?.webhookSecret ?? null)
-        if (!webhookSecret) {
-          return { ok: false, status: 404, message: "Railway isn't connected" }
-        }
+      connectionId,
+      async (tx, active, token): Promise<WebhookChange> => {
+        if (!active)
+          return {
+            ok: false,
+            status: 404,
+            message: "Railway connection changed; reload settings",
+          }
+        const webhookSecret = active.webhookSecret
+        compensationToken = token
+        const removeRule: RemoveRule = token
+          ? removeWithToken(token)
+          : async () => {
+              throw new Error("Reconnect Railway before changing its webhooks")
+            }
         const existing =
           (await railwayRegistrations(connection.id, tx)).find(
             (row) => row.projectId === projectId
@@ -2569,7 +2631,6 @@ export const setRailwayProjectWebhook: AppRouteHandler<
     const compensated = createdRuleId
       ? await compensateRailwayRule(createdRuleId, [
           ...(compensationToken ? [removeWithToken(compensationToken)] : []),
-          removeRule,
         ])
       : "clean"
     const leftover = compensated === "left"

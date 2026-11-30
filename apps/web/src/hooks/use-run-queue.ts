@@ -36,15 +36,15 @@ export function returnToRunQueue(
   previous: string[] | undefined
 ) {
   if (!previous?.includes(message.id)) return
-  const after = new Set(previous.slice(previous.indexOf(message.id) + 1))
+  const before = previous.slice(0, previous.indexOf(message.id)).reverse()
   queryClient.setQueryData<string[]>(
     runQueueKey(message.channelId, message.threadRootId),
     (current = []) => {
       if (current.includes(message.id)) return current
-      const at = current.findIndex((id) => after.has(id))
-      return at < 0
-        ? [...current, message.id]
-        : [...current.slice(0, at), message.id, ...current.slice(at)]
+      const predecessor = before.find((id) => current.includes(id))
+      const at =
+        predecessor === undefined ? 0 : current.indexOf(predecessor) + 1
+      return [...current.slice(0, at), message.id, ...current.slice(at)]
     }
   )
 }

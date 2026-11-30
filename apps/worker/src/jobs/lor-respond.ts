@@ -782,6 +782,7 @@ export function createLorRespondProcessor(
             // One paragraph, so clients can split it from the kept output
             // (splitFailedReply).
             const failureDelta = `${streamedContent ? "\n\n" : ""}${failureText.replace(/\n{2,}/g, "\n").trim()}`
+            let noticeOnly = false
             try {
               await db
                 .update(schema.message)
@@ -813,6 +814,9 @@ export function createLorRespondProcessor(
                   lorReasoningSegments: [],
                 })
                 .where(eq(schema.message.id, lorMessageId))
+                .then(() => {
+                  noticeOnly = true
+                })
                 .catch((fallbackErr) =>
                   logger.error(
                     { err: fallbackErr, lorMessageId },
@@ -820,7 +824,12 @@ export function createLorRespondProcessor(
                   )
                 )
             }
-            emit(failureDelta, true, "failed")
+            emit(
+              noticeOnly ? failureDelta.trim() : failureDelta,
+              true,
+              "failed",
+              noticeOnly
+            )
           }
           try {
             // Every Lor turn runs in its session's Pi conversation.

@@ -1,5 +1,5 @@
 // Drizzle wraps driver errors as `Failed query: <sql>\nparams: <values>` with
-// the Postgres error (SQLSTATE code, detail, hint…) on `cause`. The bound
+// the Postgres error (SQLSTATE code, hint…) on `cause`. The bound
 // values can be huge and hold customer data, so logs and error reports drop
 // them and surface the Postgres fields instead.
 
@@ -7,7 +7,6 @@ const POSTGRES_FIELDS = {
   code: "code",
   severity: "severity",
   message: "message",
-  detail: "detail",
   hint: "hint",
   constraint: "constraint_name",
   column: "column_name",

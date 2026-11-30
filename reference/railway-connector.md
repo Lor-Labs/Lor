@@ -77,9 +77,9 @@ What was checked is listed at the end.
 4. **All three write tools are off by default** (Jacob, review of `786fb8e`).
    - A manager turns them on per connection.
    - They are non-read-only, so approval gates apply.
-   - Each refuses a service that may be stateful until the agent passes
-     `confirmDatabase: true`, which the prompt allows only after the person
-     confirmed.
+   - Stateful writes require a recorded approval for the exact action and
+     target. A successful write consumes it; a failed write retains it.
+     `confirmDatabase` alone grants no authorization.
 5. **Project webhooks are opt-in per project.** PR environments are off unless
    switched on per project.
 6. **Railway's Test Webhook is a connectivity check** (Jacob, review). It
@@ -267,8 +267,11 @@ Also part of the tools wiring:
 - Run `pnpm db:push`. It:
   - adds `railway` to `integration_provider`;
   - adds `railway_service` to `touch_kind`;
-  - creates `railway_webhook` (nullable `rule_id`, `removing_since`).
-  - No data moves.
+  - creates `railway_webhook` (nullable `rule_id`, `removing_since`);
+  - creates `bot_message_fanout` for durable per-recipient notification checkpoints;
+  - adds `approval.executed_at` and `agent_run_queue.refund_attempt` for consumed
+    write approvals and attempt-scoped steering recovery.
+  - No data moves. Apply these schema changes before deploying the updated code.
 - Deploy API, worker and web together. Mobile picks up the icon with the next
   `eas update`.
 - Events need a public HTTPS `NEXT_PUBLIC_API_URL`.

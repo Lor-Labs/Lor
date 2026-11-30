@@ -16,7 +16,7 @@ import {
   userRoom,
 } from "@repo/realtime-types"
 import { Emitter } from "@socket.io/redis-emitter"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { logger } from "@/lib/logger"
 import { getRedisClient } from "@/lib/redis"
 
@@ -99,9 +99,8 @@ export async function postBotMessage(
   }
 
   await assertChannelActive(input.channel.id)
-  // Everything that can fail runs before the insert: once the row exists the
-  // post has happened, and a caller that retries (connector events) must not
-  // post it again.
+  // Resolve prerequisites first. Stable IDs deduplicate retries after either
+  // message creation or notification fanout fails.
   const author = await db
     .select({
       id: schema.user.id,
@@ -114,27 +113,37 @@ export async function postBotMessage(
   if (!author) throw new Error(`Bot author user missing: ${input.authorId}`)
   const io = await getEmitter()
 
-  const created = await db
-    .insert(schema.message)
-    .values({
-      ...(input.id ? { id: input.id } : {}),
-      channelId: input.channel.id,
-      authorId: input.authorId,
-      content: input.content,
-      type: input.type ?? "default",
-      eventType: input.eventType ?? null,
-      eventPayload: input.eventPayload ?? null,
-      embeds: input.embeds ?? [],
-      overrideName: input.overrideName ?? null,
-      overrideAvatarUrl: input.overrideAvatarUrl ?? null,
-      excludedFromMemory: input.excludedFromMemory ?? false,
-    })
-    .onConflictDoNothing({ target: schema.message.id })
-    .returning({
-      id: schema.message.id,
-      createdAt: schema.message.createdAt,
-    })
-    .then((rows) => rows[0])
+  const created = await db.transaction(async (tx) => {
+    const created = await tx
+      .insert(schema.message)
+      .values({
+        ...(input.id ? { id: input.id } : {}),
+        channelId: input.channel.id,
+        authorId: input.authorId,
+        content: input.content,
+        type: input.type ?? "default",
+        eventType: input.eventType ?? null,
+        eventPayload: input.eventPayload ?? null,
+        embeds: input.embeds ?? [],
+        overrideName: input.overrideName ?? null,
+        overrideAvatarUrl: input.overrideAvatarUrl ?? null,
+        excludedFromMemory: input.excludedFromMemory ?? false,
+      })
+      .onConflictDoNothing({ target: schema.message.id })
+      .returning({
+        id: schema.message.id,
+        createdAt: schema.message.createdAt,
+      })
+      .then((rows) => rows[0])
+    const messageId = created?.id ?? input.id
+    if (messageId && !input.silent) {
+      await tx
+        .insert(schema.botMessageFanout)
+        .values({ messageId })
+        .onConflictDoNothing()
+    }
+    return created
+  })
   const inserted =
     created ??
     (input.id
@@ -154,54 +163,112 @@ export async function postBotMessage(
       : null)
   if (!inserted) throw new Error("Bot message insert returned no row")
 
-  // Fanout failure must not fail the post — the message row is persisted.
-  // Silent posts skip fanout entirely; the channel-room broadcast still runs.
+  // Stable retries resume notification effects from their durable checkpoints.
   let mentions: RealtimeMessage["mentions"] = []
-  if (created && !input.silent) {
+  if (!input.silent) {
     try {
-      const workspaceName =
-        input.channel.workspaceName ??
-        (input.channel.workspaceId
-          ? await db
-              .select({ name: schema.workspace.name })
-              .from(schema.workspace)
-              .where(eq(schema.workspace.id, input.channel.workspaceId))
-              .limit(1)
-              .then((rows) => rows[0]?.name ?? null)
-          : null)
-      const redis = await getRedisClient()
-      const fanout = await buildMessageFanout({
-        authorId: input.authorId,
-        channel: { ...input.channel, workspaceName },
-        message: {
-          id: inserted.id,
-          type: input.type ?? "default",
-          content: input.content,
-          author: {
-            name: input.overrideName ?? author.name,
-            image: input.overrideAvatarUrl ?? author.image,
-          },
-          attachments: [],
-          embeds: input.embeds,
-        },
-        redis,
-        quiet: input.quiet,
-      })
-      mentions = fanout.messageMentions
-      for (const n of fanout.unreadNotifications) {
-        io.to(userRoom(n.userId)).emit("notification:unread", n.payload)
-      }
-      for (const n of fanout.mentionNotifications) {
-        io.to(userRoom(n.userId)).emit("notification:mention", n.payload)
-      }
-      void sendMessagePushNotifications({ fanout, redis }).catch((err) => {
-        logger.error(
-          { err, messageId: inserted.id },
-          "Push notification send failed"
+      await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`bot-fanout:${inserted.id}`}, 0))`
         )
+        const progress = await tx
+          .select()
+          .from(schema.botMessageFanout)
+          .where(eq(schema.botMessageFanout.messageId, inserted.id))
+          .then((rows) => rows[0])
+        if (!progress) throw new Error("Bot notification progress missing")
+        const completed = new Set(progress.completed)
+        const workspaceName =
+          input.channel.workspaceName ??
+          (input.channel.workspaceId
+            ? await db
+                .select({ name: schema.workspace.name })
+                .from(schema.workspace)
+                .where(eq(schema.workspace.id, input.channel.workspaceId))
+                .limit(1)
+                .then((rows) => rows[0]?.name ?? null)
+            : null)
+        const redis = await getRedisClient()
+        const fanout =
+          (progress.plan as Awaited<
+            ReturnType<typeof buildMessageFanout>
+          > | null) ??
+          (await buildMessageFanout({
+            authorId: input.authorId,
+            channel: { ...input.channel, workspaceName },
+            message: {
+              id: inserted.id,
+              type: input.type ?? "default",
+              content: input.content,
+              author: {
+                name: input.overrideName ?? author.name,
+                image: input.overrideAvatarUrl ?? author.image,
+              },
+              attachments: [],
+              embeds: input.embeds,
+            },
+            redis,
+            quiet: input.quiet,
+          }))
+        if (!progress.plan) {
+          // Checkpoints commit outside the serialization transaction so a failed
+          // later effect cannot roll earlier notifications back to unfinished.
+          await db
+            .update(schema.botMessageFanout)
+            .set({ plan: fanout })
+            .where(eq(schema.botMessageFanout.messageId, inserted.id))
+        }
+        mentions = fanout.messageMentions
+        const effect = async (key: string, send: () => Promise<void>) => {
+          if (completed.has(key)) return
+          await send()
+          completed.add(key)
+          await db
+            .update(schema.botMessageFanout)
+            .set({ completed: [...completed] })
+            .where(eq(schema.botMessageFanout.messageId, inserted.id))
+        }
+        for (const n of fanout.unreadNotifications) {
+          await effect(`unread:${n.userId}`, () =>
+            publishRealtime((io) => {
+              io.to(userRoom(n.userId)).emit("notification:unread", n.payload)
+            })
+          )
+        }
+        for (const n of fanout.mentionNotifications) {
+          await effect(`mention:${n.userId}`, () =>
+            publishRealtime((io) => {
+              io.to(userRoom(n.userId)).emit("notification:mention", n.payload)
+            })
+          )
+        }
+        const pushRecipients = new Set(
+          [...fanout.unreadNotifications, ...fanout.callMentionPushes].map(
+            (n) => n.userId
+          )
+        )
+        for (const userId of pushRecipients) {
+          await effect(`push:${userId}`, () =>
+            sendMessagePushNotifications({
+              fanout: {
+                unreadNotifications: fanout.unreadNotifications.filter(
+                  (n) => n.userId === userId
+                ),
+                mentionNotifications: fanout.mentionNotifications.filter(
+                  (n) => n.userId === userId
+                ),
+                callMentionPushes: fanout.callMentionPushes.filter(
+                  (n) => n.userId === userId
+                ),
+              },
+              redis,
+            })
+          )
+        }
       })
     } catch (err) {
       logger.error({ err, messageId: inserted.id }, "Bot message fanout failed")
+      if (input.id) throw err
     }
   }
 

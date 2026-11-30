@@ -474,9 +474,9 @@ function PlainRow({
         </OutputBox>
       ) : null}
       {open &&
-        toolCall.detail?.items?.map((item) => (
+        toolCall.detail?.items?.map((item, index) => (
           <Pressable
-            key={item.url ?? item.title}
+            key={`${item.url ?? item.title}:${index}`}
             accessibilityRole={item.url ? "link" : undefined}
             accessibilityHint={item.url ? "Opens in the browser" : undefined}
             className="min-h-11 flex-row items-center gap-three rounded-lor-sm bg-default px-three py-two"

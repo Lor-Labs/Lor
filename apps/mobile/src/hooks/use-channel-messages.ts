@@ -210,7 +210,7 @@ export function useChannelMessages({
     ) => {
       if (message.channelId !== channelId || message.threadRootId) return
       const next = realtimeMessageToMessage(message)
-      setMessages((current) => mergeMessages([next], current))
+      setMessages((current) => mergeMessages(current, [next]))
     }
     const updateThreadSummary = (payload: RealtimeMessageThreadUpdated) => {
       if (payload.channelId !== channelId) return

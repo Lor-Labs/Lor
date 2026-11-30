@@ -372,7 +372,17 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   }
   // The open chat stays, so reading it doesn't take it from under the person.
   const shown = (chat: Chat) =>
-    !filter.unread || chat.id === activeChannelId || waits(chat)
+    !filter.unread ||
+    (!chat.archivedAt &&
+      !chat.place &&
+      (chat.id === activeChannelId ||
+        activity
+          .get(chat.id)
+          ?.sessions.some(
+            (session) =>
+              session.id === openSessionId && !isOwnSession(session, me)
+          ) ||
+        waits(chat)))
   const shownPinned = pinned.filter(shown)
   const shownRecent = recent.filter(shown)
   const waitingSessions = ownSessions.filter((item) =>

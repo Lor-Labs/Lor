@@ -666,3 +666,12 @@ export type LorMemory = {
   action: "created" | "updated"
   nodeId?: string
 }
+
+// Retry checkpoints for bot notifications, inserted atomically with the message.
+export const botMessageFanout = pgTable("bot_message_fanout", {
+  messageId: uuid("message_id")
+    .primaryKey()
+    .references(() => message.id, { onDelete: "cascade" }),
+  plan: jsonb("plan").$type<unknown>(),
+  completed: text("completed").array().notNull().default([]),
+})

@@ -161,6 +161,7 @@ export type ClaudeCodeTurnInput = {
     text: string
     accepted: () => void
     refuse: () => Promise<void>
+    recover?: () => Promise<void>
   } | null>
   tools: ToolSet
   toolsContext?: Record<string, unknown>
@@ -179,20 +180,15 @@ type Steering = {
   stop: () => void
   // Waits, bounded, for the answers still out.
   answers: () => Promise<void>
-  // Parking retains submitted messages when the bridge channel closes;
-  // explicit refusals and core preflight failures still return to the queue.
+  // A paused bridge still must explicitly acknowledge ownership.
   parking: () => void
-  // Accept only messages known to remain in the paused bridge.
-  parked: () => void
   // The session is stopped or destroyed, so its bridge takes nothing more:
   // a message still unanswered goes back to the queue.
   closed: () => Promise<void>
 }
 
-// Hands steered messages to the live turn. Each has one owner, decided
-// once: the turn, when Claude Code takes it or the turn is parked with it
-// (LOR-137, PR #331 review); else the queue, when Claude Code refuses it or
-// the turn ends. Never on a timer while the bridge can still take it.
+// Ownership is confirmed by the bridge; a closed channel is a refusal,
+// including when a continuation is parked.
 function steerWhileStreaming(
   session: { experimental_steerTurn: (text: string) => Promise<void> },
   next: NonNullable<ClaudeCodeTurnInput["steer"]>,
@@ -200,90 +196,112 @@ function steerWhileStreaming(
 ): Steering {
   let stopped = false
   let parking = false
-  let parked = false
-  const retained = new Set<{ take: () => void }>()
   let asking: Promise<void> | null = null
-  // Handed over and not decided yet.
-  const refunds = new Map<
-    { refuse: (err: unknown) => Promise<void> },
-    Promise<void> | null
-  >()
+  type Entry = {
+    answer: Promise<void>
+    take: () => void
+    refuse: (err: unknown) => Promise<void>
+    recover?: () => Promise<void>
+  }
+  const retained = new Set<Entry>()
+  const undecided = new Set<Entry>()
+  const refunds = new Map<Entry, Promise<void> | null>()
   const bounded = async (work: Promise<unknown>, deadline: number) => {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      await Promise.race([
-        work,
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, Math.max(0, deadline - Date.now()))
+      return await Promise.race([
+        work.then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(
+            () => resolve(false),
+            Math.max(0, deadline - Date.now())
+          )
         }),
       ])
     } finally {
       clearTimeout(timer)
     }
   }
-  const undecided = new Set<{
-    answer: Promise<void>
-    take: () => void
-    refuse: (err: unknown) => Promise<void>
-  }>()
+  const settleRefunds = async (deadline: number) => {
+    for (const entry of [...refunds.keys()]) {
+      let failure: unknown
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const refund = entry.refuse(
+            new Error("The turn did not accept the message")
+          )
+          if (!(await bounded(refund, deadline))) {
+            // Persist attempt-scoped recovery before leaving a hung queue write.
+            if (entry.recover) {
+              await entry.recover()
+              refunds.delete(entry)
+            } else await refund
+          }
+          failure = undefined
+          break
+        } catch (err) {
+          failure = err
+        }
+      }
+      if (failure) {
+        if (entry.recover) await entry.recover()
+        throw failure
+      }
+    }
+  }
   const deliver = async () => {
     const message = await next()
     if (!message) return
-    const requeue = async (err: unknown) => {
-      logger.info(
-        { err, sessionId },
-        "Claude Code did not take a steered message; requeued"
-      )
-      await message.refuse()
-    }
-    if (stopped) {
-      // Track late polls too: shutdown may have reached its wait deadline.
-      const late = { refuse: async () => requeue(new Error("The turn ended")) }
-      const refund = late.refuse()
-      refunds.set(late, refund)
-      await refund.then(
-        () => refunds.delete(late),
-        (err: unknown) => {
-          refunds.set(late, null)
-          throw err
-        }
-      )
-      return
-    }
-    const entry = {
+    const entry: Entry = {
       answer: Promise.resolve(),
+      recover: message.recover,
       take: () => {
         if (undecided.delete(entry)) message.accepted()
       },
       refuse: async (err: unknown) => {
         if (!undecided.delete(entry) && !refunds.has(entry)) return
+        retained.delete(entry)
         const pending = refunds.get(entry)
         if (pending) return pending
-        const refund = requeue(err)
+        const refund = message.refuse()
         refunds.set(entry, refund)
         await refund.then(
           () => refunds.delete(entry),
-          (failure: unknown) => {
+          async (failure: unknown) => {
             refunds.set(entry, null)
+            if (message.recover) {
+              await message.recover()
+              refunds.delete(entry)
+              return
+            }
             throw failure
           }
+        )
+        logger.info(
+          { sessionId, err },
+          "Claude Code refused a steered message; requeued"
         )
       },
     }
     undecided.add(entry)
+    if (stopped) {
+      // Do not keep the poll alive behind a refund: closed() owns its wait.
+      void entry
+        .refuse(new Error("The turn ended"))
+        .catch((err) =>
+          logger.warn({ err, sessionId }, "Late steering refund failed")
+        )
+      return
+    }
     entry.answer = Promise.resolve()
       .then(() => session.experimental_steerTurn(message.text))
       .then(entry.take, (err: unknown) => {
-        // Only the submitter's close-without-answer is ambiguous: a parked
-        // bridge retains that submitted message. Core preflight refusals and
-        // explicit runtime refusals still belong to the queue during parking.
         const channelClosed =
           err instanceof Error &&
           err.message ===
             "The bridge turn ended before accepting the user message."
         if (parking && channelClosed) {
-          if (parked) entry.take()
-          else retained.add(entry)
+          retained.add(entry)
           return
         }
         return entry.refuse(err)
@@ -292,6 +310,16 @@ function steerWhileStreaming(
         logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
       )
   }
+  const refundPoll = setInterval(() => {
+    for (const [entry, pending] of refunds) {
+      if (!pending)
+        void entry
+          .refuse(new Error("Retrying steering refund"))
+          .catch((err) =>
+            logger.warn({ err, sessionId }, "Steering refund retry failed")
+          )
+    }
+  }, STEER_POLL_MS)
   const poll = setInterval(() => {
     if (stopped || asking) return
     asking = deliver()
@@ -314,46 +342,30 @@ function steerWhileStreaming(
         Promise.all([...undecided].map((entry) => entry.answer)),
         deadline
       )
-      await bounded(Promise.all([...refunds.values()]), deadline)
+      await settleRefunds(deadline)
     },
     parking: () => {
       parking = true
     },
-    parked: () => {
-      parked = true
-      for (const entry of retained) entry.take()
-      retained.clear()
-    },
     closed: async () => {
-      const deadline = Date.now() + STEER_SETTLE_MS
-      await bounded(Promise.resolve(asking), deadline)
-      await bounded(
-        Promise.all([...undecided].map((entry) => entry.answer)),
-        deadline
-      )
-      await Promise.all(
-        [...undecided].map((entry) =>
-          entry
+      stopped = true
+      clearInterval(poll)
+      try {
+        const deadline = Date.now() + STEER_SETTLE_MS
+        // A claim already in flight must finish so its late refusal is tracked.
+        await asking
+        await bounded(
+          Promise.all([...undecided].map((entry) => entry.answer)),
+          deadline
+        )
+        for (const entry of [...undecided]) {
+          void entry
             .refuse(new Error("Claude Code did not answer the message"))
             .catch(() => {})
-        )
-      )
-      // A rejected queue write stays tracked, including writes in flight when
-      // the stream ended. Exhausted refunds fail the run for durable recovery.
-      for (const entry of [...refunds.keys()]) {
-        let failed: unknown
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try {
-            await entry.refuse(
-              new Error("Retrying the refused message queue write")
-            )
-            failed = undefined
-            break
-          } catch (err) {
-            failed = err
-          }
         }
-        if (failed) throw failed
+        await settleRefunds(deadline)
+      } finally {
+        clearInterval(refundPoll)
       }
     },
   }
@@ -606,6 +618,10 @@ async function runClaudeCodeAttempt(
   // Set once stop() or suspendTurn() ran; otherwise the session is destroyed.
   let settled = false
   const steering: Steering[] = []
+  let primaryError: unknown
+  let hasPrimaryError = false
+  let outcome: PiTurnResult | undefined
+  let cleanupFailure: PromiseRejectedResult | undefined
   try {
     let aborted = false
     let failure: ClaudeCodeTurnError | null = null
@@ -617,6 +633,7 @@ async function runClaudeCodeAttempt(
         ? steerWhileStreaming(session, input.steer, input.sessionId)
         : null
       if (steer) steering.push(steer)
+      let streamFailed = false
       try {
         for await (const part of result.stream) {
           if (part.type === "error") {
@@ -637,11 +654,20 @@ async function runClaudeCodeAttempt(
           }
           await input.onPart(part)
         }
+      } catch (err) {
+        streamFailed = true
+        throw err
       } finally {
         steer?.stop()
         // One handed over just before the stream ended is answered in a
         // moment.
-        await steer?.answers()
+        await steer?.answers().catch((err: unknown) => {
+          if (!failure && !streamFailed) throw err
+          logger.error(
+            { err, sessionId: input.sessionId },
+            "Claude Code steering refund failed after stream failure"
+          )
+        })
       }
     }
     if (paused) {
@@ -698,7 +724,6 @@ async function runClaudeCodeAttempt(
     const waiting = !aborted && session.hasUnfinishedTurn()
     if (waiting) for (const steer of steering) steer.parking()
     const continuation = waiting ? await session.suspendTurn() : null
-    if (continuation) for (const steer of steering) steer.parked()
     const state = continuation ?? (await session.stop())
     settled = true
     const named = (state.data as { claudeSessionId?: unknown } | null)
@@ -712,7 +737,7 @@ async function runClaudeCodeAttempt(
       input.sessionId,
       saved
     )
-    return {
+    outcome = {
       aborted,
       usage,
       modelId: totals.at(-1)?.[1]?.modelId ?? null,
@@ -723,6 +748,8 @@ async function runClaudeCodeAttempt(
       contextUsage,
     }
   } catch (err) {
+    primaryError = err
+    hasPrimaryError = true
     if (err instanceof ClaudeCodeTurnError && !input.abortSignal?.aborted) {
       try {
         const state = await session.stop().catch((stopError: unknown) => {
@@ -753,14 +780,27 @@ async function runClaudeCodeAttempt(
         )
       }
     }
-    throw err
   } finally {
     // Lor supplies the sandbox, so neither leaves it running down.
     if (!settled) await session.destroy().catch(() => {})
     // Stopped or destroyed (a parked turn kept its own): the messages not
     // taken are back in the queue before the run ends.
-    await Promise.all(steering.map((steer) => steer.closed()))
+    const cleanups = await Promise.allSettled(
+      steering.map((steer) => steer.closed())
+    )
+    cleanupFailure = cleanups.find((result) => result.status === "rejected")
   }
+  if (hasPrimaryError) {
+    if (cleanupFailure)
+      logger.error(
+        { err: cleanupFailure.reason, sessionId: input.sessionId },
+        "Claude Code steering cleanup failed after turn failure"
+      )
+    throw primaryError
+  }
+  if (cleanupFailure) throw cleanupFailure.reason
+  if (!outcome) throw new Error("Claude Code turn did not produce a result")
+  return outcome
 }
 
 // A turn that pauses, or finishes or drops a paused turn, saves its

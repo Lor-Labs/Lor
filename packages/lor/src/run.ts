@@ -34,6 +34,7 @@ export type SteeredMessage = {
   messageId: string
   authorName: string
   content: string
+  text?: string
 }
 
 // What arrived in the conversation since the last step boundary. Steered
@@ -234,6 +235,7 @@ export type RunHandle = {
   // Steered messages the live turn did not take (it had just ended) go
   // back to the queue, where the follow-up run answers them.
   requeueSteered?: (messageIds: string[]) => Promise<void>
+  recoverSteered?: (messageIds: string[]) => Promise<void>
   // The turn only waits on background work: this person's queued messages
   // are steered too, since there is no answer in flight to interrupt.
   steerQueued?: (senderId: string) => Promise<void>

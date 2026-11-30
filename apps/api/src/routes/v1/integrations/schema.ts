@@ -404,7 +404,10 @@ export const railwayProjectsResponseSchema = z.object({
   }),
 })
 
+export const railwayConnectionQuerySchema = z.object({ connectionId: z.uuid() })
+
 export const setRailwayProjectWebhookRequestSchema = z.object({
+  connectionId: z.uuid(),
   enabled: z.boolean(),
   includePreview: z.boolean().default(false),
   // Track the project for a webhook the manager made in Railway by hand,
