@@ -140,7 +140,13 @@ export function guardTools<T extends Record<string, unknown>>(
         const running = key ? inFlight.get(key) : undefined
         if (running) {
           logger.info({ tool: name }, "Tool call joined an identical one")
-          return running
+          // The shared output enters the context again, so it counts too.
+          const shared = await running
+          stepBytes += Math.min(
+            Buffer.byteLength(JSON.stringify(shared) ?? ""),
+            perCallBytes
+          )
+          return shared
         }
         const run = runGuarded(original, input, options)
         if (key) {
