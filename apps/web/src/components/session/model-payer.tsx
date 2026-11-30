@@ -29,11 +29,14 @@ export function PayerLogo({
         className={cn("size-3.5", className)}
       />
     )
+  // Lor credits are the team's shared pool: the huddle, not the one guy who
+  // stands for Lor's own agent (HarnessLogo). Drawn a notch larger than its
+  // box: three of them at a provider logo's size read as a smudge.
   return (
     <img
-      src="/lor-mark.svg"
+      src="/lor-huddle.svg"
       alt=""
-      className={cn("size-3.5 shrink-0 object-contain", className)}
+      className={cn("size-3.5 shrink-0 scale-125 object-contain", className)}
     />
   )
 }

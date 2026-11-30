@@ -356,14 +356,18 @@ function NewSessionComposer({
             channelId={channel.id}
             code={code}
           />
-          <ToolProfilePicker profile={toolProfile} />
-          {code.repo && (
-            <EnvironmentPicker
-              workspaceSlug={workspaceSlug}
-              repo={code.repo}
-              environment={environment}
-            />
-          )}
+          {/* One group on the right: each pushing itself right left the
+            first of them stranded mid-strip. */}
+          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
+            <ToolProfilePicker profile={toolProfile} />
+            {code.repo && (
+              <EnvironmentPicker
+                workspaceSlug={workspaceSlug}
+                repo={code.repo}
+                environment={environment}
+              />
+            )}
+          </div>
         </div>
         <MessageInput
           key={workspaceSlug}

@@ -75,7 +75,7 @@ export function EnvironmentPicker({
           title={
             selected ? `Environment: ${selected.name}` : "Environment settings"
           }
-          className="ml-auto inline-flex h-7 min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground data-popup-open:bg-foreground/[0.04] data-popup-open:text-foreground"
+          className="inline-flex h-7 min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground data-popup-open:bg-foreground/[0.04] data-popup-open:text-foreground"
         >
           <HugeiconsIcon
             icon={Settings02Icon}
