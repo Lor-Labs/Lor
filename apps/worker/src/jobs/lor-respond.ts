@@ -82,6 +82,7 @@ import {
   assertHarnessEnabled,
   HarnessDisabledError,
 } from "@repo/utils/features"
+import { harnessKeyPick } from "@repo/utils/inference"
 import { LOR_STOPPED_EMPTY_TEXT } from "@repo/utils/lor"
 import type { Emitter } from "@socket.io/redis-emitter"
 import type { Job, Queue } from "bullmq"
@@ -1080,6 +1081,42 @@ export function createLorRespondProcessor(
                   .then((access) => access.ok)
                   .catch(() => false)
               : true
+            // The model, effort and fast mode the turn's sender picked, for
+            // any harness; a run that continues a paused turn keeps that
+            // turn's picks. Fast mode is for subscription harnesses only.
+            const picks =
+              continueOnly && harnessState?.lastRunId
+                ? await db
+                    .select({
+                      model: sql<
+                        string | null
+                      >`${schema.agentRun.context} ->> 'turnModel'`,
+                      effort: sql<
+                        string | null
+                      >`${schema.agentRun.context} ->> 'turnEffort'`,
+                      fast: sql<
+                        boolean | null
+                      >`(${schema.agentRun.context} ->> 'turnFast')::boolean`,
+                    })
+                    .from(schema.agentRun)
+                    .where(eq(schema.agentRun.id, harnessState.lastRunId))
+                    .then((rows) => rows[0] ?? null)
+                : triggerMessageId
+                  ? await db
+                      .select({
+                        model: schema.message.turnModel,
+                        effort: schema.message.turnEffort,
+                        fast: schema.message.turnFast,
+                      })
+                      .from(schema.message)
+                      .where(eq(schema.message.id, triggerMessageId))
+                      .then((rows) => rows[0] ?? null)
+                  : null
+            // A turn with no payer pinned yet whose model a saved AI
+            // provider pays for ("key:amazon-bedrock/…").
+            const keyPick = pinnedAccount
+              ? null
+              : harnessKeyPick(session.harness, picks?.model)
             let harnessAccount: HarnessAccountRoute | undefined
             let refusal: string | null = null
             // The asker's plan is at its usage limit: an agent steering the
@@ -1100,7 +1137,21 @@ export function createLorRespondProcessor(
               else if (!stillAuthorized)
                 refusal =
                   "The person who started this turn no longer has access to the channel."
-              else {
+              else if (keyPick) {
+                // The pick decides the payer (LOR-190): the workspace's
+                // own provider, not the sender's plan. The provider and the
+                // model are checked when the turn's funding is pinned.
+                harnessAccount = {
+                  workspaceId,
+                  userId: null,
+                  agentId: null,
+                  provider:
+                    session.harness === "claude_code" ? "claude" : "chatgpt",
+                  source: "api",
+                  accountId: null,
+                  apiBilling: keyPick.billing,
+                }
+              } else {
                 try {
                   harnessAccount = await resolveHarnessAccount(
                     {
@@ -1139,37 +1190,6 @@ export function createLorRespondProcessor(
                     .then((rows) => rows[0]?.mode)
                 : null) ??
               "auto"
-            // The model, effort and fast mode the turn's sender picked, for
-            // any harness; a run that continues a paused turn keeps that
-            // turn's picks. Fast mode is for subscription harnesses only.
-            const picks =
-              continueOnly && harnessState?.lastRunId
-                ? await db
-                    .select({
-                      model: sql<
-                        string | null
-                      >`${schema.agentRun.context} ->> 'turnModel'`,
-                      effort: sql<
-                        string | null
-                      >`${schema.agentRun.context} ->> 'turnEffort'`,
-                      fast: sql<
-                        boolean | null
-                      >`(${schema.agentRun.context} ->> 'turnFast')::boolean`,
-                    })
-                    .from(schema.agentRun)
-                    .where(eq(schema.agentRun.id, harnessState.lastRunId))
-                    .then((rows) => rows[0] ?? null)
-                : triggerMessageId
-                  ? await db
-                      .select({
-                        model: schema.message.turnModel,
-                        effort: schema.message.turnEffort,
-                        fast: schema.message.turnFast,
-                      })
-                      .from(schema.message)
-                      .where(eq(schema.message.id, triggerMessageId))
-                      .then((rows) => rows[0] ?? null)
-                  : null
             // A person's message that starts with "/" may be one of the
             // harness's own commands; respond() decides, since the repo's
             // skills are in the sandbox. Never for a session's first turn

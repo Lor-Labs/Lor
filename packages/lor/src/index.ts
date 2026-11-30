@@ -3167,16 +3167,13 @@ async function respondImpl(
   if (!subscription) {
     if (!funding) {
       if (ctx.harnessAccount?.source === "api") {
-        const provider =
-          ctx.harnessAccount.provider === "claude" ? "anthropic" : "openai"
+        const claude = ctx.harnessAccount.provider === "claude"
         funding = await harnessApiFunding(
           ctx.workspaceId,
-          provider,
+          claude ? "claude_code" : "codex",
           ctx.harnessAccount.apiBilling ?? "lor",
           ctx.turn?.model,
-          provider === "anthropic"
-            ? CLAUDE_API_DEFAULT_MODEL
-            : CODEX_DEFAULT_MODEL
+          claude ? CLAUDE_API_DEFAULT_MODEL : CODEX_DEFAULT_MODEL
         )
       } else {
         const pick = policy?.apiModel ?? ctx.turn?.model
@@ -3197,15 +3194,14 @@ async function respondImpl(
     funding?.source === "byok"
       ? await nativeInference(ctx.workspaceId, funding)
       : null
-  const apiProvider =
+  const harnessApi =
     ctx.harnessAccount?.source === "api"
-      ? ctx.harnessAccount.provider === "claude"
-        ? "anthropic"
-        : "openai"
+      ? harnessApiConnection(
+          ctx.harnessAccount.provider === "claude" ? "claude_code" : "codex",
+          funding,
+          native
+        )
       : null
-  const harnessApi = apiProvider
-    ? harnessApiConnection(apiProvider, funding, native)
-    : null
   assertHarnessEnabled(selectedHarness)
   const respondStart = performance.now()
   const budgets = run?.budgets ?? defaultRunBudgets()
@@ -4997,6 +4993,9 @@ async function respondImpl(
                   api: {
                     baseUrl: harnessApi.baseUrl,
                     gateway: harnessApi.gateway,
+                    ...(harnessApi.bedrock
+                      ? { bedrock: harnessApi.bedrock }
+                      : {}),
                   },
                 }
               : {}),

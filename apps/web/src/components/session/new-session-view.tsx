@@ -33,7 +33,10 @@ import {
 import { ChatgptConnectDialog } from "@/components/settings/chatgpt-connect-dialog"
 import { ClaudeConnectDialog } from "@/components/settings/claude-connect-dialog"
 import { useSocket } from "@/context/socket-context"
-import { useModelChoice } from "@/hooks/use-agent-models"
+import {
+  agentModelsQueryOptions,
+  useModelChoice,
+} from "@/hooks/use-agent-models"
 import { agentSessionQueryOptions } from "@/hooks/use-agent-session"
 import { useCodeEnvironment } from "@/hooks/use-environments"
 import { useFileUpload } from "@/hooks/use-file-upload"
@@ -180,17 +183,24 @@ function NewSessionComposer({
   const toolProfile = useSessionToolProfile(workspaceSlug)
   // Claude Code and Codex run on the starter's own Claude subscription or
   // ChatGPT plan, so without one the start waits for a connect
-  // (code-sessions-runbook.md chunks 7 and 8f).
+  // (code-sessions-runbook.md chunks 7 and 8f), unless the picked model is
+  // one a workspace AI provider pays for (LOR-190).
   const [harness, setHarness] = useSessionHarness(startHarness)
   const harnesses = useAvailableHarnesses()
   const claudeCode = harness === "claude_code"
   const claudeMode = useClaudeCodeMode()
   const modelChoice = useModelChoice(harness)
+  const { isPending: modelsPending } = useQuery(
+    agentModelsQueryOptions(harness, workspaceSlug)
+  )
   const { data: accounts } = usePersonalAccounts()
-  // Unknown while the accounts load.
-  const needsClaude = claudeCode && accounts?.claude.account === null
+  // Unknown while the accounts or the models load.
+  const needsOwnPlan = !modelsPending && !modelChoice.option?.keyProvider
+  const needsClaude =
+    claudeCode && accounts?.claude.account === null && needsOwnPlan
   const [connectingClaude, setConnectingClaude] = useState(false)
-  const needsChatgpt = harness === "codex" && accounts?.chatgpt.account === null
+  const needsChatgpt =
+    harness === "codex" && accounts?.chatgpt.account === null && needsOwnPlan
   const [connectingChatgpt, setConnectingChatgpt] = useState(false)
   const sessionStart = useSessionStart({ workspaceSlug, channel })
   const { handleSend } = useMessageSending({

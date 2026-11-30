@@ -8,8 +8,63 @@ export const KEY_PROVIDERS = [
   "amazon-bedrock",
 ] as const
 export type KeyProvider = (typeof KEY_PROVIDERS)[number]
-// Plain API keys. Claude Code and Codex API billing only ever use these.
+// Plain API keys: what Claude Code and Codex reach through Lor's AI Gateway
+// route, and each one's first own-key provider.
 export type DirectKeyProvider = Extract<KeyProvider, "anthropic" | "openai">
+
+// The saved AI providers a coding agent can run on (LOR-190): Claude Code on
+// an Anthropic key or AWS Bedrock, Codex on an OpenAI key or Azure OpenAI.
+// The first of each is its plain API key.
+export const HARNESS_KEY_PROVIDERS = {
+  claude_code: ["anthropic", "amazon-bedrock"],
+  codex: ["openai", "azure"],
+} as const satisfies Record<string, readonly KeyProvider[]>
+export type KeyHarness = keyof typeof HARNESS_KEY_PROVIDERS
+export const isKeyHarness = (harness: string): harness is KeyHarness =>
+  Object.hasOwn(HARNESS_KEY_PROVIDERS, harness)
+export type HarnessKeyProvider =
+  (typeof HARNESS_KEY_PROVIDERS)[KeyHarness][number]
+
+// What pays a coding agent's API-billed turns, as an agent's Runs settings
+// and a run's pinned route store it: Lor credits, the coding agent's plain
+// API key ("byok", the name from when it was the only one), or another saved
+// provider by its ID.
+export const HARNESS_API_BILLING = {
+  claude_code: ["lor", "byok", "amazon-bedrock"],
+  codex: ["lor", "byok", "azure"],
+} as const
+export type ClaudeApiBilling = (typeof HARNESS_API_BILLING.claude_code)[number]
+export type CodexApiBilling = (typeof HARNESS_API_BILLING.codex)[number]
+export type HarnessApiBilling = ClaudeApiBilling | CodexApiBilling
+
+const PROVIDER_BILLING: Record<HarnessKeyProvider, HarnessApiBilling> = {
+  anthropic: "byok",
+  openai: "byok",
+  "amazon-bedrock": "amazon-bedrock",
+  azure: "azure",
+}
+
+// The API billing choice that spends a saved provider.
+export const harnessProviderBilling = (provider: HarnessKeyProvider) =>
+  PROVIDER_BILLING[provider]
+
+const harnessProviders = (harness: KeyHarness): readonly HarnessKeyProvider[] =>
+  HARNESS_KEY_PROVIDERS[harness]
+
+// The saved provider an API billing choice spends; null: Lor credits, or a
+// choice that isn't this coding agent's.
+export function harnessBillingProvider(
+  harness: KeyHarness,
+  billing: HarnessApiBilling | null | undefined
+): HarnessKeyProvider | null {
+  if (!billing || billing === "lor") return null
+  return (
+    harnessProviders(harness).find(
+      (provider) => PROVIDER_BILLING[provider] === billing
+    ) ?? null
+  )
+}
+
 export const KEY_PROVIDER_NAMES: Record<KeyProvider, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
@@ -45,6 +100,39 @@ export function groupModelsByPayer<
     keyProvider,
     label: modelPayerLabel(keyProvider),
     models: models.filter((model) => model.keyProvider === keyProvider),
+  }))
+}
+
+// Who pays for a model in a session's picker. A Claude Code or Codex model
+// with no workspace provider behind it runs on the sender's own plan
+// (LOR-190); Lor's own agent on Lor credits.
+export function sessionPayerLabel(
+  harness: string,
+  keyProvider: KeyProvider | null
+) {
+  if (keyProvider || !isKeyHarness(harness)) return modelPayerLabel(keyProvider)
+  return harness === "claude_code" ? "Your Claude plan" : "Your ChatGPT plan"
+}
+
+// A session picker's models grouped by payer. Lor's agent: the workspace's
+// keys, then Lor credits, each labelled. A coding agent: the sender's own
+// plan, then each workspace provider, labelled once a provider pays for any.
+export function groupSessionModels<
+  T extends { keyProvider: KeyProvider | null },
+>(harness: string, models: T[]) {
+  const groups = groupModelsByPayer(models)
+  const coding = isKeyHarness(harness)
+  const labelled = !coding || groups.some((group) => group.keyProvider)
+  return (
+    coding
+      ? [...groups].sort(
+          (a, b) =>
+            Number(Boolean(a.keyProvider)) - Number(Boolean(b.keyProvider))
+        )
+      : groups
+  ).map((group) => ({
+    ...group,
+    label: labelled ? sessionPayerLabel(harness, group.keyProvider) : null,
   }))
 }
 
@@ -100,6 +188,18 @@ export type InferenceKeyConfig =
       // The access key ID (not secret) when signing with IAM keys.
       accessKeyId: string | null
     }
+
+export const BEDROCK_NEEDS_API_KEY =
+  "Claude Code on AWS Bedrock needs a Bedrock API key, and this workspace's Bedrock is set up with an IAM access key. Switch it to an API key in Workspace settings → AI providers."
+
+// Why a saved provider can't run a coding agent; null when it can. The
+// sandbox proxy fills a key in as a request header, so Claude Code on Bedrock
+// takes a Bedrock API key only: IAM access keys sign each request in-process.
+export function harnessKeyProblem(config: InferenceKeyConfig): string | null {
+  return config.provider === "amazon-bedrock" && config.authMethod !== "api_key"
+    ? BEDROCK_NEEDS_API_KEY
+    : null
+}
 
 export function inferenceKeyConfig(
   credential: InferenceCredential
@@ -170,6 +270,23 @@ export function parseKeyModelId(id: string) {
   const match = /^key:([a-z-]+)\/(.+)$/.exec(id)
   const provider = KEY_PROVIDERS.find((item) => item === match?.[1])
   return provider && match?.[2] ? { provider, model: match[2] } : null
+}
+
+// A session's model pick that a saved provider pays for on that coding agent
+// ("key:amazon-bedrock/…" in a Claude Code session): the pick decides the
+// payer, so the turn runs on the workspace's provider, not the sender's plan.
+export function harnessKeyPick(
+  harness: string,
+  pick: string | null | undefined
+) {
+  const picked = pick ? parseKeyModelId(pick) : null
+  if (!picked || !isKeyHarness(harness)) return null
+  const provider = harnessProviders(harness).find(
+    (item) => item === picked.provider
+  )
+  return provider
+    ? { provider, model: picked.model, billing: PROVIDER_BILLING[provider] }
+    : null
 }
 
 // What the composer sends for the model a funding runs.

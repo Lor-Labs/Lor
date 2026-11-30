@@ -36,7 +36,7 @@ import { allowedCodeRepo, isSafeBranch } from "@repo/lor/code-repo"
 import {
   type CodeSessionRoute,
   HARNESS_LABELS,
-  PAYER_LABELS,
+  payerLabel,
   resolveCodeSessionPayer,
 } from "@repo/lor/code-session-payer"
 import {
@@ -189,7 +189,7 @@ async function activeRun(threadRootId: string) {
 type TaskRoute = HarnessAccountRoute | undefined
 
 const runsOnText = (resolved: CodeSessionRoute) =>
-  `${HARNESS_LABELS[resolved.harness]}, paid by ${PAYER_LABELS[resolved.payer]}`
+  `${HARNESS_LABELS[resolved.harness]}, paid by ${payerLabel(resolved)}`
 
 // What an agent can pick when it starts a session: each coding agent with
 // its models for whoever would pay (or why it can't run), which one is the
@@ -226,7 +226,7 @@ async function sessionOptions(
         return {
           harness,
           default: harness === fallback.harness,
-          paidBy: PAYER_LABELS[resolved.payer],
+          paidBy: payerLabel(resolved),
           defaultModel: catalog.defaultModel,
           models: catalog.models.map((model) => ({
             id: model.id,

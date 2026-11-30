@@ -10,6 +10,7 @@ import {
 import { LOR_USER_ID } from "@repo/db/constants"
 import { findAgentSessionByThreadRoot } from "@repo/db/queries/agent-sessions"
 import { agentAuthorId } from "@repo/db/queries/agents"
+import { harnessKeyPickPays } from "@repo/db/queries/inference"
 import { hasPersonalAccount } from "@repo/db/queries/personal-accounts"
 import { canSeeSessionChat } from "@repo/db/queries/session-chat-access"
 import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
@@ -455,9 +456,10 @@ export async function createMessage(
   if (existingSession?.archivedAt) throw new Error("This session is archived")
   const isPersonInSession =
     Boolean(input.newSession || existingSession) && input.userId !== LOR_USER_ID
-  // A Claude Code or Codex turn runs only on the sender's own Claude
-  // subscription or ChatGPT plan (code-sessions-runbook.md chunks 7 and 8f):
-  // without one, the message is for the session's people only.
+  // A Claude Code or Codex turn runs on the sender's own Claude subscription
+  // or ChatGPT plan (code-sessions-runbook.md chunks 7 and 8f), or on a
+  // workspace AI provider when the model they picked is one it pays for
+  // (LOR-190): with neither, the message is for the session's people only.
   const subscriptionProvider =
     existingSession?.harness === "claude_code"
       ? "claude"
@@ -466,7 +468,16 @@ export async function createMessage(
         : null
   const withoutSubscription =
     isPersonInSession &&
+    existingSession != null &&
     subscriptionProvider !== null &&
+    !(
+      channelRecord.workspaceId &&
+      (await harnessKeyPickPays(
+        channelRecord.workspaceId,
+        existingSession.harness,
+        input.payload.model
+      ))
+    ) &&
     !(await hasPersonalAccount(input.userId, subscriptionProvider))
 
   const runInsertTransaction = () =>

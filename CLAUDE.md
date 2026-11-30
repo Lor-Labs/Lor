@@ -146,6 +146,10 @@ Hosted beta permits Lor's own agent, Claude Code on the person's own Claude
 subscription (2026-10-29: beta teams bring their own Claude Code sub) and Codex
 on their own ChatGPT plan (2026-11-09); those turns never draw on the shared
 pool, and saved content remains readable after expiry. Enforced in `assertHostedHarness` (`packages/db/src/queries/beta-access.ts`).
+Claude Code also runs on the workspace's AWS Bedrock (a Bedrock API key only)
+and Codex on its Azure OpenAI, from an agent's Runs tab or a session's model
+pick, which decides the payer (LOR-190, built 2026-11-30, live QA owed, no
+`db:push`: `reference/harness-accounts.md`).
 `pnpm beta` manages policy/campaign records; `open`/`pause` change enrollment only.
 A purchase never starts a seat subscription or changes trial dates.
 

@@ -8,7 +8,7 @@ import Key01Icon from "@hugeicons/core-free-icons/Key01Icon"
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon"
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
-import { groupModelsByPayer, modelPayerLabel } from "@repo/utils/inference"
+import { groupSessionModels, sessionPayerLabel } from "@repo/utils/inference"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
@@ -65,8 +65,12 @@ export function ModelPicker({
   const [open, setOpen] = useState(false)
   const { option, harness } = choice
   const showsEffort = Boolean(option && option.efforts.length > 0)
+  // Lor's agent always says who pays; a coding agent only when a workspace
+  // AI provider does (LOR-190), not the sender's own plan.
   const payer =
-    harness === "pi" && option ? modelPayerLabel(option.keyProvider) : null
+    option && (harness === "pi" || option.keyProvider)
+      ? sessionPayerLabel(harness, option.keyProvider)
+      : null
 
   return (
     // One box for the chip and its sheet, so the sheet's own wrapper never
@@ -135,8 +139,8 @@ function modelGroups(
   harness: SessionHarness,
   models: AgentModelOption[]
 ): ModelGroup[] {
-  return groupModelsByPayer(models).map((group) => ({
-    label: harness === "pi" ? group.label : null,
+  return groupSessionModels(harness, models).map((group) => ({
+    label: group.label,
     models: group.models,
   }))
 }
@@ -174,7 +178,9 @@ function ModelSheet({
         model.id,
         model.description,
         model.provider,
-        harness === "pi" ? modelPayerLabel(model.keyProvider) : "",
+        harness === "pi" || model.keyProvider
+          ? sessionPayerLabel(harness, model.keyProvider)
+          : "",
       ]
         .join(" ")
         .toLowerCase()

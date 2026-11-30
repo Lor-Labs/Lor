@@ -135,16 +135,22 @@ function NewSessionComposer({
   const environment = useCodeEnvironment(workspaceSlug, code.repo, true)
   const toolProfile = useSessionToolProfile(workspaceSlug)
   // Claude Code and Codex run on the starter's own Claude subscription or
-  // ChatGPT plan; connecting them is on web for now.
+  // ChatGPT plan (connecting them is on web for now), unless the picked
+  // model is one a workspace AI provider pays for (LOR-190).
   const [harness, setHarness] = useSessionHarness()
   const harnessOptions = useHarnessOptions()
   const claudeCode = harness === "claude_code"
   const modelChoice = useModelChoice(harness, { workspaceSlug })
   const codex = harness === "codex"
   const { data: accounts } = usePersonalAccounts(claudeCode || codex)
-  // Unknown while the accounts load.
-  const needsClaude = claudeCode && accounts?.claude.account === null
-  const needsChatgpt = codex && accounts?.chatgpt.account === null
+  // Unknown while the accounts or the models load.
+  const needsOwnPlan =
+    (modelChoice.catalog !== undefined || modelChoice.catalogFailed) &&
+    !modelChoice.option?.keyProvider
+  const needsClaude =
+    claudeCode && accounts?.claude.account === null && needsOwnPlan
+  const needsChatgpt =
+    codex && accounts?.chatgpt.account === null && needsOwnPlan
   const claudeCodeMode = useClaudeCodeMode()
   const [branchQuery, setBranchQuery] = useState("")
   const [debouncedBranchQuery, setDebouncedBranchQuery] = useState("")

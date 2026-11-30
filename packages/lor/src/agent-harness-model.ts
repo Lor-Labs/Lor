@@ -18,6 +18,7 @@ import {
   tool,
   type UserModelMessage,
 } from "ai"
+import type { HarnessApiConnection } from "./byok"
 import { CHATGPT_CODEX_BASE_URL } from "./chatgpt-account"
 import { loadHarnessCredential, nextHarnessAccount } from "./harness-accounts"
 import { logger } from "./logger"
@@ -33,6 +34,7 @@ import {
   revokeHarnessAccess,
   withHarnessBridge,
 } from "./sandbox/session-sandbox"
+import { claudeCodeCredentials } from "./session-core/claude-runtime"
 import { HarnessTurnError } from "./session-core/harness-error"
 
 // The transcript goes as JSON text; inline images (posted images, view_image
@@ -90,7 +92,7 @@ export function agentHarnessModel(args: {
   route: HarnessAccountRoute
   model: string
   run: Pick<RunHandle, "runId" | "assertCanInfer" | "pinHarnessAccount">
-  api: { token: string; baseUrl: string; gateway: boolean } | null
+  api: HarnessApiConnection | null
 }) {
   let route = args.route
   const owner = { agentRunId: args.run.runId }
@@ -162,23 +164,12 @@ export function agentHarnessModel(args: {
           abortSignal: options.abortSignal,
         },
         async (bridge) => {
+          const credentials = claudeCodeCredentials(args.api, placeholder)
           const harness =
             route.provider === "claude"
               ? createClaudeCode({
-                  auth: args.api
-                    ? {
-                        ANTHROPIC_BASE_URL: args.api.baseUrl,
-                        ANTHROPIC_API_KEY: args.api.gateway ? "" : placeholder,
-                        ANTHROPIC_AUTH_TOKEN: args.api.gateway
-                          ? placeholder
-                          : "",
-                        CLAUDE_CODE_OAUTH_TOKEN: "",
-                      }
-                    : {
-                        CLAUDE_CODE_OAUTH_TOKEN: placeholder,
-                        ANTHROPIC_API_KEY: "",
-                        ANTHROPIC_AUTH_TOKEN: "",
-                      },
+                  auth: credentials.auth,
+                  env: credentials.env,
                   port: bridge.port,
                   portEndpoint: bridge.endpoint,
                 })

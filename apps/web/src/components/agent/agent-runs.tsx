@@ -6,6 +6,14 @@ import { Switch } from "@repo/ui/components/switch"
 import { toast } from "@repo/ui/components/toast"
 import { cn } from "@repo/ui/lib/utils"
 import { features } from "@repo/utils/features"
+import {
+  HARNESS_API_BILLING,
+  HARNESS_KEY_PROVIDERS,
+  type HarnessApiBilling,
+  type HarnessKeyProvider,
+  harnessProviderBilling,
+  modelPayerLabel,
+} from "@repo/utils/inference"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useId, useState } from "react"
 import { HarnessLogo } from "@/components/session/harness-logo"
@@ -217,6 +225,13 @@ export function AgentRuns({
                   setConnect(provider)
                   return
                 }
+                // Each coding agent takes its own billing choices only.
+                const claudeBilling = HARNESS_API_BILLING.claude_code.find(
+                  (item) => item === next
+                )
+                const codexBilling = HARNESS_API_BILLING.codex.find(
+                  (item) => item === next
+                )
                 update(
                   claude
                     ? {
@@ -226,7 +241,9 @@ export function AgentRuns({
                               claudeAccountId:
                                 accountId ?? accounts[0]?.id ?? null,
                             }
-                          : { claudeApiBilling: next }),
+                          : claudeBilling
+                            ? { claudeApiBilling: claudeBilling }
+                            : {}),
                       }
                     : {
                         codexUseSubscriptions: next === "subscription",
@@ -235,7 +252,9 @@ export function AgentRuns({
                               codexAccountId:
                                 accountId ?? accounts[0]?.id ?? null,
                             }
-                          : { codexApiBilling: next }),
+                          : codexBilling
+                            ? { codexApiBilling: codexBilling }
+                            : {}),
                       }
                 )
               }
@@ -266,19 +285,27 @@ export function AgentRuns({
                       detail={`${names[provider]} on the API, from the workspace's Lor balance.`}
                       badge="Default"
                     />
-                    <PayerOption
-                      checked={payer === "byok"}
-                      disabled={saveSettings.isPending}
-                      onSelect={() => choose("byok")}
-                      icon={
-                        <PayerLogo
-                          keyProvider={claude ? "anthropic" : "openai"}
-                          className="size-4"
+                    {HARNESS_KEY_PROVIDERS[
+                      claude ? "claude_code" : "codex"
+                    ].map((keyProvider) => {
+                      const value = harnessProviderBilling(keyProvider)
+                      return (
+                        <PayerOption
+                          key={keyProvider}
+                          checked={payer === value}
+                          disabled={saveSettings.isPending}
+                          onSelect={() => choose(value)}
+                          icon={
+                            <PayerLogo
+                              keyProvider={keyProvider}
+                              className="size-4"
+                            />
+                          }
+                          title={modelPayerLabel(keyProvider)}
+                          detail={KEY_PAYER_DETAIL[keyProvider]}
                         />
-                      }
-                      title={`Your ${claude ? "Anthropic" : "OpenAI"} key`}
-                      detail="On the API, billed to the key in Workspace settings → AI providers."
-                    />
+                      )
+                    })}
                     <PayerOption
                       checked={payer === "subscription"}
                       disabled={saveSettings.isPending}
@@ -424,7 +451,18 @@ function Fallback({
     </label>
   )
 }
-type Payer = "lor" | "byok" | "subscription"
+type Payer = HarnessApiBilling | "subscription"
+
+// A coding agent on one of the workspace's own AI providers (LOR-190).
+const KEY_PAYER_DETAIL: Record<HarnessKeyProvider, string> = {
+  anthropic:
+    "On the API, billed to the key in Workspace settings → AI providers.",
+  openai: "On the API, billed to the key in Workspace settings → AI providers.",
+  "amazon-bedrock":
+    "Claude on your AWS account, set up in Workspace settings → AI providers. Takes a Bedrock API key, not an IAM access key.",
+  azure:
+    "Your Azure OpenAI deployments, set up in Workspace settings → AI providers.",
+}
 
 function HarnessToggle({
   value,

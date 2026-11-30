@@ -1,20 +1,33 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models"
 import { assertHostedHarness } from "@repo/db/queries/beta-access"
 import { workspaceInferenceKeys } from "@repo/db/queries/inference"
-import { resolveHarnessAccount } from "@repo/db/queries/personal-accounts"
+import {
+  hasPersonalAccount,
+  resolveHarnessAccount,
+} from "@repo/db/queries/personal-accounts"
 import type { HarnessAccountRoute } from "@repo/db/schema"
 import { assertHarnessEnabled } from "@repo/utils/features"
 import {
+  HARNESS_KEY_PROVIDERS,
+  harnessBillingProvider,
+  harnessKeyProblem,
   type InferenceKeyConfig,
+  type KeyHarness,
   type KeyProvider,
   keyModelId,
 } from "@repo/utils/inference"
-import { keyModels as savedKeyModels } from "./byok"
+import {
+  CLAUDE_API_DEFAULT_MODEL,
+  harnessKeyDefaultModel,
+  harnessKeyModels,
+  keyModels as savedKeyModels,
+} from "./byok"
 import { chatgptModels } from "./chatgpt-account"
 import { claudeModels, startingClaudeModels } from "./claude-account"
 import { harnessModels } from "./harness-models"
 import { catalogModels, loadModelCatalog } from "./live-models"
 import { LOR_FALLBACK_MODELS, LOR_MODEL } from "./models"
+import { isClaudeEffort } from "./session-core/claude-runtime"
 import {
   CODEX_DEFAULT_MODEL,
   isCodexEffort,
@@ -77,6 +90,11 @@ export async function isLorCreditModel(id: string): Promise<boolean> {
 
 const piEfforts = (levels: string[]) => (levels.length > 1 ? levels : [])
 
+const azureDeployment = (config: InferenceKeyConfig, model: string) =>
+  config.provider === "azure"
+    ? `Deployment ${config.deployments.find((item) => item.model === model)?.deployment ?? model}`
+    : null
+
 // Lor's own agent: each AI provider the workspace set up lists the native
 // models it can run (Azure its deployments, Bedrock its region's); then
 // every chat model in Lor's AI Gateway
@@ -96,10 +114,7 @@ function lorCatalog(keys: InferenceKeyConfig[]): AgentModelCatalog {
       .map((model) => ({
         id: keyModelId(config.provider, model.id),
         name: model.name,
-        description:
-          config.provider === "azure"
-            ? `Deployment ${config.deployments.find((item) => item.model === model.id)?.deployment ?? model.id}`
-            : null,
+        description: azureDeployment(config, model.id),
         resolvedModel: null,
         provider: config.provider,
         keyProvider: config.provider,
@@ -246,6 +261,62 @@ async function codexCatalog(
   }
 }
 
+// A coding agent's models on the workspace's own AI providers (LOR-190):
+// Claude Code on an Anthropic key or AWS Bedrock, Codex on an OpenAI key or
+// Azure OpenAI. Picking one makes the workspace's provider pay for the turn
+// instead of the sender's plan. Efforts are the ones both the model and the
+// coding agent name. Null: no saved provider can run it.
+async function harnessKeyCatalog(
+  harness: KeyHarness,
+  workspaceId: string,
+  // Only this provider's models, for a route already pinned to it.
+  only?: KeyProvider
+): Promise<AgentModelCatalog | null> {
+  const providers: readonly KeyProvider[] = HARNESS_KEY_PROVIDERS[harness]
+  const configs = (await workspaceInferenceKeys(workspaceId))
+    .map((key) => key.config)
+    .filter(
+      (config) =>
+        providers.includes(config.provider) &&
+        (!only || config.provider === only) &&
+        !harnessKeyProblem(config)
+    )
+    .sort(
+      (a, b) => providers.indexOf(a.provider) - providers.indexOf(b.provider)
+    )
+  const takesEffort = harness === "claude_code" ? isClaudeEffort : isCodexEffort
+  const models = configs.flatMap((config) =>
+    harnessKeyModels(config)
+      .filter((model) => isTextChatModel(model.id))
+      .map((model) => ({
+        id: keyModelId(config.provider, model.id),
+        name: model.name,
+        description: azureDeployment(config, model.id),
+        resolvedModel: null,
+        provider: config.provider,
+        keyProvider: config.provider,
+        efforts: getSupportedThinkingLevels(model).filter((level) =>
+          takesEffort(level)
+        ),
+        fast: false,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  )
+  const fallback =
+    harness === "claude_code" ? CLAUDE_API_DEFAULT_MODEL : CODEX_DEFAULT_MODEL
+  const defaultModel = configs
+    .map((config) => {
+      const model = harnessKeyDefaultModel(config, fallback)
+      return model ? keyModelId(config.provider, model) : null
+    })
+    .find((id) => id && models.some((model) => model.id === id))
+  const first = defaultModel ?? models[0]?.id
+  return first ? { models, defaultModel: first, defaultEffort: null } : null
+}
+
+// A session's composer: the person's own plan's models, then the models the
+// workspace's providers pay for. With no plan linked, only the latter, so
+// the default is one that can run.
 export async function agentModelCatalog(
   harness: CatalogHarness,
   userId: string,
@@ -254,13 +325,19 @@ export async function agentModelCatalog(
   assertHarnessEnabled(harness)
   assertHostedHarness(harness)
   if (harness === "claude_code" || harness === "codex") {
-    const route = await resolveHarnessAccount(
-      { workspaceId, userId },
-      harness === "claude_code" ? "claude" : "chatgpt"
-    ).catch(() => null)
-    return harness === "claude_code"
+    const provider = harness === "claude_code" ? "claude" : "chatgpt"
+    const [route, linked, keyed] = await Promise.all([
+      resolveHarnessAccount({ workspaceId, userId }, provider).catch(
+        () => null
+      ),
+      hasPersonalAccount(userId, provider),
+      harnessKeyCatalog(harness, workspaceId),
+    ])
+    if (keyed && !linked) return keyed
+    const own = await (harness === "claude_code"
       ? claudeCodeCatalog(userId, route?.accountId ?? undefined)
-      : codexCatalog(userId, route?.accountId ?? undefined)
+      : codexCatalog(userId, route?.accountId ?? undefined))
+    return keyed ? { ...own, models: [...own.models, ...keyed.models] } : own
   }
   const [keys] = await Promise.all([
     workspaceInferenceKeys(workspaceId),
@@ -270,8 +347,9 @@ export async function agentModelCatalog(
 }
 
 // What a session an agent starts can run, for whoever pays: the asker's own
-// plan, the agent's workspace accounts, or API billing (Claude Code's aliases
-// and Codex's list). Lor's own agent: Lor's models and the workspace's keys.
+// plan, the agent's workspace accounts, a saved AI provider's models, or Lor
+// credits (Claude Code's aliases and Codex's list). Lor's own agent: Lor's
+// models and the workspace's keys.
 export async function sessionModelCatalog(
   harness: CatalogHarness,
   route: HarnessAccountRoute | undefined,
@@ -284,6 +362,15 @@ export async function sessionModelCatalog(
     ])
     return lorCatalog(keys.map((key) => key.config))
   }
+  // A route pinned to a saved provider runs that provider's models only.
+  const keyProvider =
+    route?.source === "api"
+      ? harnessBillingProvider(harness, route.apiBilling)
+      : null
+  const keyed = keyProvider
+    ? await harnessKeyCatalog(harness, workspaceId, keyProvider)
+    : null
+  if (keyed) return keyed
   const accountId =
     route?.source === "subscription"
       ? (route.accountId ?? undefined)

@@ -109,8 +109,54 @@ type ClaudeEffort = NonNullable<ClaudeCodeHarnessSettings["effort"]>
 // The adapter's effort names; which ones a model takes comes from Claude
 // Code's own model list.
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
-const isClaudeEffort = (value: string | undefined): value is ClaudeEffort =>
-  CLAUDE_EFFORTS.some((effort) => effort === value)
+export const isClaudeEffort = (
+  value: string | undefined
+): value is ClaudeEffort => CLAUDE_EFFORTS.some((effort) => effort === value)
+
+// An API-billed turn's route: Lor's AI Gateway, an Anthropic key, or AWS
+// Bedrock with a Bedrock API key (LOR-190).
+export type ClaudeCodeApi = {
+  baseUrl: string
+  gateway: boolean
+  bedrock?: { region: string }
+}
+
+// Claude Code's credential env. The CLI only ever holds `placeholder`: the
+// sandbox proxy fills the real key in on its way to the model API. On
+// Bedrock the key is a bearer token, so no AWS signing keys are involved.
+// Every other route blanks the Bedrock switch: a turn that follows a paused
+// one runs in that turn's bridge process and would inherit its env.
+export function claudeCodeCredentials(
+  api: ClaudeCodeApi | null | undefined,
+  placeholder: string
+): { auth: Record<string, string>; env: Record<string, string> } {
+  const none = {
+    ANTHROPIC_API_KEY: "",
+    ANTHROPIC_AUTH_TOKEN: "",
+    CLAUDE_CODE_OAUTH_TOKEN: "",
+  }
+  if (api?.bedrock)
+    return {
+      auth: none,
+      env: {
+        CLAUDE_CODE_USE_BEDROCK: "1",
+        AWS_REGION: api.bedrock.region,
+        AWS_BEARER_TOKEN_BEDROCK: placeholder,
+      },
+    }
+  return {
+    auth: !api
+      ? { ...none, CLAUDE_CODE_OAUTH_TOKEN: placeholder }
+      : {
+          ...none,
+          ANTHROPIC_BASE_URL: api.baseUrl,
+          ...(api.gateway
+            ? { ANTHROPIC_AUTH_TOKEN: placeholder }
+            : { ANTHROPIC_API_KEY: placeholder }),
+        },
+    env: { CLAUDE_CODE_USE_BEDROCK: "" },
+  }
+}
 
 export type ClaudeCodeTurnInput = {
   // Lor's session id: the harness session, and the work folder's name.
@@ -124,7 +170,7 @@ export type ClaudeCodeTurnInput = {
   }
   // The turn starter's token reaches Anthropic through the sandbox proxy;
   // Claude Code only ever sees this placeholder.
-  api?: { baseUrl: string; gateway: boolean }
+  api?: ClaudeCodeApi
   tokenPlaceholder: string
   // Claude Code's own permission mode. Its prompts pause the turn as builtin
   // approvals; Bypass raises none.
@@ -440,33 +486,20 @@ async function runClaudeCodeAttempt(
     }
   }
 
+  const credentials = claudeCodeCredentials(input.api, input.tokenPlaceholder)
   const agent = new HarnessAgent({
     harness: createClaudeCode({
-      auth: input.api
-        ? {
-            ANTHROPIC_BASE_URL: input.api.baseUrl,
-            ...(input.api.gateway
-              ? {
-                  ANTHROPIC_AUTH_TOKEN: input.tokenPlaceholder,
-                  ANTHROPIC_API_KEY: "",
-                }
-              : {
-                  ANTHROPIC_API_KEY: input.tokenPlaceholder,
-                  ANTHROPIC_AUTH_TOKEN: "",
-                }),
-            CLAUDE_CODE_OAUTH_TOKEN: "",
-          }
-        : {
-            CLAUDE_CODE_OAUTH_TOKEN: input.tokenPlaceholder,
-            ANTHROPIC_API_KEY: "",
-            ANTHROPIC_AUTH_TOKEN: "",
-          },
+      auth: credentials.auth,
       port: input.bridge.port,
       portEndpoint: input.bridge.endpoint,
-      // SDK 0.3.322 gates both the context_management body and beta on this.
-      ...(disableExperimentalBetas
-        ? { env: { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" } }
-        : {}),
+      env: {
+        ...credentials.env,
+        // SDK 0.3.322 gates both the context_management body and beta on
+        // this.
+        ...(disableExperimentalBetas
+          ? { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" }
+          : {}),
+      },
       // Lor's adapter patch: Claude Code decides what to ask in its own mode.
       ...(input.mode === "bypassPermissions"
         ? {}
