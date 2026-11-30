@@ -2,8 +2,9 @@ import { LOR_USER_ID } from "@repo/db/constants"
 import { EASE_OUT } from "@repo/ui/lib/motion"
 import { cn } from "@repo/ui/lib/utils"
 import { AnimatePresence, motion } from "motion/react"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
 import { AgentCreature } from "@/components/agent/agent-creature"
-import { useAgentOf } from "@/components/agent/channel-agent"
+import { useAgentById, useAgentOf } from "@/components/agent/channel-agent"
 import { UserAvatar } from "@/components/ui/user-avatar"
 
 type TypingUser = {
@@ -105,7 +106,14 @@ export function DocumentTypingIndicator({
   people: TypingPerson[]
   reserve: boolean
 }) {
-  const [first, ...others] = people
+  // An agent types as Lor's user with its own id: several can type at once.
+  const agentById = useAgentById()
+  const typers = people.map((person) => ({
+    ...person,
+    key: person.agentId ?? person.userId,
+    agent: agentById(person.agentId),
+  }))
+  const [first, ...others] = typers
   if (!reserve && !first) return null
   return (
     <div className="h-10 px-4 pb-2">
@@ -123,20 +131,29 @@ export function DocumentTypingIndicator({
           >
             <AnimatePresence initial={false}>
               <motion.div
-                key={first.userId}
+                key={first.key}
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.9 }}
                 transition={SLOT_MOTION}
                 className="absolute top-0.5 left-0"
               >
-                <UserAvatar
-                  name={first.name}
-                  src={first.image}
-                  avatarColor={first.avatarColor}
-                  size="sm"
-                  className="size-7"
-                />
+                {first.agent ? (
+                  <AgentAvatar
+                    creature={first.agent.creature}
+                    size={28}
+                    state="working"
+                    still={false}
+                  />
+                ) : (
+                  <UserAvatar
+                    name={first.name}
+                    src={first.image}
+                    avatarColor={first.avatarColor}
+                    size="sm"
+                    className="size-7"
+                  />
+                )}
               </motion.div>
             </AnimatePresence>
             <span className="flex h-6 items-center gap-1">
@@ -158,19 +175,23 @@ export function DocumentTypingIndicator({
               <AnimatePresence initial={false}>
                 {others.slice(0, MAX_TYPING_FACES - 1).map((person) => (
                   <motion.span
-                    key={person.userId}
+                    key={person.key}
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.9 }}
                     transition={SLOT_MOTION}
                   >
-                    <UserAvatar
-                      name={person.name}
-                      src={person.image}
-                      avatarColor={person.avatarColor}
-                      size="sm"
-                      className="size-5 ring-2 ring-background"
-                    />
+                    {person.agent ? (
+                      <AgentAvatar creature={person.agent.creature} size={20} />
+                    ) : (
+                      <UserAvatar
+                        name={person.name}
+                        src={person.image}
+                        avatarColor={person.avatarColor}
+                        size="sm"
+                        className="size-5 ring-2 ring-background"
+                      />
+                    )}
                   </motion.span>
                 ))}
               </AnimatePresence>

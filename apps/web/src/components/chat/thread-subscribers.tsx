@@ -23,7 +23,7 @@ import {
 import { cn } from "@repo/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { AgentCreature } from "@/components/agent/agent-creature"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
 import {
   agentCreature,
   useAgentsById,
@@ -354,11 +354,7 @@ function PersonAvatar({
   agent?: WorkspaceAgent
 }) {
   if (agent) {
-    return (
-      <span className="flex size-5 items-center justify-center">
-        <AgentCreature creature={agentCreature(agent)} size={18} still />
-      </span>
-    )
+    return <AgentAvatar creature={agentCreature(agent)} size={20} />
   }
   return (
     <Avatar size="sm" className="size-5">

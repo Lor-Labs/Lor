@@ -12,7 +12,7 @@ import { toast } from "@repo/ui/components/toast"
 import { cn } from "@repo/ui/lib/utils"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { type ReactElement, useState } from "react"
-import { AgentCreature } from "@/components/agent/agent-creature"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
 import { useChannelAgentsContext } from "@/components/agent/channel-agent"
 import { useAgentDialog } from "@/hooks/use-agent-dialog"
 import {
@@ -103,9 +103,10 @@ export function ChannelAgentsSection({
               className="group relative flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1.5 transition-[background-color,transform] duration-150 ease-out hover:bg-foreground/[0.04] has-[[data-agent-row]:active]:scale-[0.98]"
             >
               <span className="flex size-8 shrink-0 items-center justify-center">
-                <AgentCreature
+                <AgentAvatar
                   creature={agentCreature(agent)}
                   state={state}
+                  still={false}
                   size={28}
                 />
               </span>
@@ -248,7 +249,7 @@ function AgentRoster({
               title={`${agent.name}'s settings`}
               className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-[background-color,transform] duration-150 ease-out hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.98]"
             >
-              <AgentCreature creature={agentCreature(agent)} size={22} still />
+              <AgentAvatar creature={agentCreature(agent)} size={22} />
               <span className="min-w-0 truncate font-medium">{agent.name}</span>
               {agent.role && (
                 <span className="min-w-0 shrink-[2] truncate text-muted-foreground text-xs">
