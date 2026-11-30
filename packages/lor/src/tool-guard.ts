@@ -79,6 +79,24 @@ export function stableStringify(value: unknown): string {
 // Identity of one tool execution within a run. toolCallIds regenerate when a
 // step is retried; tool name + canonical input doesn't.
 export function toolExecutionKey(toolName: string, input: unknown): string {
+  if (
+    [
+      "restart_railway_service",
+      "redeploy_railway_service",
+      "rollback_railway_deployment",
+    ].includes(toolName) &&
+    input &&
+    typeof input === "object"
+  ) {
+    const { confirmDatabase: _confirmation, ...action } = input as Record<
+      string,
+      unknown
+    >
+    input =
+      toolName === "restart_railway_service" && action.deploymentId
+        ? { deploymentId: action.deploymentId }
+        : action
+  }
   return createHash("sha256")
     .update(`${toolName}\n${stableStringify(input)}`)
     .digest("hex")
@@ -94,7 +112,13 @@ type AnyToolExecute = (
   options: unknown
 ) => Promise<unknown> | unknown
 
-type WrappableTool = { execute?: AnyToolExecute }
+type WrappableTool = {
+  execute?: AnyToolExecute
+  normalizeExecutionInput?: (
+    input: unknown,
+    options: unknown
+  ) => Promise<unknown>
+}
 
 // Wraps every tool's execute with the per-call output cap and (for
 // side-effecting tools) the per-run idempotency store. Returns the same
@@ -123,6 +147,8 @@ export function guardTools<T extends Record<string, unknown>>(
       const original = (t as WrappableTool).execute
       if (typeof original !== "function") return [name, t]
       const execute: AnyToolExecute = async (input, options) => {
+        const normalize = (t as WrappableTool).normalizeExecutionInput
+        if (normalize) input = await normalize(input, options)
         const sideEffect = SIDE_EFFECT_TOOLS.has(name)
         const key = sideEffect ? toolExecutionKey(name, input) : null
         if (key && opts.store) {

@@ -490,11 +490,15 @@ function PlainRow({
 }) {
   const [open, setOpen] = useState(false)
   const Icon = toolIcon(toolCall.toolName)
-  const summary = toolCall.detail?.summary ?? toolCall.task?.summary
+  const summary =
+    toolCall.task?.status !== "running"
+      ? (toolCall.task?.summary ?? toolCall.detail?.summary)
+      : (toolCall.detail?.summary ?? toolCall.task?.summary)
+  const hasResult = Boolean(summary || toolCall.detail?.items?.length)
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="min-w-0 w-full">
       <div className="relative flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground text-xs hover:text-foreground">
-        {summary && (
+        {hasResult && (
           <CollapsibleTrigger
             aria-label={toolCall.label}
             className="absolute inset-0 cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -511,7 +515,7 @@ function PlainRow({
         {toolCall.task && (
           <TaskStatus task={toolCall.task} live={Boolean(streaming)} />
         )}
-        {summary && (
+        {hasResult && (
           <HugeiconsIcon
             icon={ArrowRight01Icon}
             className={cn(
@@ -522,11 +526,39 @@ function PlainRow({
           />
         )}
       </div>
-      {summary && (
+      {hasResult && (
         <CollapsibleContent>
-          <pre className="mt-1 mb-1 ml-4.5 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border/50 bg-muted/30 p-2 font-mono text-[11px] leading-4 [overflow-wrap:anywhere]">
-            {summary}
-          </pre>
+          {summary && (
+            <pre className="mt-1 mb-1 ml-4.5 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border/50 bg-muted/30 p-2 font-mono text-[11px] leading-4 [overflow-wrap:anywhere]">
+              {summary}
+            </pre>
+          )}
+          <div className="ml-4.5 flex flex-col gap-1">
+            {toolCall.detail?.items?.map((item) =>
+              item.url ? (
+                <a
+                  key={item.url}
+                  href={item.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="inline-flex min-w-0 items-center gap-1 text-primary text-xs hover:text-primary/80"
+                >
+                  <ItemGlyph item={item} />
+                  <span className="truncate underline-offset-2 hover:underline">
+                    {item.title}
+                  </span>
+                </a>
+              ) : (
+                <span
+                  key={item.title}
+                  className="inline-flex min-w-0 items-center gap-1 text-muted-foreground text-xs"
+                >
+                  <ItemGlyph item={item} />
+                  <span className="truncate">{item.title}</span>
+                </span>
+              )
+            )}
+          </div>
         </CollapsibleContent>
       )}
     </Collapsible>

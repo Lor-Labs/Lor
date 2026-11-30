@@ -2,6 +2,7 @@ import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Button } from "@repo/ui/components/button"
 import { Input } from "@repo/ui/components/input"
+import { Skeleton } from "@repo/ui/components/skeleton"
 import { Spinner } from "@repo/ui/components/spinner"
 import { Switch } from "@repo/ui/components/switch"
 import { toast } from "@repo/ui/components/toast"
@@ -19,10 +20,11 @@ import { apiClient } from "@/lib/api-client"
 // server isn't reachable from Railway, the manual setup is shown instead.
 // reference/railway-connector.md.
 
-const projectsKey = (workspaceSlug: string) => [
+const projectsKey = (workspaceSlug: string, connectionId: string) => [
   "integrations",
   workspaceSlug,
   "railway-projects",
+  connectionId,
 ]
 
 async function errorMessage(res: Response, fallback: string) {
@@ -34,8 +36,10 @@ async function errorMessage(res: Response, fallback: string) {
 
 export function RailwayWebhookSetup({
   workspaceSlug,
+  connectionId,
 }: {
   workspaceSlug: string
+  connectionId: string
 }) {
   const queryClient = useQueryClient()
   // Projects with a change in flight: one mutation's state only describes its
@@ -49,7 +53,17 @@ export function RailwayWebhookSetup({
       return next
     })
   const { data, isPending, isError, refetch } = useQuery({
-    queryKey: projectsKey(workspaceSlug),
+    queryKey: projectsKey(workspaceSlug, connectionId),
+    refetchInterval: (query) => {
+      const current = query.state.data
+      return current &&
+        !current.webhook.receivedAt &&
+        current.projects.some(
+          (project) => project.webhook && !project.webhook.removing
+        )
+        ? 5_000
+        : false
+    },
     queryFn: async () => {
       const res = await apiClient.v1.workspaces[
         ":workspaceSlug"
@@ -87,7 +101,7 @@ export function RailwayWebhookSetup({
     },
     onSettled: async (_result, _error, input) => {
       await queryClient.invalidateQueries({
-        queryKey: projectsKey(workspaceSlug),
+        queryKey: projectsKey(workspaceSlug, connectionId),
       })
       setProjectPending(input.projectId, false)
     },
@@ -101,7 +115,9 @@ export function RailwayWebhookSetup({
     ? `Last event ${formatDateTime(webhook.receivedAt)}`
     : enabledCount > 0
       ? "Waiting for the first event"
-      : "No projects yet"
+      : data?.projects.length
+        ? "No projects enabled"
+        : "No projects yet"
 
   return (
     <SettingsSection
@@ -122,9 +138,21 @@ export function RailwayWebhookSetup({
       description="Pick the projects that tell Lor when a deployment crashes, runs out of memory, fails, or a CPU, memory or volume alert fires. Lor adds a webhook to each one in Railway and removes it when you turn it off."
     >
       {isPending ? (
-        <div className="flex justify-center py-6">
-          <Spinner className="size-4 text-muted-foreground" />
-        </div>
+        <SettingsGroup>
+          {[0, 1, 2].map((row) => (
+            <div
+              key={row}
+              className="flex items-center gap-3 py-3"
+              aria-hidden="true"
+            >
+              <div className="flex-1 space-y-1.5">
+                <Skeleton className="h-4 w-36" />
+                <Skeleton className="h-3 w-24" />
+              </div>
+              <Skeleton className="h-5 w-8 rounded-full" />
+            </div>
+          ))}
+        </SettingsGroup>
       ) : isError || !data ? (
         <div className="flex items-center gap-3 py-3 text-sm text-muted-foreground">
           Couldn't load your Railway projects.

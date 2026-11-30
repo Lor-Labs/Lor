@@ -1,4 +1,4 @@
-import { and, db, eq, inArray, schema } from "@repo/db"
+import { and, db, eq, inArray, pgSafe, schema } from "@repo/db"
 import type {
   AgentRunEventPayload,
   AgentRunState,
@@ -124,7 +124,7 @@ export function createRunEventWriter(args: {
               runId,
               seq: e.seq,
               kind: e.payload.kind,
-              payload: e.payload,
+              payload: pgSafe(e.payload),
             }))
           )
           .onConflictDoNothing()

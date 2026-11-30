@@ -355,18 +355,33 @@ export async function getRailwayAccessToken(
       }
       progress.spent = true
       const { tokens } = result
-      const saved = await tx
-        .update(schema.integrationConnection)
-        .set({
-          accessToken: encryptSecret(tokens.accessToken, key),
-          refreshToken: tokens.refreshToken
-            ? encryptSecret(tokens.refreshToken, key)
-            : current.refreshToken,
-          tokenExpiresAt: tokens.expiresAt,
-          scope: tokens.scope,
-        })
-        .where(unchanged)
-        .returning({ id: schema.integrationConnection.id })
+      let saved: { id: string }[]
+      try {
+        saved = await tx.transaction(async (save) =>
+          save
+            .update(schema.integrationConnection)
+            .set({
+              accessToken: encryptSecret(tokens.accessToken, key),
+              refreshToken: tokens.refreshToken
+                ? encryptSecret(tokens.refreshToken, key)
+                : current.refreshToken,
+              tokenExpiresAt: tokens.expiresAt,
+              scope: tokens.scope,
+            })
+            .where(unchanged)
+            .returning({ id: schema.integrationConnection.id })
+        )
+      } catch (err) {
+        logger.error(
+          { err, externalId },
+          "Railway refreshed tokens could not be saved"
+        )
+        await tx
+          .update(schema.integrationConnection)
+          .set({ refreshToken: null })
+          .where(unchanged)
+        return null
+      }
       // A reconnect replaced the credentials meanwhile: keep its tokens. This
       // access token (from the old authorization) still serves this call.
       if (saved.length === 0) {
@@ -411,7 +426,11 @@ const RECONNECT_MESSAGE =
 const NOT_AUTHORIZED_MESSAGE =
   "Railway refused this request (Not Authorized). The connected person may lack access to that project, or it wasn't shared with Lor on Railway's consent screen."
 
-type GraphqlError = { message?: string; traceId?: string }
+type GraphqlError = {
+  message?: string
+  traceId?: string
+  extensions?: { code?: string }
+}
 
 const isAuthError = (message: string | undefined) =>
   !!message &&
@@ -473,7 +492,20 @@ async function sendGraphql<T>(
       kind: "error",
       error: new RailwayApiError(
         errors[0]?.message ?? "Railway request failed",
-        { traceId, unknownOutcome: serverError }
+        {
+          traceId,
+          unknownOutcome:
+            serverError ||
+            errors.some(
+              (error) =>
+                !isAuthError(error.message) &&
+                ![
+                  "GRAPHQL_PARSE_FAILED",
+                  "GRAPHQL_VALIDATION_FAILED",
+                  "BAD_USER_INPUT",
+                ].includes(error.extensions?.code ?? "")
+            ),
+        }
       ),
     }
   }
@@ -617,21 +649,22 @@ async function listProjectsWith(
     if (me.workspaces.length > WORKSPACES_MAX) truncated = true
     const found: [{ id: string; name: string }, ProjectNode][] = []
     for (const workspace of me.workspaces.slice(0, WORKSPACES_MAX)) {
-      let after: string | null = null
-      for (let page = 0; ; page++) {
-        if (page === PROJECT_PAGES_MAX) {
-          truncated = true
-          break
-        }
-        const data: {
-          workspace: {
-            projects: {
-              edges: { node: ProjectNode }[]
-              pageInfo: PageInfo
-            }
+      try {
+        let after: string | null = null
+        for (let page = 0; ; page++) {
+          if (page === PROJECT_PAGES_MAX) {
+            truncated = true
+            break
           }
-        } = await run(
-          `query LorRailwayWorkspaceProjects($workspaceId: String!, $first: Int, $after: String) {
+          const data: {
+            workspace: {
+              projects: {
+                edges: { node: ProjectNode }[]
+                pageInfo: PageInfo
+              }
+            }
+          } = await run(
+            `query LorRailwayWorkspaceProjects($workspaceId: String!, $first: Int, $after: String) {
             workspace(workspaceId: $workspaceId) {
               projects(first: $first, after: $after) {
                 edges { node { id name deletedAt } }
@@ -639,12 +672,19 @@ async function listProjectsWith(
               }
             }
           }`,
-          { workspaceId: workspace.id, first: PROJECT_PAGE, after }
+            { workspaceId: workspace.id, first: PROJECT_PAGE, after }
+          )
+          const { edges, pageInfo } = data.workspace.projects
+          for (const edge of edges) found.push([workspace, edge.node])
+          if (!(pageInfo.hasNextPage && pageInfo.endCursor)) break
+          after = pageInfo.endCursor
+        }
+      } catch (err) {
+        truncated = true
+        logger.warn(
+          { err, workspaceId: workspace.id },
+          "Railway workspace projects partially read"
         )
-        const { edges, pageInfo } = data.workspace.projects
-        for (const edge of edges) found.push([workspace, edge.node])
-        if (!(pageInfo.hasNextPage && pageInfo.endCursor)) break
-        after = pageInfo.endCursor
       }
     }
     return found
@@ -733,11 +773,13 @@ export async function createRailwayWebhook(
     url: string
     secret: string
     includePreview: boolean
-  }
+  },
+  token?: string
 ): Promise<string> {
-  const data = await railwayGraphql<{
+  const run = token ? runnerWithToken(token) : runnerFor(externalId)
+  const data = await run<{
     notificationRuleCreate: { id: string } | null
-  }>(externalId, RULE_CREATE, {
+  }>(RULE_CREATE, {
     input: {
       workspaceId: input.workspaceId,
       projectId: input.projectId,
@@ -764,12 +806,13 @@ export async function createRailwayWebhook(
 export async function updateRailwayWebhook(
   externalId: string,
   ruleId: string,
-  includePreview: boolean
+  includePreview: boolean,
+  token?: string
 ): Promise<void> {
-  const data = await railwayGraphql<{
+  const run = token ? runnerWithToken(token) : runnerFor(externalId)
+  const data = await run<{
     notificationRuleUpdate: { id: string } | null
   }>(
-    externalId,
     `mutation LorRailwayWebhookUpdate($id: String!, $input: UpdateNotificationRuleInput!) {
       notificationRuleUpdate(id: $id, input: $input) { id }
     }`,

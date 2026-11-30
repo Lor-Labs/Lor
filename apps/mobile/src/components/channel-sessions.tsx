@@ -144,9 +144,8 @@ export function SessionStateIndicator({
   )
 }
 
-// Opening a session row and its long-press archive, shared by the rows
-// under a channel and the all-sessions list.
-export function useSessionRowActions({
+// Opening a session row and its long-press archive.
+function useSessionRowActions({
   channelId,
   session,
   onOpen,
@@ -193,7 +192,7 @@ export function useSessionRowActions({
 
 // A session's kind as a mark: a loop's runs, a code session, a chat. The
 // same three as web's sidebar.
-export function sessionKindIcon(session: SidebarSession): IconSvgElement {
+function sessionKindIcon(session: SidebarSession): IconSvgElement {
   return session.loop
     ? RepeatIcon
     : session.code
@@ -201,7 +200,7 @@ export function sessionKindIcon(session: SidebarSession): IconSvgElement {
       : MessageMultiple01Icon
 }
 
-export function sessionRowLabel(session: SidebarSession) {
+function sessionRowLabel(session: SidebarSession) {
   const stateLabel =
     session.state === "idle" ? "" : `, ${SESSION_STATE_LABELS[session.state]}`
   const linesLabel =

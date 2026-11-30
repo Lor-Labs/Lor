@@ -4,6 +4,8 @@ import { cn } from "@repo/ui/lib/utils"
 import { getAvatarInitials } from "@repo/utils/avatar-colors"
 import { AnimatePresence, motion } from "motion/react"
 import type { ReactNode, RefObject } from "react"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
+import { useAgentById } from "@/components/agent/channel-agent"
 import { HarnessLogo } from "@/components/session/harness-logo"
 import { useSessionAgent } from "@/components/session/session-agent"
 
@@ -196,20 +198,27 @@ function Faces({
 }: {
   people: (PingedPerson & { avatarColor?: string | null })[]
 }) {
+  // An agent following a session is one of the people a message reaches.
+  const agentById = useAgentById()
   return (
     <span className="flex shrink-0 -space-x-1">
-      {people.map((person) => (
-        <Avatar key={person.id} className="size-4 ring-2 ring-background">
-          {person.image && <AvatarImage src={person.image} alt="" />}
-          <AvatarFallback
-            avatarColor={person.avatarColor}
-            fallbackSeed={person.name}
-            className="text-[8px]"
-          >
-            {getAvatarInitials(person.name)}
-          </AvatarFallback>
-        </Avatar>
-      ))}
+      {people.map((person) => {
+        const agent = agentById(person.id)
+        return agent ? (
+          <AgentAvatar key={person.id} creature={agent.creature} size={16} />
+        ) : (
+          <Avatar key={person.id} className="size-4 ring-2 ring-background">
+            {person.image && <AvatarImage src={person.image} alt="" />}
+            <AvatarFallback
+              avatarColor={person.avatarColor}
+              fallbackSeed={person.name}
+              className="text-[8px]"
+            >
+              {getAvatarInitials(person.name)}
+            </AvatarFallback>
+          </Avatar>
+        )
+      })}
     </span>
   )
 }

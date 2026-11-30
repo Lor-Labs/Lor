@@ -1,5 +1,4 @@
 import Archive02Icon from "@hugeicons/core-free-icons/Archive02Icon"
-import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon"
 import DiscordIcon from "@hugeicons/core-free-icons/DiscordIcon"
 import FilterHorizontalIcon from "@hugeicons/core-free-icons/FilterHorizontalIcon"
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon"
@@ -9,11 +8,7 @@ import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon"
 import SquareLock02Icon from "@hugeicons/core-free-icons/SquareLock02Icon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type {
-  AgentNeed,
-  ChannelActivity,
-  SidebarSession,
-} from "@repo/realtime-types"
+import type { AgentNeed, ChannelActivity } from "@repo/realtime-types"
 import { isOwnSession } from "@repo/realtime-types"
 import { router } from "expo-router"
 import { BottomSheet } from "heroui-native/bottom-sheet"
@@ -38,7 +33,6 @@ import {
   SessionStateIndicator,
 } from "@/components/channel-sessions"
 import { ChatAvatar } from "@/components/chat-avatar"
-import { LorHuddle } from "@/components/lor-huddle"
 import { useMutePrompt } from "@/components/mute-sheet"
 import { triggerHaptic, triggerToggleHaptic } from "@/components/ui/haptics"
 import { PressableRow } from "@/components/ui/pressable-row"
@@ -80,8 +74,6 @@ import {
 // swipe right pins, swipe left mutes, and a long press opens the chat's
 // actions.
 
-const SESSIONS_ROW = "sessions"
-
 export function MentionBadge({ count }: { count: number }) {
   return (
     <View className="h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5">
@@ -106,8 +98,6 @@ export type ChatListProps = {
   onLongPressChat: (chat: Chat) => void
   onOpenNeed: (chat: Chat, need: AgentNeed) => void
   onPin: (chat: Chat) => void
-  // Opens every session you follow, across chats.
-  onOpenSessions: () => void
 }
 
 export function ChatList({
@@ -121,13 +111,11 @@ export function ChatList({
   onLongPressChat,
   onOpenNeed,
   onPin,
-  onOpenSessions,
 }: ChatListProps) {
   const { data: auth } = authClient.useSession()
   const me = auth?.user.id
   const agentsById = useAgentsById(workspaceSlug)
-  const { data: activity, isError: activityFailed } =
-    useWorkspaceActivity(workspaceId)
+  const { data: activity } = useWorkspaceActivity(workspaceId)
   useWorkspaceSessionUpdates(workspaceId)
   const [openedId, setOpenedId] = useOpenedRow()
   const { getMute } = useChannelMutes()
@@ -234,16 +222,6 @@ export function ChatList({
     <Animated.View entering={SWAP_ENTER}>
       <LayoutAnimationConfig skipEntering>
         <View className="pb-seven">
-          {allSessions.length > 0 || activityFailed ? (
-            <SessionsSummaryRow
-              onPress={() => {
-                setOpenedId(SESSIONS_ROW)
-                onOpenSessions()
-              }}
-              selected={openedId === SESSIONS_ROW}
-              sessions={allSessions}
-            />
-          ) : null}
           {pinned.length > 0 ? (
             <SectionLabel action={filterButton} title="Pinned" />
           ) : null}
@@ -752,61 +730,6 @@ function NewSessionButton() {
     >
       <HugeiconsIcon color={muted} icon={PlusSignIcon} size={17} />
     </PressableScale>
-  )
-}
-
-// Every session you follow, in one place, with what needs you beside it.
-function SessionsSummaryRow({
-  sessions,
-  onPress,
-  selected,
-}: {
-  sessions: SidebarSession[]
-  onPress: () => void
-  selected: boolean
-}) {
-  const muted = useThemeColor("muted")
-  const needsYou = sessions.filter((s) => s.state === "needs_you").length
-  const running = sessions.filter((s) => s.state === "running").length
-  const unread = sessions.filter((s) => s.state === "unread").length
-  const summary = [
-    needsYou > 0 ? `${needsYou} need${needsYou === 1 ? "s" : ""} you` : null,
-    running > 0 ? `${running} working` : null,
-    unread > 0 ? `${unread} unread` : null,
-  ].filter(Boolean)
-
-  return (
-    <Animated.View className="mb-one" layout={LIST_REFLOW}>
-      <PressableRow
-        accessibilityHint="Opens your sessions across every chat"
-        accessibilityLabel={`Sessions${summary.length > 0 ? `, ${summary.join(", ")}` : ""}`}
-        accessibilityRole="button"
-        className="min-h-12 flex-row items-center gap-three rounded-lor-md px-three"
-        onPress={onPress}
-        selected={selected}
-      >
-        <View className="size-8 items-center justify-center rounded-full bg-surface-secondary">
-          <LorHuddle size={20} />
-        </View>
-        <Text
-          className="min-w-0 flex-1 text-[16px] font-semibold tracking-[-0.2px] text-foreground"
-          numberOfLines={1}
-        >
-          Sessions
-        </Text>
-        {needsYou > 0 ? <SessionStateIndicator state="needs_you" /> : null}
-        {running > 0 ? <SessionStateIndicator state="running" /> : null}
-        {needsYou === 0 && running === 0 && unread > 0 ? (
-          <SessionStateIndicator state="unread" />
-        ) : null}
-        <HugeiconsIcon
-          color={muted}
-          icon={ArrowRight01Icon}
-          size={15}
-          strokeWidth={2}
-        />
-      </PressableRow>
-    </Animated.View>
   )
 }
 

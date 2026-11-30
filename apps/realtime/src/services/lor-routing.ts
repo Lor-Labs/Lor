@@ -80,6 +80,9 @@ export function sessionMessageRunsLor(args: {
 }): boolean {
   if (args.startsSession) return true
   if (args.toPeople) return false
+  // An explicit composer route (for example a generated session fix) can
+  // retain person mentions while still directing the request to the harness.
+  if (args.toPeople === false) return true
   const reply = args.replyAuthorId
     ? { author: { id: args.replyAuthorId } }
     : null

@@ -97,13 +97,14 @@ app.use("*", (c, next) =>
 
 // Uploads go directly to object storage; API/webhook payloads stay bounded
 // even when Content-Length is absent and the sender streams chunks.
-app.use(
-  "*",
-  bodyLimit({
-    maxSize: 5 * 1024 * 1024,
-    onError: (c) =>
-      c.json({ success: false, message: "Payload too large" }, 413),
-  })
+app.use("*", (c, next) =>
+  c.req.path.startsWith("/v1/integrations/railway/webhook/")
+    ? next()
+    : bodyLimit({
+        maxSize: 5 * 1024 * 1024,
+        onError: (c) =>
+          c.json({ success: false, message: "Payload too large" }, 413),
+      })(c, next)
 )
 
 // The expo plugin's proxy redirects to any authorizationURL (open redirect);

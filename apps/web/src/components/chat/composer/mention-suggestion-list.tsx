@@ -1,7 +1,7 @@
 import { LOR_USER_ID } from "@repo/db/constants"
 import { cn } from "@repo/ui/lib/utils"
 import { forwardRef } from "react"
-import { AgentCreature } from "@/components/agent/agent-creature"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
 import type { MentionCandidate } from "@/components/chat/composer/mention-types"
 import {
   type SuggestionListRef,
@@ -117,7 +117,7 @@ export const MentionSuggestionList = forwardRef<
               ) : (
                 <>
                   {item.creature ? (
-                    <AgentCreature creature={item.creature} size={24} still />
+                    <AgentAvatar creature={item.creature} size={32} />
                   ) : (
                     <UserAvatar
                       src={item.image}

@@ -336,6 +336,7 @@ import {
   formatSpeakerLine,
   sanitizeInlineLabel,
   sanitizeRosterLabel,
+  sessionAuthorName,
 } from "./transcript"
 import {
   completeLoopTool,
@@ -1001,6 +1002,7 @@ async function searchMessages(
       content: schema.message.content,
       createdAt: schema.message.createdAt,
       authorId: schema.message.authorId,
+      type: schema.message.type,
       authorName: schema.user.name,
       agentId: agentAuthorId().as("agent_author_id"),
       rank: sql<number>`ts_rank(${tsv}, ${tsq})`.as("rank"),
@@ -1038,12 +1040,14 @@ async function searchMessages(
       channelId: ranked.channelId,
       createdAt: ranked.createdAt,
       authorId: ranked.authorId,
+      type: ranked.type,
       authorName: ranked.authorName,
       agentId: ranked.agentId,
       length,
       text: sql<string>`case when ${length} <= ${SNIPPET_MAX} then coalesce(${ranked.content}, '') else ts_headline('english', ${ranked.content}, ${tsq}, ${HEADLINE_OPTIONS}) end`,
       sessionId: schema.agentSession.id,
       sessionTitle: schema.agentSession.title,
+      sessionHarness: schema.agentSession.harness,
     })
     .from(ranked)
     .leftJoin(
@@ -1056,7 +1060,11 @@ async function searchMessages(
     hit: {
       messageId: r.messageId,
       channelId: r.channelId,
-      author: userDisplayName({ name: r.authorName }),
+      author: sessionAuthorName(
+        r,
+        userDisplayName({ name: r.authorName }),
+        r.sessionHarness
+      ),
       when: r.createdAt.toISOString(),
       text: r.text,
       ...(r.length > SNIPPET_MAX ? { truncated: true } : {}),
@@ -1080,6 +1088,7 @@ async function readThread(
       id: schema.message.id,
       threadRootId: schema.message.threadRootId,
       sessionTitle: schema.agentSession.title,
+      sessionHarness: schema.agentSession.harness,
     })
     .from(schema.message)
     .innerJoin(schema.channel, eq(schema.message.channelId, schema.channel.id))
@@ -1146,6 +1155,8 @@ async function readThread(
           id: schema.message.id,
           content: schema.message.content,
           createdAt: schema.message.createdAt,
+          authorId: schema.message.authorId,
+          type: schema.message.type,
           // An agent's message goes by the agent's name.
           authorName: sql<string>`coalesce(${schema.agent.name}, ${schema.user.name})`,
           attachments: schema.message.attachments,
@@ -1161,7 +1172,11 @@ async function readThread(
     ...(msg.sessionTitle !== null ? { sessionTitle: msg.sessionTitle } : {}),
     messages: rows.map((r) => ({
       messageId: r.id,
-      author: userDisplayName({ name: r.authorName }),
+      author: sessionAuthorName(
+        r,
+        userDisplayName({ name: r.authorName }),
+        msg.sessionHarness
+      ),
       when: r.createdAt.toISOString(),
       text: r.content ?? "",
       ...(r.attachments?.length
@@ -3724,9 +3739,21 @@ async function respondImpl(
             list_railway_services: railway,
             list_railway_deployments: railway,
             get_railway_logs: railway,
-            restart_railway_service: railway,
-            redeploy_railway_service: railway,
-            rollback_railway_deployment: railway,
+            restart_railway_service: {
+              ...railway,
+              workspaceId: ctx.workspaceId,
+              runId: run?.runId,
+            },
+            redeploy_railway_service: {
+              ...railway,
+              workspaceId: ctx.workspaceId,
+              runId: run?.runId,
+            },
+            rollback_railway_deployment: {
+              ...railway,
+              workspaceId: ctx.workspaceId,
+              runId: run?.runId,
+            },
           }
         : {}),
     }
@@ -4805,12 +4832,15 @@ async function respondImpl(
                 await run.steerQueued?.(starter)
               }
               if (!(await run.hasSteered?.())) return null
-              const { steered } = await drain()
+              const { steered } = await drain({ deferSteerEvents: true })
               const update = conversationUpdateText({ steered, ambient: [] })
               if (!update) return null
               return {
                 text: update,
-                accepted: () => markSteered(steered),
+                accepted: () => {
+                  run.acceptSteered?.(steered)
+                  markSteered(steered)
+                },
                 refuse: async () => {
                   await run.requeueSteered?.(
                     steered.map((message) => message.messageId)

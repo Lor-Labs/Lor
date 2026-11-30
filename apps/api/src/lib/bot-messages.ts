@@ -1,4 +1,4 @@
-import { db, schema } from "@repo/db"
+import { and, db, schema } from "@repo/db"
 import { assertChannelActive } from "@repo/db/queries/beta-access"
 import type {
   ChannelEventPayload,
@@ -51,6 +51,8 @@ export async function publishRealtime(
 }
 
 type PostBotMessageInput = {
+  // Stable identity for connector retries; insert only once at the write boundary.
+  id?: string
   channel: {
     id: string
     workspaceId: string | null
@@ -112,9 +114,10 @@ export async function postBotMessage(
   if (!author) throw new Error(`Bot author user missing: ${input.authorId}`)
   const io = await getEmitter()
 
-  const inserted = await db
+  const created = await db
     .insert(schema.message)
     .values({
+      ...(input.id ? { id: input.id } : {}),
       channelId: input.channel.id,
       authorId: input.authorId,
       content: input.content,
@@ -126,17 +129,35 @@ export async function postBotMessage(
       overrideAvatarUrl: input.overrideAvatarUrl ?? null,
       excludedFromMemory: input.excludedFromMemory ?? false,
     })
+    .onConflictDoNothing({ target: schema.message.id })
     .returning({
       id: schema.message.id,
       createdAt: schema.message.createdAt,
     })
     .then((rows) => rows[0])
+  const inserted =
+    created ??
+    (input.id
+      ? await db
+          .select({
+            id: schema.message.id,
+            createdAt: schema.message.createdAt,
+          })
+          .from(schema.message)
+          .where(
+            and(
+              eq(schema.message.id, input.id),
+              eq(schema.message.channelId, input.channel.id)
+            )
+          )
+          .then((rows) => rows[0])
+      : null)
   if (!inserted) throw new Error("Bot message insert returned no row")
 
   // Fanout failure must not fail the post — the message row is persisted.
   // Silent posts skip fanout entirely; the channel-room broadcast still runs.
   let mentions: RealtimeMessage["mentions"] = []
-  if (!input.silent) {
+  if (created && !input.silent) {
     try {
       const workspaceName =
         input.channel.workspaceName ??

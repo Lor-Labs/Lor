@@ -120,7 +120,7 @@ export function ReviewThreadRow({
   return (
     <div
       className={cn(
-        "flex flex-col gap-1 rounded-md px-2 py-1.5",
+        "group/thread flex flex-col gap-1 rounded-md px-2 py-1.5",
         done && "opacity-60"
       )}
     >
@@ -145,11 +145,13 @@ export function ReviewThreadRow({
         {thread.outdated && !thread.resolved && (
           <span className="shrink-0 text-muted-foreground">Outdated</span>
         )}
+        {/* Shown on the row's hover or focus with a mouse, so a long review
+          isn't a column of buttons; always shown on touch. */}
         {onFix && !thread.resolved && (
           <Button
             size="xs"
             variant="ghost"
-            className="ml-auto shrink-0"
+            className="ml-auto shrink-0 focus-visible:opacity-100 pointer-fine:opacity-0 pointer-fine:group-focus-within/thread:opacity-100 pointer-fine:group-hover/thread:opacity-100"
             onClick={onFix}
           >
             <HugeiconsIcon icon={AiMagicIcon} className="size-3.5" />

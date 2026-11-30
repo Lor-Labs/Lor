@@ -62,7 +62,8 @@ const listenersBySocket = new WeakMap<object, Map<string, ReviewListener>>()
 function refetchReviewSoon(
   queryClient: QueryClient,
   sessionId: string,
-  entry: { timer: ReturnType<typeof setTimeout> | null }
+  entry: { timer: ReturnType<typeof setTimeout> | null },
+  delay = REVIEW_REFETCH_COALESCE_MS
 ) {
   if (entry.timer) return
   entry.timer = setTimeout(() => {
@@ -78,10 +79,16 @@ function refetchReviewSoon(
       state?.status === "error" &&
       Date.now() - state.errorUpdatedAt < REVIEW_ERROR_COOLDOWN_MS
     ) {
+      refetchReviewSoon(
+        queryClient,
+        sessionId,
+        entry,
+        REVIEW_ERROR_COOLDOWN_MS - (Date.now() - state.errorUpdatedAt)
+      )
       return
     }
     void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false })
-  }, REVIEW_REFETCH_COALESCE_MS)
+  }, delay)
 }
 
 export function useSessionReview(

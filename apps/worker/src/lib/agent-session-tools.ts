@@ -35,7 +35,6 @@ import {
 import { allowedCodeRepo, isSafeBranch } from "@repo/lor/code-repo"
 import {
   type CodeSessionRoute,
-  HARNESS_LABELS,
   payerLabel,
   resolveCodeSessionPayer,
 } from "@repo/lor/code-session-payer"
@@ -66,6 +65,7 @@ import {
 import { channelRoom, threadRoom } from "@repo/realtime-types/rooms"
 import {
   CODE_SESSION_HARNESSES,
+  HARNESS_LABELS,
   isCodeSessionHarness,
   isHarnessEnabled,
 } from "@repo/utils/features"

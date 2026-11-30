@@ -190,6 +190,13 @@ export function MessageComposer({
   const mentionMenuOpenRef = useRef(false)
   const [content, setContent] = useState(initialDraft)
   const [plainText, setPlainText] = useState(initialDraft)
+  const [appendRequest, setAppendRequest] = useState<{
+    markdown: string
+    resolve: () => void
+    reject: (error: unknown) => void
+  } | null>(null)
+  const appendQueueRef = useRef(Promise.resolve())
+  const startedAppendRef = useRef<typeof appendRequest>(null)
   const contentRef = useRef(content)
   const plainTextRef = useRef(plainText)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -217,6 +224,7 @@ export function MessageComposer({
         !attachmentUpload.isUploading &&
         !sendBlocked) &&
     !isSending &&
+    !appendRequest &&
     isConnected
   const isStopMode =
     Boolean(onStop) &&
@@ -459,12 +467,36 @@ export function MessageComposer({
   )
 
   const writeDraft = useCallback((markdown: string) => {
+    contentRef.current = markdown
     setContent(markdown)
     setPlainText(markdown)
     setSubmitError(null)
     inputRef.current?.setValue(markdown)
     inputRef.current?.focus()
   }, [])
+
+  useEffect(() => {
+    if (!appendRequest || startedAppendRef.current === appendRequest) return
+    startedAppendRef.current = appendRequest
+    // Native editable=false is committed before this snapshot command. A
+    // person cannot type between its snapshot and the replacement.
+    void (async () => {
+      try {
+        const current =
+          (await inputRef.current?.getMarkdown()) ?? contentRef.current
+        writeDraft(
+          current.trim()
+            ? `${current.trimEnd()}\n\n${appendRequest.markdown}`
+            : appendRequest.markdown
+        )
+        appendRequest.resolve()
+      } catch (err) {
+        appendRequest.reject(err)
+      } finally {
+        setAppendRequest(null)
+      }
+    })()
+  }, [appendRequest, writeDraft])
 
   // Replaces only the command being typed in the Markdown draft, so the
   // draft's mentions and formatting stay.
@@ -486,12 +518,17 @@ export function MessageComposer({
         inputRef.current?.insertMention(`@${label}`, `${MENTION_SCHEME}${id}`)
       },
       replaceDraft: writeDraft,
-      appendDraft: async (markdown) => {
-        const current =
-          (await inputRef.current?.getMarkdown()) ?? contentRef.current
-        writeDraft(
-          current.trim() ? `${current.trimEnd()}\n\n${markdown}` : markdown
-        )
+      appendDraft: (markdown) => {
+        const pending = appendQueueRef.current
+          .catch(() => {})
+          .then(
+            () =>
+              new Promise<void>((resolve, reject) =>
+                setAppendRequest({ markdown, resolve, reject })
+              )
+          )
+        appendQueueRef.current = pending
+        return pending
       },
     }),
     [writeDraft]
@@ -672,7 +709,7 @@ export function MessageComposer({
           }
           autoCapitalize="sentences"
           cursorColor={accent}
-          editable={isConnected && !isSending}
+          editable={isConnected && !isSending && !appendRequest}
           markdownStyle={markdownStyle}
           mentionIndicators={["@"]}
           multiline

@@ -11,6 +11,7 @@ import type { HarnessAccountRoute } from "@repo/db/schema"
 import {
   CODE_SESSION_HARNESSES,
   type CodeSessionHarness,
+  HARNESS_LABELS,
   isCodeSessionHarness,
   isHarnessEnabled,
 } from "@repo/utils/features"
@@ -63,11 +64,6 @@ export const PAYER_LABELS: Record<CodeSessionPayer, string> = {
   agent_subscription: "the agent's own subscription",
   workspace_key: "the workspace's API key",
   lor_credits: "Lor credits",
-}
-
-export const HARNESS_LABELS: Record<CodeSessionHarness, string> = {
-  claude_code: "Claude Code",
-  codex: "Codex",
 }
 
 // Who pays a route, as an agent is told it: a workspace key by its

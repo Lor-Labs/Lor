@@ -12,6 +12,8 @@ import {
   useReducedMotion,
 } from "motion/react"
 import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
+import { useAgentById } from "@/components/agent/channel-agent"
 import { MorphText } from "@/components/ui/morph-text"
 import type { ThreadActivity } from "@/hooks/use-thread-activity"
 import type { Message } from "@/lib/api-types"
@@ -48,6 +50,34 @@ const GOO_PAD = 4
 const BLOB_HEIGHT = BLOB_AVATAR + GOO_PAD * 2
 const MAX_BLOBS = 3
 const MAX_BLOB_AVATARS = 3
+
+// Someone in a thread: a person's photo, or an agent's face (its id is its
+// bot user's).
+function ParticipantFace({
+  person,
+  size,
+}: {
+  person: ThreadActivity["participants"][number]
+  size: number
+}) {
+  const agent = useAgentById()(person.id)
+  if (agent) return <AgentAvatar creature={agent.creature} size={size} />
+  return (
+    <Avatar size="sm" style={{ width: size, height: size }}>
+      {person.image && <AvatarImage src={person.image} alt={person.name} />}
+      <AvatarFallback
+        avatarColor={person.avatarColor}
+        className={cn(
+          "font-semibold",
+          size < 20 ? "text-[9px]" : "text-[10px]"
+        )}
+        fallbackSeed={person.name}
+      >
+        {getAvatarInitials(person.name)}
+      </AvatarFallback>
+    </Avatar>
+  )
+}
 
 function GooFilterDefs({ filterId }: { filterId: string }) {
   return (
@@ -149,16 +179,7 @@ function ThreadBlob({
           transition={transition}
           className="absolute top-1/2 -translate-y-1/2"
         >
-          <Avatar size="sm" style={{ width: BLOB_AVATAR, height: BLOB_AVATAR }}>
-            {p.image && <AvatarImage src={p.image} alt={p.name} />}
-            <AvatarFallback
-              avatarColor={p.avatarColor}
-              className="text-[10px] font-semibold"
-              fallbackSeed={p.name}
-            >
-              {getAvatarInitials(p.name)}
-            </AvatarFallback>
-          </Avatar>
+          <ParticipantFace person={p} size={BLOB_AVATAR} />
         </motion.span>
       ))}
       <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
@@ -239,16 +260,7 @@ function ThreadActivityCard({
               key={p.id}
               className="rounded-full ring-2 ring-popover transition-[box-shadow]"
             >
-              <Avatar size="sm" className="size-[18px]">
-                {p.image && <AvatarImage src={p.image} alt={p.name} />}
-                <AvatarFallback
-                  avatarColor={p.avatarColor}
-                  className="text-[9px] font-semibold"
-                  fallbackSeed={p.name}
-                >
-                  {getAvatarInitials(p.name)}
-                </AvatarFallback>
-              </Avatar>
+              <ParticipantFace person={p} size={18} />
             </span>
           ))}
         </div>

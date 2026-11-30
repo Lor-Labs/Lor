@@ -136,6 +136,13 @@ function ItemGlyph({
 
 // A monitor's result is its task's notice: the call itself returned at once.
 function resultSummary(toolCall: LorToolCall) {
+  if (
+    toolCall.task &&
+    toolCall.task.status !== "running" &&
+    toolCall.task.summary
+  ) {
+    return toolCall.task.summary
+  }
   return toolCall.detail?.summary ?? toolCall.task?.summary
 }
 
@@ -427,14 +434,16 @@ function PlainRow({
   const muted = useThemeColor("muted")
   const [open, setOpen] = useState(false)
   const summary = resultSummary(toolCall)
+  const hasResult = hasDetail(toolCall)
+  const accent = useThemeColor("accent")
   return (
     <View>
       <Pressable
         accessibilityLabel={toolCall.label}
-        accessibilityRole={summary ? "button" : undefined}
-        accessibilityState={summary ? { expanded: open } : undefined}
+        accessibilityRole={hasResult ? "button" : undefined}
+        accessibilityState={hasResult ? { expanded: open } : undefined}
         className="min-h-7 flex-row items-center gap-two"
-        disabled={!summary}
+        disabled={!hasResult}
         onPress={() => setOpen((current) => !current)}
       >
         <ToolGlyph color={muted} size={12} toolName={toolCall.toolName} />
@@ -445,7 +454,7 @@ function PlainRow({
           {toolCall.label}
         </Text>
         <StepState live={live} toolCall={toolCall} />
-        {summary ? (
+        {hasResult ? (
           <HugeiconsIcon
             color={muted}
             icon={ArrowRight01Icon}
@@ -464,6 +473,27 @@ function PlainRow({
           </Text>
         </OutputBox>
       ) : null}
+      {open &&
+        toolCall.detail?.items?.map((item) => (
+          <Pressable
+            key={item.url ?? item.title}
+            accessibilityRole={item.url ? "link" : undefined}
+            accessibilityHint={item.url ? "Opens in the browser" : undefined}
+            className="min-h-11 flex-row items-center gap-three rounded-lor-sm bg-default px-three py-two"
+            disabled={!item.url}
+            onPress={() => {
+              if (item.url) openExternalUrl(item.url)
+            }}
+          >
+            <ItemGlyph color={accent} item={item} />
+            <Text
+              className="min-w-0 flex-1 text-sm font-medium text-accent"
+              numberOfLines={2}
+            >
+              {item.title}
+            </Text>
+          </Pressable>
+        ))}
     </View>
   )
 }
