@@ -337,12 +337,24 @@ export function signalMessageScrollerInteraction(
   )
   if (!viewport) return
   const viewportRect = viewport.getBoundingClientRect()
+  // The primitive's "nearest" counts the content's padding as out of view, so
+  // a row inside it wasn't a no-op: every click nudged the transcript up by
+  // as much as that padding (LOR-195).
+  const content = viewport.querySelector<HTMLElement>(
+    '[data-slot="message-scroller-content"]'
+  )
+  const contentStyle = content ? window.getComputedStyle(content) : null
+  const viewTop =
+    viewportRect.top + (Number.parseFloat(contentStyle?.paddingTop ?? "") || 0)
+  const viewBottom =
+    viewportRect.bottom -
+    (Number.parseFloat(contentStyle?.paddingBottom ?? "") || 0)
   const targetRow = target.closest<HTMLElement>(
     '[data-slot="message-scroller-item"][data-message-id]'
   )
   const isFullyVisible = (row: HTMLElement) => {
     const rect = row.getBoundingClientRect()
-    return rect.top >= viewportRect.top && rect.bottom <= viewportRect.bottom
+    return rect.top >= viewTop && rect.bottom <= viewBottom
   }
   const firstRow =
     targetRow && isFullyVisible(targetRow)
@@ -351,7 +363,7 @@ export function signalMessageScrollerInteraction(
           viewport.querySelectorAll<HTMLElement>(
             '[data-slot="message-scroller-item"][data-message-id]'
           ),
-          viewportRect.top,
+          viewTop,
           false
         )
   const stableRow = firstRow && isFullyVisible(firstRow) ? firstRow : null
