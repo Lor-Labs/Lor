@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from "node:crypto"
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto"
 import { and, db, eq, isNull, schema } from "@repo/db"
 import type { TriggerSourceMessage } from "@repo/db/schema"
 import { env } from "@repo/env/server"
@@ -9,6 +9,7 @@ import {
   railwayProjectUrl,
   railwayServiceUrl,
 } from "@repo/lor/providers"
+import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
 import { railwayNotificationEmbed } from "@/lib/connector-notification-embeds"
 import {
@@ -181,11 +182,7 @@ async function trackedProject(connectionId: string, projectId: string) {
 // Railway's Test Webhook button sends a sample: environment "env-sample" in
 // "Sample Workspace", with no service or deployment.
 function isTestPayload(payload: RailwayEvent): boolean {
-  const resource = payload.resource
-  return (
-    resource?.environment?.id === "env-sample" ||
-    resource?.workspace?.name === "Sample Workspace"
-  )
+  return payload.resource?.environment?.id === "env-sample"
 }
 
 // Monitor and volume alert details vary; keep their plain values.
@@ -325,244 +322,267 @@ function dedupKey(
   return `lor:railway:event:${connectionId}:${event}:${subject}`
 }
 
-railwayRouter.post("/integrations/railway/webhook/:connectionId", async (c) => {
-  if (!env.INTEGRATION_ENCRYPTION_KEY) {
-    logger.error(
-      "INTEGRATION_ENCRYPTION_KEY not set; rejecting Railway webhook"
-    )
-    return c.json({ ok: false }, 503)
-  }
-  const connectionId = c.req.param("connectionId")
-  if (!UUID.test(connectionId)) return c.json({ ok: false }, 404)
-  if (Number(c.req.header("content-length") ?? 0) > MAX_WEBHOOK_BYTES) {
-    return c.json({ ok: false }, 413)
-  }
-
-  const connection = await db
-    .select({
-      id: schema.integrationConnection.id,
-      externalId: schema.integrationConnection.externalId,
-      webhookSecret: schema.integrationConnection.webhookSecret,
-    })
-    .from(schema.integrationConnection)
-    .where(
-      and(
-        eq(schema.integrationConnection.id, connectionId),
-        eq(schema.integrationConnection.provider, "railway"),
-        eq(schema.integrationConnection.status, "active")
+railwayRouter.post(
+  "/integrations/railway/webhook/:connectionId",
+  bodyLimit({
+    maxSize: MAX_WEBHOOK_BYTES,
+    onError: (c) => c.json({ ok: false }, 413),
+  }),
+  async (c) => {
+    if (!env.INTEGRATION_ENCRYPTION_KEY) {
+      logger.error(
+        "INTEGRATION_ENCRYPTION_KEY not set; rejecting Railway webhook"
       )
-    )
-    .limit(1)
-    .then((rows) => rows[0])
-  if (!connection?.webhookSecret) return c.json({ ok: false }, 404)
-
-  let secret: string
-  try {
-    secret = decryptRailwayWebhookSecret(connection.webhookSecret)
-  } catch (err) {
-    logger.error({ err }, "Railway webhook secret decryption failed")
-    return c.json({ ok: false }, 500)
-  }
-  if (!secretMatches(c.req.header(RAILWAY_WEBHOOK_HEADER) ?? "", secret)) {
-    return c.json({ ok: false }, 401)
-  }
-
-  const raw = await c.req.text()
-  if (Buffer.byteLength(raw) > MAX_WEBHOOK_BYTES) {
-    return c.json({ ok: false }, 413)
-  }
-  let json: unknown
-  try {
-    json = JSON.parse(raw)
-  } catch {
-    return c.json({ ok: false }, 400)
-  }
-  const parsed = payloadSchema.safeParse(json)
-  if (!parsed.success) return c.json({ ok: false }, 400)
-  const payload = parsed.data
-
-  // Shown on the connector page, so people can tell the webhook works.
-  await db
-    .update(schema.integrationConnection)
-    .set({ webhookReceivedAt: new Date() })
-    .where(eq(schema.integrationConnection.id, connection.id))
-
-  // A connectivity check (Railway's Test Webhook, or a payload without real
-  // ids) reaches no listener and sets no dedupe key.
-  const kind = EVENT_BY_TYPE.get(payload.type)
-  if (!kind || isTestPayload(payload)) return c.json({ ok: true })
-  const ids = idsOf(payload, kind.deployment)
-  if (!ids) return c.json({ ok: true })
-
-  // Only projects this connection tracks; one turned off (or no longer
-  // shared) is ignored even if its Railway rule still delivers.
-  const tracked = await trackedProject(connection.id, ids.projectId)
-  if (!tracked) return c.json({ ok: true })
-  if (payload.resource?.environment?.isEphemeral && !tracked.includePreview) {
-    return c.json({ ok: true })
-  }
-  if (!(await hasEnabledListener(connection.id, kind.event))) {
-    return c.json({ ok: true })
-  }
-
-  const key = dedupKey(connection.id, kind.event, payload, ids)
-  const doneKey = `${key}:done`
-  const heardKey = `${key}:heard`
-  // Per Railway type: an oom_killed retry must not reuse a "crashed" card.
-  const cardsKey = `${key}:cards:${payload.type}`
-  // One id per event until it is done, so a retried listener's inbox note
-  // is the same note, not a second one.
-  const idKey = `${key}:id`
-  const lockKey = `${key}:lock`
-  const claim = randomUUID()
-  const ttl = DEDUP_TTL_SECONDS[kind.event]
-  // Redis trouble → deliver anyway: a duplicate beats a dropped event.
-  const redis = await redisOrNull()
-  if (redis) {
-    try {
-      if (await redis.exists(doneKey)) return c.json({ ok: true })
-      const locked = await redis.set(lockKey, claim, {
-        NX: true,
-        EX: IN_FLIGHT_SECONDS,
-      })
-      // Another delivery of this event is in flight; Railway retries later.
-      if (locked !== "OK") return c.json({ ok: false, retry: true }, 503)
-      // It may have finished just before the claim was taken.
-      if (await redis.exists(doneKey)) {
-        await redis
-          .eval(RELEASE_IF_OWNER, { keys: [lockKey], arguments: [claim] })
-          .catch(() => {})
-        return c.json({ ok: true })
-      }
-    } catch (err) {
-      logger.warn({ err, key }, "Railway webhook dedup unavailable")
+      return c.json({ ok: false }, 503)
     }
-  }
-  const renew = redis
-    ? setInterval(() => {
-        void redis
-          .eval(RENEW_IF_OWNER, {
-            keys: [lockKey],
-            arguments: [claim, String(IN_FLIGHT_SECONDS)],
-          })
-          .then((renewed) => {
-            if (renewed !== 1) {
-              logger.warn({ key }, "Railway delivery lost its in-flight claim")
-            }
-          })
-          .catch(() => {})
-      }, RENEW_EVERY_MS)
-    : null
-  const unlock = async () => {
-    if (renew) clearInterval(renew)
-    await redis
-      ?.eval(RELEASE_IF_OWNER, { keys: [lockKey], arguments: [claim] })
-      .catch(() => {})
-  }
-  let heard: string[] = []
-  let eventId: string | undefined
-  const cards = new Map<string, TriggerSourceMessage>()
-  if (redis) {
-    // A failed read is not an empty one: delivering anyway would repeat the
-    // listeners that already have the event.
-    let saved: Record<string, string>
+    const connectionId = c.req.param("connectionId")
+    if (!UUID.test(connectionId)) return c.json({ ok: false }, 404)
+    if (Number(c.req.header("content-length") ?? 0) > MAX_WEBHOOK_BYTES) {
+      return c.json({ ok: false }, 413)
+    }
+
+    const connection = await db
+      .select({
+        id: schema.integrationConnection.id,
+        externalId: schema.integrationConnection.externalId,
+        webhookSecret: schema.integrationConnection.webhookSecret,
+      })
+      .from(schema.integrationConnection)
+      .where(
+        and(
+          eq(schema.integrationConnection.id, connectionId),
+          eq(schema.integrationConnection.provider, "railway"),
+          eq(schema.integrationConnection.status, "active")
+        )
+      )
+      .limit(1)
+      .then((rows) => rows[0])
+    if (!connection?.webhookSecret) return c.json({ ok: false }, 404)
+
+    let secret: string
     try {
-      ;[heard, saved] = await Promise.all([
-        redis.sMembers(heardKey),
-        redis.hGetAll(cardsKey),
-      ])
-      await redis.set(idKey, randomUUID(), { NX: true, EX: ttl })
-      eventId = (await redis.get(idKey)) ?? undefined
+      secret = decryptRailwayWebhookSecret(connection.webhookSecret)
     } catch (err) {
-      logger.warn({ err, key }, "Railway retry state unreadable")
+      logger.error({ err }, "Railway webhook secret decryption failed")
+      return c.json({ ok: false }, 500)
+    }
+    if (!secretMatches(c.req.header(RAILWAY_WEBHOOK_HEADER) ?? "", secret)) {
+      return c.json({ ok: false }, 401)
+    }
+
+    const raw = await c.req.text()
+    if (Buffer.byteLength(raw) > MAX_WEBHOOK_BYTES) {
+      return c.json({ ok: false }, 413)
+    }
+    let json: unknown
+    try {
+      json = JSON.parse(raw)
+    } catch {
+      return c.json({ ok: false }, 400)
+    }
+    const parsed = payloadSchema.safeParse(json)
+    if (!parsed.success) return c.json({ ok: false }, 400)
+    const payload = parsed.data
+
+    // Shown on the connector page, so people can tell the webhook works.
+    await db
+      .update(schema.integrationConnection)
+      .set({ webhookReceivedAt: new Date() })
+      .where(eq(schema.integrationConnection.id, connection.id))
+
+    // A connectivity check (Railway's Test Webhook, or a payload without real
+    // ids) reaches no listener and sets no dedupe key.
+    const kind = EVENT_BY_TYPE.get(payload.type)
+    if (!kind || isTestPayload(payload)) return c.json({ ok: true })
+    const ids = idsOf(payload, kind.deployment)
+    if (!ids) return c.json({ ok: true })
+
+    // Only projects this connection tracks; one turned off (or no longer
+    // shared) is ignored even if its Railway rule still delivers.
+    const tracked = await trackedProject(connection.id, ids.projectId)
+    if (!tracked) return c.json({ ok: true })
+    if (payload.resource?.environment?.isEphemeral && !tracked.includePreview) {
+      return c.json({ ok: true })
+    }
+    if (!(await hasEnabledListener(connection.id, kind.event))) {
+      return c.json({ ok: true })
+    }
+
+    const suppressionKey = `${dedupKey(connection.id, kind.event, payload, ids)}:${payload.type}:quiet`
+    // Delivery progress belongs to one payload. Crash-loop quieting is separate.
+    const eventId = createHash("sha256")
+      .update(`${connection.id}:${JSON.stringify(payload)}`)
+      .digest("hex")
+    const key = `lor:railway:delivery:${eventId}`
+    const doneKey = `${key}:done`
+    const heardKey = `${key}:heard`
+    // Per Railway type: an oom_killed retry must not reuse a "crashed" card.
+    const cardsKey = `${key}:cards`
+    // One id per event until it is done, so a retried listener's inbox note
+    // is the same note, not a second one.
+    const idKey = `${key}:id`
+    const lockKey = `${key}:lock`
+    const claim = randomUUID()
+    const ttl = DEDUP_TTL_SECONDS[kind.event]
+    // Redis trouble → deliver anyway: a duplicate beats a dropped event.
+    const redis = await redisOrNull()
+    if (redis) {
+      try {
+        if (await redis.exists(doneKey)) return c.json({ ok: true })
+        // An incomplete payload always resumes, even if a later crash completed.
+        if (
+          !(await redis.exists(idKey)) &&
+          (await redis.exists(suppressionKey))
+        ) {
+          return c.json({ ok: true })
+        }
+        await redis.set(idKey, eventId, { NX: true, EX: ttl })
+        const locked = await redis.set(lockKey, claim, {
+          NX: true,
+          EX: IN_FLIGHT_SECONDS,
+        })
+        // Another delivery of this event is in flight; Railway retries later.
+        if (locked !== "OK") return c.json({ ok: false, retry: true }, 503)
+        // It may have finished just before the claim was taken.
+        if (await redis.exists(doneKey)) {
+          await redis
+            .eval(RELEASE_IF_OWNER, { keys: [lockKey], arguments: [claim] })
+            .catch(() => {})
+          return c.json({ ok: true })
+        }
+      } catch (err) {
+        logger.warn({ err, key }, "Railway webhook dedup unavailable")
+      }
+    }
+    const renew = redis
+      ? setInterval(() => {
+          void redis
+            .eval(RENEW_IF_OWNER, {
+              keys: [lockKey],
+              arguments: [claim, String(IN_FLIGHT_SECONDS)],
+            })
+            .then((renewed) => {
+              if (renewed !== 1) {
+                logger.warn(
+                  { key },
+                  "Railway delivery lost its in-flight claim"
+                )
+              }
+            })
+            .catch(() => {})
+        }, RENEW_EVERY_MS)
+      : null
+    const unlock = async () => {
+      if (renew) clearInterval(renew)
+      await redis
+        ?.eval(RELEASE_IF_OWNER, { keys: [lockKey], arguments: [claim] })
+        .catch(() => {})
+    }
+    let heard: string[] = []
+    const cards = new Map<string, TriggerSourceMessage>()
+    if (redis) {
+      // A failed read is not an empty one: delivering anyway would repeat the
+      // listeners that already have the event.
+      let saved: Record<string, string>
+      try {
+        ;[heard, saved] = await Promise.all([
+          redis.sMembers(heardKey),
+          redis.hGetAll(cardsKey),
+        ])
+      } catch (err) {
+        logger.warn({ err, key }, "Railway retry state unreadable")
+        await unlock()
+        return c.json({ ok: false, retry: true }, 503)
+      }
+      for (const [chatId, json] of Object.entries(saved)) {
+        try {
+          cards.set(chatId, JSON.parse(json) as TriggerSourceMessage)
+        } catch {
+          // A card that can't be read is posted again.
+        }
+      }
+    }
+
+    const info = describe(payload, kind, ids)
+    let outcome: Awaited<ReturnType<typeof dispatchConnectorEvent>>
+    try {
+      outcome = await dispatchConnectorEvent({
+        provider: "railway",
+        externalId: connection.externalId,
+        event: kind.event,
+        label: "Railway",
+        text: `**${info.label}** [${info.title}](${info.url})`,
+        embeds: [
+          railwayNotificationEmbed({
+            event: info.label,
+            title: info.title,
+            url: info.url,
+            body: info.commitMessage,
+            fields: info.fields,
+            timestamp: str(payload.timestamp),
+          }),
+        ],
+        item: {
+          title: `${info.label}: ${info.title}`,
+          url: info.url,
+          author: null,
+          content: info.content,
+        } satisfies EventItem,
+        // One Act session per service and environment, not per deployment.
+        subject: ids.serviceId
+          ? `railway:${ids.serviceId}:${ids.environmentId}`
+          : info.url,
+        retry: { delivered: new Set(heard), cards, eventId },
+      })
+    } catch (err) {
+      logger.error({ err }, "Railway webhook dispatch failed")
       await unlock()
       return c.json({ ok: false, retry: true }, 503)
     }
-    for (const [chatId, json] of Object.entries(saved)) {
-      try {
-        cards.set(chatId, JSON.parse(json) as TriggerSourceMessage)
-      } catch {
-        // A card that can't be read is posted again.
+
+    if (redis && outcome) {
+      const save = redis.multi()
+      if (outcome.delivered.length > 0) {
+        save.sAdd(heardKey, outcome.delivered).expire(heardKey, ttl)
       }
-    }
-  }
-
-  const info = describe(payload, kind, ids)
-  let outcome: Awaited<ReturnType<typeof dispatchConnectorEvent>>
-  try {
-    outcome = await dispatchConnectorEvent({
-      provider: "railway",
-      externalId: connection.externalId,
-      event: kind.event,
-      label: "Railway",
-      text: `**${info.label}** [${info.title}](${info.url})`,
-      embeds: [
-        railwayNotificationEmbed({
-          event: info.label,
-          title: info.title,
-          url: info.url,
-          body: info.commitMessage,
-          fields: info.fields,
-          timestamp: str(payload.timestamp),
-        }),
-      ],
-      item: {
-        title: `${info.label}: ${info.title}`,
-        url: info.url,
-        author: null,
-        content: info.content,
-      } satisfies EventItem,
-      // One Act session per service and environment, not per deployment.
-      subject: ids.serviceId
-        ? `railway:${ids.serviceId}:${ids.environmentId}`
-        : info.url,
-      retry: { delivered: new Set(heard), cards, eventId },
-    })
-  } catch (err) {
-    logger.error({ err }, "Railway webhook dispatch failed")
-    await unlock()
-    return c.json({ ok: false, retry: true }, 503)
-  }
-
-  if (redis && outcome) {
-    const save = redis.multi()
-    if (outcome.delivered.length > 0) {
-      save.sAdd(heardKey, outcome.delivered).expire(heardKey, ttl)
-    }
-    if (outcome.cards.size > 0) {
-      save
-        .hSet(
-          cardsKey,
-          Object.fromEntries(
-            [...outcome.cards].map(([chatId, card]) => [
-              chatId,
-              JSON.stringify(card),
-            ])
+      if (outcome.cards.size > 0) {
+        save
+          .hSet(
+            cardsKey,
+            Object.fromEntries(
+              [...outcome.cards].map(([chatId, card]) => [
+                chatId,
+                JSON.stringify(card),
+              ])
+            )
           )
+          .expire(cardsKey, ttl)
+      }
+      await save
+        .exec()
+        .catch((err) =>
+          logger.warn({ err, key }, "Railway delivery progress not saved")
         )
-        .expire(cardsKey, ttl)
     }
-    await save
-      .exec()
-      .catch((err) =>
-        logger.warn({ err, key }, "Railway delivery progress not saved")
+    if (outcome?.failed.length) {
+      logger.warn(
+        { key, failed: outcome.failed.length },
+        "Railway event not delivered to every listener; asking Railway to retry"
       )
-  }
-  if (outcome?.failed.length) {
-    logger.warn(
-      { key, failed: outcome.failed.length },
-      "Railway event not delivered to every listener; asking Railway to retry"
-    )
+      await unlock()
+      return c.json({ ok: false, retry: true }, 503)
+    }
+    if (redis) {
+      await redis
+        .multi()
+        .set(doneKey, "1", { EX: ttl })
+        .set(suppressionKey, eventId, { EX: ttl })
+        .exec()
+        .catch((err) => logger.warn({ err, key }, "Railway dedupe not saved"))
+    }
     await unlock()
-    return c.json({ ok: false, retry: true }, 503)
+    return c.json({ ok: true })
   }
-  if (redis) {
-    await redis
-      .set(doneKey, "1", { EX: ttl })
-      .catch((err) => logger.warn({ err, key }, "Railway dedupe not saved"))
-  }
-  await unlock()
-  return c.json({ ok: true })
-})
+)
 
 export default railwayRouter

@@ -709,8 +709,9 @@ function ConnectorDetail({
         />
       )}
 
-      {p.id === "railway" && p.connected && p.canManage && (
+      {p.id === "railway" && p.connected && p.canManage && p.connectionId && (
         <RailwayWebhookSetup
+          connectionId={p.connectionId}
           key={p.connectionId}
           workspaceSlug={workspaceSlug}
         />

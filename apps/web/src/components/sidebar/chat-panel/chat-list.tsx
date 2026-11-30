@@ -464,6 +464,8 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
         agentsById={agentsById}
         me={me}
         active={chat.id === activeChannelId}
+        unreadOnly={filter.unread}
+        openSessionId={openSessionId}
         canManage={canManage}
         canDelete={canDelete}
         muteControls={muteControls}
@@ -629,6 +631,8 @@ function Preview({
 }
 
 function ChatRow({
+  unreadOnly,
+  openSessionId,
   chat,
   channel,
   agentsById,
@@ -642,6 +646,8 @@ function ChatRow({
   onPin,
   onUnarchive,
 }: {
+  unreadOnly: boolean
+  openSessionId?: string
   chat: Chat
   // The channel row: its settings dialogs need it. Missing for a moment
   // after a chat is made elsewhere.
@@ -689,9 +695,15 @@ function ChatRow({
       archived
         ? []
         : (activity?.sessions ?? [])
-            .filter((session) => !isOwnSession(session, me))
+            .filter(
+              (session) =>
+                !isOwnSession(session, me) &&
+                (!unreadOnly ||
+                  session.id === openSessionId ||
+                  sessionWaits(session, openSessionId))
+            )
             .map((session) => ({ session, channelId: chat.id })),
-    [archived, activity, me, chat.id]
+    [archived, activity, me, chat.id, unreadOnly, openSessionId]
   )
   // An approval waiting on this person: once the chat is read nothing else
   // in the list says an agent is still blocked, so the row keeps a mark

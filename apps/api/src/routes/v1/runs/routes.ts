@@ -131,7 +131,7 @@ export const sendQueuedMessageNow = createRoute({
   method: "post",
   summary: "Send a queued message into the active run",
   description:
-    "Hands the sender's queued message to the run that is already working, which reads it at its next step and answers in the same reply. Nothing is stopped: background subagents keep working. Only in a turn the sender started, and only where the session's harness can take a message mid-turn.",
+    "Requests routing of the sender's queued message into the active run at its next safe boundary. If that run ends first, a follow-up run can answer it. Background work continues. Only in a turn the sender started, and only where the session's harness supports steering.",
   tags: ["Runs"],
   middleware: [sessionAuthMiddleware] as const,
   request: {
@@ -141,7 +141,7 @@ export const sendQueuedMessageNow = createRoute({
   responses: {
     [HttpStatusCodes.OK]: jsonContent({
       schema: sendQueuedNowResponseSchema,
-      description: "Message handed to the active run",
+      description: "Routing requested; delivery may occur in a follow-up run",
     }),
     [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
     [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,

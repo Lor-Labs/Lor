@@ -1,4 +1,4 @@
-import { and, db, eq, schema } from "@repo/db"
+import { and, db, eq, isNotNull, or, schema } from "@repo/db"
 import { tool } from "ai"
 import { z } from "zod"
 import {
@@ -32,7 +32,11 @@ const LOGS_OUTPUT_MAX = 60_000
 const DATABASE_HINT =
   /postgres|postgis|pgvector|timescale|mysql|mariadb|redis|valkey|dragonfly|keydb|mongo|clickhouse|minio|elasticsearch|opensearch|rabbitmq|kafka|cockroach|surrealdb|neo4j|cassandra|scylla|influx|qdrant|weaviate|meilisearch|typesense|\bdb\b|database/i
 
-const railwayContext = z.object({ externalId: z.string() })
+const railwayContext = z.object({
+  externalId: z.string(),
+  workspaceId: z.string().optional(),
+  runId: z.string().optional(),
+})
 
 export async function resolveWorkspaceRailway(
   workspaceId: string
@@ -236,9 +240,50 @@ async function statefulReason(
   return hit ? `it looks like a database (${clip(hit, 80)})` : null
 }
 
-function needsConfirmation(service: string, reason: string) {
+// A model flag is not consent. Either the paused tool itself was approved,
+// or a discretionary request with the exact action+target was approved in this
+// run. The worker has checked the resolver and claimed that decision for it.
+async function hasConfirmation(
+  context: z.infer<typeof railwayContext>,
+  toolCallId: string,
+  toolName: string,
+  action: string
+): Promise<boolean> {
+  if (!context.workspaceId || !context.runId) return false
+  const row = await db
+    .select({ id: schema.approval.id })
+    .from(schema.approval)
+    .where(
+      and(
+        eq(schema.approval.workspaceId, context.workspaceId),
+        eq(schema.approval.consumedByRunId, context.runId),
+        eq(schema.approval.status, "approved"),
+        isNotNull(schema.approval.resolvedBy),
+        or(
+          and(
+            eq(schema.approval.kind, "policy"),
+            eq(schema.approval.toolName, toolName),
+            eq(schema.approval.toolCallId, toolCallId)
+          ),
+          and(
+            eq(schema.approval.kind, "request"),
+            eq(schema.approval.action, action)
+          )
+        )
+      )
+    )
+    .limit(1)
+    .then((rows) => rows[0])
+  return !!row
+}
+
+function needsConfirmation(service: string, reason: string, action: string) {
+  const description = `Confirm ${action} on ${service}: it may be stateful (${reason}). This can drop connections or lose in-flight writes.`
   return {
-    error: `Not done: ${service} may be stateful (${reason}). Restarting, redeploying or rolling it back can drop connections or lose in-flight writes. Ask the person to confirm, then call again with confirmDatabase: true.`,
+    error:
+      "Not done: this stateful action needs a recorded approval. Call request_approval with the action and description below, then retry after it is approved. If request_approval is unavailable, a workspace admin can enable this tool's approval gate in Settings.",
+    action,
+    description,
     outcome: "failed" as const,
     needsConfirmation: true,
   }
@@ -248,7 +293,7 @@ const confirmDatabaseInput = z
   .boolean()
   .optional()
   .describe(
-    "true only after the person explicitly confirmed acting on a database or a service with a volume"
+    "Legacy hint only; stateful writes require a recorded approval for the action and target"
   )
 
 // One write mutation, never retried automatically: a timeout or 5xx may
@@ -359,7 +404,25 @@ const SERVICE_INSTANCE_FIELDS = `serviceId serviceName source { image repo }
   latestDeployment { ${DEPLOYMENT_FIELDS} }`
 
 // A project's environments, paged within PAGES_MAX.
-async function projectEnvironments(externalId: string, projectId: string) {
+async function projectEnvironments(
+  externalId: string,
+  projectId: string,
+  environmentId?: string
+) {
+  if (environmentId) {
+    const data = await railwayGraphql<{
+      environment: (EnvironmentNode & { projectId: string }) | null
+    }>(
+      externalId,
+      `query LorRailwayEnvironment($id: String!) { environment(id: $id) { id name isEphemeral projectId } }`,
+      { id: environmentId }
+    )
+    return {
+      environments:
+        data.environment?.projectId === projectId ? [data.environment] : [],
+      truncated: false,
+    }
+  }
   const environments: EnvironmentNode[] = []
   let after: string | null = null
   for (let page = 0; page < PAGES_MAX; page++) {
@@ -548,7 +611,11 @@ export const railwayTools = {
         return { error: "That cursor isn't valid; start again without it." }
       }
       try {
-        const listed = await projectEnvironments(context.externalId, projectId)
+        const listed = await projectEnvironments(
+          context.externalId,
+          projectId,
+          environmentId
+        )
         const environments = listed.environments.filter((e) =>
           environmentId
             ? e.id === environmentId
@@ -834,7 +901,7 @@ export const railwayTools = {
 
   restart_railway_service: tool({
     description:
-      "Restart a Railway deployment in place, without rebuilding (deploymentRestart). Pass a deploymentId, or a serviceId with an environmentId to restart its latest deployment. Read its status and logs first. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person explicitly confirms (confirmDatabase). Never automatically repeat after an unknown outcome.",
+      "Restart a Railway deployment in place, without rebuilding (deploymentRestart). Pass a deploymentId, or a serviceId with an environmentId to restart its latest deployment. Read its status and logs first. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person gives recorded approval for this action and target through request_approval or the tool approval gate. Never automatically repeat after an unknown outcome.",
     inputSchema: z.object({
       deploymentId: idInput("the deployment to restart").optional(),
       serviceId: idInput("the service, with environmentId").optional(),
@@ -842,7 +909,7 @@ export const railwayTools = {
       confirmDatabase: confirmDatabaseInput,
     }),
     contextSchema: railwayContext,
-    execute: async (input, { context }) => {
+    execute: async (input, { context, toolCallId }) => {
       let target: {
         deployment: DeploymentNode
         instance: Awaited<ReturnType<typeof getServiceInstance>>
@@ -879,21 +946,32 @@ export const railwayTools = {
           instance,
           serviceId,
           environmentId,
-          reason: input.confirmDatabase
-            ? null
-            : await statefulReason(
-                context.externalId,
-                instance,
-                serviceId,
-                environmentId,
-                deployment
-              ),
+          reason: await statefulReason(
+            context.externalId,
+            instance,
+            serviceId,
+            environmentId,
+            deployment
+          ),
         }
       } catch (err) {
         return { ...errorOf(err), outcome: "failed" as const }
       }
-      if (target.reason) {
-        return needsConfirmation(target.instance.serviceName, target.reason)
+      const action = `railway_restart:${target.deployment.id}`
+      if (
+        target.reason &&
+        !(await hasConfirmation(
+          context,
+          toolCallId,
+          "restart_railway_service",
+          action
+        ))
+      ) {
+        return needsConfirmation(
+          target.instance.serviceName,
+          target.reason,
+          action
+        )
       }
       const written = await runWrite(
         context.externalId,
@@ -920,14 +998,14 @@ export const railwayTools = {
 
   redeploy_railway_service: tool({
     description:
-      "Redeploy a Railway service's latest deployment in one environment (serviceInstanceRedeploy): Railway builds and deploys it again with the current variables. Read status and logs first. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person explicitly confirms (confirmDatabase). Never automatically repeat after an unknown outcome.",
+      "Redeploy a Railway service's latest deployment in one environment (serviceInstanceRedeploy): Railway builds and deploys it again with the current variables. Read status and logs first. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person gives recorded approval for this action and target through request_approval or the tool approval gate. Never automatically repeat after an unknown outcome.",
     inputSchema: z.object({
       serviceId: idInput("the service to redeploy"),
       environmentId: idInput("the environment"),
       confirmDatabase: confirmDatabaseInput,
     }),
     contextSchema: railwayContext,
-    execute: async (input, { context }) => {
+    execute: async (input, { context, toolCallId }) => {
       let instance: Awaited<ReturnType<typeof getServiceInstance>>
       let reason: string | null
       try {
@@ -936,19 +1014,28 @@ export const railwayTools = {
           input.serviceId,
           input.environmentId
         )
-        reason = input.confirmDatabase
-          ? null
-          : await statefulReason(
-              context.externalId,
-              instance,
-              input.serviceId,
-              input.environmentId,
-              instance.latestDeployment
-            )
+        reason = await statefulReason(
+          context.externalId,
+          instance,
+          input.serviceId,
+          input.environmentId,
+          instance.latestDeployment
+        )
       } catch (err) {
         return { ...errorOf(err), outcome: "failed" as const }
       }
-      if (reason) return needsConfirmation(instance.serviceName, reason)
+      const action = `railway_redeploy:${input.serviceId}:${input.environmentId}`
+      if (
+        reason &&
+        !(await hasConfirmation(
+          context,
+          toolCallId,
+          "redeploy_railway_service",
+          action
+        ))
+      ) {
+        return needsConfirmation(instance.serviceName, reason, action)
+      }
       const written = await runWrite(
         context.externalId,
         `mutation LorRailwayRedeploy($serviceId: String!, $environmentId: String!) {
@@ -975,13 +1062,13 @@ export const railwayTools = {
 
   rollback_railway_deployment: tool({
     description:
-      "Roll a Railway service back to an earlier deployment (deploymentRollback): pass the id of the deployment to go back to, from list_railway_deployments, where canRollback must be true. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person explicitly confirms (confirmDatabase). Never automatically repeat after an unknown outcome.",
+      "Roll a Railway service back to an earlier deployment (deploymentRollback): pass the id of the deployment to go back to, from list_railway_deployments, where canRollback must be true. A database, a service with a volume, or one Lor can't confirm is stateless is refused until the person gives recorded approval for this action and target through request_approval or the tool approval gate. Never automatically repeat after an unknown outcome.",
     inputSchema: z.object({
       deploymentId: idInput("the earlier deployment to roll back to"),
       confirmDatabase: confirmDatabaseInput,
     }),
     contextSchema: railwayContext,
-    execute: async (input, { context }) => {
+    execute: async (input, { context, toolCallId }) => {
       let deployment: DeploymentNode
       let instance: Awaited<ReturnType<typeof getServiceInstance>>
       let reason: string | null
@@ -1004,19 +1091,28 @@ export const railwayTools = {
           deployment.serviceId,
           deployment.environmentId
         )
-        reason = input.confirmDatabase
-          ? null
-          : await statefulReason(
-              context.externalId,
-              instance,
-              deployment.serviceId,
-              deployment.environmentId,
-              deployment
-            )
+        reason = await statefulReason(
+          context.externalId,
+          instance,
+          deployment.serviceId,
+          deployment.environmentId,
+          deployment
+        )
       } catch (err) {
         return { ...errorOf(err), outcome: "failed" as const }
       }
-      if (reason) return needsConfirmation(instance.serviceName, reason)
+      const action = `railway_rollback:${deployment.id}`
+      if (
+        reason &&
+        !(await hasConfirmation(
+          context,
+          toolCallId,
+          "rollback_railway_deployment",
+          action
+        ))
+      ) {
+        return needsConfirmation(instance.serviceName, reason, action)
+      }
       const serviceId = deployment.serviceId
       if (!serviceId) return { error: "That deployment has no service." }
       const written = await runWrite(
@@ -1041,6 +1137,30 @@ export const railwayTools = {
     },
   }),
 }
+
+Object.assign(railwayTools.restart_railway_service, {
+  normalizeExecutionInput: async (raw: unknown, options: unknown) => {
+    const input = z
+      .object({
+        deploymentId: z.string().optional(),
+        serviceId: z.string().optional(),
+        environmentId: z.string().optional(),
+        confirmDatabase: z.boolean().optional(),
+      })
+      .parse(raw)
+    if (input.deploymentId || !input.serviceId || !input.environmentId)
+      return input
+    const { context } = options as { context: z.infer<typeof railwayContext> }
+    const instance = await getServiceInstance(
+      context.externalId,
+      input.serviceId,
+      input.environmentId
+    )
+    return instance.latestDeployment
+      ? { ...input, deploymentId: instance.latestDeployment.id }
+      : input
+  },
+})
 
 function logLines(type: string, raw: LogLine[]) {
   const { lines, truncated } = fitLogs(

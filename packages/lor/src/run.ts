@@ -222,7 +222,11 @@ export type RunHandle = {
   // Steering: drain messages that landed mid-run (marks steered rows
   // consumed, emits their events). Called at step boundaries; absent for
   // legacy/eval invocations.
-  drainConversation?: () => Promise<ConversationUpdate>
+  drainConversation?: (options?: {
+    deferSteerEvents?: boolean
+  }) => Promise<ConversationUpdate>
+  // Claude confirms ownership before its durable steer event is emitted.
+  acceptSteered?: (messages: ConversationUpdate["steered"]) => void
   // Send now (LOR-137), for a harness with no step boundary of Lor's own
   // (Claude Code): whether a steered message waits, asked every couple of
   // seconds while the turn streams.

@@ -24,8 +24,10 @@ export function nestToolCalls<
   const rootOf = (call: T): string | null => {
     let parent = call.parentToolCallId
     let root: string | null = null
-    // Bounded: a malformed trail could name a parent in a loop.
-    for (let depth = 0; parent && depth < 8; depth++) {
+    const seen = new Set([call.toolCallId])
+    // Stop malformed cycles without limiting valid ancestry.
+    while (parent && !seen.has(parent)) {
+      seen.add(parent)
       const found = byId.get(parent)
       if (!found) break
       root = found.toolCallId
@@ -121,8 +123,8 @@ function callsUnder<
   for (const call of toolCalls) {
     const seen = new Set([call.toolCallId])
     let parent = call.parentToolCallId
-    // Bounded: a malformed trail could name a parent in a loop.
-    for (let depth = 0; parent && depth < 8 && !seen.has(parent); depth++) {
+    // Stop malformed cycles without limiting valid ancestry.
+    while (parent && !seen.has(parent)) {
       const found = byId.get(parent)
       if (!found) break
       seen.add(parent)

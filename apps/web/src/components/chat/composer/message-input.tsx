@@ -297,6 +297,7 @@ function resolveRouting({
   currentUserId,
   candidates,
   manualToPeople,
+  forceSessionAgent,
   peopleOnly,
 }: {
   destination: ComposerDestination | undefined
@@ -305,6 +306,7 @@ function resolveRouting({
   currentUserId: string | undefined
   candidates: MentionCandidate[]
   manualToPeople: boolean
+  forceSessionAgent: boolean
   peopleOnly: boolean
 }) {
   const isSession = destination === "session"
@@ -341,12 +343,19 @@ function resolveRouting({
     ) ||
     (isSession && replyAuthor?.id === LOR_USER_ID)
   const toLor = isSession
-    ? !peopleOnly && (addressesLor || (!manualToPeople && pinged.size === 0))
+    ? !peopleOnly &&
+      (forceSessionAgent ||
+        addressesLor ||
+        (!manualToPeople && pinged.size === 0))
     : destination === "new" || addressesLor
   return {
     toLor,
     pinged: [...pinged.values()],
-    canSwitch: isSession && !peopleOnly && !addressesLor && pinged.size === 0,
+    canSwitch:
+      isSession &&
+      !peopleOnly &&
+      !addressesLor &&
+      (forceSessionAgent || pinged.size === 0),
   }
 }
 
@@ -622,6 +631,13 @@ export const MessageInput = memo(function MessageInput({
     selector: selectMentionIds,
   })
   const [manualToPeople, setManualToPeople] = useState(false)
+  const [forceSessionAgent, setForceSessionAgent] = useState(false)
+  useEffect(() => {
+    setForceSessionAgent(false)
+  }, [draftKey])
+  useEffect(() => {
+    if (isEmpty) setForceSessionAgent(false)
+  }, [isEmpty])
   const routing = useMemo(
     () =>
       resolveRouting({
@@ -631,6 +647,7 @@ export const MessageInput = memo(function MessageInput({
         currentUserId,
         candidates: normalizedMentionCandidates,
         manualToPeople,
+        forceSessionAgent,
         peopleOnly,
       }),
     [
@@ -640,6 +657,7 @@ export const MessageInput = memo(function MessageInput({
       currentUserId,
       normalizedMentionCandidates,
       manualToPeople,
+      forceSessionAgent,
       peopleOnly,
     ]
   )
@@ -732,6 +750,7 @@ export const MessageInput = memo(function MessageInput({
       // The server keeps the agent out of a reply to a person, so the fix
       // drops one along with the people switch.
       if (destination === "session" && !stored) {
+        setForceSessionAgent(true)
         setManualToPeople(false)
         const replyAuthorId = replyingTo?.author.id
         if (
@@ -865,6 +884,7 @@ export const MessageInput = memo(function MessageInput({
       clearAttachments()
       onCancelReply?.()
       setManualToPeople(false)
+      setForceSessionAgent(false)
     },
     [
       editor,
@@ -1288,6 +1308,7 @@ export const MessageInput = memo(function MessageInput({
                   onSwitch={
                     routing.canSwitch
                       ? () => {
+                          setForceSessionAgent(false)
                           setManualToPeople((current) => !current)
                           sessionReplyHint.dismiss()
                         }

@@ -99,7 +99,7 @@ const AUTOFIX_END = "<!-- autofix_checkbox_end -->"
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 // A GitHub alert's marker line ("> [!NOTE]"), shown as text by the card.
 const ALERT_MARKER =
-  /^ {0,3}>[ \t]*\[!(?:note|tip|important|warning|caution)\][ \t]*$/gim
+  /^ {0,3}>[ \t]*\[!(?:note|tip|important|warning|caution)\][ \t]*$/im
 // Review bots' boilerplate paragraphs, repeated in every comment: CodeRabbit's
 // prompt opens with its own untrusted-data preamble (Fix with Lor adds Lor's)
 // and ends with an ad for its CLI; Greptile asks for a proposal instead of a
@@ -212,6 +212,8 @@ function stripLeftoverTags(text: string): string {
       flush()
       fence = mark
       out.push(line)
+    } else if (ALERT_MARKER.test(line)) {
+      flush()
     } else if (line.trim()) {
       paragraph.push(line)
     } else {
@@ -334,11 +336,7 @@ export function cleanReviewBody(raw: string): {
     }
     body = body.slice(0, block.start) + body.slice(block.end)
   }
-  body = trimRules(
-    stripLeftoverTags(body)
-      .replace(ALERT_MARKER, "")
-      .replace(/\n{3,}/g, "\n\n")
-  ).trim()
+  body = trimRules(stripLeftoverTags(body).replace(/\n{3,}/g, "\n\n")).trim()
   return { body, agentPrompt }
 }
 

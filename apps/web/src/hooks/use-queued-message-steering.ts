@@ -11,6 +11,15 @@ import type { Message } from "@/lib/api-types"
 
 const STEER_WHEN_READY_TIMEOUT_MS = 10_000
 
+class QueueRequestError extends Error {
+  constructor(
+    message: string,
+    readonly consumed: boolean
+  ) {
+    super(message)
+  }
+}
+
 export function useQueuedMessageSteering({
   messages,
   currentUserId,
@@ -96,14 +105,20 @@ export function useQueuedMessageSteering({
         const body = (await res.json().catch(() => null)) as {
           message?: string
         } | null
-        throw new Error(body?.message ?? "Couldn't send this message now")
+        throw new QueueRequestError(
+          body?.message ?? "Couldn't send this message now",
+          res.status === 409 &&
+            body?.message === "Message was already picked up"
+        )
       }
     },
     onMutate: (message) => ({
       previous: takeFromRunQueue(queryClient, message),
     }),
     onError: (error, message, context) => {
-      returnToRunQueue(queryClient, message, context?.previous)
+      if (!(error instanceof QueueRequestError && error.consumed)) {
+        returnToRunQueue(queryClient, message, context?.previous)
+      }
       toast.error(error.message)
     },
   })

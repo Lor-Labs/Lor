@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { recordUsage } from "@repo/billing"
 import type { ConnectorEventKey } from "@repo/connectors"
 import { APP_USER_ID, and, asc, db, eq, isNull, schema } from "@repo/db"
@@ -91,6 +91,19 @@ function actPayload(input: {
   }
   if (input.payload) parts.push(`Raw payload:\n${input.payload}`)
   return parts.join("\n\n")
+}
+
+// UUID-shaped deterministic identities use existing primary keys, so delivery
+// effects survive a lost Redis receipt or a lost database response.
+function effectId(eventId: string, effect: string): string {
+  const hex = createHash("sha256").update(`${eventId}:${effect}`).digest("hex")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+function listenerDeliveryId(target: Listener, input: DispatchInput) {
+  return input.retry?.eventId
+    ? effectId(input.retry.eventId, target.trigger.id)
+    : undefined
 }
 
 type DispatchInput = {
@@ -223,7 +236,12 @@ async function passesFilter(
   if (decision.passed) return true
   await db
     .insert(schema.triggerDelivery)
-    .values({ ...deliveryBase(target, input), outcome: "filtered" })
+    .values({
+      id: listenerDeliveryId(target, input),
+      ...deliveryBase(target, input),
+      outcome: "filtered",
+    })
+    .onConflictDoNothing()
     .catch((err) =>
       logger.warn({ err, event: input.event }, "Delivery log insert failed")
     )
@@ -243,6 +261,9 @@ async function postEventCard(
 ): Promise<TriggerSourceMessage | null> {
   try {
     const message = await postBotMessage({
+      id: input.retry?.eventId
+        ? effectId(input.retry.eventId, `card:${target.channel.id}`)
+        : undefined,
       channel: target.channel,
       authorId: APP_USER_ID,
       content: input.text,
@@ -313,21 +334,40 @@ async function deliverToListener(
   // inbox, not to a session of their own (reference/always-on-agents.md §3).
   const toInbox = target.channel.type === "text"
   const actText = actOn && !toInbox ? actPayload(input) : null
-  const delivery = await db
+  const inserted = await db
     .insert(schema.triggerDelivery)
     .values({
+      id: listenerDeliveryId(target, input),
       ...deliveryBase(target, input),
       actPayload: actText ? actText.slice(0, ACT_DELIVERY_PAYLOAD_MAX) : null,
       actLabel: actText ? input.label : null,
       sourceMessage: actText ? capSourceMessage(sourceMessage) : null,
       posted: postedMessageId !== null,
     })
-    .returning({ id: schema.triggerDelivery.id })
+    .onConflictDoNothing()
+    .returning({
+      id: schema.triggerDelivery.id,
+      runId: schema.triggerDelivery.runId,
+    })
     .then((rows) => rows[0] ?? null)
     .catch((err) => {
       logger.warn({ err, event: input.event }, "Delivery log insert failed")
       return null
     })
+
+  const stableId = listenerDeliveryId(target, input)
+  const delivery =
+    inserted ??
+    (stableId
+      ? await db
+          .select({
+            id: schema.triggerDelivery.id,
+            runId: schema.triggerDelivery.runId,
+          })
+          .from(schema.triggerDelivery)
+          .where(eq(schema.triggerDelivery.id, stableId))
+          .then((rows) => rows[0] ?? null)
+      : null)
 
   // Act: the worker turns the run into a new session whose first turn is the
   // payload. Anchored on the delivery row — no delivery log, no run.
@@ -354,7 +394,10 @@ async function deliverToListener(
       return "error"
     })
   }
-  if (delivery && actText !== null) {
+  if (delivery?.runId) {
+    acted = delivery.runId
+    actOutcome = "started"
+  } else if (delivery && actText !== null) {
     const started = await startActRun({
       triggerId: target.trigger.id,
       deliveryId: delivery.id,
@@ -437,6 +480,18 @@ export async function dispatchConnectorEvent(
   const heard = (
     await Promise.all(
       listeners.map(async (target) => {
+        const stableId = listenerDeliveryId(target, input)
+        if (stableId) {
+          const saved = await db
+            .select({ outcome: schema.triggerDelivery.outcome })
+            .from(schema.triggerDelivery)
+            .where(eq(schema.triggerDelivery.id, stableId))
+            .then((rows) => rows[0])
+          if (saved?.outcome && saved.outcome !== "error") {
+            outcome.delivered.push(target.trigger.id)
+            return null
+          }
+        }
         if (await passesFilter(target, input)) return target
         outcome.delivered.push(target.trigger.id)
         return null

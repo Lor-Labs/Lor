@@ -3743,9 +3743,21 @@ async function respondImpl(
             list_railway_services: railway,
             list_railway_deployments: railway,
             get_railway_logs: railway,
-            restart_railway_service: railway,
-            redeploy_railway_service: railway,
-            rollback_railway_deployment: railway,
+            restart_railway_service: {
+              ...railway,
+              workspaceId: ctx.workspaceId,
+              runId: run?.runId,
+            },
+            redeploy_railway_service: {
+              ...railway,
+              workspaceId: ctx.workspaceId,
+              runId: run?.runId,
+            },
+            rollback_railway_deployment: {
+              ...railway,
+              workspaceId: ctx.workspaceId,
+              runId: run?.runId,
+            },
           }
         : {}),
     }
@@ -4824,12 +4836,15 @@ async function respondImpl(
                 await run.steerQueued?.(starter)
               }
               if (!(await run.hasSteered?.())) return null
-              const { steered } = await drain()
+              const { steered } = await drain({ deferSteerEvents: true })
               const update = conversationUpdateText({ steered, ambient: [] })
               if (!update) return null
               return {
                 text: update,
-                accepted: () => markSteered(steered),
+                accepted: () => {
+                  run.acceptSteered?.(steered)
+                  markSteered(steered)
+                },
                 refuse: async () => {
                   await run.requeueSteered?.(
                     steered.map((message) => message.messageId)

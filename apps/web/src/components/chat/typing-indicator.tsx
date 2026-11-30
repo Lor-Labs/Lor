@@ -182,7 +182,12 @@ export function DocumentTypingIndicator({
                     transition={SLOT_MOTION}
                   >
                     {person.agent ? (
-                      <AgentAvatar creature={person.agent.creature} size={20} />
+                      <AgentAvatar
+                        creature={person.agent.creature}
+                        size={20}
+                        state="working"
+                        still={false}
+                      />
                     ) : (
                       <UserAvatar
                         name={person.name}

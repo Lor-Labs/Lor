@@ -150,6 +150,34 @@ const SANDBOX_STARTING_MESSAGE =
 const SANDBOX_UNAVAILABLE_MESSAGE =
   "This session's sandbox is no longer available. Send your message again and Lor will start a new one."
 
+// Retry a transient read before handing the paused turn back to Claude.
+// Missing task rows cannot be rebuilt from its later partial updates.
+async function loadPausedRunningTasks(
+  runId: string,
+  retriedCalls: LorToolCall[]
+) {
+  const retried = new Map(retriedCalls.map((call) => [call.toolCallId, call]))
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const rows = await db
+        .select({ toolCalls: schema.message.lorToolCalls })
+        .from(schema.agentRun)
+        .innerJoin(
+          schema.message,
+          eq(schema.agentRun.messageId, schema.message.id)
+        )
+        .where(eq(schema.agentRun.id, runId))
+      return (rows[0]?.toolCalls ?? [])
+        .map((call) => retried.get(call.toolCallId) ?? call)
+        .filter((call) => call.task?.status === "running")
+    } catch (err) {
+      if (attempt >= 2) throw err
+      logger.warn({ err, runId }, "Retrying the paused turn's task read")
+      await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)))
+    }
+  }
+}
+
 export function createLorRespondProcessor(
   emitter: Emitter<ServerToClientEvents>,
   redis: RedisClient,
@@ -919,11 +947,14 @@ export function createLorRespondProcessor(
               "backgroundConversation" in snapshot
                 ? snapshot.backgroundConversation
                 : undefined
-            // A fresh snapshot covers every pending steer row, so consume them
-            // before the first boundary. A delta is bounded and may omit older
-            // steers; leave those rows pending rather than sweeping them all.
+            // Consume only messages actually read into this snapshot. A queued
+            // message sent now after the read still needs boundary injection.
             if (!execution.resume && !delta && !continueOnly) {
-              await execution.markConversationLoaded()
+              await execution.markConversationLoaded(
+                snapshot.conversation.flatMap((turn) =>
+                  turn.messageId ? [turn.messageId] : []
+                )
+              )
             }
 
             const channel = await db
@@ -1305,31 +1336,10 @@ export function createLorRespondProcessor(
               !paused.dropped &&
               pausedRunId &&
               session.harness === "claude_code"
-                ? await db
-                    .select({ toolCalls: schema.message.lorToolCalls })
-                    .from(schema.agentRun)
-                    .innerJoin(
-                      schema.message,
-                      eq(schema.agentRun.messageId, schema.message.id)
-                    )
-                    .where(eq(schema.agentRun.id, pausedRunId))
-                    .then((rows) => {
-                      const retried = new Map(
-                        (execution.resume?.trail.toolCalls ?? []).map(
-                          (call) => [call.toolCallId, call]
-                        )
-                      )
-                      return (rows[0]?.toolCalls ?? [])
-                        .map((call) => retried.get(call.toolCallId) ?? call)
-                        .filter((call) => call.task?.status === "running")
-                    })
-                    .catch((err: unknown) => {
-                      logger.warn(
-                        { err, lorMessageId },
-                        "Loading the paused turn's running tasks failed"
-                      )
-                      return []
-                    })
+                ? await loadPausedRunningTasks(
+                    pausedRunId,
+                    execution.resume?.trail.toolCalls ?? []
+                  )
                 : []
             const sandboxMode = await turnSandboxMode({
               saved: execution.resume?.context.sandboxMode,
