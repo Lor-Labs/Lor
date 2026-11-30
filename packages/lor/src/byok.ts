@@ -61,6 +61,14 @@ function bedrockGeos(region: string) {
   return ["global"]
 }
 
+// How near a Bedrock model's geography is to a region (0: nearest, as
+// Claude Code picks its own prefix), so a picker lists each model once.
+export function bedrockGeoRank(region: string, id: string) {
+  const geos = bedrockGeos(region)
+  const at = geos.indexOf(BEDROCK_GEO.exec(id)?.[1] ?? "")
+  return at === -1 ? geos.length : at
+}
+
 // Bedrock models a region can call: its geography's inference profiles, plus
 // base model IDs that have no profile there (on-demand in-region models).
 function bedrockRegionModels(region: string) {
@@ -114,11 +122,7 @@ export function harnessKeyDefaultModel(
 ): string | null {
   const models = harnessKeyModels(config)
   if (config.provider === "amazon-bedrock") {
-    const geos = bedrockGeos(config.region)
-    const rank = (id: string) => {
-      const at = geos.indexOf(BEDROCK_GEO.exec(id)?.[1] ?? "")
-      return at === -1 ? geos.length : at
-    }
+    const rank = (id: string) => bedrockGeoRank(config.region, id)
     // "us.anthropic.claude-opus-4-6-v1" is "claude-opus-4-6": Bedrock adds a
     // geography, a date and a version.
     const name = (id: string) =>

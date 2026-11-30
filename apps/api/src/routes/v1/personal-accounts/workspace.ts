@@ -1,6 +1,9 @@
 import { createRoute, z } from "@hono/zod-openapi"
 import { and, asc, db, eq, inArray, schema } from "@repo/db"
-import { workspaceInferenceKeyRef } from "@repo/db/queries/inference"
+import {
+  workspaceInferenceKeyRef,
+  workspaceInferenceKeys,
+} from "@repo/db/queries/inference"
 import {
   getHarnessSettings,
   getPersonalHarnessSettings,
@@ -12,6 +15,7 @@ import { isLorCreditModel } from "@repo/lor/model-catalog"
 import { assertHarnessEnabled } from "@repo/utils/features"
 import {
   HARNESS_API_BILLING,
+  HARNESS_KEY_PROVIDER_IDS,
   harnessBillingProvider,
   harnessKeyProblem,
   KEY_PROVIDER_NAMES,
@@ -78,6 +82,14 @@ const response = z.object({
   accounts: z.array(account),
   preferences: z.object({ claude: preference, chatgpt: preference }),
   settings: settings.nullable(),
+  // The workspace's saved AI providers a coding agent's sessions can be
+  // billed to, each with why it can't run one (null: it can).
+  keyProviders: z.array(
+    z.object({
+      provider: z.enum(HARNESS_KEY_PROVIDER_IDS),
+      problem: z.string().nullable(),
+    })
+  ),
 })
 const ok = {
   200: jsonContent({
@@ -229,7 +241,7 @@ async function snapshot(
   agentId?: string
 ) {
   if (agentId) await assertAgent(workspaceId, agentId)
-  const [personal, accounts, preferences, saved, personalPolicy] =
+  const [personal, accounts, preferences, saved, personalPolicy, keys] =
     await Promise.all([
       db
         .select()
@@ -260,6 +272,7 @@ async function snapshot(
         ),
       canManage && agentId ? getHarnessSettings({ agentId }) : null,
       getPersonalHarnessSettings(workspaceId, userId),
+      canManage && agentId ? workspaceInferenceKeys(workspaceId) : [],
     ])
   const masked = (rows: typeof personal) =>
     rows.flatMap((row) =>
@@ -296,6 +309,12 @@ async function snapshot(
     accounts: masked(accounts),
     preferences: { claude: pick("claude"), chatgpt: pick("chatgpt") },
     settings: saved,
+    keyProviders: keys.flatMap(({ config }) => {
+      const provider = HARNESS_KEY_PROVIDER_IDS.find(
+        (id) => id === config.provider
+      )
+      return provider ? [{ provider, problem: harnessKeyProblem(config) }] : []
+    }),
   }
 }
 

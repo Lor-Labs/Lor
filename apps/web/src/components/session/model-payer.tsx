@@ -41,13 +41,13 @@ export function PayerLogo({
 const PAYER_CAPTION = {
   key: "Billed to your account",
   lor: "Uses your Lor balance",
-  plan: "Uses your own subscription",
-  teamKey: "Billed to your team's account",
 }
 
 // A picker section's header: the payer's logo and name, and what it costs
 // the team. Sticky, so it stays in view down a long list. `harness`: a
-// coding agent's picker, where no key means the person's own plan.
+// coding agent's picker, where no key means the person's own plan; its
+// label says whose money it is ("Your Claude plan", "Team AWS Bedrock"),
+// so it takes no caption in that narrow list.
 export function PayerHeader({
   keyProvider,
   harness = "pi",
@@ -57,28 +57,24 @@ export function PayerHeader({
   harness?: SessionHarness
   count?: number
 }) {
-  const ownPlan = harness !== "pi" && !keyProvider
+  const coding = harness !== "pi"
   return (
     <div className="sticky top-0 z-10 flex items-center gap-2 bg-popover px-2 pt-2 pb-1.5">
       <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border/70 bg-background">
-        {ownPlan ? (
+        {coding && !keyProvider ? (
           <HarnessLogo harness={harness} className="size-3" />
         ) : (
           <PayerLogo keyProvider={keyProvider} className="size-3" />
         )}
       </span>
-      <span className="font-medium text-foreground text-xs">
+      <span className="min-w-0 truncate font-medium text-foreground text-xs">
         {sessionPayerLabel(harness, keyProvider)}
       </span>
-      <span className="min-w-0 truncate text-muted-foreground text-xs">
-        {ownPlan
-          ? PAYER_CAPTION.plan
-          : !keyProvider
-            ? PAYER_CAPTION.lor
-            : harness === "pi"
-              ? PAYER_CAPTION.key
-              : PAYER_CAPTION.teamKey}
-      </span>
+      {!coding && (
+        <span className="min-w-0 truncate text-muted-foreground text-xs">
+          {keyProvider ? PAYER_CAPTION.key : PAYER_CAPTION.lor}
+        </span>
+      )}
       {count !== undefined && (
         <span className="ml-auto shrink-0 text-muted-foreground/70 text-xs tabular-nums">
           {count}

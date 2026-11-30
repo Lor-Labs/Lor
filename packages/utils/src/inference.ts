@@ -24,6 +24,10 @@ export const isKeyHarness = (harness: string): harness is KeyHarness =>
   Object.hasOwn(HARNESS_KEY_PROVIDERS, harness)
 export type HarnessKeyProvider =
   (typeof HARNESS_KEY_PROVIDERS)[KeyHarness][number]
+export const HARNESS_KEY_PROVIDER_IDS = [
+  ...HARNESS_KEY_PROVIDERS.claude_code,
+  ...HARNESS_KEY_PROVIDERS.codex,
+] as const
 
 // What pays a coding agent's API-billed turns, as an agent's Runs settings
 // and a run's pinned route store it: Lor credits, the coding agent's plain
@@ -103,14 +107,16 @@ export function groupModelsByPayer<
   }))
 }
 
-// Who pays for a model in a session's picker. A Claude Code or Codex model
-// with no workspace provider behind it runs on the sender's own plan
-// (LOR-190); Lor's own agent on Lor credits.
+// Who pays for a model in a session's picker. In a Claude Code or Codex
+// session the split that matters is the sender's own plan against the
+// team's provider (LOR-190): "Your Claude plan", "Team AWS Bedrock". Lor's
+// own agent: the workspace's key or Lor credits.
 export function sessionPayerLabel(
   harness: string,
   keyProvider: KeyProvider | null
 ) {
-  if (keyProvider || !isKeyHarness(harness)) return modelPayerLabel(keyProvider)
+  if (!isKeyHarness(harness)) return modelPayerLabel(keyProvider)
+  if (keyProvider) return `Team ${KEY_PROVIDER_PAYERS[keyProvider]}`
   return harness === "claude_code" ? "Your Claude plan" : "Your ChatGPT plan"
 }
 
@@ -190,7 +196,7 @@ export type InferenceKeyConfig =
     }
 
 export const BEDROCK_NEEDS_API_KEY =
-  "Claude Code on AWS Bedrock needs a Bedrock API key, and this workspace's Bedrock is set up with an IAM access key. Switch it to an API key in Workspace settings → AI providers."
+  "Claude Code needs a Bedrock API key, and this workspace's AWS Bedrock uses an IAM access key. Switch it in Workspace settings → AI providers."
 
 // Why a saved provider can't run a coding agent; null when it can. The
 // sandbox proxy fills a key in as a request header, so Claude Code on Bedrock

@@ -81,7 +81,12 @@ on `openai` or `azure`. Two things choose one:
   `codex_api_billing` hold `lor`, `byok` (the plain API key) or the provider's
   ID (`amazon-bedrock`, `azure`). They are plain text columns, so the new
   values need no `db:push`. The run's pinned route carries the same value
-  (`HarnessAccountRoute.apiBilling`).
+  (`HarnessAccountRoute.apiBilling`). Each coding agent has three payer
+  cards: Lor credits, the workspace's own AI provider, an agent subscription.
+  The provider card (`ProviderPayer` in `agent-runs.tsx`) offers only saved
+  providers that can run the coding agent (`keyProviders` in the AI accounts
+  response): it is that provider's card when one is set up, has a switch
+  when several are, and opens AI providers when none is.
 - **A session's model pick.** The composer lists each usable saved provider's
   models after the person's own plan's (`agentModelCatalog`), with IDs like
   `key:amazon-bedrock/us.anthropic.claude-opus-5-5`. The pick decides the
@@ -90,7 +95,13 @@ on `openai` or `azure`. Two things choose one:
   workspace's provider instead of the sender's plan (`harnessKeyPick` in
   `lor-respond.ts`). A person with no linked plan is offered only these
   models. A pinned route (a retry, a paused turn, a session an agent started)
-  still wins over the pick.
+  still wins over the pick. The picker groups models by who pays, "Your
+  Claude plan" then "Team AWS Bedrock" (`sessionPayerLabel`), and keeps each
+  provider's list short (`harnessKeyOptions` in `model-catalog.ts`): a Claude
+  provider lists each line's two newest versions once (the alias, not its
+  dated snapshot; on Bedrock the region's nearest geography), an OpenAI key
+  the models Codex itself lists, Azure its deployments. A provider still
+  runs any model it has when the turn names it.
 
 How each runs (`harnessApiFunding` and `harnessApiConnection` in
 `packages/lor/src/byok.ts`):

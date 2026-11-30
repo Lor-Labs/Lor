@@ -1,4 +1,4 @@
-import { BotIcon, PlusSignIcon } from "@hugeicons/core-free-icons"
+import { AiCloudIcon, BotIcon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Button } from "@repo/ui/components/button"
 import { Spinner } from "@repo/ui/components/spinner"
@@ -11,7 +11,11 @@ import {
   HARNESS_KEY_PROVIDERS,
   type HarnessApiBilling,
   type HarnessKeyProvider,
+  harnessBillingProvider,
   harnessProviderBilling,
+  KEY_PROVIDER_NAMES,
+  KEY_PROVIDER_PAYERS,
+  type KeyHarness,
   modelPayerLabel,
 } from "@repo/utils/inference"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -217,9 +221,28 @@ export function AgentRuns({
               const accounts = data.accounts.filter(
                 (a) => a.provider === provider
               )
-              const payer: Payer = useSubscriptions ? "subscription" : billing
+              const harness = claude ? "claude_code" : "codex"
+              const saved = data.keyProviders.filter((item) =>
+                HARNESS_KEY_PROVIDERS[harness].some(
+                  (candidate) => candidate === item.provider
+                )
+              )
+              const usable = saved.flatMap((item) =>
+                item.problem ? [] : [item.provider]
+              )
+              const chosen = harnessBillingProvider(harness, billing)
+              // A choice whose provider was removed runs on Lor credits, as
+              // the server's payer does.
+              const payer: Payer = useSubscriptions
+                ? "subscription"
+                : chosen && !usable.includes(chosen)
+                  ? "lor"
+                  : billing
               const choose = (next: Payer) => {
-                if (next === payer) return
+                // Against what is saved: picking Lor credits over a removed
+                // provider still clears it.
+                if (next === (useSubscriptions ? "subscription" : billing))
+                  return
                 // No agent subscription yet: adding one comes first.
                 if (next === "subscription" && !accounts.length) {
                   setConnect(provider)
@@ -285,27 +308,23 @@ export function AgentRuns({
                       detail={`${names[provider]} on the API, from the workspace's Lor balance.`}
                       badge="Default"
                     />
-                    {HARNESS_KEY_PROVIDERS[
-                      claude ? "claude_code" : "codex"
-                    ].map((keyProvider) => {
-                      const value = harnessProviderBilling(keyProvider)
-                      return (
-                        <PayerOption
-                          key={keyProvider}
-                          checked={payer === value}
-                          disabled={saveSettings.isPending}
-                          onSelect={() => choose(value)}
-                          icon={
-                            <PayerLogo
-                              keyProvider={keyProvider}
-                              className="size-4"
-                            />
-                          }
-                          title={modelPayerLabel(keyProvider)}
-                          detail={KEY_PAYER_DETAIL[keyProvider]}
-                        />
-                      )
-                    })}
+                    <ProviderPayer
+                      harness={harness}
+                      usable={usable}
+                      problem={
+                        saved.find((item) => item.problem)?.problem ?? null
+                      }
+                      chosen={
+                        payer === "lor" || payer === "subscription"
+                          ? null
+                          : chosen
+                      }
+                      disabled={saveSettings.isPending}
+                      onChoose={(keyProvider) =>
+                        choose(harnessProviderBilling(keyProvider))
+                      }
+                      onSetUp={() => openSettings("workspace", "ai-providers")}
+                    />
                     <PayerOption
                       checked={payer === "subscription"}
                       disabled={saveSettings.isPending}
@@ -453,15 +472,113 @@ function Fallback({
 }
 type Payer = HarnessApiBilling | "subscription"
 
-// A coding agent on one of the workspace's own AI providers (LOR-190).
-const KEY_PAYER_DETAIL: Record<HarnessKeyProvider, string> = {
-  anthropic:
-    "On the API, billed to the key in Workspace settings → AI providers.",
-  openai: "On the API, billed to the key in Workspace settings → AI providers.",
-  "amazon-bedrock":
-    "Claude on your AWS account, set up in Workspace settings → AI providers. Takes a Bedrock API key, not an IAM access key.",
-  azure:
-    "Your Azure OpenAI deployments, set up in Workspace settings → AI providers.",
+const namesList = (items: readonly string[]) =>
+  new Intl.ListFormat("en", { type: "disjunction" }).format(items)
+
+// The workspace's own AI providers as one way to pay for a coding agent
+// (LOR-190): the provider's own card when one is set up, a switch between
+// them when several are, and the way to AI providers when none is. Only
+// providers that can run the coding agent are offered.
+function ProviderPayer({
+  harness,
+  usable,
+  problem,
+  chosen,
+  disabled,
+  onChoose,
+  onSetUp,
+}: {
+  harness: KeyHarness
+  usable: HarnessKeyProvider[]
+  // Why a saved provider can't run this coding agent (Bedrock on IAM keys).
+  problem: string | null
+  // The provider paying now; null when something else pays.
+  chosen: HarnessKeyProvider | null
+  disabled: boolean
+  onChoose: (provider: HarnessKeyProvider) => void
+  onSetUp: () => void
+}) {
+  const [only] = usable
+  if (!only) {
+    return (
+      <PayerOption
+        checked={false}
+        disabled={disabled}
+        onSelect={onSetUp}
+        icon={
+          <HugeiconsIcon
+            icon={AiCloudIcon}
+            className="size-4"
+            strokeWidth={2}
+          />
+        }
+        title="Your own AI provider"
+        detail={
+          problem ??
+          `Billed to your own ${namesList(
+            HARNESS_KEY_PROVIDERS[harness].map(
+              (provider) => KEY_PROVIDER_PAYERS[provider]
+            )
+          )}. None is set up yet.`
+        }
+        trailing={
+          <span className="mt-1 shrink-0 font-medium text-foreground text-xs">
+            Set up
+          </span>
+        }
+      />
+    )
+  }
+  if (usable.length === 1) {
+    return (
+      <PayerOption
+        checked={chosen === only}
+        disabled={disabled}
+        onSelect={() => onChoose(only)}
+        icon={<PayerLogo keyProvider={only} className="size-4" />}
+        title={modelPayerLabel(only)}
+        detail={`Billed to your own ${KEY_PROVIDER_NAMES[only]} account.`}
+      />
+    )
+  }
+  return (
+    <PayerOption
+      checked={chosen !== null}
+      disabled={disabled}
+      onSelect={() => onChoose(chosen ?? only)}
+      icon={
+        <HugeiconsIcon icon={AiCloudIcon} className="size-4" strokeWidth={2} />
+      }
+      title="Your own AI provider"
+      detail="Billed to your own account with the provider."
+    >
+      <div className="inline-flex gap-1 rounded-lg border border-border bg-background p-0.5">
+        {usable.map((provider) => {
+          const checked = provider === chosen
+          return (
+            <button
+              key={provider}
+              type="button"
+              aria-pressed={checked}
+              disabled={disabled}
+              onClick={() => {
+                if (!checked) onChoose(provider)
+              }}
+              className={cn(
+                "flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors disabled:cursor-default",
+                checked
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <PayerLogo keyProvider={provider} className="size-3.5" />
+              {KEY_PROVIDER_PAYERS[provider]}
+            </button>
+          )
+        })}
+      </div>
+    </PayerOption>
+  )
 }
 
 function HarnessToggle({
@@ -515,6 +632,7 @@ function PayerOption({
   title,
   detail,
   badge,
+  trailing,
   children,
 }: {
   checked: boolean
@@ -524,6 +642,8 @@ function PayerOption({
   title: string
   detail: string
   badge?: string
+  // In place of the radio mark, for a card that leads somewhere instead.
+  trailing?: ReactNode
   children?: ReactNode
 }) {
   return (
@@ -556,16 +676,18 @@ function PayerOption({
             {detail}
           </span>
         </span>
-        <span
-          className={cn(
-            "mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border",
-            checked ? "border-primary bg-primary" : "border-input"
-          )}
-        >
-          {checked && (
-            <span className="size-1.5 rounded-full bg-primary-foreground" />
-          )}
-        </span>
+        {trailing ?? (
+          <span
+            className={cn(
+              "mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border",
+              checked ? "border-primary bg-primary" : "border-input"
+            )}
+          >
+            {checked && (
+              <span className="size-1.5 rounded-full bg-primary-foreground" />
+            )}
+          </span>
+        )}
       </button>
       {children && <div className="px-3 pb-3 ps-13">{children}</div>}
     </div>
