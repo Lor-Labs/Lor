@@ -12,7 +12,6 @@ import {
   PlusSignIcon,
   Settings01Icon,
   SquareLock02Icon,
-  ViewOffSlashIcon,
   WebhookIcon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -488,7 +487,6 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
         onPin={() =>
           updateChat.mutate({ channelId: chat.id, pinned: !chat.pinnedAt })
         }
-        onHide={() => updateChat.mutate({ channelId: chat.id, hidden: true })}
         onUnarchive={() => unarchive.mutate({ channelId: chat.id })}
       />
     </motion.div>
@@ -641,7 +639,6 @@ function ChatRow({
   onOpen,
   onOpenNeed,
   onPin,
-  onHide,
   onUnarchive,
 }: {
   chat: Chat
@@ -658,7 +655,6 @@ function ChatRow({
   // Opens the chat at the message that waits on the person.
   onOpenNeed: (need: AgentNeed) => void
   onPin: () => void
-  onHide: () => void
   onUnarchive: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -918,10 +914,6 @@ function ChatRow({
                   strokeWidth={2}
                 />
                 {chat.pinnedAt ? "Unpin Chat" : "Pin Chat"}
-              </ContextMenuItem>
-              <ContextMenuItem onClick={onHide}>
-                <HugeiconsIcon icon={ViewOffSlashIcon} strokeWidth={2} />
-                Hide Chat
               </ContextMenuItem>
               {mute ? (
                 <ContextMenuItem onClick={() => unmuteChannel(chat.id)}>

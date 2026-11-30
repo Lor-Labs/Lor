@@ -174,16 +174,12 @@ export function useChatListUpdates(
   }, [socket, queryClient, workspaceSlug, workspaceId])
 }
 
-// Pin or hide a chat for this person, shown before the server answers.
+// Pin or unpin a chat for this person, shown before the server answers.
 export function useUpdateChat(workspaceSlug: string | undefined) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   return useMutation({
-    mutationFn: async (input: {
-      channelId: string
-      pinned?: boolean
-      hidden?: boolean
-    }) => {
+    mutationFn: async (input: { channelId: string; pinned: boolean }) => {
       const { channelId, ...json } = input
       const res = await chatsRoute[":channelId"].$patch({
         param: { workspaceSlug: workspaceSlug ?? "", channelId },
@@ -199,16 +195,14 @@ export function useUpdateChat(workspaceSlug: string | undefined) {
       await queryClient.cancelQueries({ queryKey: key, exact: true })
       const previous = queryClient.getQueryData<Chat[]>(key)
       queryClient.setQueryData<Chat[]>(key, (chats) =>
-        chats?.flatMap((chat) => {
-          if (chat.id !== input.channelId) return chat
-          if (input.hidden) return []
-          return input.pinned === undefined
-            ? chat
-            : {
+        chats?.map((chat) =>
+          chat.id === input.channelId
+            ? {
                 ...chat,
                 pinnedAt: input.pinned ? new Date().toISOString() : null,
               }
-        })
+            : chat
+        )
       )
       return { previous }
     },

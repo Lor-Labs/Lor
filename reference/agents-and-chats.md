@@ -98,7 +98,7 @@ objected to and should confirm.
 | 33 | The sidebar is chats: pinned ones first, then the rest by last message. A chat's code sessions are listed under it, and sessions keep the look and behaviour they have today | Jacob, 11-25 |
 | 34 | Slack comes after chats are built | Jacob, 11-25 |
 | 35 | Every chat is open and hidden: it is in the sidebar only of the people in it, and anyone else in the workspace can find it and join | Jacob, 11-25 |
-| 36 | Hiding a chat puts it away for that person only. Archiving it for everyone stays a separate, rare action. Pins are each person's own | Jacob, 11-25 |
+| 36 | Hiding a chat puts it away for that person only (Hide removed 11-30: "No Hide" in section 9). Archiving it for everyone stays a separate, rare action. Pins are each person's own | Jacob, 11-25 |
 | 37 | Each agent gets a bot user of its own in place of all agents posting as the one Lor user. It is the next thing built, before the chat list | Jacob, 11-25 |
 | 38 | A chat message that names no agent is judged at once (Jev, LOR-171): an agent it reads as meant for, from what was said before, its role, what it is working on and who wrote it, is woken now and not at its check-in. The agent may still stay quiet. A mention or a reply wakes as before | Jacob, 11-25 |
 | 39 | Agents messaging each other get no rules about who may message whom. They are prompted to write to another agent only when the work needs it and not to answer for the sake of answering, and the same wake rule applies to them: named wakes, otherwise decision 38 decides | Jacob, 11-25 |
@@ -114,7 +114,7 @@ objected to and should confirm.
 | 49 | An agent sets up a Loop without being asked, when work it was given needs it back on a cadence until it is done ("a launch video every Wednesday until we reach 100 followers"). It gives the Loop an end condition and completes it when that is met | Jacob, 11-26 |
 | 50 | `create_loop` and `update_loop` are approval gate targets, off by default, so a workspace that wants a person to approve an agent's Loops can require it | Jacob, 11-26 |
 | 51 | Slack and Discord channels agents are in are places, and a place is a hidden Lor chat (`channel.kind = "place"`, revised 11-26 from "not a Lor channel"), so the inbox, turns, Loops, code sessions, approvals and archive work there as in a chat. It is read-only in Lor, sends no Lor notifications, has no people, and the sidebar shows it only when "Discord channels" is on in its filter. Discord is a connector: a server is connected once with a code run as `/lor link`, and its channels get agents from the connector's page or with `/lor add`. Several agents can be in one channel, each mentioned by its own role (@Inky) and posting through its own webhook; a message naming nobody goes to Jev. Threads stay threads. The bot answers a mention in a channel with no agent with how to add one. Chats linked to Discord before become places, not archived. DMs are left out; code sessions started from Discord must work before this ships. Slack later in the same shape | Jacob, 11-26 |
-| 52 | Hiding a chat stays each person's own, from the sidebar, and a new message brings it back. Archiving is for everyone, only from the chat's settings, behind a dialog that says what happens: its agents stop there (their pending items are dropped, running turns stopped, Loops that report there pause, wake-ups there are cancelled, its listeners are skipped), it leaves everyone's sidebar, and it takes no new messages. Its messages are kept, and a line says who archived it. Archiving can be undone: Undo in the toast, or Unarchive on the chat, in its settings or from its row's menu. A small archive icon at the top of the sidebar's list flips between the list and the list with the archived chats you can see, greyed, among the rest. Unarchiving resumes those Loops and the wake-ups not yet due | Jacob, 11-26 |
+| 52 | Hiding a chat stays each person's own, from the sidebar, and a new message brings it back (Hide removed 11-30: "No Hide" in section 9). Archiving is for everyone, only from the chat's settings, behind a dialog that says what happens: its agents stop there (their pending items are dropped, running turns stopped, Loops that report there pause, wake-ups there are cancelled, its listeners are skipped), it leaves everyone's sidebar, and it takes no new messages. Its messages are kept, and a line says who archived it. Archiving can be undone: Undo in the toast, or Unarchive on the chat, in its settings or from its row's menu. A small archive icon at the top of the sidebar's list flips between the list and the list with the archived chats you can see, greyed, among the rest. Unarchiving resumes those Loops and the wake-ups not yet due | Jacob, 11-26 |
 | 53 | What an agent may use is the agent's, not the chat's: one tool profile per agent (`agent.agent_profile_id`, null = the workspace default), used on its own turns wherever it works (its chats, a Loop with no chat, Discord) and in the code sessions it starts (read-only connectors there, as before). A session a person starts, and work no agent does, use the workspace default; so does a turn a person writes in a session an agent started, with writes (Jacob, 11-27: accept the prompt-cache bust, rather than list write tools that fail). Chats and categories no longer carry a profile; nothing is copied over (the one workspace using profiles is reset when this ships). Later, Claude Code, Codex and an agent's own computer join the same profile as tools it may drive, not a second concept. A turn on a person's plan that is at its usage limit is refused, never moved to the agent's plan, and the person is told whose plan and when it resets | Jacob, 11-27 |
 | 54 | Subscriptions pay only for coding sessions. An agent's own turns, its memory pass and write-back run on its model, paid by Lor credits or a workspace provider key, never on a Claude or ChatGPT plan (they used to, through `agent-harness-model.ts`). A coding session it starts runs on the asker's own plan when a person asked, else on the agent's coding-agent settings (its Runs tab: Claude Code or Codex on a workspace account, or API billing), which also give its default. The agent picks per session what a person can on New session: the coding agent, model, effort, fast mode, Claude Code's mode (not bypassPermissions), the new branch, environment and sandbox size; the agent sees every repository its profile allows, a session is locked to one | Jacob, 11-27 |
 | 55 | An agent's face is one of four, in a colour picked apart from it (LOR-179): Lor's little guy from the logo (the default for a new agent), the ghost, the Clanker and the kraken, each in any of ten colours (`agent.color`, null = the creature's own; `creaturesOffered`, `FACE_COLORS`). A new agent takes the colour the workspace's other agents wear least. The other creatures are off the picker and the API, and an agent that wore one becomes the little guy in its old creature's colour (`agent-faces.ts`, run after `db:push`). Their drawing code stays until every environment has pushed | Jacob, 11-29 |
@@ -296,7 +296,7 @@ tools all stay.
 The mobile app follows the chat model since 11-27 (`apps/mobile`): the home
 tab is the person's chat list (`hooks/use-chats.ts`,
 `components/chat-list.tsx`) with pinned and recent, the archived and Discord
-filter in a sheet, a swipe right to pin, a swipe left to mute or hide, and a
+filter in a sheet, a swipe right to pin, a swipe left to mute, and a
 long press for the chat's actions (`chat-actions-sheet.tsx`). A chat's
 header shows its faces and what its agents are doing, every agent is
 mentionable by its own id, and an archived chat, a Discord place and a chat
@@ -840,12 +840,11 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   that already lists the people of DMs and private channels (Jacob,
   2026-11-25; a table of its own, `chat_member`, was built first and
   replaced the same day). Each row carries that person's own `pinned_at`
-  and `hidden_at`. Whether the list also decides who can see the chat is
-  the audience, as before: for a private chat or project it is the rows on
-  the access container. A chat inside a project has its own rows for who is
-  in that chat, and leaving the project leaves its chats. A hidden chat is
-  left out until a message newer than the hide, so nothing is written when
-  one arrives.
+  (`hidden_at` went with Hide, below). Whether the list also decides who
+  can see the chat is the audience, as before: for a private chat or
+  project it is the rows on the access container. A chat inside a project
+  has its own rows for who is in that chat, and leaving the project leaves
+  its chats.
 - **Who is put in a chat** (`packages/db/src/queries/chat-members.ts`).
   Until New chat picks its people: a chat made by the old create dialog, a
   proposal, a project or the workspace template starts with everyone who
@@ -854,13 +853,13 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
 - **The API** (`apps/api/src/routes/v1/chats`): `GET /chats` lists the
   caller's chats with the last message the chat feed shows (not event
   lines), a plain-text preview, the agents and the first four people; `PATCH
-  /chats/:channelId` pins or hides for the caller.
+  /chats/:channelId` pins or unpins for the caller.
 - **The sidebar** (`apps/web/src/components/sidebar/chat-panel`): Pinned in
   the order they were pinned, then Recent by last message. A row is the
   chat's faces (agents, then people), its name, when it was last active and
   one line of the last message, with the unread dot or mention count, a pin
   on hover and its code sessions under it, as they sat under a channel. A
-  right click pins, hides, mutes, edits or deletes. Other people's messages
+  right click pins, mutes, edits or deletes. Other people's messages
   move a chat up from the unread notification; the person's own send
   refetches. The default width went from 240 to 296.
 - **Your sessions** (LOR-177, built 2026-11-29): a Sessions section
@@ -887,6 +886,22 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   while it is read. The count beside Unread is how many rows wait. The
   filter for archived chats and Discord channels sits at the end of that
   row, not on the first label.
+- **No Hide** (2026-11-30, changing decisions 36 and 52): a person can no
+  longer hide a chat, on web or mobile. Hide only ever acted on a quiet
+  chat (the next message brought it back), which already sits at the
+  bottom of All and is not in Unread, and a hidden chat had no list and no
+  Unhide: search filed it under "Other chats". A chat hidden before is
+  back in its person's list. What is left: mute to silence a chat, leave
+  to be out of it (the chat's details), archive for everyone.
+  `PATCH /chats/:channelId` takes `pinned` only, so an older mobile build's
+  Hide is refused. `channel_member.hidden_at` is dropped: `pnpm db:push`
+  runs `chat-hide-removed.ts` first, so the push asks nothing, and
+  `push.mjs` now tells from `pinned_at` whether the chat-members fill has
+  run (it told from `hidden_at`). Deploy the API, realtime and worker
+  before that push: the code before this change still reads the column.
+  The scripts were run on a throwaway database: the drop with two hidden
+  rows, the fill not asked for again after it, a database from before chat
+  lists, and an old `chat_member` table moved over with its pins.
 - **Notifications** follow the people in a chat since 2026-11-26 (see
   "Listeners and notifications" below).
   Categories, projects and voice channels are no longer in the web sidebar

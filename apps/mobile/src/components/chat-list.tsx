@@ -7,7 +7,6 @@ import PinIcon from "@hugeicons/core-free-icons/PinIcon"
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon"
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon"
 import SquareLock02Icon from "@hugeicons/core-free-icons/SquareLock02Icon"
-import ViewOffSlashIcon from "@hugeicons/core-free-icons/ViewOffSlashIcon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
 import type {
@@ -78,8 +77,8 @@ import {
 // The home tab's chats (reference/agents-and-chats.md, decisions 33, 35 and
 // 36): pinned first, then the rest by last message, each with its code
 // sessions under it. As web's sidebar chat list, with the phone's gestures:
-// swipe right pins, swipe left hides or mutes, and a long press opens the
-// chat's actions.
+// swipe right pins, swipe left mutes, and a long press opens the chat's
+// actions.
 
 const SESSIONS_ROW = "sessions"
 
@@ -107,7 +106,6 @@ export type ChatListProps = {
   onLongPressChat: (chat: Chat) => void
   onOpenNeed: (chat: Chat, need: AgentNeed) => void
   onPin: (chat: Chat) => void
-  onHide: (chat: Chat) => void
   // Opens every session you follow, across chats.
   onOpenSessions: () => void
 }
@@ -123,7 +121,6 @@ export function ChatList({
   onLongPressChat,
   onOpenNeed,
   onPin,
-  onHide,
   onOpenSessions,
 }: ChatListProps) {
   const { data: auth } = authClient.useSession()
@@ -193,7 +190,6 @@ export function ChatList({
           onOpenChat(opened)
         }}
         onOpenNeed={onOpenNeed}
-        onHide={onHide}
         onPin={onPin}
         onPromptMute={promptMute}
         onSwipeStart={(methods) => {
@@ -347,7 +343,6 @@ type ChatRowProps = {
   onLongPress: (chat: Chat) => void
   onOpenNeed: (chat: Chat, need: AgentNeed) => void
   onPin: (chat: Chat) => void
-  onHide: (chat: Chat) => void
   onSwipeStart: (methods: SwipeableMethods) => void
 }
 
@@ -363,7 +358,6 @@ const ChatRow = memo(function ChatRow({
   onLongPress,
   onOpenNeed,
   onPin,
-  onHide,
   onSwipeStart,
 }: ChatRowProps) {
   const [muted, accent, warning] = useThemeColor(["muted", "accent", "warning"])
@@ -373,7 +367,7 @@ const ChatRow = memo(function ChatRow({
 
   // Greyed while the list shows archived chats: nothing in it is unread,
   // pinned or running. A Discord channel is read in Discord, so it has no
-  // unread, pin, hide or mute of its own here.
+  // unread, pin or mute of its own here.
   const archived = Boolean(chat.archivedAt)
   const place = chat.place
   const quiet = archived || Boolean(place)
@@ -449,10 +443,7 @@ const ChatRow = memo(function ChatRow({
         { name: "longpress", label: "Chat actions" },
         ...(quiet
           ? []
-          : [
-              { name: "pin", label: chat.pinnedAt ? "Unpin" : "Pin" },
-              { name: "hide", label: "Hide" },
-            ]),
+          : [{ name: "pin", label: chat.pinnedAt ? "Unpin" : "Pin" }]),
       ]}
       accessibilityLabel={label}
       accessibilityRole="button"
@@ -464,7 +455,6 @@ const ChatRow = memo(function ChatRow({
         if (action === "activate") onOpen(chat)
         else if (action === "longpress") onLongPress(chat)
         else if (action === "pin") onPin(chat)
-        else if (action === "hide") onHide(chat)
       }}
       onLongPress={() => {
         triggerHaptic("medium")
@@ -652,28 +642,14 @@ const ChatRow = memo(function ChatRow({
         />
       )}
       renderRightActions={(progress) => (
-        <View className="flex-row">
-          <SwipeAction
-            color={muted}
-            icon={NotificationOff01Icon}
-            label={mute ? "Unmute" : "Mute"}
-            onPress={pressMute}
-            progress={progress}
-            side="right"
-          />
-          <SwipeAction
-            color="#3f3f46"
-            icon={ViewOffSlashIcon}
-            label="Hide"
-            onPress={() => {
-              triggerHaptic("medium")
-              swipeable.current?.close()
-              onHide(chat)
-            }}
-            progress={progress}
-            side="right"
-          />
-        </View>
+        <SwipeAction
+          color={muted}
+          icon={NotificationOff01Icon}
+          label={mute ? "Unmute" : "Mute"}
+          onPress={pressMute}
+          progress={progress}
+          side="right"
+        />
       )}
       rightThreshold={ACTION_WIDTH * 0.6}
     >

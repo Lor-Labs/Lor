@@ -6,7 +6,6 @@ import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon"
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon"
 import PinIcon from "@hugeicons/core-free-icons/PinIcon"
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon"
-import ViewOffSlashIcon from "@hugeicons/core-free-icons/ViewOffSlashIcon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
@@ -30,7 +29,6 @@ export function ChatActionsSheet({
   canManage,
   onOpenChange,
   onPin,
-  onHide,
   onUnarchive,
   onOpenDetails,
 }: {
@@ -40,7 +38,6 @@ export function ChatActionsSheet({
   canManage: boolean
   onOpenChange: (isOpen: boolean) => void
   onPin: (chat: Chat) => void
-  onHide: (chat: Chat) => void
   onUnarchive: (chat: Chat) => void
   onOpenDetails: (chat: Chat) => void
 }) {
@@ -143,16 +140,6 @@ export function ChatActionsSheet({
                 onPress={() => {
                   close()
                   promptMute({ channelId: chat.id, channelLabel: name, mute })
-                }}
-              />
-              <Action
-                detail="Until someone writes in it"
-                icon={ViewOffSlashIcon}
-                label="Hide"
-                onPress={() => {
-                  triggerHaptic("medium")
-                  close()
-                  onHide(chat)
                 }}
               />
             </>
