@@ -5,6 +5,7 @@ import type { FaceRef } from "@repo/utils/faces"
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -113,8 +114,8 @@ const WorkspaceAgentsContext = createContext<{
 
 // Lor's messages in a channel's chat and threads are its agent's: the name
 // and creature the team picked (reference/agents-and-chats.md), and what it
-// is doing now. Null in a channel with no agent, and in sessions, which have
-// no provider: Lor stays Lor there.
+// is doing now. Null in a channel with no agent, and in sessions, which use
+// WorkspaceAgentsProvider: Lor stays Lor there.
 export function ChannelAgentProvider({
   workspaceSlug,
   channelId,
@@ -193,6 +194,29 @@ export function ChannelAgentProvider({
   )
 }
 
+// A session screen sits outside a channel's layout: an agent that joins a
+// session by mention answers there as itself (reference/agents-and-chats.md,
+// decision 57), so its posts, replies and typing resolve by its id. It has
+// no channel agent: Lor's own messages stay the session's coding agent's.
+export function WorkspaceAgentsProvider({
+  workspaceSlug,
+  channelId,
+  children,
+}: {
+  workspaceSlug: string | undefined
+  channelId: string
+  children: ReactNode
+}) {
+  const agentsById = useAgentsById(workspaceSlug)
+  const value = useMemo(
+    () => ({ channelId, agentsById }),
+    [channelId, agentsById]
+  )
+  return (
+    <WorkspaceAgentsContext value={value}>{children}</WorkspaceAgentsContext>
+  )
+}
+
 export function useChannelAgent() {
   return useContext(ChannelAgentContext)
 }
@@ -225,6 +249,26 @@ export function useMessageAgent(
         }
       : null
   }, [agentId, first, agents, workspaceAgents])
+}
+
+// Tells an agent from a person by a user id (an agent's id is its bot
+// user's): the agent, or null.
+export function useAgentById() {
+  const workspaceAgents = useContext(WorkspaceAgentsContext)
+  return useCallback(
+    (id: string | null | undefined): ChannelAgent | null => {
+      const agent = id ? workspaceAgents?.agentsById.get(id) : undefined
+      return agent && workspaceAgents
+        ? {
+            id: agent.id,
+            channelId: workspaceAgents.channelId,
+            name: agent.name,
+            creature: agentCreature(agent),
+          }
+        : null
+    },
+    [workspaceAgents]
+  )
 }
 
 export function useChannelAgentState() {

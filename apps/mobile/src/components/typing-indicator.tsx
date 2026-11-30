@@ -15,7 +15,7 @@ import Animated, {
 } from "react-native-reanimated"
 import { AgentCreature } from "@/components/agent-creature"
 import { Avatar } from "@/components/ui/avatar"
-import { useChannelAgent } from "@/hooks/use-channel-agent"
+import { useChannelAgent, useMessageAgent } from "@/hooks/use-channel-agent"
 
 type TypingUser = {
   userId: string
@@ -122,13 +122,7 @@ export function DocumentTypingIndicator({
           key={`${person.userId}:${person.agentId ?? ""}`}
           layout={lineLayout}
         >
-          <Avatar
-            avatarColor={person.avatarColor}
-            className="size-7"
-            image={person.image}
-            name={person.name}
-            size="xs"
-          />
+          <TypingFace person={person} />
           <View className="h-6 flex-row items-center gap-one">
             {DOT_DELAYS.map((delay) => (
               <BouncingDot delay={delay} key={delay} />
@@ -137,6 +131,28 @@ export function DocumentTypingIndicator({
         </Animated.View>
       ))}
     </View>
+  )
+}
+
+// An agent types as Lor's user with its own id: its face, not Lor's picture.
+function TypingFace({ person }: { person: TypingPerson }) {
+  const found = useMessageAgent(person.agentId)
+  const agent = person.agentId ? found : null
+  if (agent) {
+    return (
+      <View className="size-7 items-center justify-center">
+        <AgentCreature creature={agent.creature} size={32} state="working" />
+      </View>
+    )
+  }
+  return (
+    <Avatar
+      avatarColor={person.avatarColor}
+      className="size-7"
+      image={person.image}
+      name={person.name}
+      size="xs"
+    />
   )
 }
 
