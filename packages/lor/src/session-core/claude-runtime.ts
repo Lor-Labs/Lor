@@ -56,6 +56,8 @@ export type ClaudeCodeMode =
 
 // Keep Claude Code's streamed error and partial conversation together.
 export class ClaudeCodeTurnError extends HarnessTurnError {
+  runtimeStopped = false
+
   constructor(cause: unknown) {
     super(cause)
     this.name = "ClaudeCodeTurnError"
@@ -152,6 +154,104 @@ export type ClaudeCodeTurnInput = {
 export async function runClaudeCodeTurn(
   input: ClaudeCodeTurnInput
 ): Promise<PiTurnResult> {
+  if (!input.api) return runClaudeCodeAttempt(input, false)
+
+  const marker = `${await sandboxHome(input.sandbox)}/.claude/lor-hipaa-${input.sessionId}`
+  const disabled = (await input.sandbox.readTextFile({ path: marker })) === "1"
+  let progressed = false
+  const pendingParts: TextStreamPart<ToolSet>[] = []
+  const flush = async () => {
+    for (const part of pendingParts.splice(0)) await input.onPart(part)
+  }
+  try {
+    const result = await runClaudeCodeAttempt(
+      {
+        ...input,
+        onPart: async (part) => {
+          // Buffer empty attempts so a retry cannot duplicate stream frames.
+          // A finish-step can settle billing, so it also prevents replay.
+          if (
+            part.type !== "start" &&
+            part.type !== "start-step" &&
+            part.type !== "finish" &&
+            part.type !== "abort"
+          ) {
+            progressed = true
+          }
+          if (!progressed) {
+            pendingParts.push(part)
+            return
+          }
+          await flush()
+          await input.onPart(part)
+        },
+      },
+      disabled
+    )
+    await flush()
+    return result
+  } catch (err) {
+    if (
+      !(err instanceof ClaudeCodeTurnError) ||
+      !isHipaaContextManagementError(err) ||
+      input.abortSignal?.aborted
+    ) {
+      await flush()
+      throw err
+    }
+    await input.sandbox.writeTextFile({ path: marker, content: "1" })
+    // Approval continuations can contain completed work before this stream.
+    // Retry only a fresh prompt, from its original saved conversation.
+    if (
+      disabled ||
+      progressed ||
+      !err.runtimeStopped ||
+      !input.prompt ||
+      (input.saved?.continuation && !input.dropPaused) ||
+      input.decisions?.length ||
+      input.answers?.length
+    ) {
+      await flush()
+      explainHipaaError(err)
+      throw err
+    }
+    input.abortSignal?.throwIfAborted()
+    logger.warn(
+      { sessionId: input.sessionId },
+      "Retrying the HIPAA-rejected Claude Code turn with experimental betas disabled"
+    )
+    try {
+      return await runClaudeCodeAttempt(input, true)
+    } catch (retryError) {
+      if (
+        retryError instanceof ClaudeCodeTurnError &&
+        isHipaaContextManagementError(retryError)
+      ) {
+        explainHipaaError(retryError)
+      }
+      throw retryError
+    }
+  }
+}
+
+function isHipaaContextManagementError(error: Error): boolean {
+  return (
+    /\b400\b/.test(error.message) &&
+    /features are not available for HIPAA-configured organizations:.*\bcontext_management\b/is.test(
+      error.message
+    )
+  )
+}
+
+function explainHipaaError(error: ClaudeCodeTurnError): void {
+  error.message +=
+    " Experimental betas are disabled for subsequent API-billed turns in this session. Ask your Anthropic administrator to check HIPAA feature eligibility, or choose another API provider in Workspace settings → AI providers."
+}
+
+async function runClaudeCodeAttempt(
+  input: ClaudeCodeTurnInput,
+  disableExperimentalBetas: boolean
+): Promise<PiTurnResult> {
   const { saved, sandbox } = input
   const compatibility = saved
     ? checkCompatibility(saved, CLAUDE_CODE_BINDING)
@@ -223,6 +323,10 @@ export async function runClaudeCodeTurn(
           },
       port: input.bridge.port,
       portEndpoint: input.bridge.endpoint,
+      // SDK 0.3.322 gates both the context_management body and beta on this.
+      ...(disableExperimentalBetas
+        ? { env: { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" } }
+        : {}),
       // Lor's adapter patch: Claude Code decides what to ask in its own mode.
       ...(input.mode === "bypassPermissions"
         ? {}
@@ -401,6 +505,7 @@ export async function runClaudeCodeTurn(
           return null
         })
         if (state) settled = true
+        err.runtimeStopped = state?.type === "resume-session"
         const named = (state?.data as { claudeSessionId?: unknown } | null)
           ?.claudeSessionId
         const log = await readConversation(
