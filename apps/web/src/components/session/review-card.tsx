@@ -12,6 +12,7 @@ import { formatTime } from "@repo/utils/date"
 import { useState } from "react"
 import { MessageMarkdown } from "@/components/chat/message-markdown"
 import {
+  type FixItem,
   ReviewerAvatar,
   ReviewThreadRow,
   sendFixWithLor,
@@ -78,6 +79,22 @@ export function ReviewCard({ message }: { message: Message }) {
     review?.threads.filter((thread) => thread.reviewId === payload.reviewId) ??
     []
   const open = threads.filter((thread) => !thread.resolved)
+  // One fix for everything open: a review bot's prompt for the whole review
+  // also covers findings with no thread (nitpicks, outside the diff).
+  const fixAll: FixItem[] = own?.agentPrompt
+    ? open.length > 0 || threads.length === 0
+      ? [
+          {
+            where: "the whole review",
+            author: own.author.login,
+            url: own.url,
+            text: own.agentPrompt,
+          },
+        ]
+      : []
+    : open.length > 1
+      ? open.map(threadFixItem)
+      : []
   const toggle = () => {
     writeCollapsed(message.id, !collapsed)
     setCollapsed(!collapsed)
@@ -135,21 +152,17 @@ export function ReviewCard({ message }: { message: Message }) {
           <span className="ml-auto shrink-0 text-[11px] text-muted-foreground/50 opacity-0 transition-opacity group-hover/event:opacity-100">
             {formatTime(message.createdAt)}
           </span>
-          {!collapsed && review && open.length > 1 && (
+          {!collapsed && review && fixAll.length > 0 && (
             <Button
               size="xs"
               variant="outline"
               className="shrink-0"
               onClick={() =>
-                sendFixWithLor(
-                  threadRootId,
-                  open.map(threadFixItem),
-                  review.pullRequest
-                )
+                sendFixWithLor(threadRootId, fixAll, review.pullRequest)
               }
             >
               <HugeiconsIcon icon={AiMagicIcon} className="size-3.5" />
-              Fix all open
+              Fix all with Lor
             </Button>
           )}
         </div>
@@ -179,32 +192,6 @@ export function ReviewCard({ message }: { message: Message }) {
                   <div className="px-2 text-muted-foreground text-sm">
                     <MessageMarkdown content={own.body} mentions={[]} />
                   </div>
-                )}
-                {/* A review bot's prompt for the whole review also covers
-                  findings with no thread (nitpicks, outside the diff). */}
-                {own?.agentPrompt && (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    className="mx-1 self-start"
-                    onClick={() =>
-                      sendFixWithLor(
-                        threadRootId,
-                        [
-                          {
-                            where: "the whole review",
-                            author: own.author.login,
-                            url: own.url,
-                            text: own.agentPrompt ?? "",
-                          },
-                        ],
-                        review.pullRequest
-                      )
-                    }
-                  >
-                    <HugeiconsIcon icon={AiMagicIcon} className="size-3.5" />
-                    Fix the whole review with Lor
-                  </Button>
                 )}
                 {threads.map((thread) => (
                   <ReviewThreadRow

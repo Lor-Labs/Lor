@@ -99,8 +99,9 @@ interface MessageInputProps {
   // What's typed is kept under this key (with currentUserId) on this device
   // until sent, e.g. `channel:<id>`. Changing it swaps in that draft.
   draftKey?: string
-  // lines: insert each line of `text` as its own plain paragraph after @Lor,
-  // parsing no Markdown (Fix with Lor's untrusted review comments).
+  // lines: insert each line of `text` as its own plain paragraph (after @Lor
+  // outside sessions), parsing no Markdown (Fix with Lor's untrusted review
+  // comments).
   // stored: `text` is a message as it was sent (Edit on a queued message):
   // put back as written, with its mentions and no @Lor in front.
   composerDraft?: {
@@ -702,16 +703,19 @@ export const MessageInput = memo(function MessageInput({
       if (appliedDraftRef.current === composerDraft.id) return
       appliedDraftRef.current = composerDraft.id
       // Append to an existing draft; selecting a suggestion must not erase
-      // writing. A New session prompt already goes to Lor, so no @Lor.
+      // writing. A New session prompt already goes to Lor, so no @Lor. In a
+      // session an unaddressed message goes to its coding agent, while a
+      // mention would bring a workspace agent in (Fix with Lor, LOR-188).
       const { text, lines, stored } = composerDraft
       const chain = editor.chain().focus("end")
+      const toSessionAgent = destination === "new" || destination === "session"
       if (stored) {
         chain.insertContent(
           editor.markdown?.parse(withLinearIssueNodes(text)).content ?? [
             { type: "paragraph", content: [{ type: "text", text }] },
           ]
         )
-      } else if (destination !== "new") {
+      } else if (!toSessionAgent) {
         chain.insertContent({
           type: "paragraph",
           content: [
@@ -725,6 +729,7 @@ export const MessageInput = memo(function MessageInput({
           content: [{ type: "text", text }],
         })
       }
+      if (destination === "session" && !stored) setManualToPeople(false)
       // Sent as escaped text, so the review's lines arrive as written.
       if (lines && !stored) {
         chain.insertContent(
