@@ -339,7 +339,6 @@ export default function WorkspaceScreen() {
                 onOpenChat={openChat}
                 onOpenFilter={() => setIsFilterOpen(true)}
                 onOpenNeed={openNeed}
-                onOpenSessions={() => router.push("/sessions")}
                 onPin={pin}
                 workspaceId={workspace.id}
                 workspaceSlug={workspace.slug}
