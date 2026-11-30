@@ -28,7 +28,7 @@ export const listChats = createRoute({
   method: "get",
   summary: "List the caller's chats",
   description:
-    "The chats the caller is in and has not hidden, each with its last message, its agents and the people in it (reference/agents-and-chats.md). With archived=true, the archived chats they can see instead.",
+    "The chats the caller is in, each with its last message, its agents and the people in it (reference/agents-and-chats.md). With archived=true, the archived chats they can see instead.",
   tags: ["Chats"],
   middleware: [workspaceAuthMiddleware] as const,
   request: { params: chatWorkspaceParamsSchema, query: listChatsQuerySchema },
@@ -66,9 +66,8 @@ export const getSessionsHome = createRoute({
 export const updateChat = createRoute({
   path: "/workspaces/{workspaceSlug}/chats/{channelId}",
   method: "patch",
-  summary: "Pin or hide a chat for the caller",
-  description:
-    "Pins and hides are each person's own. Hiding puts the chat away until its next message.",
+  summary: "Pin or unpin a chat for the caller",
+  description: "A pin is each person's own.",
   tags: ["Chats"],
   middleware: [workspaceAuthMiddleware] as const,
   request: {

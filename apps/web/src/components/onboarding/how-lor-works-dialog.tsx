@@ -42,7 +42,7 @@ const STEPS: [Step, ...Step[]] = [
   },
   {
     title: "Code sessions",
-    body: `Lor starts a code session when work needs a change, or ${isTauri ? "press ⌘N" : "click the pencil beside the search"} to start one yourself. Anyone in the chat can see the work, step in, or approve what Lor sends.`,
+    body: `Lor starts a code session when work needs a change, or ${isTauri ? "press ⌘N" : "click the plus beside Sessions"} to start one yourself. Anyone in the chat can see the work, step in, or approve what Lor sends.`,
     Scene: SharedSessionScene,
   },
   // Last: an agent is a teammate added to channels, and works on a schedule

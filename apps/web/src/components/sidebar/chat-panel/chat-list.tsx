@@ -12,13 +12,17 @@ import {
   PlusSignIcon,
   Settings01Icon,
   SquareLock02Icon,
-  ViewOffSlashIcon,
   WebhookIcon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { authClient } from "@repo/auth/client"
+import { isTauri } from "@repo/auth/tauri-fetch"
 import { LOR_USER_ID } from "@repo/db/constants"
-import { type AgentNeed, isOwnSession } from "@repo/realtime-types"
+import {
+  type AgentNeed,
+  isOwnSession,
+  type SidebarSession,
+} from "@repo/realtime-types"
 import {
   ContextMenu,
   ContextMenuItem,
@@ -41,9 +45,9 @@ import {
 import { Skeleton } from "@repo/ui/components/skeleton"
 import { cn } from "@repo/ui/lib/utils"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useNavigate, useParams } from "@tanstack/react-router"
+import { useMatch, useNavigate, useParams } from "@tanstack/react-router"
 import { motion, useReducedMotion } from "motion/react"
-import { useEffect, useMemo, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
   useAllChannelActivity,
@@ -101,20 +105,33 @@ import { workspaceChannelsQueryOptions } from "@/lib/workspace-channels-query"
 // in (decision 51), among the rest. Between Pinned and Recent, a Sessions
 // section lists the sessions that belong to no chat (decision 56) and the
 // ones the person started in a chat (LOR-177): Recent has no end, so below
-// it they would be out of sight.
+// it they would be out of sight. Its plus is the sidebar's New session, so
+// the section shows with no sessions too. All / Unread at the top is an
+// experiment: Unread keeps only what waits on the person.
 
-// What the list adds is this person's choice per workspace, kept across
-// reloads: archived chats, and places (the Discord channels agents are in).
-type ChatFilter = { archived: boolean; places: boolean }
+// What the list shows is this person's choice per workspace, kept across
+// reloads: archived chats and places (the Discord channels agents are in)
+// added to it, or only what is unread.
+type ChatFilter = { archived: boolean; places: boolean; unread: boolean }
+const FILTER_KEYS: Record<keyof ChatFilter, string> = {
+  archived: "lor:show-archived-chats",
+  places: "lor:show-places",
+  unread: "lor:unread-chats-only",
+}
 const filterKey = (workspaceSlug: string, kind: keyof ChatFilter) =>
-  kind === "archived"
-    ? `lor:show-archived-chats:${workspaceSlug}`
-    : `lor:show-places:${workspaceSlug}`
+  `${FILTER_KEYS[kind]}:${workspaceSlug}`
+
+// A session waits on the person: an approval or a question (needs_you), or
+// something unread, which the open one never is.
+const sessionWaits = (session: SidebarSession, openSessionId?: string) =>
+  session.state === "needs_you" ||
+  (session.state === "unread" && session.id !== openSessionId)
 
 function useChatFilter(workspaceSlug: string | undefined) {
   const [filter, setFilter] = useState<ChatFilter>({
     archived: false,
     places: false,
+    unread: false,
   })
   useEffect(() => {
     if (!workspaceSlug) return
@@ -125,7 +142,11 @@ function useChatFilter(workspaceSlug: string | undefined) {
         return false
       }
     }
-    setFilter({ archived: read("archived"), places: read("places") })
+    setFilter({
+      archived: read("archived"),
+      places: read("places"),
+      unread: read("unread"),
+    })
   }, [workspaceSlug])
   const set = (kind: keyof ChatFilter, on: boolean) => {
     setFilter((prev) => ({ ...prev, [kind]: on }))
@@ -182,10 +203,34 @@ function ChatListSkeleton() {
   )
 }
 
+// All or Unread, at the top of the list.
+function ViewChip({
+  pressed,
+  onClick,
+  children,
+}: {
+  pressed: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className="relative flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-[12px] text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-y-1.5 after:inset-x-0 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97] aria-pressed:bg-foreground/[0.09] aria-pressed:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100"
+    >
+      {children}
+    </button>
+  )
+}
+
 export function ChatList({ workspaceId }: { workspaceId?: string }) {
-  const { workspaceSlug, channelId: activeChannelId } = useParams({
-    strict: false,
-  })
+  const {
+    workspaceSlug,
+    channelId: activeChannelId,
+    sessionId: openSessionId,
+  } = useParams({ strict: false })
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const reduced = useReducedMotion()
@@ -273,6 +318,11 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     : false
 
   const openNewSession = useOpenNewSession()
+  const newSessionOpen = useMatch({
+    from: "/_authenticated/$workspaceSlug/session/new",
+    shouldThrow: false,
+  })
+  const { getUnreadCount, getMentionCount } = useUnread()
   const activity = useAllChannelActivity()
   const ownSessions = useMemo(() => {
     const items: SidebarSessionItem[] = []
@@ -302,6 +352,44 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
 
   if (isPending || !workspaceSlug) return <ChatListSkeleton />
 
+  // What Unread keeps: a chat with something unread (a muted one only when
+  // it mentions the person), an agent's approval or question waiting on
+  // them, or a session under it that waits.
+  const waits = (chat: Chat) => {
+    if (chat.archivedAt || chat.place) return false
+    const entry = activity.get(chat.id)
+    if (entry?.agentNeeds.length) return true
+    const session = entry?.sessions.some(
+      (item) => !isOwnSession(item, me) && sessionWaits(item, openSessionId)
+    )
+    if (session) return true
+    // The open chat is being read.
+    if (chat.id === activeChannelId) return false
+    return (
+      getMentionCount(chat.id) > 0 ||
+      (getUnreadCount(chat.id) > 0 && !muteControls.getMute(chat.id))
+    )
+  }
+  // The open chat stays, so reading it doesn't take it from under the person.
+  const shown = (chat: Chat) =>
+    !filter.unread || chat.id === activeChannelId || waits(chat)
+  const shownPinned = pinned.filter(shown)
+  const shownRecent = recent.filter(shown)
+  const waitingSessions = ownSessions.filter((item) =>
+    sessionWaits(item.session, openSessionId)
+  )
+  const shownSessions = filter.unread
+    ? ownSessions.filter(
+        (item) =>
+          item.session.id === openSessionId ||
+          sessionWaits(item.session, openSessionId)
+      )
+    : ownSessions
+  const waitingCount =
+    pinned.filter(waits).length +
+    recent.filter(waits).length +
+    waitingSessions.length
+
   const layout = reduced ? false : ("position" as const)
   const filtering = filter.archived || filter.places
   const filterMenu = (
@@ -310,7 +398,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
         aria-label="Filter chats"
         title="Filter chats"
         data-filtering={filtering || undefined}
-        className="relative -my-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-1.5 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.94] data-filtering:bg-foreground/[0.09] data-filtering:text-foreground data-popup-open:bg-foreground/[0.09] motion-reduce:transition-none motion-reduce:active:scale-100"
+        className="relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-1.5 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.94] data-filtering:bg-foreground/[0.09] data-filtering:text-foreground data-popup-open:bg-foreground/[0.09] motion-reduce:transition-none motion-reduce:active:scale-100"
       >
         <HugeiconsIcon
           icon={FilterHorizontalIcon}
@@ -353,19 +441,17 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
       </MenuPopup>
     </Menu>
   )
-  // The list's first label carries the filter.
-  const label = (text: string | null, first: boolean) => (
+  const label = (text: string) => (
     <motion.div
-      key={`label-${text ?? "none"}`}
+      key={`label-${text}`}
       layout={layout}
       transition={SPRING}
       className={cn(
         sidebarSectionLabel,
-        "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+        "px-2 pt-3 pb-1 hover:text-muted-foreground"
       )}
     >
-      <span>{text}</span>
-      {first && filterMenu}
+      {text}
     </motion.div>
   )
   // A chat that gets a message moves to the top of Recent; a pinned one
@@ -401,7 +487,6 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
         onPin={() =>
           updateChat.mutate({ channelId: chat.id, pinned: !chat.pinnedAt })
         }
-        onHide={() => updateChat.mutate({ channelId: chat.id, hidden: true })}
         onUnarchive={() => unarchive.mutate({ channelId: chat.id })}
       />
     </motion.div>
@@ -409,49 +494,90 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
 
   return (
     <nav aria-label="Chats" className="pb-2">
-      {pinned.length > 0 && label("Pinned", true)}
-      {pinned.map(row)}
-      {ownSessions.length > 0 && (
-        <motion.section
-          key="own-sessions"
-          aria-label="Your sessions"
-          layout={layout}
-          transition={SPRING}
+      <div className="flex items-center gap-0.5 px-2 pt-1">
+        <ViewChip
+          pressed={!filter.unread}
+          onClick={() => setFilter("unread", false)}
         >
-          <div
-            className={cn(
-              sidebarSectionLabel,
-              "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
-            )}
+          All
+        </ViewChip>
+        <ViewChip
+          pressed={filter.unread}
+          onClick={() => setFilter("unread", true)}
+        >
+          Unread
+          {waitingCount > 0 && (
+            <span className="text-[11px] text-primary tabular-nums">
+              {waitingCount}
+            </span>
+          )}
+        </ViewChip>
+        <span className="flex-1" />
+        {filterMenu}
+      </div>
+      {shownPinned.length > 0 && label("Pinned")}
+      {shownPinned.map(row)}
+      <motion.section
+        key="own-sessions"
+        aria-label="Your sessions"
+        layout={layout}
+        transition={SPRING}
+      >
+        <div
+          className={cn(
+            sidebarSectionLabel,
+            "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+          )}
+        >
+          <span>Sessions</span>
+          <button
+            type="button"
+            onClick={openNewSession}
+            aria-label="New session"
+            aria-current={newSessionOpen ? "page" : undefined}
+            title={isTauri ? "New session ⌘N" : "New session"}
+            className="relative -my-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-1.5 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.94] aria-[current=page]:bg-foreground/[0.09] aria-[current=page]:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100"
           >
-            <span>Sessions</span>
-            <button
-              type="button"
-              onClick={openNewSession}
-              aria-label="New session"
-              title="New session"
-              className="relative -my-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-1.5 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
-            >
-              <HugeiconsIcon
-                icon={PlusSignIcon}
-                className="size-3.5"
-                strokeWidth={2}
-              />
-            </button>
-          </div>
-          <SessionRows items={ownSessions} own />
-        </motion.section>
-      )}
-      {recent.length > 0 && label("Recent", pinned.length === 0)}
-      {recent.map(row)}
-      {pinned.length + recent.length === 0 && (
-        <>
-          {label(null, true)}
-          <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">
-            No chats yet.
+            <HugeiconsIcon
+              icon={PlusSignIcon}
+              className="size-3.5"
+              strokeWidth={2}
+            />
+          </button>
+        </div>
+        <SessionRows items={shownSessions} own />
+        {ownSessions.length === 0 && !filter.unread && (
+          <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
+            No sessions yet
           </p>
-        </>
-      )}
+        )}
+      </motion.section>
+      {shownRecent.length > 0 && label("Recent")}
+      {shownRecent.map(row)}
+      {shownPinned.length + shownRecent.length === 0 &&
+        (!filter.unread || waitingCount === 0) && (
+          <motion.div
+            key="no-chats"
+            layout={layout}
+            transition={SPRING}
+            className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+          >
+            {filter.unread ? (
+              <>
+                <p>You're all caught up.</p>
+                <button
+                  type="button"
+                  onClick={() => setFilter("unread", false)}
+                  className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  Show all chats
+                </button>
+              </>
+            ) : (
+              <p>No chats yet.</p>
+            )}
+          </motion.div>
+        )}
     </nav>
   )
 }
@@ -514,7 +640,6 @@ function ChatRow({
   onOpen,
   onOpenNeed,
   onPin,
-  onHide,
   onUnarchive,
 }: {
   chat: Chat
@@ -531,7 +656,6 @@ function ChatRow({
   // Opens the chat at the message that waits on the person.
   onOpenNeed: (need: AgentNeed) => void
   onPin: () => void
-  onHide: () => void
   onUnarchive: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -791,10 +915,6 @@ function ChatRow({
                   strokeWidth={2}
                 />
                 {chat.pinnedAt ? "Unpin Chat" : "Pin Chat"}
-              </ContextMenuItem>
-              <ContextMenuItem onClick={onHide}>
-                <HugeiconsIcon icon={ViewOffSlashIcon} strokeWidth={2} />
-                Hide Chat
               </ContextMenuItem>
               {mute ? (
                 <ContextMenuItem onClick={() => unmuteChannel(chat.id)}>

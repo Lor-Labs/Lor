@@ -52,7 +52,8 @@ function run(command, args) {
 // settings onto `agent` rows before their columns are dropped), then a
 // column drop the push would otherwise ask a question about, then the bot
 // users the push's foreign key from `agent.id` needs, then each Loop's agent
-// (loop-agents.ts adds and fills `loop.agent_id` once).
+// (loop-agents.ts adds and fills `loop.agent_id` once), then the column a
+// hidden chat was kept in (chat-hide-removed.ts).
 const BEFORE_PUSH = [
   "src/scripts/ensure-extensions.ts",
   "src/scripts/agents-from-channels.ts",
@@ -61,6 +62,7 @@ const BEFORE_PUSH = [
   "src/scripts/agent-bot-users.ts",
   "src/scripts/chat-member-table.ts",
   "src/scripts/loop-agents.ts",
+  "src/scripts/chat-hide-removed.ts",
 ]
 
 // After the push, which creates their tables and columns: one-time fills.
@@ -73,7 +75,7 @@ const AFTER_PUSH = [
 ]
 
 // The chat members fill runs only on the push that brings chat lists
-// (asked before the push, which adds channel_member.hidden_at): later, a
+// (asked before the push, which adds channel_member.pinned_at): later, a
 // chat nobody is in is one everyone left, and must stay empty.
 const CHAT_MEMBERS = "src/scripts/chat-members.ts"
 const CHAT_MEMBERS_NOT_NEEDED = 10

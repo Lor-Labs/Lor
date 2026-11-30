@@ -119,20 +119,12 @@ export const chatPeopleChangedResponseSchema = z.object({
 })
 
 export const updateChatRequestSchema = z
-  .object({
-    pinned: z.boolean().optional(),
-    // Hidden for the caller only; a new message brings the chat back.
-    hidden: z.boolean().optional(),
-  })
+  .object({ pinned: z.boolean() })
   .strict()
-  .refine((value) => value.pinned !== undefined || value.hidden !== undefined, {
-    message: "Nothing to change",
-  })
 
 export const updateChatResponseSchema = z.object({
   success: z.literal(true),
   pinnedAt: z.string().datetime().nullable(),
-  hiddenAt: z.string().datetime().nullable(),
 })
 
 export const sessionsHomeResponseSchema = z.object({

@@ -288,7 +288,7 @@ stay quiet. It
 needs `db:push` with the workers stopped, which first runs
 `agent-bot-users.ts` (a user per agent, earlier agent posts re-authored).
 The sidebar's chat list is built (decisions 33, 35 and 36): who is in a chat
-is its own `channel_member` rows, each with that person's pin and hide
+is its own `channel_member` rows, each with that person's pin
 (`packages/db/src/queries/chat-members.ts`, `apps/api/src/routes/v1/chats`,
 `apps/web/src/components/sidebar/chat-panel`); `db:push` moves an earlier
 `chat_member` table over (`chat-member-table.ts`) and, after the push, fills
@@ -332,7 +332,9 @@ nullable), for an agent in no chat too; an agent sets one up without being
 asked; and `create_loop` and `update_loop` are approval gate targets, off
 by default (`AGENT_LOOP_GATE_TOOLS`). A chat's
 group mentions are `@chat` and `@here`; `@everyone` and `@channel` are plain
-text (decision 47). Hiding a chat is each person's own; archiving is for
+text (decision 47). A person cannot hide a chat (removed 2026-11-30;
+`db:push`, after the deploy, drops `channel_member.hidden_at` with
+`chat-hide-removed.ts`); archiving is for
 everyone, from the chat's settings, and stops its agents there
 (`apps/api/src/lib/chat-archive.ts`, decision 52); unarchiving (Undo, or
 from the chat once the sidebar's archive icon shows archived chats)
