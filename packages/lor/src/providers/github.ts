@@ -1311,6 +1311,7 @@ export type GithubBranchPullRequest = {
 
 type GraphqlErrorLike = {
   name?: string
+  // RequestError only; a GraphqlResponseError came back as HTTP 200.
   status?: number
   message?: string
   errors?: { type?: string; message?: string; path?: unknown[] }[]
@@ -1340,7 +1341,8 @@ export function githubErrorDetails(err: unknown): Record<string, unknown> {
   if (!e || typeof e !== "object") return {}
   const headers = e.headers ?? e.response?.headers ?? {}
   return {
-    githubStatus: e.status,
+    githubError: e.name,
+    githubStatus: e.name === "GraphqlResponseError" ? 200 : e.status,
     githubErrors: e.errors?.map((item) => ({
       type: item.type,
       message: item.message,
@@ -1374,9 +1376,10 @@ export async function fetchBranchPullRequest(
         nodes: (
           | (Omit<GithubBranchPullRequest, "reviews" | "threads"> & {
               headRepository: { nameWithOwner: string } | null
+              // Nullable in GitHub's schema, so null beside a FORBIDDEN error.
               reviews: {
                 nodes: (GithubBranchPullRequest["reviews"][number] | null)[]
-              }
+              } | null
               reviewThreads: {
                 nodes: (
                   | (Omit<
@@ -1450,7 +1453,7 @@ export async function fetchBranchPullRequest(
     state: pr.state,
     isDraft: pr.isDraft,
     headRefOid: pr.headRefOid,
-    reviews: pr.reviews.nodes.filter((review) => review !== null),
+    reviews: (pr.reviews?.nodes ?? []).filter((review) => review !== null),
     threads: pr.reviewThreads.nodes.flatMap((thread) =>
       thread
         ? [

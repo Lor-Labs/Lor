@@ -69,6 +69,11 @@ function refetchReviewSoon(
     entry.timer = null
     const queryKey = sessionReviewKey(sessionId)
     const state = queryClient.getQueryState(queryKey)
+    // A read already in flight may predate the webhook: try again after it.
+    if (state?.fetchStatus === "fetching") {
+      refetchReviewSoon(queryClient, sessionId, entry)
+      return
+    }
     if (
       state?.status === "error" &&
       Date.now() - state.errorUpdatedAt < REVIEW_ERROR_COOLDOWN_MS
