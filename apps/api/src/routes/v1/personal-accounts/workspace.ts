@@ -10,14 +10,13 @@ import {
   harnessAccountOwner,
   orderHarnessAccounts,
 } from "@repo/db/queries/personal-accounts"
-import { keyFunding } from "@repo/lor/byok"
+import { harnessKeyUnusable, keyFunding } from "@repo/lor/byok"
 import { isLorCreditModel } from "@repo/lor/model-catalog"
 import { assertHarnessEnabled } from "@repo/utils/features"
 import {
   HARNESS_API_BILLING,
   HARNESS_KEY_PROVIDER_IDS,
   harnessBillingProvider,
-  harnessKeyProblem,
   KEY_PROVIDER_NAMES,
 } from "@repo/utils/inference"
 import { HTTPException } from "hono/http-exception"
@@ -313,7 +312,7 @@ async function snapshot(
       const provider = HARNESS_KEY_PROVIDER_IDS.find(
         (id) => id === config.provider
       )
-      return provider ? [{ provider, problem: harnessKeyProblem(config) }] : []
+      return provider ? [{ provider, problem: harnessKeyUnusable(config) }] : []
     }),
   }
 }
@@ -513,7 +512,7 @@ const router = createRouter()
         continue
       const key = await workspaceInferenceKeyRef(c.var.workspace.id, provider)
       const problem = key
-        ? harnessKeyProblem(key.config)
+        ? harnessKeyUnusable(key.config)
         : `Set up ${KEY_PROVIDER_NAMES[provider]} in Workspace settings → AI providers first.`
       if (problem) throw new HTTPException(400, { message: problem })
     }

@@ -118,6 +118,12 @@ How each runs (`harnessApiFunding` and `harnessApiConnection` in
   resource's `/openai/v1` base URL and the deployment's name as the model.
   Only deployments of Responses API models are offered.
 
+A provider with no model its coding agent can run (an Azure OpenAI with no
+deployment of a Responses API model) counts as unusable, like Bedrock on an
+IAM access key (`harnessKeyUnusable` in `byok.ts`): the Runs tab does not
+offer it and refuses to save it, and the code session payer skips it for the
+next payer. The key is read as it is now, so a later edit is covered.
+
 A key-paid turn is billed like Lor's own agent on a workspace key: the
 platform fee on the pinned catalog model's list price, from the shared pool.
 

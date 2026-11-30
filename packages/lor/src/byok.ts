@@ -112,6 +112,19 @@ export function harnessKeyModels(config: InferenceKeyConfig) {
   return models
 }
 
+// Why a saved provider can't pay for a coding agent, null when it can: the
+// key's own problem, or no model that coding agent runs (an Azure OpenAI
+// with no deployment of a Responses API model). One rule for the Runs tab,
+// saving it and the code session payer, read from the key as it is now, so a
+// later edit of the key is covered.
+export function harnessKeyUnusable(config: InferenceKeyConfig): string | null {
+  const problem = harnessKeyProblem(config)
+  if (problem || harnessKeyModels(config).length > 0) return problem
+  return config.provider === "azure"
+    ? "Codex needs an Azure OpenAI deployment of a Responses API model, and this workspace's Azure OpenAI has none. Add one in Workspace settings → AI providers."
+    : `The workspace's ${KEY_PROVIDER_NAMES[config.provider]} has no model this coding agent can run. Check Workspace settings → AI providers.`
+}
+
 // What a coding agent runs on a saved provider when the turn picked no model
 // of its own: the coding agent's default model in the provider's own form,
 // else Bedrock's newest Opus in the region's nearest geography, or Azure's
@@ -341,7 +354,7 @@ export async function harnessApiFunding(
     throw new InferenceConfigError(
       `The workspace's ${name}${provider === direct ? " API key" : ""} is missing. Update Workspace settings → AI providers.`
     )
-  const problem = harnessKeyProblem(key.config)
+  const problem = harnessKeyUnusable(key.config)
   if (problem) throw new InferenceConfigError(problem)
   const models = harnessKeyModels(key.config)
   const picked = pick ? parseKeyModelId(pick) : null

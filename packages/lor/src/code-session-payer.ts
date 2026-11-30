@@ -17,9 +17,9 @@ import {
 } from "@repo/utils/features"
 import {
   harnessBillingProvider,
-  harnessKeyProblem,
   KEY_PROVIDER_PAYERS,
 } from "@repo/utils/inference"
+import { harnessKeyUnusable } from "./byok"
 
 // Who pays for a new code session and on which harness
 // (reference/harness-accounts.md, "Code session payer"): the requester's own
@@ -167,12 +167,13 @@ export async function resolveCodeSessionPayer(args: {
       }
     } else {
       // A saved provider that is gone, or that this coding agent can't use
-      // (Bedrock on IAM access keys), moves on to the next payer.
+      // (Bedrock on IAM access keys, an Azure OpenAI with no Responses API
+      // deployment), moves on to the next payer.
       const keyProvider = harnessBillingProvider(harness, billing)
       const key = keyProvider
         ? await workspaceInferenceKeyRef(workspaceId, keyProvider)
         : null
-      if (key && !harnessKeyProblem(key.config))
+      if (key && !harnessKeyUnusable(key.config))
         return {
           harness,
           route: {

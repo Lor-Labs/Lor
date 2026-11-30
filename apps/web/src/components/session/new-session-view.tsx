@@ -194,14 +194,18 @@ function NewSessionComposer({
     agentModelsQueryOptions(harness, workspaceSlug)
   )
   const { data: accounts } = usePersonalAccounts()
+  const noClaude = claudeCode && accounts?.claude.account === null
+  const noChatgpt = harness === "codex" && accounts?.chatgpt.account === null
   // Unknown while the accounts or the models load.
   const needsOwnPlan = !modelsPending && !modelChoice.option?.keyProvider
-  const needsClaude =
-    claudeCode && accounts?.claude.account === null && needsOwnPlan
+  const needsClaude = noClaude && needsOwnPlan
   const [connectingClaude, setConnectingClaude] = useState(false)
-  const needsChatgpt =
-    harness === "codex" && accounts?.chatgpt.account === null && needsOwnPlan
+  const needsChatgpt = noChatgpt && needsOwnPlan
   const [connectingChatgpt, setConnectingChatgpt] = useState(false)
+  // With no plan and the models still loading, whether the picked model is
+  // a workspace AI provider's is not known yet: nothing sends, and the
+  // connect notice waits for the answer.
+  const payerUnknown = (noClaude || noChatgpt) && modelsPending
   const sessionStart = useSessionStart({ workspaceSlug, channel })
   const { handleSend } = useMessageSending({
     socket,
@@ -384,6 +388,7 @@ function NewSessionComposer({
             !code.target ||
             needsClaude ||
             needsChatgpt ||
+            payerUnknown ||
             toolProfile.loading ||
             toolProfile.failed
           }

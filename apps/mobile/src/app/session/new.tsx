@@ -143,14 +143,18 @@ function NewSessionComposer({
   const modelChoice = useModelChoice(harness, { workspaceSlug })
   const codex = harness === "codex"
   const { data: accounts } = usePersonalAccounts(claudeCode || codex)
+  const noClaude = claudeCode && accounts?.claude.account === null
+  const noChatgpt = codex && accounts?.chatgpt.account === null
+  const modelsKnown =
+    modelChoice.catalog !== undefined || modelChoice.catalogFailed
   // Unknown while the accounts or the models load.
-  const needsOwnPlan =
-    (modelChoice.catalog !== undefined || modelChoice.catalogFailed) &&
-    !modelChoice.option?.keyProvider
-  const needsClaude =
-    claudeCode && accounts?.claude.account === null && needsOwnPlan
-  const needsChatgpt =
-    codex && accounts?.chatgpt.account === null && needsOwnPlan
+  const needsOwnPlan = modelsKnown && !modelChoice.option?.keyProvider
+  const needsClaude = noClaude && needsOwnPlan
+  const needsChatgpt = noChatgpt && needsOwnPlan
+  // With no plan and the models still loading, whether the picked model is
+  // a workspace AI provider's is not known yet: nothing sends, and the
+  // connect notice waits for the answer.
+  const payerUnknown = (noClaude || noChatgpt) && !modelsKnown
   const claudeCodeMode = useClaudeCodeMode()
   const [branchQuery, setBranchQuery] = useState("")
   const [debouncedBranchQuery, setDebouncedBranchQuery] = useState("")
@@ -353,6 +357,7 @@ function NewSessionComposer({
               (environment.failed && !environment.selected) ||
               needsClaude ||
               needsChatgpt ||
+              payerUnknown ||
               toolProfile.loading ||
               toolProfile.failed
             }
