@@ -817,11 +817,15 @@ export function SessionDocument({
       />
       {header({ lorRunning: Boolean(pendingLorMessage), headingVisible })}
 
+      {/* Follow output only from the very end. The scroller resumes following
+      on any scroll that ends within this threshold, scrolling up included, so
+      with 64 a trackpad (a few px per event) could never leave the bottom
+      while a reply streamed (LOR-195). */}
       <MessageScrollerProvider
         key={threadRootId}
         autoScroll
         defaultScrollPosition="last-anchor"
-        scrollEdgeThreshold={64}
+        scrollEdgeThreshold={1}
         scrollPreviousItemPeek={64}
       >
         <MessageScrollerCommandBridge
@@ -893,6 +897,11 @@ export function SessionDocument({
                       {composer}
                     </div>
                   )}
+                  {/* Marks the transcript's real end. The scroller measures it
+                  from its children's boxes, and the stuck input line's box
+                  sits at the viewport edge, so without this a reader the
+                  line's height above the end counted as at the end (LOR-195). */}
+                  {showInputLine && <div aria-hidden />}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
               {!showInputLine && jumpToLatest()}
