@@ -554,29 +554,30 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
       </motion.section>
       {shownRecent.length > 0 && label("Recent")}
       {shownRecent.map(row)}
-      {shownPinned.length + shownRecent.length === 0 && (
-        <motion.div
-          key="no-chats"
-          layout={layout}
-          transition={SPRING}
-          className="px-2 py-6 text-center text-[13px] text-muted-foreground"
-        >
-          {filter.unread ? (
-            <>
-              <p>You're all caught up.</p>
-              <button
-                type="button"
-                onClick={() => setFilter("unread", false)}
-                className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                Show all chats
-              </button>
-            </>
-          ) : (
-            <p>No chats yet.</p>
-          )}
-        </motion.div>
-      )}
+      {shownPinned.length + shownRecent.length === 0 &&
+        (!filter.unread || waitingCount === 0) && (
+          <motion.div
+            key="no-chats"
+            layout={layout}
+            transition={SPRING}
+            className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+          >
+            {filter.unread ? (
+              <>
+                <p>You're all caught up.</p>
+                <button
+                  type="button"
+                  onClick={() => setFilter("unread", false)}
+                  className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  Show all chats
+                </button>
+              </>
+            ) : (
+              <p>No chats yet.</p>
+            )}
+          </motion.div>
+        )}
     </nav>
   )
 }
