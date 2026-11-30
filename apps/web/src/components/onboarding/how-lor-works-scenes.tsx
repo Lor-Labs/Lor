@@ -1,9 +1,4 @@
-import {
-  GitBranchIcon,
-  RepeatIcon,
-  SourceCodeIcon,
-  Tick02Icon,
-} from "@hugeicons/core-free-icons"
+import { HashtagIcon, RepeatIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import type { SidebarSessionState } from "@repo/realtime-types"
 import { Avatar, AvatarFallback, AvatarImage } from "@repo/ui/components/avatar"
@@ -13,15 +8,9 @@ import {
   AVATAR_COLOR_STYLES,
   getAvatarInitials,
 } from "@repo/utils/avatar-colors"
-import { FACE_COLORS, faceRef } from "@repo/utils/faces"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import { AgentFace } from "@/components/agent/agent-face"
 import { DestinationBar } from "@/components/chat/composer/destination-bar"
-import {
-  SessionAgentAvatar,
-  SessionAgentProvider,
-} from "@/components/session/session-agent"
 import { SessionStateIndicator } from "@/components/sidebar/channel-panel/channel-activity"
 import { TypewriterText } from "@/components/ui/typewriter-text"
 import { connectorLogo } from "@/lib/connector-ui"
@@ -41,25 +30,11 @@ export type SceneProps = {
 // bundles the same files.
 const ZOE: ScenePerson = { name: "Zoe Brandt", image: "/tour/zoe.png" }
 const RAFAEL: ScenePerson = { name: "Rafael Ortiz", image: "/tour/rafael.png" }
-const SESSION_TITLE = "Fix the migration timeout"
+const SESSION_TITLE = "Last night's deploy failure"
 const QUESTION = " why did last night's deploy fail?"
 // Names Zoe's message from the chat, so the answer shows Lor read it.
 const LOR_ANSWER =
   "A migration timed out on the invoices table. Zoe's billing fix adds the missing index."
-
-// A second agent, in a colour of its own (decision 55).
-const SCOUT_FACE = faceRef(
-  "lor",
-  FACE_COLORS.find((item) => item.label === "Orange")?.color
-)
-
-// The agent you talk to in these chats: one still purple guy from the logo,
-// not the huddle, since it is one agent answering you (Jacob, 11-30).
-function LorGuy({ className }: { className?: string }) {
-  return (
-    <img src="/lor-mark.svg" alt="" className={cn("shrink-0", className)} />
-  )
-}
 
 const appear = {
   initial: { opacity: 0, y: 6, filter: "blur(2px)" },
@@ -112,25 +87,17 @@ function MiniWindow({ children }: { children: ReactNode }) {
   )
 }
 
-function MiniSectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">
-      {children}
-    </div>
-  )
-}
-
-function MiniChatRow({ name, active }: { name: string; active?: boolean }) {
+function MiniChannelRow({ name, active }: { name: string; active?: boolean }) {
   return (
     <div
       className={cn(
-        "flex items-center gap-2 rounded-md px-2 py-1",
+        "flex items-center gap-1.5 rounded-md px-2 py-1",
         active
           ? "bg-foreground/[0.06] font-medium text-foreground"
           : "text-muted-foreground"
       )}
     >
-      <LorGuy className="size-4" />
+      <HugeiconsIcon icon={HashtagIcon} className="size-3.5" strokeWidth={2} />
       {name}
     </div>
   )
@@ -154,17 +121,12 @@ function MiniSessionRow({
     >
       <div
         className={cn(
-          "flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px]",
+          "ml-5 flex items-center gap-2 rounded-md px-2 py-1 text-[12px]",
           active
             ? "bg-foreground/[0.06] font-medium text-foreground"
             : "text-muted-foreground"
         )}
       >
-        <HugeiconsIcon
-          icon={SourceCodeIcon}
-          className="size-3.5 shrink-0"
-          strokeWidth={2}
-        />
         <span className="min-w-0 flex-1 truncate">
           <TypewriterText text={title} animate />
         </span>
@@ -174,43 +136,30 @@ function MiniSessionRow({
   )
 }
 
-// The app's sidebar in small: your sessions, then your chats, each under the
-// face of its agent (reference/agents-and-chats.md, decisions 33 and 56).
 function MiniSidebar({
   workspaceName,
   sessions,
-  chatActive = true,
+  channelActive = true,
 }: {
   workspaceName: string
   sessions?: ReactNode
   // False while a session is open, so its row holds the highlight.
-  chatActive?: boolean
+  channelActive?: boolean
 }) {
   return (
     <div className="flex w-44 shrink-0 flex-col gap-0.5 border-r bg-sidebar p-2">
-      <div className="mb-0.5 flex items-center gap-2 px-1.5 py-1 font-medium">
+      <div className="mb-1.5 flex items-center gap-2 px-1.5 py-1 font-medium">
         <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-foreground text-[10px] font-semibold text-background">
           {getAvatarInitials(workspaceName).slice(0, 1)}
         </span>
         <span className="truncate">{workspaceName}</span>
       </div>
-      <MiniSectionLabel>Sessions</MiniSectionLabel>
+      <MiniChannelRow name="general" />
+      <MiniChannelRow name="engineering" active={channelActive} />
       {sessions}
-      <MiniSectionLabel>Recent</MiniSectionLabel>
-      <MiniChatRow name="engineering" active={chatActive} />
-      <MiniChatRow name="general" />
-      <MiniChatRow name="product" />
-      <MiniChatRow name="design" />
+      <MiniChannelRow name="product" />
+      <MiniChannelRow name="design" />
     </div>
-  )
-}
-
-// The agent among people's avatars, in a circle of the same size.
-function LorAvatar() {
-  return (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted ring-2 ring-background">
-      <LorGuy className="size-4" />
-    </span>
   )
 }
 
@@ -347,7 +296,7 @@ const WELCOME_TIMES = [
   400, 1300, 2900, 3800, 5200, 6200, 6700, 7200, 8300,
 ] as const
 
-// The tour's first step: a team working with an agent in one chat. Zoe asks,
+// The tour's first step: a team working with Lor in one session. Zoe asks,
 // Lor drafts while its cursor writes, Rafael reacts, then you approve the
 // post (one cursor at a time, so each action reads on its own).
 // Lor has no live cursors yet; this shows the idea. Rows have fixed heights
@@ -380,7 +329,6 @@ export function WelcomeScene({ you, onDone }: SceneProps) {
             Launch post
           </span>
           <div className="flex -space-x-1.5">
-            <LorAvatar />
             <PersonAvatar person={ZOE} />
             <PersonAvatar person={RAFAEL} />
             <PersonAvatar person={you} />
@@ -401,7 +349,7 @@ export function WelcomeScene({ you, onDone }: SceneProps) {
           <div className="flex h-10 gap-2">
             {phase >= 3 && (
               <>
-                <LorGuy className="mt-0.5 size-5" />
+                <img src="/lor-mark.svg" alt="" className="mt-0.5 size-5" />
                 <p className="text-foreground/90">
                   <TypewriterText
                     text={phase >= 4 ? WELCOME_DRAFT : ""}
@@ -486,20 +434,18 @@ export function WelcomeScene({ you, onDone }: SceneProps) {
   )
 }
 
-// An agent is a teammate set up once (reference/agents-and-chats.md): its
-// own name and face, the tools it may use (decision 53) and a Loop that
-// wakes it on a schedule (decision 48). The lead-finding Loop is the
-// positioning's first example: it drafts, a person approves before anything
-// is sent.
-const AGENT_LOOP =
+// #gtm, the positioning's first example (memory project_positioning): Lor
+// drafts, a person approves before anything is sent. Channels have tools
+// (agent profiles) and loops, not instructions of their own.
+const CHANNEL_LOOP =
   "Find startups hiring a first designer and draft intros. Never send without approval."
 // Null is the built-in web search (the globe).
-const AGENT_TOOLS = [
+const CHANNEL_TOOLS = [
   { key: null, name: "Web search" },
   { key: "attio", name: "Attio" },
   { key: "notion", name: "Notion" },
 ] as const
-const AGENT_TIMES = [400, 800, 1200, 1900, 3500] as const
+const CHANNEL_TIMES = [400, 800, 1200, 1900, 3500] as const
 
 function MiniSwitch({ on }: { on: boolean }) {
   return (
@@ -519,24 +465,23 @@ function MiniSwitch({ on }: { on: boolean }) {
   )
 }
 
-// A second agent's own page: its tools switch on, then a Loop gives it work
-// on a schedule, and it says where it reports.
-export function AgentScene({ onDone }: SceneProps) {
-  const phase = usePhase(AGENT_TIMES, onDone)
+// A channel set up once for everyone: its tools switch on, then a loop
+// gives Lor work on a schedule.
+export function ChannelAgentScene({ you, onDone }: SceneProps) {
+  const phase = usePhase(CHANNEL_TIMES, onDone)
   return (
     <div className="absolute top-1/2 left-1/2 w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-background p-3 text-[12px] shadow-lg/5">
       <div className="flex items-center gap-2 border-b pb-2">
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted">
-          <AgentFace creature={SCOUT_FACE} still size={20} />
-        </span>
-        <span className="font-semibold text-[13px]">Scout</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">
-          Finds leads for the GTM team
-        </span>
+        <span className="flex-1 font-semibold text-[13px]">GTM</span>
+        <div className="flex -space-x-1.5">
+          <PersonAvatar person={ZOE} />
+          <PersonAvatar person={RAFAEL} />
+          <PersonAvatar person={you} />
+        </div>
       </div>
       <div className="mt-2.5 text-[11px] text-muted-foreground">Tools</div>
       <div className="mt-1 divide-y rounded-md border">
-        {AGENT_TOOLS.map((tool, index) => {
+        {CHANNEL_TOOLS.map((tool, index) => {
           const Logo = connectorLogo(tool.key)
           const on = phase >= 1 + index
           return (
@@ -574,7 +519,7 @@ export function AgentScene({ onDone }: SceneProps) {
         )}
       </div>
       <p className="mt-1 min-h-12 rounded-md border px-2 py-1.5 text-foreground/90">
-        <TypewriterText text={phase >= 4 ? AGENT_LOOP : ""} animate />
+        <TypewriterText text={phase >= 4 ? CHANNEL_LOOP : ""} animate />
       </p>
       <div className="mt-2.5 h-5">
         {phase >= 5 && (
@@ -582,8 +527,8 @@ export function AgentScene({ onDone }: SceneProps) {
             {...appear}
             className="flex items-center gap-1.5 text-muted-foreground"
           >
-            <AgentFace creature={SCOUT_FACE} still size={16} />
-            Reports in the GTM chat
+            <img src="/lor-mark.svg" alt="" className="size-3.5" />
+            Shared with everyone in GTM
           </motion.div>
         )}
       </div>
@@ -591,9 +536,9 @@ export function AgentScene({ onDone }: SceneProps) {
   )
 }
 
-// You mention the agent in a chat: the question posts like any message, the
-// agent reads the conversation around it (the highlight), shows as typing,
-// and answers right there as itself.
+// You ask Lor in the channel: the question posts in the chat like any
+// message, Lor reads the conversation around it (the highlight), shows as
+// typing, and answers right there (reference/always-on-agents.md).
 const ANSWER_TIMES = [500, 800, 2100, 2700, 4600] as const
 
 export function ChatAnswerScene({ workspaceName, you, onDone }: SceneProps) {
@@ -609,17 +554,7 @@ export function ChatAnswerScene({ workspaceName, you, onDone }: SceneProps) {
         sessions={<MiniSessionRow title="Pricing page copy" state="unread" />}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2 border-b px-3 py-2">
-          <span className="min-w-0 flex-1 truncate font-semibold">
-            engineering
-          </span>
-          <div className="flex -space-x-1.5">
-            <LorAvatar />
-            <PersonAvatar person={ZOE} />
-            <PersonAvatar person={RAFAEL} />
-            <PersonAvatar person={you} />
-          </div>
-        </div>
+        <div className="border-b px-3 py-2 font-semibold">engineering</div>
         <div className="flex flex-1 flex-col justify-end gap-3 overflow-hidden px-1.5 pb-1 [mask-image:linear-gradient(to_bottom,transparent,black_28px)]">
           <div
             className={cn(
@@ -643,7 +578,7 @@ export function ChatAnswerScene({ workspaceName, you, onDone }: SceneProps) {
             )}
             {answered && (
               <motion.div {...appear} className="flex gap-2.5">
-                <LorGuy className="size-6" />
+                <img src="/lor-mark.svg" alt="" className="size-6 shrink-0" />
                 <div className="min-w-0">
                   <div className="text-[12px] font-semibold">Lor</div>
                   <p className="text-foreground/90">{LOR_ANSWER}</p>
@@ -677,111 +612,82 @@ export function ChatAnswerScene({ workspaceName, you, onDone }: SceneProps) {
   )
 }
 
-// A code session: a coding agent on a branch of the repo, listed under
-// Sessions and in no chat (decision 56). It reports its change, a teammate
-// opens the session and writes to you, and you answer the people in it: that
-// turn stays muted and the coding agent does not answer it.
-const CODE_TIMES = [600, 1500, 2700, 3700] as const
-// One line, so the changes row under it fits the stage.
-const CODE_REPORT = "Added the missing index. Migration takes 4s now."
+// A teammate replies to Lor, then you switch the pill and talk to people
+// only: that turn stays muted and Lor does not answer it.
+const SHARED_TIMES = [600, 1500, 2700, 3700] as const
 const PEOPLE_REPLY = "Looks good to me, let's ship it."
-const CLAUDE = { harness: "claude_code", name: "Claude" } as const
 
-export function CodeSessionScene({ workspaceName, you, onDone }: SceneProps) {
-  const phase = usePhase(CODE_TIMES, onDone)
+export function SharedSessionScene({ workspaceName, you, onDone }: SceneProps) {
+  const phase = usePhase(SHARED_TIMES, onDone)
   const drafting = phase >= 2 && phase < 4
   return (
-    // The composer's own pill then reads "To Claude", as in a real session.
-    <SessionAgentProvider harness={CLAUDE.harness}>
-      <MiniWindow>
-        <MiniSidebar
-          workspaceName={workspaceName}
-          chatActive={false}
-          sessions={
-            <MiniSessionRow title={SESSION_TITLE} state="idle" active />
-          }
-        />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center gap-2 border-b px-3 py-2">
-            <span className="min-w-0 flex-1 truncate font-semibold">
-              {SESSION_TITLE}
-            </span>
-            <div className="flex -space-x-1.5">
-              <PersonAvatar person={you} />
-              <AnimatePresence>
-                {phase >= 1 && (
-                  <motion.div {...appear}>
-                    <PersonAvatar person={RAFAEL} />
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+    <MiniWindow>
+      <MiniSidebar
+        workspaceName={workspaceName}
+        channelActive={false}
+        sessions={<MiniSessionRow title={SESSION_TITLE} state="idle" active />}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-2 border-b px-3 py-2">
+          <span className="min-w-0 flex-1 truncate font-semibold">
+            {SESSION_TITLE}
+          </span>
+          <div className="flex -space-x-1.5">
+            <PersonAvatar person={you} />
+            <AnimatePresence>
+              {phase >= 1 && (
+                <motion.div {...appear}>
+                  <PersonAvatar person={RAFAEL} />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
-          <div className="flex flex-1 flex-col justify-end gap-3 px-3 pb-3">
-            <div className="flex gap-2.5">
-              <SessionAgentAvatar agent={CLAUDE} className="mt-0.5 size-5" />
-              <div className="min-w-0">
-                <p className="text-foreground/90">{CODE_REPORT}</p>
-                {/* What the session's header and Changes panel show. */}
-                <div className="mt-1.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-                  <span className="flex items-center gap-1">
-                    <HugeiconsIcon
-                      icon={GitBranchIcon}
-                      className="size-3"
-                      strokeWidth={2}
-                    />
-                    lor/riverwood
-                  </span>
-                  <span>2 files</span>
-                  <span>
-                    <span className="text-success">+14</span>{" "}
-                    <span className="text-destructive">−2</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-            {phase >= 1 && (
-              // Mentions you, not the coding agent: a turn for people, so
-              // it's muted.
-              <MiniMessage person={RAFAEL} muted>
-                <MentionChip name={you.name.split(" ")[0] || "you"} /> can you
-                check staging too?
-              </MiniMessage>
-            )}
-            {phase >= 4 && (
-              <MiniMessage person={you} muted>
-                {PEOPLE_REPLY}
-              </MiniMessage>
-            )}
-          </div>
-          <MiniComposer
-            toLor={false}
-            bar={
-              drafting && (
-                <DestinationBar
-                  destination="session"
-                  toLor={phase < 3}
-                  pinged={[]}
-                  subscribers={[{ id: "rafael", ...RAFAEL, avatarColor: null }]}
-                />
-              )
-            }
-          >
-            {/* Mounted empty first, so the reply types out when it arrives. */}
-            {phase < 4 && (
-              <TypewriterText
-                text={drafting ? PEOPLE_REPLY : ""}
-                animate
-                className={cn(
-                  "transition-colors",
-                  phase >= 3 && "text-muted-foreground"
-                )}
-              />
-            )}
-            {!drafting && <span className="text-muted-foreground">Reply…</span>}
-          </MiniComposer>
         </div>
-      </MiniWindow>
-    </SessionAgentProvider>
+        <div className="flex flex-1 flex-col justify-end gap-3 px-3 pb-3">
+          <div className="flex gap-2.5">
+            <img src="/lor-mark.svg" alt="" className="mt-0.5 size-5" />
+            <p className="text-foreground/90">{LOR_ANSWER}</p>
+          </div>
+          {phase >= 1 && (
+            // Mentions you, not Lor: a turn for people, so it's muted.
+            <MiniMessage person={RAFAEL} muted>
+              <MentionChip name={you.name.split(" ")[0] || "you"} /> can you
+              check staging too?
+            </MiniMessage>
+          )}
+          {phase >= 4 && (
+            <MiniMessage person={you} muted>
+              {PEOPLE_REPLY}
+            </MiniMessage>
+          )}
+        </div>
+        <MiniComposer
+          toLor={false}
+          bar={
+            drafting && (
+              <DestinationBar
+                destination="session"
+                toLor={phase < 3}
+                pinged={[]}
+                subscribers={[{ id: "rafael", ...RAFAEL, avatarColor: null }]}
+              />
+            )
+          }
+        >
+          {/* Mounted empty first, so the reply types out when it arrives. */}
+          {phase < 4 && (
+            <TypewriterText
+              text={drafting ? PEOPLE_REPLY : ""}
+              animate
+              className={cn(
+                "transition-colors",
+                phase >= 3 && "text-muted-foreground"
+              )}
+            />
+          )}
+          {!drafting && <span className="text-muted-foreground">Reply…</span>}
+        </MiniComposer>
+      </div>
+    </MiniWindow>
   )
 }

@@ -1,9 +1,7 @@
-import GitBranchIcon from "@hugeicons/core-free-icons/GitBranchIcon"
 import RepeatIcon from "@hugeicons/core-free-icons/RepeatIcon"
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import { AVATAR_COLOR_STYLES } from "@repo/utils/avatar-colors"
-import { FACE_COLORS, faceRef } from "@repo/utils/faces"
 import { useThemeColor } from "heroui-native/hooks"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Image, Text, View } from "react-native"
@@ -18,17 +16,14 @@ import Animated, {
   ZoomIn,
 } from "react-native-reanimated"
 import Svg, { Path } from "react-native-svg"
-import { AgentCreature } from "@/components/agent-creature"
 import {
   DestinationBar,
   type PingedPerson,
 } from "@/components/composer-destination"
 import { ConnectorIcon } from "@/components/connector-icon"
-import { HarnessLogo } from "@/components/harness-logo"
 import { TypewriterText } from "@/components/typewriter-text"
 import { Avatar } from "@/components/ui/avatar"
 import { LorMark } from "@/components/voice/lor-window"
-import { SessionAgentProvider } from "@/hooks/use-session-agent"
 import rafaelAvatar from "../../assets/images/tour/rafael.png"
 import zoeAvatar from "../../assets/images/tour/zoe.png"
 
@@ -57,17 +52,12 @@ const RAFAEL_FACE: PingedPerson = {
   ...RAFAEL,
   avatarColor: null,
 }
-const SESSION_TITLE = "Fix the migration timeout"
+const SESSION_TITLE = "Last night's deploy failure"
 const QUESTION = " why did last night's deploy fail?"
 // Names Zoe's message from the chat, so the answer shows Lor read it.
 const LOR_ANSWER =
   "A migration timed out on the invoices table. Zoe's billing fix adds the missing index."
 const PEOPLE_REPLY = "Looks good to me, let's ship it."
-// A second agent, in a colour of its own (decision 55).
-const SCOUT_FACE = faceRef(
-  "lor",
-  FACE_COLORS.find((item) => item.label === "Orange")?.color
-)
 
 const appear = FadeInDown.duration(250)
 // A reaction landing: a soft spring (damping ratio 0.5) with a small
@@ -134,20 +124,6 @@ function PersonAvatar({ person }: { person: ScenePerson }) {
       name={person.name}
       size="xs"
     />
-  )
-}
-
-// The agent you talk to in these chats, among people's avatars: one still
-// purple guy from the logo, since it is one agent answering you (Jacob,
-// 11-30).
-function LorAvatar({ size }: { size: number }) {
-  return (
-    <View
-      className="items-center justify-center rounded-full bg-surface-secondary"
-      style={{ width: size, height: size }}
-    >
-      <LorMark size={size * 0.62} />
-    </View>
   )
 }
 
@@ -286,12 +262,12 @@ function SceneCursor({
 
 const WELCOME_ASK = " draft the launch post for Thursday"
 const WELCOME_DRAFT =
-  "Here's a draft for announcements: shared sessions ship Thursday, for every team."
+  "Here's a draft for #announcements: shared sessions ship Thursday, for every team."
 const WELCOME_TIMES = [
   400, 1300, 2900, 3800, 5200, 6200, 6700, 7200, 8300,
 ] as const
 
-// The tour's first step: a team working with an agent in one chat. Zoe asks,
+// The tour's first step: a team working with Lor in one session. Zoe asks,
 // Lor drafts while its cursor writes, Rafael reacts, then you approve the
 // post (one cursor at a time, so each action reads on its own).
 // Lor has no live cursors yet; this shows the idea. Rows have fixed heights
@@ -330,10 +306,9 @@ export function WelcomeScene({ you, onDone }: SceneProps) {
             Launch post
           </Text>
           <View className="flex-row">
-            <LorAvatar size={20} />
-            {[ZOE, RAFAEL, you].map((person) => (
+            {[ZOE, RAFAEL, you].map((person, index) => (
               <Avatar
-                className="-ml-one size-5"
+                className={index === 0 ? "size-5" : "-ml-one size-5"}
                 image={person.image}
                 key={person.name}
                 name={person.name}
@@ -408,7 +383,7 @@ export function WelcomeScene({ you, onDone }: SceneProps) {
                       className="min-w-0 flex-1 text-[11px] text-foreground"
                       numberOfLines={1}
                     >
-                      Post to announcements?
+                      Post to #announcements?
                     </Text>
                     <Text className="px-two text-[10px] text-muted">
                       Reject
@@ -460,19 +435,18 @@ export function WelcomeScene({ you, onDone }: SceneProps) {
   )
 }
 
-// An agent is a teammate set up once (reference/agents-and-chats.md): its
-// own name and face, the tools it may use and a Loop that wakes it on a
-// schedule. Same copy as web. The lead-finding Loop is the positioning's
-// first example: it drafts, a person approves before anything is sent.
-const AGENT_LOOP =
+// #gtm, the positioning's first example: Lor drafts, a person approves
+// before anything is sent. Same copy as web. Channels have tools (agent
+// profiles) and loops, not instructions of their own.
+const CHANNEL_LOOP =
   "Find startups hiring a first designer and draft intros. Never send without approval."
 // Null is the built-in web search (the globe).
-const AGENT_TOOLS = [
+const CHANNEL_TOOLS = [
   { key: null, name: "Web search" },
   { key: "attio", name: "Attio" },
   { key: "notion", name: "Notion" },
 ] as const
-const AGENT_TIMES = [400, 800, 1200, 1900, 3500] as const
+const CHANNEL_TIMES = [400, 800, 1200, 1900, 3500] as const
 
 // The accent layer fades in over the track, so no color math on theme tokens.
 function MiniSwitch({ on }: { on: boolean }) {
@@ -495,29 +469,29 @@ function MiniSwitch({ on }: { on: boolean }) {
   )
 }
 
-// A second agent's own page: its tools switch on, then a Loop gives it work
-// on a schedule, and it says where it reports.
-export function AgentScene({ onDone }: SceneProps) {
-  const phase = usePhase(AGENT_TIMES, onDone)
+// A channel set up once for everyone: its tools switch on, then a loop
+// gives Lor work on a schedule.
+export function ChannelAgentScene({ you, onDone }: SceneProps) {
+  const phase = usePhase(CHANNEL_TIMES, onDone)
   const [foreground, muted] = useThemeColor(["foreground", "muted"])
   return (
     <MiniPhone>
-      <View className="flex-row items-center gap-two border-b border-separator px-three pb-two pt-four">
-        <View className="size-6 items-center justify-center rounded-full bg-surface-secondary">
-          <AgentCreature creature={SCOUT_FACE} size={20} still />
-        </View>
-        <Text className="text-[13px] font-semibold text-foreground">Scout</Text>
-        <Text
-          className="min-w-0 flex-1 text-[11px] text-muted"
-          numberOfLines={1}
-        >
-          Finds leads for the GTM team
-        </Text>
-      </View>
+      <MiniHeader
+        right={
+          <View className="flex-row">
+            {[ZOE, RAFAEL, you].map((person, index) => (
+              <View className={index === 0 ? "" : "-ml-one"} key={person.name}>
+                <PersonAvatar person={person} />
+              </View>
+            ))}
+          </View>
+        }
+        title="# gtm"
+      />
       <View className="flex-1 px-three pt-two">
         <Text className="text-[10px] text-muted">Tools</Text>
         <View className="mt-one rounded-lor-sm border border-border">
-          {AGENT_TOOLS.map((tool, index) => {
+          {CHANNEL_TOOLS.map((tool, index) => {
             const on = phase >= 1 + index
             return (
               <View
@@ -559,7 +533,7 @@ export function AgentScene({ onDone }: SceneProps) {
         </View>
         <View className="mt-one min-h-10 rounded-lor-sm border border-border px-two py-[6px]">
           <Text className="text-[11px] leading-4 text-foreground">
-            <TypewriterText animate text={phase >= 4 ? AGENT_LOOP : ""} />
+            <TypewriterText animate text={phase >= 4 ? CHANNEL_LOOP : ""} />
           </Text>
         </View>
         <View className="mt-two h-4">
@@ -568,9 +542,9 @@ export function AgentScene({ onDone }: SceneProps) {
               className="flex-row items-center gap-one"
               entering={appear}
             >
-              <AgentCreature creature={SCOUT_FACE} size={14} still />
+              <LorMark size={12} />
               <Text className="text-[10px] text-muted">
-                Reports in the GTM chat
+                Shared with everyone in #gtm
               </Text>
             </Animated.View>
           ) : null}
@@ -580,8 +554,9 @@ export function AgentScene({ onDone }: SceneProps) {
   )
 }
 
-// You mention the agent in a chat: the question posts like any message, the
-// agent shows as typing, and answers right there as itself.
+// You ask Lor in the channel: the question posts in the chat like any
+// message, Lor shows as typing, and answers right there
+// (reference/always-on-agents.md).
 const ANSWER_TIMES = [500, 800, 2300, 2900, 4500] as const
 
 export function ChatAnswerScene({ you, onDone }: SceneProps) {
@@ -591,19 +566,7 @@ export function ChatAnswerScene({ you, onDone }: SceneProps) {
   const answered = phase >= 5
   return (
     <MiniPhone>
-      <MiniHeader
-        right={
-          <View className="flex-row">
-            <LorAvatar size={24} />
-            {[ZOE, RAFAEL, you].map((person) => (
-              <View className="-ml-one" key={person.name}>
-                <PersonAvatar person={person} />
-              </View>
-            ))}
-          </View>
-        }
-        title="engineering"
-      />
+      <MiniHeader title="# engineering" />
       <View className="flex-1 justify-end gap-three overflow-hidden px-three pb-one">
         <MiniMessage person={ZOE}>
           Deploy is green. Shipping the billing fix after lunch.
@@ -652,95 +615,75 @@ export function ChatAnswerScene({ you, onDone }: SceneProps) {
             <TypewriterText animate text={phase >= 2 ? QUESTION : ""} />
           </>
         ) : (
-          <Text className="text-muted">Message engineering</Text>
+          <Text className="text-muted">Message #engineering</Text>
         )}
       </MiniComposer>
     </MiniPhone>
   )
 }
 
-// A code session: a coding agent on a branch of the repo, in no chat. It
-// reports its change, a teammate opens the session and writes to you, and
-// you answer the people in it: that turn stays muted and the coding agent
-// does not answer it. Same copy as web.
-const CODE_TIMES = [600, 1500, 2900, 3900] as const
-const CODE_REPORT = "Added the missing index. Migration takes 4s now."
+// A teammate replies to Lor, then you switch "To Lor" to the people and talk
+// it over: that turn stays muted and Lor does not answer it.
+const SHARED_TIMES = [600, 1500, 2900, 3900] as const
 
-export function CodeSessionScene({ you, onDone }: SceneProps) {
-  const phase = usePhase(CODE_TIMES, onDone)
-  const muted = useThemeColor("muted")
+export function SharedSessionScene({ you, onDone }: SceneProps) {
+  const phase = usePhase(SHARED_TIMES, onDone)
   const drafting = phase >= 2 && phase < 4
   return (
-    // The composer's own pill then reads "To Claude", as in a real session.
-    <SessionAgentProvider channelAgent={null} harness="claude_code">
-      <MiniPhone>
-        <MiniHeader
-          right={
-            <View className="flex-row">
-              <PersonAvatar person={you} />
-              {phase >= 1 ? (
-                <Animated.View className="-ml-one" entering={appear}>
-                  <PersonAvatar person={RAFAEL} />
-                </Animated.View>
-              ) : null}
-            </View>
-          }
-          title={SESSION_TITLE}
-        />
-        <View className="flex-1 justify-end gap-three px-three pb-three">
-          <View className="flex-row gap-two">
-            <View className="w-6 items-center pt-px">
-              <HarnessLogo harness="claude_code" size={16} />
-            </View>
-            <View className="min-w-0 flex-1 gap-one">
-              <Text className="text-[12px] leading-4 text-foreground">
-                {CODE_REPORT}
-              </Text>
-              {/* What the session's header and its Changes show. */}
-              <View className="flex-row items-center gap-two">
-                <HugeiconsIcon color={muted} icon={GitBranchIcon} size={10} />
-                <Text className="-ml-one text-[10px] text-muted">
-                  lor/riverwood
-                </Text>
-                <Text className="text-[10px] text-muted">2 files</Text>
-                <Text className="text-[10px] text-success">+14</Text>
-                <Text className="-ml-one text-[10px] text-danger">−2</Text>
-              </View>
-            </View>
+    <MiniPhone>
+      <MiniHeader
+        right={
+          <View className="flex-row">
+            <PersonAvatar person={you} />
+            {phase >= 1 ? (
+              <Animated.View className="-ml-one" entering={appear}>
+                <PersonAvatar person={RAFAEL} />
+              </Animated.View>
+            ) : null}
           </View>
-          {phase >= 1 ? (
-            // Mentions you, not the coding agent: a turn for people, so
-            // it's muted.
-            <MiniMessage muted named={false} person={RAFAEL}>
-              <MentionChip name={you.name.split(" ")[0] || "you"} /> can you
-              check staging too?
-            </MiniMessage>
-          ) : null}
-          {phase >= 4 ? (
-            <MiniMessage muted named={false} person={you}>
-              {PEOPLE_REPLY}
-            </MiniMessage>
-          ) : null}
+        }
+        title={SESSION_TITLE}
+      />
+      <View className="flex-1 justify-end gap-three px-three pb-three">
+        <View className="flex-row gap-two">
+          <View className="w-6 items-center pt-px">
+            <LorMark size={18} />
+          </View>
+          <Text className="min-w-0 flex-1 text-[12px] leading-4 text-foreground">
+            {LOR_ANSWER}
+          </Text>
         </View>
-        <MiniComposer
-          bar={
-            drafting ? (
-              <DestinationBar
-                destination="session"
-                pinged={[]}
-                subscribers={[RAFAEL_FACE]}
-                toLor={phase < 3}
-              />
-            ) : null
-          }
-        >
-          {/* Mounted empty first, so the reply types out when it arrives. */}
-          {phase < 4 ? (
-            <TypewriterText animate text={drafting ? PEOPLE_REPLY : ""} />
-          ) : null}
-          {drafting ? null : <Text className="text-muted">Reply…</Text>}
-        </MiniComposer>
-      </MiniPhone>
-    </SessionAgentProvider>
+        {phase >= 1 ? (
+          // Mentions you, not Lor: a turn for people, so it's muted.
+          <MiniMessage muted named={false} person={RAFAEL}>
+            <MentionChip name={you.name.split(" ")[0] || "you"} /> can you check
+            staging too?
+          </MiniMessage>
+        ) : null}
+        {phase >= 4 ? (
+          <MiniMessage muted named={false} person={you}>
+            {PEOPLE_REPLY}
+          </MiniMessage>
+        ) : null}
+      </View>
+      <MiniComposer
+        bar={
+          drafting ? (
+            <DestinationBar
+              destination="session"
+              pinged={[]}
+              subscribers={[RAFAEL_FACE]}
+              toLor={phase < 3}
+            />
+          ) : null
+        }
+      >
+        {/* Mounted empty first, so the reply types out when it arrives. */}
+        {phase < 4 ? (
+          <TypewriterText animate text={drafting ? PEOPLE_REPLY : ""} />
+        ) : null}
+        {drafting ? null : <Text className="text-muted">Reply…</Text>}
+      </MiniComposer>
+    </MiniPhone>
   )
 }

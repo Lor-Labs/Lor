@@ -16,10 +16,10 @@ import { AnimatePresence, motion, type Variants } from "motion/react"
 import { type ComponentType, useState } from "react"
 import { usePageHint } from "@/components/hints/hints-provider"
 import {
-  AgentScene,
+  ChannelAgentScene,
   ChatAnswerScene,
-  CodeSessionScene,
   type SceneProps,
+  SharedSessionScene,
   WelcomeScene,
 } from "@/components/onboarding/how-lor-works-scenes"
 
@@ -29,30 +29,28 @@ type Step = {
   Scene: ComponentType<SceneProps>
 }
 
-// What Lor is now (reference/agents-and-chats.md, decisions 31, 53 and 56):
-// group chats of people and agents, agents as teammates set up once, and
-// code sessions apart from the chats. Code comes last, since Finish opens the
-// setup checklist, which starts with connecting GitHub.
 const STEPS: [Step, ...Step[]] = [
   {
     title: "Welcome to Lor",
-    body: "Group chats where your team works with AI agents. Everyone sees the work, and anyone can step in.",
+    body: "AI agents your whole team can steer.",
     Scene: WelcomeScene,
   },
   {
-    title: "A chat is your team and its agents",
-    body: "Mention an agent in a chat and it answers right there. It has read what everyone said, so it knows what's going on.",
+    title: "Agents answer in the chat",
+    body: "Mention the agent in a chat and it answers there. It reads what everyone said, so it knows what's going on.",
     Scene: ChatAnswerScene,
   },
   {
-    title: "Agents are teammates",
-    body: "Each agent has its own name, face, brief, tools and memory, and brings them to every chat it's in. Give one work on a schedule, or let GitHub, Linear and your other tools wake it.",
-    Scene: AgentScene,
-  },
-  {
     title: "Code sessions",
-    body: `For code, start a session: Claude Code or Codex on a branch of your repo, with its own computer. ${isTauri ? "Press ⌘N" : "Click the plus beside Sessions"}, or ask an agent to start one. Anyone can open it, step in and review the changes.`,
-    Scene: CodeSessionScene,
+    body: `Lor starts a code session when work needs a change, or ${isTauri ? "press ⌘N" : "click the plus beside Sessions"} to start one yourself. Anyone in the chat can see the work, step in, or approve what Lor sends.`,
+    Scene: SharedSessionScene,
+  },
+  // Last: an agent is a teammate added to channels, and works on a schedule
+  // too.
+  {
+    title: "Agents are teammates you add to chats",
+    body: "Each agent has its own name, brief and memory, and takes them to every chat it is in. Choose its tools per chat, and give it work on a schedule, like finding leads in the GTM chat every weekday.",
+    Scene: ChannelAgentScene,
   },
 ]
 

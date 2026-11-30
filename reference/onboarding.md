@@ -809,33 +809,15 @@ on top, the step text under it, step dots and Back/Next at the bottom.
   line in step 2. The "To Lor" switch left step 3, since the `session_reply`
   hint teaches it when it matters.
 
-  **Rewritten 2026-11-30 (Jacob: explain what the app is now).** The steps
-  above describe the channel-and-sessions app. Lor is now group chats of
-  people and agents (`agents-and-chats.md`, decisions 31, 53 and 56), so the
-  dialog and the phone's sheet tell that, in the same four steps:
-  1. "Welcome to Lor": "Group chats where your team works with AI agents.
-     Everyone sees the work, and anyone can step in." The same scene; the
-     agent is in the chat's avatars.
-  2. "A chat is your team and its agents": mention an agent and it answers
-     there, having read the chat. `ChatAnswerScene`; its mini sidebar is the
-     app's now: Sessions, then Recent chats.
-  3. "Agents are teammates": its own name, face, brief, tools and memory in
-     every chat it's in; a schedule or a connected tool wakes it.
-     `AgentScene` (was `ChannelAgentScene`): the page of a second agent,
-     Scout, in its own colour, whose tools switch on and whose Loop types
-     in, ending "Reports in the GTM chat". Tools are the agent's, no longer
-     the channel's.
-  4. "Code sessions": Claude Code or Codex on a branch with its own
-     computer, started from the plus beside Sessions (⌘N on desktop) or by
-     an agent; anyone can open it, step in and review. `CodeSessionScene`
-     (was `SharedSessionScene`): the coding agent wears its own mark, its
-     report carries the branch and the diff's size, and the composer's pill
-     reads "To Claude". Last, since Finish opens the setup checklist (the
-     phone: Start a session).
-  The agent people talk to in the chat scenes is one still purple guy,
-  `lor-mark.svg`, not the huddle (Jacob, 11-30: one agent answering you).
-  Chats carry no `#`. Web was looked at in a browser; the phone's sheet was
-  type-checked only.
+  **A rewrite was tried and taken out, 2026-11-30 (Jacob: it needs a
+  session of its own).** Two versions were built on `lor/fernwick-62fd06`:
+  four steps on the chats-and-agents model (`3ea3703`), which he found
+  showed no new idea, then a five-step pitch, never committed. The dialog
+  and the phone's sheet are back as they were before both. His brief for
+  the redo: sell the dream of a shared workspace where agents work with the
+  team, each with its own computer, skills, memory, logins, inbox and
+  Claude Code, set on a Loop, and talked to here or in Slack and Discord.
+  The pitch attempt (a recording, stills and a patch) is on LOR-190.
 - `components/onboarding/how-lor-works-scenes.tsx` (new): three mockups that
   play once per step and hold the last frame (reduced motion shows the last
   frame): chat between people (replaced 2026-10-12 by the channel setup
