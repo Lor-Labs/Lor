@@ -1309,6 +1309,51 @@ export type GithubBranchPullRequest = {
   }[]
 }
 
+type GraphqlErrorLike = {
+  name?: string
+  // RequestError only; a GraphqlResponseError came back as HTTP 200.
+  status?: number
+  message?: string
+  errors?: { type?: string; message?: string; path?: unknown[] }[]
+  data?: unknown
+  // GraphqlResponseError carries headers itself; RequestError on its response.
+  headers?: Record<string, string | undefined>
+  response?: { headers?: Record<string, string | undefined> }
+}
+
+const EXPECTED_GRAPHQL_ERRORS = new Set(["NOT_FOUND", "FORBIDDEN"])
+
+function expectedGraphqlPartial<T>(err: unknown): T | null {
+  const e = err as GraphqlErrorLike | null
+  if (e?.name !== "GraphqlResponseError" || !e.data || !e.errors?.length) {
+    return null
+  }
+  const expected = e.errors.every((item) =>
+    EXPECTED_GRAPHQL_ERRORS.has(item.type ?? "")
+  )
+  return expected ? (e.data as T) : null
+}
+
+// GitHub's HTTP status, GraphQL errors and rate-limit headers from an octokit
+// failure, for error logs (GitHub API error details, rate limit).
+export function githubErrorDetails(err: unknown): Record<string, unknown> {
+  const e = err as GraphqlErrorLike | null
+  if (!e || typeof e !== "object") return {}
+  const headers = e.headers ?? e.response?.headers ?? {}
+  return {
+    githubError: e.name,
+    githubStatus: e.name === "GraphqlResponseError" ? 200 : e.status,
+    githubErrors: e.errors?.map((item) => ({
+      type: item.type,
+      message: item.message,
+      path: item.path,
+    })),
+    githubRequestId: headers["x-github-request-id"],
+    githubRateLimitRemaining: headers["x-ratelimit-remaining"],
+    githubRateLimitReset: headers["x-ratelimit-reset"],
+  }
+}
+
 // The newest pull request whose head is `branch` in the repo itself (a
 // fork's same-named branch is someone else's), with its reviews and review
 // threads. reference/planned/pr-reviews.md.
@@ -1325,27 +1370,39 @@ export async function fetchBranchPullRequest(
   if (!(owner && name)) return null
   const author = "author { login avatarUrl __typename }"
   const octokit = await app.getInstallationOctokit(id)
-  const { repository } = await octokit.graphql<{
+  type Result = {
     repository: {
       pullRequests: {
-        nodes: (Omit<GithubBranchPullRequest, "reviews" | "threads"> & {
-          headRepository: { nameWithOwner: string } | null
-          reviews: { nodes: GithubBranchPullRequest["reviews"] }
-          reviewThreads: {
-            nodes: (Omit<
-              GithubBranchPullRequest["threads"][number],
-              "comments"
-            > & {
-              comments: {
-                nodes: GithubBranchPullRequest["threads"][number]["comments"]
+        nodes: (
+          | (Omit<GithubBranchPullRequest, "reviews" | "threads"> & {
+              headRepository: { nameWithOwner: string } | null
+              // Nullable in GitHub's schema, so null beside a FORBIDDEN error.
+              reviews: {
+                nodes: (GithubBranchPullRequest["reviews"][number] | null)[]
+              } | null
+              reviewThreads: {
+                nodes: (
+                  | (Omit<
+                      GithubBranchPullRequest["threads"][number],
+                      "comments"
+                    > & {
+                      comments: {
+                        nodes: (
+                          | GithubBranchPullRequest["threads"][number]["comments"][number]
+                          | null
+                        )[]
+                      }
+                    })
+                  | null
+                )[]
               }
-            })[]
-          }
-        })[]
+            })
+          | null
+        )[]
       }
     } | null
-  }>(
-    `query ($owner: String!, $name: String!, $branch: String!) {
+  }
+  const query = `query ($owner: String!, $name: String!, $branch: String!) {
       repository(owner: $owner, name: $name) {
         pullRequests(headRefName: $branch, first: 5, orderBy: { field: CREATED_AT, direction: DESC }) {
           nodes {
@@ -1365,17 +1422,27 @@ export async function fetchBranchPullRequest(
           }
         }
       }
-    }`,
-    {
+    }`
+  let result: Result
+  try {
+    result = await octokit.graphql<Result>(query, {
       owner,
       name,
       branch,
       request: { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
-    }
-  )
+    })
+  } catch (err) {
+    // GraphQL answers a deleted/renamed repo (NOT_FOUND) or a fork's head
+    // repository the App can't see (FORBIDDEN) with errors beside partial
+    // data, and octokit throws for any error: those are expected, not 500s.
+    const partial = expectedGraphqlPartial<Result>(err)
+    if (!partial) throw err
+    result = partial
+  }
+  const { repository } = result
   const pr = repository?.pullRequests.nodes.find(
     (node) =>
-      node.headRepository?.nameWithOwner.toLowerCase() ===
+      node?.headRepository?.nameWithOwner.toLowerCase() ===
       repoFullName.toLowerCase()
   )
   if (!pr) return null
@@ -1386,11 +1453,19 @@ export async function fetchBranchPullRequest(
     state: pr.state,
     isDraft: pr.isDraft,
     headRefOid: pr.headRefOid,
-    reviews: pr.reviews.nodes,
-    threads: pr.reviewThreads.nodes.map((thread) => ({
-      ...thread,
-      comments: thread.comments.nodes,
-    })),
+    reviews: (pr.reviews?.nodes ?? []).filter((review) => review !== null),
+    threads: pr.reviewThreads.nodes.flatMap((thread) =>
+      thread
+        ? [
+            {
+              ...thread,
+              comments: thread.comments.nodes.filter(
+                (comment) => comment !== null
+              ),
+            },
+          ]
+        : []
+    ),
   }
 }
 
