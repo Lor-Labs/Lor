@@ -38,13 +38,13 @@ import {
   SessionStateIndicator,
 } from "@/components/channel-sessions"
 import { ChatAvatar } from "@/components/chat-avatar"
+import { LorHuddle } from "@/components/lor-huddle"
 import { useMutePrompt } from "@/components/mute-sheet"
 import { triggerHaptic, triggerToggleHaptic } from "@/components/ui/haptics"
 import { PressableRow } from "@/components/ui/pressable-row"
 import { PressableScale } from "@/components/ui/pressable-scale"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import { LorMark } from "@/components/voice/lor-window"
 import { useUnread } from "@/context/unread-context"
 import { useWorkspaceSessionUpdates } from "@/hooks/use-agent-session"
 import {
@@ -786,7 +786,7 @@ function SessionsSummaryRow({
         selected={selected}
       >
         <View className="size-8 items-center justify-center rounded-full bg-surface-secondary">
-          <LorMark size={17} />
+          <LorHuddle size={20} />
         </View>
         <Text
           className="min-w-0 flex-1 text-[16px] font-semibold tracking-[-0.2px] text-foreground"

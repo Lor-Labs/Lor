@@ -8,6 +8,7 @@ import {
   sessionPayerLabel,
 } from "@repo/utils/inference"
 import type { ComponentType } from "react"
+import { LorHuddle } from "@/components/lor-huddle"
 import { HarnessLogo } from "@/components/session/harness-logo"
 import type { SessionHarness } from "@/components/session/harness-picker"
 import { AiProviderLogo } from "@/components/workspace/ai-provider-meta"
@@ -29,16 +30,9 @@ export function PayerLogo({
         className={cn("size-3.5", className)}
       />
     )
-  // Lor credits are the team's shared pool: the huddle, not the one guy who
-  // stands for Lor's own agent (HarnessLogo). Drawn a notch larger than its
-  // box: three of them at a provider logo's size read as a smudge.
-  return (
-    <img
-      src="/lor-huddle.svg"
-      alt=""
-      className={cn("size-3.5 shrink-0 scale-125 object-contain", className)}
-    />
-  )
+  // Drawn a notch larger than its box: three of them at a provider logo's
+  // size read as a smudge.
+  return <LorHuddle className={cn("size-3.5 scale-125", className)} />
 }
 
 const PAYER_CAPTION = {

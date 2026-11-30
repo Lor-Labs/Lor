@@ -12,10 +12,10 @@ import Animated, {
   FadeOut,
 } from "react-native-reanimated"
 import {
-  ChannelAgentScene,
+  AgentScene,
   ChatAnswerScene,
+  CodeSessionScene,
   type SceneProps,
-  SharedSessionScene,
   WelcomeScene,
 } from "@/components/how-lor-works-scenes"
 import { Button } from "@/components/ui/button"
@@ -28,27 +28,30 @@ type Step = {
   Scene: ComponentType<SceneProps>
 }
 
+// What Lor is now (reference/agents-and-chats.md): group chats of people and
+// agents, agents as teammates set up once, and code sessions apart from the
+// chats. The same four steps as web; code comes last, since the last button
+// starts a session.
 const STEPS: [Step, ...Step[]] = [
   {
     title: "Welcome to Lor",
-    body: "AI agents your whole team can steer.",
+    body: "Group chats where your team works with AI agents. Everyone sees the work, and anyone can step in.",
     Scene: WelcomeScene,
   },
   {
-    title: "Agents answer in the chat",
-    body: "Mention the agent in a channel and it answers there. It reads what everyone said, so it knows what's going on.",
+    title: "A chat is your team and its agents",
+    body: "Mention an agent in a chat and it answers right there. It has read what everyone said, so it knows what's going on.",
     Scene: ChatAnswerScene,
   },
   {
-    title: "Code sessions",
-    body: "Lor starts a code session when work needs a change, or tap the pencil on the Channels tab to start one yourself. Anyone in the channel can see the work, step in, or approve what Lor sends.",
-    Scene: SharedSessionScene,
+    title: "Agents are teammates",
+    body: "Each agent has its own name, face, brief, tools and memory, and brings them to every chat it's in. Give one work on a schedule, or let GitHub, Linear and your other tools wake it.",
+    Scene: AgentScene,
   },
-  // Last, once people know what a session is: a loop's runs land in one.
   {
-    title: "Agents are teammates you add to channels",
-    body: "Each agent has its own name, brief and memory, and takes them to every channel it is in. Choose its tools per channel, and give it work on a schedule, like finding leads in #gtm every weekday.",
-    Scene: ChannelAgentScene,
+    title: "Code sessions",
+    body: "For code, start a session: Claude Code or Codex on a branch of your repo, with its own computer. Tap the plus beside Sessions, or ask an agent to start one. Anyone can open it, step in and review the changes.",
+    Scene: CodeSessionScene,
   },
 ]
 

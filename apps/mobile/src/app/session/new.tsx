@@ -16,6 +16,7 @@ import {
   useClaudeCodeMode,
 } from "@/components/claude-code-mode-picker"
 import { ConnectOnWebNotice } from "@/components/connect-on-web-notice"
+import { LorHuddle } from "@/components/lor-huddle"
 import { MessageComposer } from "@/components/message-composer"
 import { ModelPicker } from "@/components/model-picker"
 import { PickerSheet } from "@/components/picker-sheet"
@@ -23,7 +24,6 @@ import { TargetChip } from "@/components/target-chip"
 import { IconButton } from "@/components/ui/icon-button"
 import { Screen } from "@/components/ui/screen"
 import { StatePanel } from "@/components/ui/state-panel"
-import { LorMark } from "@/components/voice/lor-window"
 import { useSocketConnected } from "@/context/socket-context"
 import { useWorkspace } from "@/context/workspace-context"
 import { useModelChoice } from "@/hooks/use-agent-models"
@@ -366,7 +366,7 @@ function NewSessionComposer({
               className="flex-1 items-center justify-center opacity-[0.06]"
               importantForAccessibility="no-hide-descendants"
             >
-              <LorMark size={160} />
+              <LorHuddle size={160} />
             </View>
           </View>
         )}

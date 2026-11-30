@@ -5,9 +5,11 @@
 //   brand/icon-small.svg  larger heads for 48 px and under; not used for now:
 //                         its heads sit too close, so every size takes icon.svg
 //   brand/icon-mono.svg   one colour, for themed and tinted icons
-//   brand/mark.svg        one of them: the inline mark beside Lor's name
-//   brand/huddle.svg      the three with no tile: beside Lor's name, on
-//                         sign-in and splash screens
+//   brand/mark.svg        one of them: Lor as one agent, wherever the apps
+//                         show who is talking or being talked to
+//   brand/huddle.svg      the three with no tile: decoration that stands for
+//                         Lor the product (Lor credits, a brand icon, a
+//                         watermark), and sign-in and splash screens
 //
 // Not read here: brand/icon-white.svg and brand/huddle-white.svg, the same art
 // for white backgrounds (print and marketing).

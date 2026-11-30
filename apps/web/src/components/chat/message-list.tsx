@@ -47,6 +47,7 @@ import {
   useRegisteredMessageScroller,
 } from "@/components/chat/message-scroller-controls"
 import { ThreadActivityDock } from "@/components/chat/thread-activity"
+import { LorHuddle } from "@/components/lor-huddle"
 import { PrivateHashIcon } from "@/components/ui/private-hash-icon"
 import { ARRIVE_IN, useAppendedIds } from "@/hooks/use-appended-ids"
 import type { ThreadActivity } from "@/hooks/use-thread-activity"
@@ -161,7 +162,7 @@ function EmptyState({
                 : "This chat is for your team. Add an agent in the chat's settings to have one read along, or start a code session here."}
             </p>
             <Button variant="secondary" size="sm" onClick={onNewSession}>
-              <img src="/lor-mark.svg" alt="" className="size-3.5" />
+              <LorHuddle className="size-3.5 scale-125" />
               New session
               {isTauri && (
                 <kbd className="font-sans text-[11px] text-muted-foreground">
