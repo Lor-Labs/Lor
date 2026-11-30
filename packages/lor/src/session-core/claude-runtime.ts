@@ -199,7 +199,12 @@ export async function runClaudeCodeTurn(
       await flush()
       throw err
     }
-    await input.sandbox.writeTextFile({ path: marker, content: "1" })
+    try {
+      await input.sandbox.writeTextFile({ path: marker, content: "1" })
+    } catch {
+      await flush().catch(() => {})
+      throw err
+    }
     // Approval continuations can contain completed work before this stream.
     // Retry only a fresh prompt, from its original saved conversation.
     if (
