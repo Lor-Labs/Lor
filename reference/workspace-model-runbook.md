@@ -309,7 +309,8 @@ message that starts a session always runs Lor, even when it mentions people.
 (always the Lor state) and a channel picker in the destination bar, defaulting
 to `?channelId`, then the last channel, then the first text channel; on the
 ack it opens the session. Entry points share `useOpenNewSession`: the sidebar
-row (`new-session-button.tsx`), a ⌘K "Lor" group, and a desktop File menu item
+row (`new-session-button.tsx`; since 2026-11-30 the Sessions section's plus
+in `chat-list.tsx`), a ⌘K "Lor" group, and a desktop File menu item
 "New Session" (Cmd+N) that emits `new-session`. `last-location.ts` remembers
 the last session (and its channel); visiting a channel replaces it; a session
 that fails to load is forgotten. Both landing routes open the last session

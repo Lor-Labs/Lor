@@ -871,10 +871,22 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   session and a fork, and the person as creator), the newest three and the
   rest behind "N more". A session an agent, a Loop or an event started
   stays under its chat, as does someone else's there that the person
-  follows. The section is hidden while it is empty. The activity snapshot's
+  follows. The section shows with no sessions too ("No sessions yet",
+  Jacob, 2026-11-30): its plus is the sidebar's one New session button,
+  and the pencil beside the search is gone (desktop Cmd+N is
+  `useNewSessionMenuItem`; mobile keeps its pencil). The activity snapshot's
   session rows carry `origin` and `creatorId`, and its entry for the
   sessions home is marked `noChat` (`workspace-activity.ts`); mobile is
   unchanged.
+- **All / Unread** (an experiment, 2026-11-30, not decided): a switch at
+  the top of the list, kept per workspace on the device, off by default.
+  Unread keeps what waits on the person: a chat with something unread (a
+  muted one only when it mentions them), with an approval or a question
+  from an agent, or with a session under it that waits, and their own
+  sessions that need them or are unread. The open chat or session stays
+  while it is read. The count beside Unread is how many rows wait. The
+  filter for archived chats and Discord channels sits at the end of that
+  row, not on the first label.
 - **Notifications** follow the people in a chat since 2026-11-26 (see
   "Listeners and notifications" below).
   Categories, projects and voice channels are no longer in the web sidebar

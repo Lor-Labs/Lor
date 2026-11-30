@@ -52,7 +52,6 @@ import { ChannelActivityProvider } from "@/components/sidebar/channel-panel/chan
 import { VoicePresenceProvider } from "@/components/sidebar/channel-panel/voice-presence"
 import { WorkspaceCommand } from "@/components/sidebar/channel-panel/workspace-command"
 import { ChatList } from "@/components/sidebar/chat-panel/chat-list"
-import { NewSessionButton } from "@/components/sidebar/new-session-button"
 import {
   sidebarMenuHeader,
   sidebarMenuIcon,
@@ -69,6 +68,7 @@ import {
 } from "@/components/workspace/workspace-settings-dialog"
 import { useBillingUpdates } from "@/hooks/use-billing-updates"
 import { useInviteAccess } from "@/hooks/use-invite-access"
+import { useNewSessionMenuItem } from "@/hooks/use-open-new-session"
 import { useSettings } from "@/hooks/use-settings"
 import { useWorkspaceSetup } from "@/hooks/use-workspace-setup"
 import { apiClient } from "@/lib/api-client"
@@ -105,6 +105,7 @@ function WorkspaceSidebarInner() {
     shouldThrow: false,
   })
   const { target, tab, open: openSettings, close, setTab } = useSettings()
+  useNewSessionMenuItem()
   const [inviteOpen, setInviteOpen] = useState(false)
   const { canInvite } = useInviteAccess(workspaceSlug)
   const { status: setupStatus } = useWorkspaceSetup(workspaceSlug ?? "")
@@ -407,7 +408,6 @@ function WorkspaceSidebarInner() {
           <div className="min-w-0 flex-1">
             <WorkspaceCommand />
           </div>
-          <NewSessionButton />
           {canCreate && (
             <span ref={createButtonRef} className="flex">
               <Tooltip>
