@@ -194,15 +194,27 @@ function ReviewText({
   const [height, setHeight] = useState<number | null>(null)
   const [expanded, setExpanded] = useState(false)
   const long = height !== null && height > CLAMP_HEIGHT + CLAMP_SLACK
-  const folded = !expanded && (height === null || long)
+  // Native Markdown measures at most its box's max height, so the first
+  // reading, under the fold, is capped at the fold. Text that reaches it is
+  // laid out of flow, where nothing caps its height, and read again. Folding
+  // on the capped reading refolded the card on every layout (LOR-189).
+  const atFold = height !== null && Math.abs(height - CLAMP_HEIGHT) < 1
+  const folded = !expanded && (long || atFold)
   return (
     <View className="gap-two">
       {content ? (
         <View
           className="overflow-hidden"
-          style={folded ? { maxHeight: CLAMP_HEIGHT } : undefined}
+          style={
+            folded
+              ? { height: CLAMP_HEIGHT }
+              : height === null
+                ? { maxHeight: CLAMP_HEIGHT }
+                : undefined
+          }
         >
           <View
+            className={cn(folded && "absolute inset-x-0 top-0")}
             onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
           >
             <MessageProseContext.Provider value={prose}>
