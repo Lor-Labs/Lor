@@ -410,6 +410,7 @@ const FILE_BROWSERS: Record<IntegrationProvider, ConnectorFileBrowser | null> =
     cloudwatch: null,
     granola: null,
     circleback: null,
+    railway: null,
     webhook: null,
   }
 
@@ -458,6 +459,8 @@ const SEARCHERS: Record<IntegrationProvider, ConnectorSearcher | null> = {
   granola: null,
   // Meetings are found with the agent's tools; nothing to attach yet.
   circleback: null,
+  // Live operations data; nothing to attach.
+  railway: null,
   // Inbound-only; deliveries aren't an attachable corpus.
   webhook: null,
 }

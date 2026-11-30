@@ -97,6 +97,21 @@ export async function postBotMessage(
   }
 
   await assertChannelActive(input.channel.id)
+  // Everything that can fail runs before the insert: once the row exists the
+  // post has happened, and a caller that retries (connector events) must not
+  // post it again.
+  const author = await db
+    .select({
+      id: schema.user.id,
+      name: schema.user.name,
+      image: schema.user.image,
+    })
+    .from(schema.user)
+    .where(eq(schema.user.id, input.authorId))
+    .then((rows) => rows[0])
+  if (!author) throw new Error(`Bot author user missing: ${input.authorId}`)
+  const io = await getEmitter()
+
   const inserted = await db
     .insert(schema.message)
     .values({
@@ -117,19 +132,6 @@ export async function postBotMessage(
     })
     .then((rows) => rows[0])
   if (!inserted) throw new Error("Bot message insert returned no row")
-
-  const author = await db
-    .select({
-      id: schema.user.id,
-      name: schema.user.name,
-      image: schema.user.image,
-    })
-    .from(schema.user)
-    .where(eq(schema.user.id, input.authorId))
-    .then((rows) => rows[0])
-  if (!author) throw new Error(`Bot author user missing: ${input.authorId}`)
-
-  const io = await getEmitter()
 
   // Fanout failure must not fail the post — the message row is persisted.
   // Silent posts skip fanout entirely; the channel-room broadcast still runs.

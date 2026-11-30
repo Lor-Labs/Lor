@@ -17,6 +17,8 @@ export const CONNECTOR_URL_HOSTS: Record<IntegrationProvider, RegExp> = {
   betterstack: /(^|\.)betterstack\.com$/i,
   granola: /(^|\.)granola\.ai$/i,
   circleback: /(^|\.)circleback\.ai$/i,
+  // Not railway.app: *.up.railway.app are the team's own deployed apps.
+  railway: /(^|\.)railway\.com$/i,
   webhook: /$^/,
 }
 
@@ -88,6 +90,17 @@ const ITEM_URL_PARSERS: Record<IntegrationProvider, ItemUrlParser | null> = {
   // Granola's note links are not a documented format.
   granola: null,
   circleback: null,
+  // railway.com/project/<projectId>/service/<serviceId>
+  railway: {
+    host: CONNECTOR_URL_HOSTS.railway,
+    parse: (segments) => {
+      const at = segments.indexOf("service")
+      const id = at >= 0 ? segments[at + 1] : undefined
+      return id && UUID.test(id)
+        ? { kind: "railway_service", value: railwayServiceKey(id) }
+        : null
+    },
+  },
   webhook: null,
 }
 
@@ -158,4 +171,9 @@ export function granolaNoteKey(id: string): string {
 // Circleback meeting ids are opaque strings; the key keeps their case.
 export function circlebackMeetingKey(id: string): string {
   return id.trim()
+}
+
+// Railway service ids are UUIDs; the key is lowercase.
+export function railwayServiceKey(id: string): string {
+  return id.trim().toLowerCase()
 }

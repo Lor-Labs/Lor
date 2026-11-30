@@ -234,6 +234,7 @@ import {
   type ProposeChangeExecutor,
   proposeChangeTool,
 } from "./proposals"
+import { railwayTools, resolveWorkspaceRailway } from "./railway"
 import { HALF_LIFE_DAYS, priorScore, sourcePrior } from "./ranking"
 import { RERANK_MIN_SCORE, rerankTexts } from "./rerank"
 import {
@@ -440,6 +441,7 @@ const WEB_PROMPT_LINE = `- The public web: search_web searches the web for curre
 
 const GRANOLA_PROMPT_LINE = `- The team's Granola meeting notes (the meetings its workspace key can see): search_granola_meetings finds meetings by keyword, participant or date (with inTranscript it searches what was said and returns excerpts with start times); get_granola_meeting reads one meeting's notes, attendees and calendar event; get_granola_transcript reads what was said, from a start time when given. Meetings are also stored as sources, so search finds them too. Reference a meeting with a normal Markdown link to its url when it has one (live results, not [[src:]] citations).`
 const CIRCLEBACK_PROMPT_LINE = `- The team's Circleback meetings (those of the person whose key Lor uses, plus meetings shared with them): search_circleback_meetings finds meetings by keyword or lists recent ones; get_circleback_meeting reads one meeting's notes, attendees and action items; get_circleback_transcript reads what was said, with times into the meeting; list_circleback_action_items lists action items by owner and status. Meetings from the team's Circleback automation are also stored as sources, so search finds those too, including ones these tools can't reach. Reference a meeting with a normal Markdown link to its url (live results, not [[src:]] citations).`
+const RAILWAY_PROMPT_LINE = `- The team's Railway (the projects the connected account shared with Lor): list_railway_projects finds project, environment and service ids; list_railway_services shows each service's latest deployment status; list_railway_deployments lists recent deployments with commit, branch, status and canRollback; get_railway_logs reads runtime, build, HTTP or environment logs with Railway's filter syntax (@level:error, @httpStatus:>=500) over a bounded time window. Read status and logs before acting and say what you found. Use only the write tools actually provided: restart_railway_service restarts a deployment in place, redeploy_railway_service rebuilds and redeploys a service, rollback_railway_deployment returns to an earlier deployment (only when canRollback is true). Never restart, redeploy or roll back a database or a service with a volume unless the person explicitly confirmed it in this conversation; pass confirmDatabase only then. Prefer the least disruptive fix (restart before redeploy, redeploy before rollback) and say what you did with a link. Reference Railway projects, services and deployments with normal Markdown links to their url (live results, not [[src:]] citations).`
 const NOTION_PROMPT_LINE = `- The team's selected Notion content: search_notion searches page and data-source titles (not page-body text); fetch_notion_page reads a known page as Markdown with properties and comments; query_notion_data_source retrieves a database schema and structured rows; list_notion_users resolves workspace people without email addresses. Meetings are ordinary selected pages or rows—do not attempt user-specific meeting search. Reference Notion pages with normal Markdown links to their url (live results, not [[src:]] citations).`
 const NOTION_WRITE_PROMPT_LINE = `- Selected Notion write tools can create pages, append Markdown, make targeted content edits, update named properties, or add comments. Use only the tools actually provided. Read current content and schema before edits when read tools are available; otherwise request the exact target and values. Preserve unrelated content and array values. Never automatically repeat a write with an unknown outcome: inspect the target or ask the user to verify it. Missing Notion permissions require an admin to enable the relevant content/comment permissions and reconnect.`
 
@@ -1955,6 +1957,33 @@ export function toolLabel(toolName: string, input: unknown): string {
       return "Reading a meeting transcript"
     case "list_circleback_action_items":
       return "Listing action items"
+    case "list_railway_projects":
+      return "Listing Railway projects"
+    case "list_railway_services":
+      return "Checking Railway services"
+    case "list_railway_deployments":
+      return "Listing Railway deployments"
+    case "get_railway_logs": {
+      const type = field("type")
+      const filter = field("filter")
+      const kind =
+        type === "build"
+          ? "build logs"
+          : type === "http"
+            ? "HTTP logs"
+            : type === "environment"
+              ? "environment logs"
+              : "logs"
+      return filter
+        ? `Reading Railway ${kind} for “${filter}”`
+        : `Reading Railway ${kind}`
+    }
+    case "restart_railway_service":
+      return "Restarting a Railway service"
+    case "redeploy_railway_service":
+      return "Redeploying a Railway service"
+    case "rollback_railway_deployment":
+      return "Rolling back a Railway deployment"
     case "get_granola_meeting":
       return "Reading meeting notes"
     case "get_granola_transcript":
@@ -2741,6 +2770,110 @@ export function toolDetail(
         },
       }
     }
+    case "list_railway_projects": {
+      const projects = Array.isArray(rec?.projects) ? rec.projects : []
+      return {
+        status: "ok",
+        detail: {
+          summary:
+            projects.length === 0
+              ? "No projects"
+              : plural(projects.length, "project"),
+          items: projects.slice(0, 8).map((it) => {
+            const r = asRecord(it)
+            return {
+              title: asString(r?.name) ?? "Project",
+              url: asString(r?.url) ?? undefined,
+            }
+          }),
+        },
+      }
+    }
+    case "list_railway_services": {
+      const environments = Array.isArray(rec?.environments)
+        ? rec.environments
+        : []
+      const services = environments.flatMap((env) => {
+        const e = asRecord(env)
+        const list = Array.isArray(e?.services) ? e.services : []
+        return list.map((it) => {
+          const r = asRecord(it)
+          const status = asString(asRecord(r?.latestDeployment)?.status)
+          const name = asString(r?.name) ?? "Service"
+          const envName = asString(e?.name)
+          return {
+            title: [name, envName, status?.toLowerCase()]
+              .filter(Boolean)
+              .join(" · "),
+            url: asString(r?.url) ?? undefined,
+          }
+        })
+      })
+      return {
+        status: "ok",
+        detail: {
+          summary:
+            services.length === 0
+              ? "No services"
+              : plural(services.length, "service"),
+          items: services.slice(0, 8),
+        },
+      }
+    }
+    case "list_railway_deployments": {
+      const deployments = Array.isArray(rec?.deployments) ? rec.deployments : []
+      return {
+        status: "ok",
+        detail: {
+          summary:
+            deployments.length === 0
+              ? "No deployments"
+              : plural(deployments.length, "deployment"),
+          items: deployments.slice(0, 8).map((it) => {
+            const r = asRecord(it)
+            return {
+              title: [
+                asString(r?.service) ?? "Deployment",
+                asString(r?.status)?.toLowerCase(),
+                asString(r?.commitMessage) ?? asString(r?.commit),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              url: asString(r?.url) ?? undefined,
+            }
+          }),
+        },
+      }
+    }
+    case "get_railway_logs": {
+      const count = typeof rec?.count === "number" ? rec.count : 0
+      return {
+        status: "ok",
+        detail: {
+          summary: `${count === 0 ? "No log lines" : plural(count, "log line")}${rec?.truncated === true ? " (trimmed)" : ""}`,
+        },
+      }
+    }
+    case "restart_railway_service":
+    case "redeploy_railway_service":
+    case "rollback_railway_deployment": {
+      const service = asString(rec?.service) ?? "the service"
+      const env = asString(rec?.environment)
+      const where = env ? `${service} (${env})` : service
+      const url = asString(rec?.url)
+      return {
+        status: "ok",
+        detail: {
+          summary:
+            toolName === "restart_railway_service"
+              ? `Restarted ${where}`
+              : toolName === "redeploy_railway_service"
+                ? `Redeployed ${where}`
+                : `Rolled back ${where}`,
+          items: url ? [{ title: where, url }] : undefined,
+        },
+      }
+    }
     case "search_granola_meetings": {
       const meetings = Array.isArray(rec?.meetings) ? rec.meetings : []
       return {
@@ -3135,6 +3268,7 @@ async function respondImpl(
   const needsCloudwatch = needsConnector("cloudwatch")
   const needsGranola = needsConnector("granola")
   const needsCircleback = needsConnector("circleback")
+  const needsRailway = needsConnector("railway")
   // Independent lookups run concurrently; the Datadog MCP handshake is the
   // slow one and is itself time-bounded inside datadogMcpTools.
   const [
@@ -3147,6 +3281,7 @@ async function respondImpl(
     betterstackMcp,
     granola,
     circleback,
+    railway,
   ] = await Promise.all([
     needsGithub
       ? resolveWorkspaceGithub(ctx.workspaceId).catch(() => null)
@@ -3176,6 +3311,9 @@ async function respondImpl(
       : null,
     needsCircleback
       ? resolveWorkspaceCircleback(ctx.workspaceId).catch(() => null)
+      : null,
+    needsRailway
+      ? resolveWorkspaceRailway(ctx.workspaceId).catch(() => null)
       : null,
   ])
 
@@ -3214,6 +3352,7 @@ async function respondImpl(
         cloudwatchTools,
         granolaTools,
         circlebackTools,
+        railwayTools,
         datadogMcp?.tools ?? {},
         betterstackMcp?.tools ?? {},
       ].flatMap((group) => Object.keys(group)),
@@ -3281,6 +3420,7 @@ async function respondImpl(
       ...(cloudwatch ? cloudwatchTools : {}),
       ...(granola ? granolaTools : {}),
       ...(circleback ? circlebackTools : {}),
+      ...(railway ? railwayTools : {}),
     }
     if (ctx.helper) {
       for (const name of HELPER_WRITE_TOOLS)
@@ -3582,6 +3722,17 @@ async function respondImpl(
             list_circleback_action_items: circleback,
           }
         : {}),
+      ...(railway
+        ? {
+            list_railway_projects: railway,
+            list_railway_services: railway,
+            list_railway_deployments: railway,
+            get_railway_logs: railway,
+            restart_railway_service: railway,
+            redeploy_railway_service: railway,
+            rollback_railway_deployment: railway,
+          }
+        : {}),
     }
 
     // Binds last: it dispatches into the finished tool map (including MCP
@@ -3624,6 +3775,7 @@ async function respondImpl(
       hasToolGroup(cloudwatchTools) ? CLOUDWATCH_PROMPT_LINE : null,
       hasToolGroup(granolaTools) ? GRANOLA_PROMPT_LINE : null,
       hasToolGroup(circlebackTools) ? CIRCLEBACK_PROMPT_LINE : null,
+      hasToolGroup(railwayTools) ? RAILWAY_PROMPT_LINE : null,
       hasToolGroup(attioTools) ? ATTIO_PROMPT_LINE : null,
       hasToolGroup(attioWriteTools) ? ATTIO_WRITE_PROMPT_LINE : null,
       hasToolGroup(notionTools) ? NOTION_PROMPT_LINE : null,

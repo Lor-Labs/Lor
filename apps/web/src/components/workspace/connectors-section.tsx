@@ -64,6 +64,7 @@ import {
   DiscordConnectorRow,
   useDiscordConnected,
 } from "@/components/workspace/discord-connector"
+import { RailwayWebhookSetup } from "@/components/workspace/railway-webhook-setup"
 import {
   IconTile,
   PILL_BUTTON,
@@ -135,12 +136,15 @@ export function ConnectorsSection({
         ":connectionId"
       ].$delete({ param: { workspaceSlug, connectionId } })
       if (!res.ok) throw new Error("Failed to disconnect")
+      return res.json()
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({
         queryKey: ["integrations", workspaceSlug],
       })
       toast.success("Disconnected")
+      // Railway webhooks the provider didn't confirm removing.
+      if (result.warning) toast.warning(result.warning)
     },
     onError: () => toast.error("Failed to disconnect"),
   })
@@ -249,8 +253,11 @@ export function ConnectorsSection({
           onBack={() => openConnector(null)}
           onConnect={() => startConnect(selected)}
           onReconnect={() => {
-            if (selected.connectUrl) {
+            if (!selected.connectUrl) return
+            if (selected.id === "notion") {
               setNotionConnect({ url: selected.connectUrl, replacing: true })
+            } else {
+              openExternal(selected.connectUrl)
             }
           }}
           onDisconnect={() => {
@@ -625,7 +632,7 @@ function ConnectorDetail({
 
   const manageActions = p.canManage ? (
     <>
-      {p.id === "notion" && p.connectUrl && (
+      {(p.id === "notion" || p.id === "railway") && p.connectUrl && (
         <Button
           variant="secondary"
           className={PILL_BUTTON}
@@ -699,6 +706,13 @@ function ConnectorDetail({
           key={p.connectionId}
           workspaceSlug={workspaceSlug}
           webhook={p.inboundWebhook}
+        />
+      )}
+
+      {p.id === "railway" && p.connected && p.canManage && (
+        <RailwayWebhookSetup
+          key={p.connectionId}
+          workspaceSlug={workspaceSlug}
         />
       )}
 

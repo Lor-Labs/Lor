@@ -14,6 +14,10 @@ import {
 } from "@repo/ui/lib/betterstack-logo"
 import { CIRCLEBACK_ICON_DATA_URI } from "@repo/ui/lib/circleback-logo"
 import { GRANOLA_ICON_DATA_URI } from "@repo/ui/lib/granola-logo"
+import {
+  RAILWAY_LOGO_PATH,
+  RAILWAY_LOGO_VIEW_BOX,
+} from "@repo/ui/lib/railway-logo"
 import { Image } from "react-native"
 import Svg, { G, Path } from "react-native-svg"
 
@@ -27,6 +31,7 @@ export type ConnectorKey =
   | "betterstack"
   | "granola"
   | "circleback"
+  | "railway"
   | "webhook"
 
 const CONNECTORS: Record<
@@ -112,6 +117,19 @@ const CONNECTORS: Record<
       "list_circleback_action_items",
     ],
   },
+  // Not railway.app: *.up.railway.app are the team's own deployed apps.
+  railway: {
+    host: /(^|\.)railway\.com$/i,
+    tools: [
+      "list_railway_projects",
+      "list_railway_services",
+      "list_railway_deployments",
+      "get_railway_logs",
+      "restart_railway_service",
+      "redeploy_railway_service",
+      "rollback_railway_deployment",
+    ],
+  },
   // BYO inbound webhooks have no agent tools or URL host.
   webhook: {
     host: /$^/,
@@ -171,6 +189,18 @@ export function ConnectorIcon({
         {BETTERSTACK_LOGO_PATHS.map((path) => (
           <Path d={path} fill={color} key={path} />
         ))}
+      </Svg>
+    )
+  }
+  if (connector === "railway") {
+    return (
+      <Svg
+        accessibilityLabel="Railway"
+        height={size}
+        viewBox={RAILWAY_LOGO_VIEW_BOX}
+        width={size}
+      >
+        <Path d={RAILWAY_LOGO_PATH} fill={color} />
       </Svg>
     )
   }

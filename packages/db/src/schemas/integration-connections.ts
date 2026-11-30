@@ -28,6 +28,7 @@ export const integrationProviderEnum = pgEnum("integration_provider", [
   "betterstack",
   "granola",
   "circleback",
+  "railway",
   "webhook",
 ])
 

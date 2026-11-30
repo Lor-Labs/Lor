@@ -30,6 +30,10 @@ export const SIDE_EFFECT_TOOLS = new Set([
   "add_notion_comment",
   "resolve_betterstack_incident",
   "update_betterstack_error_state",
+  // Railway deployments: a retried step must not restart or redeploy twice.
+  "restart_railway_service",
+  "redeploy_railway_service",
+  "rollback_railway_deployment",
   "propose_instructions",
   "react_to_message",
   // Adopts the run's thread as a plan; replay must not create a duplicate.
@@ -101,6 +105,10 @@ export function guardTools<T extends Record<string, unknown>>(
 ): { tools: T; guard: ToolGuard } {
   const perCallBytes = env.AGENT_RUN_MAX_TOOL_OUTPUT_BYTES_PER_CALL
   let stepBytes = 0
+  // Side-effecting calls in flight, by execution key: an identical call made
+  // while one runs (the same call twice in one step) waits for it and gets
+  // its result instead of running the action again.
+  const inFlight = new Map<string, Promise<unknown>>()
 
   const guard: ToolGuard = {
     takeStepBytes: () => {
@@ -129,6 +137,31 @@ export function guardTools<T extends Record<string, unknown>>(
             return cached
           }
         }
+        const running = key ? inFlight.get(key) : undefined
+        if (running) {
+          logger.info({ tool: name }, "Tool call joined an identical one")
+          // The shared output enters the context again, so it counts too.
+          const shared = await running
+          stepBytes += Math.min(
+            Buffer.byteLength(JSON.stringify(shared) ?? ""),
+            perCallBytes
+          )
+          return shared
+        }
+        const run = runGuarded(original, input, options)
+        if (key) {
+          inFlight.set(key, run)
+          void run.finally(() => inFlight.delete(key)).catch(() => {})
+        }
+        return run
+      }
+      const runGuarded = async (
+        original: AnyToolExecute,
+        input: unknown,
+        options: unknown
+      ) => {
+        const sideEffect = SIDE_EFFECT_TOOLS.has(name)
+        const key = sideEffect ? toolExecutionKey(name, input) : null
         let output = await original(input, options)
         // Preserve the execution outcome even if the receipt exceeds the cap.
         const failed =
