@@ -1,3 +1,8 @@
+import type {
+  ClaudeApiBilling,
+  CodexApiBilling,
+  HarnessApiBilling,
+} from "@repo/utils/inference"
 import { relations, sql } from "drizzle-orm"
 import {
   boolean,
@@ -162,7 +167,9 @@ export type HarnessAccountScope = {
 export type HarnessAccountRoute = HarnessAccountScope & {
   provider: "claude" | "chatgpt"
   source: "subscription" | "api"
-  apiBilling?: "lor" | "byok"
+  // Which wallet an API-billed route spends; a saved provider's ID for
+  // Bedrock or Azure OpenAI.
+  apiBilling?: HarnessApiBilling
   accountId: string | null
 }
 
@@ -171,8 +178,8 @@ export type HarnessAccountRoute = HarnessAccountScope & {
 export type HarnessSettings = {
   defaultHarness: "pi" | "claude_code" | "codex"
   apiModel: string | null
-  claudeApiBilling: "lor" | "byok"
-  codexApiBilling: "lor" | "byok"
+  claudeApiBilling: ClaudeApiBilling
+  codexApiBilling: CodexApiBilling
   claudeAccountId: string | null
   codexAccountId: string | null
   claudeUseSubscriptions: boolean

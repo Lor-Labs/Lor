@@ -2,8 +2,15 @@ import { AnthropicLogo } from "@repo/ui/components/logos/anthropic"
 import { GoogleLogo } from "@repo/ui/components/logos/google"
 import { OpenAILogo } from "@repo/ui/components/logos/openai"
 import { cn } from "@repo/ui/lib/utils"
-import { type KeyProvider, modelPayerLabel } from "@repo/utils/inference"
+import {
+  type KeyProvider,
+  modelPayerLabel,
+  sessionPayerLabel,
+} from "@repo/utils/inference"
 import type { ComponentType } from "react"
+import { LorHuddle } from "@/components/lor-huddle"
+import { HarnessLogo } from "@/components/session/harness-logo"
+import type { SessionHarness } from "@/components/session/harness-picker"
 import { AiProviderLogo } from "@/components/workspace/ai-provider-meta"
 
 // Shared looks for model pickers (LOR-182): who pays for a model (a
@@ -23,13 +30,9 @@ export function PayerLogo({
         className={cn("size-3.5", className)}
       />
     )
-  return (
-    <img
-      src="/lor-mark.svg"
-      alt=""
-      className={cn("size-3.5 shrink-0 object-contain", className)}
-    />
-  )
+  // Drawn a notch larger than its box: three of them at a provider logo's
+  // size read as a smudge.
+  return <LorHuddle className={cn("size-3.5 scale-125", className)} />
 }
 
 const PAYER_CAPTION = {
@@ -38,25 +41,37 @@ const PAYER_CAPTION = {
 }
 
 // A picker section's header: the payer's logo and name, and what it costs
-// the team. Sticky, so it stays in view down a long list.
+// the team. Sticky, so it stays in view down a long list. `harness`: a
+// coding agent's picker, where no key means the person's own plan; its
+// label says whose money it is ("Your Claude plan", "Team AWS Bedrock"),
+// so it takes no caption in that narrow list.
 export function PayerHeader({
   keyProvider,
+  harness = "pi",
   count,
 }: {
   keyProvider: KeyProvider | null
+  harness?: SessionHarness
   count?: number
 }) {
+  const coding = harness !== "pi"
   return (
     <div className="sticky top-0 z-10 flex items-center gap-2 bg-popover px-2 pt-2 pb-1.5">
       <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border/70 bg-background">
-        <PayerLogo keyProvider={keyProvider} className="size-3" />
+        {coding && !keyProvider ? (
+          <HarnessLogo harness={harness} className="size-3" />
+        ) : (
+          <PayerLogo keyProvider={keyProvider} className="size-3" />
+        )}
       </span>
-      <span className="font-medium text-foreground text-xs">
-        {modelPayerLabel(keyProvider)}
+      <span className="min-w-0 truncate font-medium text-foreground text-xs">
+        {sessionPayerLabel(harness, keyProvider)}
       </span>
-      <span className="min-w-0 truncate text-muted-foreground text-xs">
-        {keyProvider ? PAYER_CAPTION.key : PAYER_CAPTION.lor}
-      </span>
+      {!coding && (
+        <span className="min-w-0 truncate text-muted-foreground text-xs">
+          {keyProvider ? PAYER_CAPTION.key : PAYER_CAPTION.lor}
+        </span>
+      )}
       {count !== undefined && (
         <span className="ml-auto shrink-0 text-muted-foreground/70 text-xs tabular-nums">
           {count}

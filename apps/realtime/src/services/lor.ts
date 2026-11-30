@@ -10,6 +10,7 @@ import {
   schema,
 } from "@repo/db"
 import { assertHostedHarness } from "@repo/db/queries/beta-access"
+import { harnessKeyPickPays } from "@repo/db/queries/inference"
 import { hasPersonalAccount } from "@repo/db/queries/personal-accounts"
 import { env } from "@repo/env/server"
 import { allowedCodeRepo, isSafeBranch } from "@repo/lor/code-repo"
@@ -124,7 +125,8 @@ async function codeStartFor(
       )
     : undefined
   // On the starter's own Claude subscription or ChatGPT plan
-  // (code-sessions-runbook.md chunks 7 and 8f).
+  // (code-sessions-runbook.md chunks 7 and 8f), unless the model they picked
+  // is one a workspace AI provider pays for (LOR-190).
   const claudeCode = payload.harness === "claude_code"
   if (!code) {
     throw new Error(
@@ -132,6 +134,7 @@ async function codeStartFor(
     )
   }
   if (
+    !(await harnessKeyPickPays(workspaceId, payload.harness, payload.model)) &&
     !(await hasPersonalAccount(senderId, claudeCode ? "claude" : "chatgpt"))
   ) {
     throw new Error(

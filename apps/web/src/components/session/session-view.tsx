@@ -64,6 +64,7 @@ import { useRightSidebar } from "@/components/sidebar/right-panel/right-sidebar-
 import type { SessionPanelView } from "@/components/sidebar/right-panel/right-sidebar-types"
 import { RightPanelToggle } from "@/components/sidebar/sidebar-toggle"
 import { TypewriterText } from "@/components/ui/typewriter-text"
+import { agentModelsQueryOptions } from "@/hooks/use-agent-models"
 import {
   type AgentSessionDetail,
   prefetchSession,
@@ -383,8 +384,13 @@ function SessionConversation({
   const [renaming, setRenaming] = useState(false)
   // Claude Code and Codex answer only messages from people with their own
   // Claude subscription or ChatGPT plan; the server sends the rest to the
-  // session's people (code-sessions-runbook.md chunks 7 and 8f).
+  // session's people (code-sessions-runbook.md chunks 7 and 8f). With no
+  // plan, the composer offers only models a workspace AI provider pays for
+  // (LOR-190), and those are answered.
   const { data: accounts } = usePersonalAccounts()
+  const models = useQuery(
+    agentModelsQueryOptions(session.harness, workspaceSlug)
+  )
   const [connecting, setConnecting] = useState(false)
   const harnessEnabled = isHarnessEnabled(session.harness)
   const subscription =
@@ -397,7 +403,9 @@ function SessionConversation({
     harnessEnabled &&
     !session.archivedAt &&
     subscription !== undefined &&
-    subscription.account == null
+    subscription.account == null &&
+    !models.isPending &&
+    !models.data?.models.some((model) => model.keyProvider !== null)
 
   return (
     <SessionAgentProvider harness={session.harness}>

@@ -377,15 +377,11 @@ export function ThreadView({
   const { data: accounts } = usePersonalAccounts(subscriptionHarness !== null)
   const subscription =
     subscriptionHarness === "codex" ? accounts?.chatgpt : accounts?.claude
-  const withoutSubscription =
+  const withoutPlan =
     subscriptionHarness !== null &&
     !lorSession?.archivedAt &&
     subscription !== undefined &&
     subscription.account == null
-  // The session's agent answers this person's messages, which carry the
-  // model, effort and fast mode picked in the composer.
-  const agentAnswers =
-    Boolean(lorSession) && harnessEnabled && !withoutSubscription
   // The session's newest run seeds its picker on a device that never picked
   // here (LOR-160).
   const lastRun = thread.messages.find(
@@ -416,6 +412,16 @@ export function ThreadView({
     enabled: Boolean(lorSession),
     scope: modelScope,
   })
+  // With no plan, the picker offers only models a workspace AI provider pays
+  // for (LOR-190), and those are answered. Unknown while the models load.
+  const withoutSubscription =
+    withoutPlan &&
+    (modelChoice.catalog !== undefined || modelChoice.catalogFailed) &&
+    !modelChoice.catalog?.models.some((model) => model.keyProvider !== null)
+  // The session's agent answers this person's messages, which carry the
+  // model, effort and fast mode picked in the composer.
+  const agentAnswers =
+    Boolean(lorSession) && harnessEnabled && !withoutSubscription
   // A Claude Code turn also carries the mode picked beside the model.
   const claudeCode = lorSession?.harness === "claude_code"
   const claudeCodeMode = useClaudeCodeMode()

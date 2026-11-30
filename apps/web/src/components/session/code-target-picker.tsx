@@ -382,8 +382,10 @@ function CodeNote({ children }: { children: ReactNode }) {
 
 // The repo list is refused when GitHub isn't connected or Clone repository is
 // off here; the workspace's connectors tell which. An admin connects from
-// here, and GitHub's setup page comes back to this page. Compact (a settings
-// row whose label already says Repository): the Connect button alone.
+// here, and GitHub's setup page comes back to this page. In the New session
+// strip the Connect button leads, where the repository picker will be.
+// Compact (a settings row whose label already says Repository): the Connect
+// button alone, at the row's end.
 function GithubSetupNote({
   workspaceSlug,
   compact,
@@ -424,7 +426,7 @@ function GithubSetupNote({
         <Button
           size="xs"
           variant="outline"
-          className="ml-auto"
+          className={compact ? "ml-auto" : undefined}
           onClick={() => void refetch()}
         >
           Retry
@@ -446,13 +448,11 @@ function GithubSetupNote({
   }
   return (
     <>
-      {!compact && (
-        <CodeNote>Code sessions work in a GitHub repository</CodeNote>
-      )}
       <Button
         size="xs"
         variant="outline"
-        className="ml-auto"
+        // gap-1.5: the icon sits as far from its label as the pickers' do.
+        className={compact ? "ml-auto" : "gap-1.5"}
         loading={starting}
         onClick={async () => {
           setStarting(true)
@@ -467,6 +467,11 @@ function GithubSetupNote({
         <GitHubLogo className="size-3.5" />
         Connect GitHub
       </Button>
+      {!compact && (
+        <span className="min-w-0 truncate ps-1 text-muted-foreground">
+          Code sessions work in a GitHub repository
+        </span>
+      )}
     </>
   )
 }

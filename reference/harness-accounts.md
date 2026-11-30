@@ -21,6 +21,11 @@ says a direct channel request or channel inference uses a subscription, read
 Changed 2026-11-28: one resolver picks every new code session's harness and
 payer, and a new code session never runs on Pi (see "Code session payer").
 
+Changed 2026-11-30 (LOR-190): Claude Code also runs on the workspace's AWS
+Bedrock and Codex on its Azure OpenAI, from an agent's Runs tab or from a
+session's model pick (see "Cloud providers for coding agents"). Built, not
+tried against a live provider. No schema change.
+
 ## Code session payer
 
 `resolveCodeSessionPayer` (`packages/lor/src/code-session-payer.ts`) decides
@@ -34,8 +39,9 @@ in one, in this order:
    account moves on. A plan at its usage limit refuses; the work never moves
    to another plan or payer.
 2. **The agent's Runs policy.** Its subscription accounts when an admin chose
-   subscription billing, else the workspace's provider API key when the agent
-   bills that coding agent to it and the key exists.
+   subscription billing, else the saved AI provider the agent bills that
+   coding agent to (its API key, AWS Bedrock for Claude Code, Azure OpenAI
+   for Codex), when that provider exists and the coding agent can use it.
 3. **Lor credits.** The real Claude Code or Codex harness with inference
    through the AI Gateway (`apiBilling: "lor"`), when `checkCredits` allows.
 4. **Refusal.** An error that says what to set up (Linked accounts, the
@@ -61,6 +67,71 @@ whom the inbox classifier read as meant for it (`agent_inbox.inferred`) is the
 requester, whether or not they linked a plan. Thread chatter the agent only
 overhears, bots and automation are not.
 
+## Cloud providers for coding agents
+
+LOR-190, 2026-11-30. Scope decided by Jacob: AWS Bedrock for Claude Code and
+Azure OpenAI for Codex. Not built: Claude on Azure (Microsoft Foundry),
+Vertex AI, Bedrock for Codex, and an OpenCode harness (LOR-196, backlog).
+
+`HARNESS_KEY_PROVIDERS` (`packages/utils/src/inference.ts`) lists what each
+coding agent can run on: Claude Code on `anthropic` or `amazon-bedrock`, Codex
+on `openai` or `azure`. Two things choose one:
+
+- **An agent's Runs tab.** `agent_harness_settings.claude_api_billing` and
+  `codex_api_billing` hold `lor`, `byok` (the plain API key) or the provider's
+  ID (`amazon-bedrock`, `azure`). They are plain text columns, so the new
+  values need no `db:push`. The run's pinned route carries the same value
+  (`HarnessAccountRoute.apiBilling`). Each coding agent has three payer
+  cards: Lor credits, the workspace's own AI provider, an agent subscription.
+  The provider card (`ProviderPayer` in `agent-runs.tsx`) offers only saved
+  providers that can run the coding agent (`keyProviders` in the AI accounts
+  response): it is that provider's card when one is set up, has a switch
+  when several are, and opens AI providers when none is.
+- **A session's model pick.** The composer lists each usable saved provider's
+  models after the person's own plan's (`agentModelCatalog`), with IDs like
+  `key:amazon-bedrock/us.anthropic.claude-opus-5-5`. The pick decides the
+  payer: realtime lets such a message start or drive a session with no linked
+  plan (`harnessKeyPickPays`), and the worker routes the turn to the
+  workspace's provider instead of the sender's plan (`harnessKeyPick` in
+  `lor-respond.ts`). A person with no linked plan is offered only these
+  models. A pinned route (a retry, a paused turn, a session an agent started)
+  still wins over the pick. The picker groups models by who pays, "Your
+  Claude plan" then "Team AWS Bedrock" (`sessionPayerLabel`), and keeps each
+  provider's list short (`harnessKeyOptions` in `model-catalog.ts`): a Claude
+  provider lists each line's two newest versions once (the alias, not its
+  dated snapshot; on Bedrock the region's nearest geography), an OpenAI key
+  the models Codex itself lists, Azure its deployments. A provider still
+  runs any model it has when the turn names it.
+
+How each runs (`harnessApiFunding` and `harnessApiConnection` in
+`packages/lor/src/byok.ts`):
+
+- **Claude Code on Bedrock.** `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION` and
+  `AWS_BEARER_TOKEN_BEDROCK` set to the placeholder; the sandbox proxy fills
+  the Bedrock API key in on `bedrock-runtime.<region>.amazonaws.com`. Only a
+  Bedrock API key works: an IAM access key signs requests in-process, which
+  the proxy cannot do, so that setup is refused with a message
+  (`harnessKeyProblem`). Models are the region's Claude inference profiles.
+  Other Claude Code routes blank the Bedrock switch, because a turn after a
+  paused one runs in the paused turn's bridge process and inherits its env.
+- **Codex on Azure OpenAI.** The adapter's custom Responses provider with the
+  resource's `/openai/v1` base URL and the deployment's name as the model.
+  Only deployments of Responses API models are offered.
+
+A provider with no model its coding agent can run (an Azure OpenAI with no
+deployment of a Responses API model) counts as unusable, like Bedrock on an
+IAM access key (`harnessKeyUnusable` in `byok.ts`): the Runs tab does not
+offer it and refuses to save it, and the code session payer skips it for the
+next payer. The key is read as it is now, so a later edit is covered.
+
+A key-paid turn is billed like Lor's own agent on a workspace key: the
+platform fee on the pinned catalog model's list price, from the shared pool.
+
+Owed before relying on it: a live turn on each provider (the proxy filling
+the key in on AWS and Azure hosts, Bedrock's event stream through the proxy,
+Codex with a deployment name it has no built-in metadata for), and a switch
+of payer mid-session in both directions.
+
 ## Settings
 
 - **Settings → Linked accounts** connects multiple named Claude Code and Codex
@@ -79,8 +150,9 @@ overhears, bots and automation are not.
   model, which takes `channel:update`. It selects what the agent runs on for
   its own turns and the sessions it starts (Lor, Claude Code or Codex), its
   model, and separate Claude Code/Codex billing choices. API billing defaults
-  to Lor credits; workspace API keys are configured in AI providers, and a model
-  one of them pays for can be the agent's model.
+  to Lor credits; workspace providers (API keys, AWS Bedrock, Azure OpenAI)
+  are configured in AI providers, and a model one of them pays for can be the
+  agent's model.
 - Accounts connected for agents belong to one workspace, and each agent picks
   its own. Linking one does not enable it: an admin explicitly selects
   subscription billing on an agent. Provider terms still apply; a connected

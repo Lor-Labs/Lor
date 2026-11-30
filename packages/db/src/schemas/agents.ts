@@ -122,10 +122,18 @@ export const agentHarnessSettings = pgTable(
     })
       .notNull()
       .default("pi"),
-    claudeApiBilling: text("claude_api_billing", { enum: ["lor", "byok"] })
+    // Lor credits, the plain API key ("byok") or another saved AI provider
+    // (Bedrock for Claude Code, Azure OpenAI for Codex): HARNESS_API_BILLING
+    // in @repo/utils/inference. Plain text columns, so a new value needs no
+    // db:push.
+    claudeApiBilling: text("claude_api_billing", {
+      enum: ["lor", "byok", "amazon-bedrock"],
+    })
       .notNull()
       .default("lor"),
-    codexApiBilling: text("codex_api_billing", { enum: ["lor", "byok"] })
+    codexApiBilling: text("codex_api_billing", {
+      enum: ["lor", "byok", "azure"],
+    })
       .notNull()
       .default("lor"),
     claudeAccountId: uuid("claude_account_id"),

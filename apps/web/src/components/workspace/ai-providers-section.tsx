@@ -54,6 +54,8 @@ export function AiProvidersSection({
   const onChange = (next: AiProvidersData) => {
     client.setQueryData(queryKey, next)
     void client.invalidateQueries({ queryKey: ["agent-models"] })
+    // An agent's Runs tab lists the providers its code sessions can use.
+    void client.invalidateQueries({ queryKey: ["ai-accounts"] })
   }
   // Removals can overlap across rows, so each refetches instead of applying
   // its own (possibly older) snapshot.
@@ -61,6 +63,7 @@ export function AiProvidersSection({
     Promise.all([
       client.invalidateQueries({ queryKey }),
       client.invalidateQueries({ queryKey: ["agent-models"] }),
+      client.invalidateQueries({ queryKey: ["ai-accounts"] }),
     ])
   const openDialog = (provider: KeyProvider) => {
     setShown(provider)

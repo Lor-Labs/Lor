@@ -1,5 +1,5 @@
 import { checkCredits } from "@repo/billing"
-import { workspaceInferenceKeyId } from "@repo/db/queries/inference"
+import { workspaceInferenceKeyRef } from "@repo/db/queries/inference"
 import {
   getHarnessSettings,
   getPersonalHarnessSettings,
@@ -15,12 +15,18 @@ import {
   isCodeSessionHarness,
   isHarnessEnabled,
 } from "@repo/utils/features"
+import {
+  harnessBillingProvider,
+  KEY_PROVIDER_PAYERS,
+} from "@repo/utils/inference"
+import { harnessKeyUnusable } from "./byok"
 
 // Who pays for a new code session and on which harness
 // (reference/harness-accounts.md, "Code session payer"): the requester's own
 // Claude Code or Codex plan, else the agent's Runs policy (its subscription
-// accounts or the workspace's provider key), else Lor credits through the AI
-// Gateway, else a refusal. Never Pi.
+// accounts or a saved AI provider: an API key, AWS Bedrock for Claude Code,
+// Azure OpenAI for Codex), else Lor credits through the AI Gateway, else a
+// refusal. Never Pi.
 
 export type CodeSessionPayer =
   | "requester"
@@ -35,10 +41,10 @@ export type CodeSessionRoute = {
 }
 
 export const CODE_SESSIONS_UNCONFIGURED =
-  "Code sessions aren't set up in this workspace, so none can start. Link a Claude Code or Codex account in Settings → Linked accounts, or ask an admin to set what this agent's code sessions run on (its settings → Runs: a subscription, a workspace API key in Workspace settings → AI providers, or Lor credits)."
+  "Code sessions aren't set up in this workspace, so none can start. Link a Claude Code or Codex account in Settings → Linked accounts, or ask an admin to set what this agent's code sessions run on (its settings → Runs: a subscription, a provider from Workspace settings → AI providers, or Lor credits)."
 
 const CREDITS_EMPTY =
-  "No code session can start: nobody's linked plan or workspace API key can pay for it, and the workspace is out of Lor credits. Link a Claude Code or Codex account in Settings → Linked accounts, add a workspace API key in Workspace settings → AI providers, or top up credits in Billing."
+  "No code session can start: nobody's linked plan or workspace AI provider can pay for it, and the workspace is out of Lor credits. Link a Claude Code or Codex account in Settings → Linked accounts, set up a provider in Workspace settings → AI providers, or top up credits in Billing."
 
 const PERSONAL_ONLY =
   "This code session must run on the asker's own plan, and they have no Claude Code or Codex account linked. Tell them to link one in Lor's Settings → Linked accounts, then ask again."
@@ -58,6 +64,18 @@ export const PAYER_LABELS: Record<CodeSessionPayer, string> = {
   agent_subscription: "the agent's own subscription",
   workspace_key: "the workspace's API key",
   lor_credits: "Lor credits",
+}
+
+// Who pays a route, as an agent is told it: a workspace key by its
+// provider's name ("the workspace's AWS Bedrock").
+export function payerLabel(route: CodeSessionRoute) {
+  const provider =
+    route.payer === "workspace_key"
+      ? harnessBillingProvider(route.harness, route.route.apiBilling)
+      : null
+  return provider
+    ? `the workspace's ${KEY_PROVIDER_PAYERS[provider]}`
+    : PAYER_LABELS[route.payer]
 }
 
 const providerOf = (harness: CodeSessionHarness) =>
@@ -147,24 +165,26 @@ export async function resolveCodeSessionPayer(args: {
         // usage limit or a DB failure must not move the session to credits.
         if (!(err instanceof HarnessAccountUnavailableError)) throw err
       }
-    } else if (
-      billing === "byok" &&
-      (await workspaceInferenceKeyId(
-        workspaceId,
-        claude ? "anthropic" : "openai"
-      ))
-    ) {
-      return {
-        harness,
-        route: {
-          ...scope,
-          provider,
-          source: "api",
-          accountId: null,
-          apiBilling: "byok",
-        },
-        payer: "workspace_key",
-      }
+    } else {
+      // A saved provider that is gone, or that this coding agent can't use
+      // (Bedrock on IAM access keys, an Azure OpenAI with no Responses API
+      // deployment), moves on to the next payer.
+      const keyProvider = harnessBillingProvider(harness, billing)
+      const key = keyProvider
+        ? await workspaceInferenceKeyRef(workspaceId, keyProvider)
+        : null
+      if (key && !harnessKeyUnusable(key.config))
+        return {
+          harness,
+          route: {
+            ...scope,
+            provider,
+            source: "api",
+            accountId: null,
+            apiBilling: billing,
+          },
+          payer: "workspace_key",
+        }
     }
   }
 
@@ -190,5 +210,7 @@ export async function resolveCodeSessionPayer(args: {
 export function payerOfRoute(route: HarnessAccountRoute): CodeSessionPayer {
   if (route.source === "subscription")
     return route.userId ? "requester" : "agent_subscription"
-  return route.apiBilling === "byok" ? "workspace_key" : "lor_credits"
+  return route.apiBilling && route.apiBilling !== "lor"
+    ? "workspace_key"
+    : "lor_credits"
 }
