@@ -1,5 +1,4 @@
 import Archive02Icon from "@hugeicons/core-free-icons/Archive02Icon"
-import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon"
 import DiscordIcon from "@hugeicons/core-free-icons/DiscordIcon"
 import FilterHorizontalIcon from "@hugeicons/core-free-icons/FilterHorizontalIcon"
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon"
@@ -7,14 +6,9 @@ import PinIcon from "@hugeicons/core-free-icons/PinIcon"
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon"
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon"
 import SquareLock02Icon from "@hugeicons/core-free-icons/SquareLock02Icon"
-import ViewOffSlashIcon from "@hugeicons/core-free-icons/ViewOffSlashIcon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type {
-  AgentNeed,
-  ChannelActivity,
-  SidebarSession,
-} from "@repo/realtime-types"
+import type { AgentNeed, ChannelActivity } from "@repo/realtime-types"
 import { isOwnSession } from "@repo/realtime-types"
 import { router } from "expo-router"
 import { BottomSheet } from "heroui-native/bottom-sheet"
@@ -45,7 +39,6 @@ import { PressableRow } from "@/components/ui/pressable-row"
 import { PressableScale } from "@/components/ui/pressable-scale"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import { LorMark } from "@/components/voice/lor-window"
 import { useUnread } from "@/context/unread-context"
 import { useWorkspaceSessionUpdates } from "@/hooks/use-agent-session"
 import {
@@ -78,10 +71,8 @@ import {
 // The home tab's chats (reference/agents-and-chats.md, decisions 33, 35 and
 // 36): pinned first, then the rest by last message, each with its code
 // sessions under it. As web's sidebar chat list, with the phone's gestures:
-// swipe right pins, swipe left hides or mutes, and a long press opens the
-// chat's actions.
-
-const SESSIONS_ROW = "sessions"
+// swipe right pins, swipe left mutes, and a long press opens the chat's
+// actions.
 
 export function MentionBadge({ count }: { count: number }) {
   return (
@@ -107,9 +98,6 @@ export type ChatListProps = {
   onLongPressChat: (chat: Chat) => void
   onOpenNeed: (chat: Chat, need: AgentNeed) => void
   onPin: (chat: Chat) => void
-  onHide: (chat: Chat) => void
-  // Opens every session you follow, across chats.
-  onOpenSessions: () => void
 }
 
 export function ChatList({
@@ -123,14 +111,11 @@ export function ChatList({
   onLongPressChat,
   onOpenNeed,
   onPin,
-  onHide,
-  onOpenSessions,
 }: ChatListProps) {
   const { data: auth } = authClient.useSession()
   const me = auth?.user.id
   const agentsById = useAgentsById(workspaceSlug)
-  const { data: activity, isError: activityFailed } =
-    useWorkspaceActivity(workspaceId)
+  const { data: activity } = useWorkspaceActivity(workspaceId)
   useWorkspaceSessionUpdates(workspaceId)
   const [openedId, setOpenedId] = useOpenedRow()
   const { getMute } = useChannelMutes()
@@ -193,7 +178,6 @@ export function ChatList({
           onOpenChat(opened)
         }}
         onOpenNeed={onOpenNeed}
-        onHide={onHide}
         onPin={onPin}
         onPromptMute={promptMute}
         onSwipeStart={(methods) => {
@@ -238,16 +222,6 @@ export function ChatList({
     <Animated.View entering={SWAP_ENTER}>
       <LayoutAnimationConfig skipEntering>
         <View className="pb-seven">
-          {allSessions.length > 0 || activityFailed ? (
-            <SessionsSummaryRow
-              onPress={() => {
-                setOpenedId(SESSIONS_ROW)
-                onOpenSessions()
-              }}
-              selected={openedId === SESSIONS_ROW}
-              sessions={allSessions}
-            />
-          ) : null}
           {pinned.length > 0 ? (
             <SectionLabel action={filterButton} title="Pinned" />
           ) : null}
@@ -347,7 +321,6 @@ type ChatRowProps = {
   onLongPress: (chat: Chat) => void
   onOpenNeed: (chat: Chat, need: AgentNeed) => void
   onPin: (chat: Chat) => void
-  onHide: (chat: Chat) => void
   onSwipeStart: (methods: SwipeableMethods) => void
 }
 
@@ -363,7 +336,6 @@ const ChatRow = memo(function ChatRow({
   onLongPress,
   onOpenNeed,
   onPin,
-  onHide,
   onSwipeStart,
 }: ChatRowProps) {
   const [muted, accent, warning] = useThemeColor(["muted", "accent", "warning"])
@@ -373,7 +345,7 @@ const ChatRow = memo(function ChatRow({
 
   // Greyed while the list shows archived chats: nothing in it is unread,
   // pinned or running. A Discord channel is read in Discord, so it has no
-  // unread, pin, hide or mute of its own here.
+  // unread, pin or mute of its own here.
   const archived = Boolean(chat.archivedAt)
   const place = chat.place
   const quiet = archived || Boolean(place)
@@ -449,10 +421,7 @@ const ChatRow = memo(function ChatRow({
         { name: "longpress", label: "Chat actions" },
         ...(quiet
           ? []
-          : [
-              { name: "pin", label: chat.pinnedAt ? "Unpin" : "Pin" },
-              { name: "hide", label: "Hide" },
-            ]),
+          : [{ name: "pin", label: chat.pinnedAt ? "Unpin" : "Pin" }]),
       ]}
       accessibilityLabel={label}
       accessibilityRole="button"
@@ -464,7 +433,6 @@ const ChatRow = memo(function ChatRow({
         if (action === "activate") onOpen(chat)
         else if (action === "longpress") onLongPress(chat)
         else if (action === "pin") onPin(chat)
-        else if (action === "hide") onHide(chat)
       }}
       onLongPress={() => {
         triggerHaptic("medium")
@@ -652,28 +620,14 @@ const ChatRow = memo(function ChatRow({
         />
       )}
       renderRightActions={(progress) => (
-        <View className="flex-row">
-          <SwipeAction
-            color={muted}
-            icon={NotificationOff01Icon}
-            label={mute ? "Unmute" : "Mute"}
-            onPress={pressMute}
-            progress={progress}
-            side="right"
-          />
-          <SwipeAction
-            color="#3f3f46"
-            icon={ViewOffSlashIcon}
-            label="Hide"
-            onPress={() => {
-              triggerHaptic("medium")
-              swipeable.current?.close()
-              onHide(chat)
-            }}
-            progress={progress}
-            side="right"
-          />
-        </View>
+        <SwipeAction
+          color={muted}
+          icon={NotificationOff01Icon}
+          label={mute ? "Unmute" : "Mute"}
+          onPress={pressMute}
+          progress={progress}
+          side="right"
+        />
       )}
       rightThreshold={ACTION_WIDTH * 0.6}
     >
@@ -776,61 +730,6 @@ function NewSessionButton() {
     >
       <HugeiconsIcon color={muted} icon={PlusSignIcon} size={17} />
     </PressableScale>
-  )
-}
-
-// Every session you follow, in one place, with what needs you beside it.
-function SessionsSummaryRow({
-  sessions,
-  onPress,
-  selected,
-}: {
-  sessions: SidebarSession[]
-  onPress: () => void
-  selected: boolean
-}) {
-  const muted = useThemeColor("muted")
-  const needsYou = sessions.filter((s) => s.state === "needs_you").length
-  const running = sessions.filter((s) => s.state === "running").length
-  const unread = sessions.filter((s) => s.state === "unread").length
-  const summary = [
-    needsYou > 0 ? `${needsYou} need${needsYou === 1 ? "s" : ""} you` : null,
-    running > 0 ? `${running} working` : null,
-    unread > 0 ? `${unread} unread` : null,
-  ].filter(Boolean)
-
-  return (
-    <Animated.View className="mb-one" layout={LIST_REFLOW}>
-      <PressableRow
-        accessibilityHint="Opens your sessions across every chat"
-        accessibilityLabel={`Sessions${summary.length > 0 ? `, ${summary.join(", ")}` : ""}`}
-        accessibilityRole="button"
-        className="min-h-12 flex-row items-center gap-three rounded-lor-md px-three"
-        onPress={onPress}
-        selected={selected}
-      >
-        <View className="size-8 items-center justify-center rounded-full bg-surface-secondary">
-          <LorMark size={17} />
-        </View>
-        <Text
-          className="min-w-0 flex-1 text-[16px] font-semibold tracking-[-0.2px] text-foreground"
-          numberOfLines={1}
-        >
-          Sessions
-        </Text>
-        {needsYou > 0 ? <SessionStateIndicator state="needs_you" /> : null}
-        {running > 0 ? <SessionStateIndicator state="running" /> : null}
-        {needsYou === 0 && running === 0 && unread > 0 ? (
-          <SessionStateIndicator state="unread" />
-        ) : null}
-        <HugeiconsIcon
-          color={muted}
-          icon={ArrowRight01Icon}
-          size={15}
-          strokeWidth={2}
-        />
-      </PressableRow>
-    </Animated.View>
   )
 }
 

@@ -81,7 +81,7 @@ export function ThreadSubscribers({
                 >
                   <AgentCreature
                     creature={agentCreature(agent)}
-                    size={20}
+                    size={24}
                     still
                   />
                 </View>
@@ -308,7 +308,7 @@ function SubscribersSheet({
                             creature={agentCreature(
                               agentsById.get(person.id) as WorkspaceAgent
                             )}
-                            size={24}
+                            size={32}
                             still
                           />
                         </View>

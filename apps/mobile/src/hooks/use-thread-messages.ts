@@ -458,7 +458,7 @@ export function useThreadMessages({
         const withoutOptimistic = message.nonce
           ? removeMessage(current, message.nonce)
           : current
-        return mergeMessages([received], withoutOptimistic)
+        return mergeMessages(withoutOptimistic, [received])
       })
       if (!alreadyExists) setTotalReplyCount((current) => current + 1)
     }

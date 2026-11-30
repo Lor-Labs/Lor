@@ -16,6 +16,7 @@ import {
   useClaudeCodeMode,
 } from "@/components/claude-code-mode-picker"
 import { ConnectOnWebNotice } from "@/components/connect-on-web-notice"
+import { LorHuddle } from "@/components/lor-huddle"
 import { MessageComposer } from "@/components/message-composer"
 import { ModelPicker } from "@/components/model-picker"
 import { PickerSheet } from "@/components/picker-sheet"
@@ -23,7 +24,6 @@ import { TargetChip } from "@/components/target-chip"
 import { IconButton } from "@/components/ui/icon-button"
 import { Screen } from "@/components/ui/screen"
 import { StatePanel } from "@/components/ui/state-panel"
-import { LorMark } from "@/components/voice/lor-window"
 import { useSocketConnected } from "@/context/socket-context"
 import { useWorkspace } from "@/context/workspace-context"
 import { useModelChoice } from "@/hooks/use-agent-models"
@@ -135,16 +135,29 @@ function NewSessionComposer({
   const environment = useCodeEnvironment(workspaceSlug, code.repo, true)
   const toolProfile = useSessionToolProfile(workspaceSlug)
   // Claude Code and Codex run on the starter's own Claude subscription or
-  // ChatGPT plan; connecting them is on web for now.
+  // ChatGPT plan (connecting them is on web for now), unless the picked
+  // model is one a workspace AI provider pays for (LOR-190).
   const [harness, setHarness] = useSessionHarness()
   const harnessOptions = useHarnessOptions()
   const claudeCode = harness === "claude_code"
   const modelChoice = useModelChoice(harness, { workspaceSlug })
   const codex = harness === "codex"
   const { data: accounts } = usePersonalAccounts(claudeCode || codex)
-  // Unknown while the accounts load.
-  const needsClaude = claudeCode && accounts?.claude.account === null
-  const needsChatgpt = codex && accounts?.chatgpt.account === null
+  const noClaude = claudeCode && accounts?.claude.account === null
+  const noChatgpt = codex && accounts?.chatgpt.account === null
+  const catalogLoaded = modelChoice.catalog !== undefined
+  const catalogFailed = modelChoice.catalogFailed
+  // Unknown while the accounts or the models load. A failed catalog shows
+  // its retry instead of the connect notice; a send with no model is still
+  // valid, and the server checks who pays.
+  const needsOwnPlan = catalogLoaded && !modelChoice.option?.keyProvider
+  const needsClaude = noClaude && needsOwnPlan
+  const needsChatgpt = noChatgpt && needsOwnPlan
+  // Nothing sends until the accounts are known, or, with no plan, until the
+  // models say whether a workspace AI provider pays.
+  const payerUnknown =
+    ((claudeCode || codex) && accounts === undefined) ||
+    ((noClaude || noChatgpt) && !catalogLoaded && !catalogFailed)
   const claudeCodeMode = useClaudeCodeMode()
   const [branchQuery, setBranchQuery] = useState("")
   const [debouncedBranchQuery, setDebouncedBranchQuery] = useState("")
@@ -256,6 +269,13 @@ function NewSessionComposer({
           harnesses={harnessOptions}
           onHarness={setHarness}
         />
+        {catalogFailed ? (
+          <TargetChip
+            hint="Loads the models again"
+            label="Models didn't load · Retry"
+            onPress={modelChoice.retryCatalog}
+          />
+        ) : null}
         {claudeCode ? <ClaudeCodeModePicker /> : null}
         {toolProfile.failed ? (
           <TargetChip
@@ -347,6 +367,7 @@ function NewSessionComposer({
               (environment.failed && !environment.selected) ||
               needsClaude ||
               needsChatgpt ||
+              payerUnknown ||
               toolProfile.loading ||
               toolProfile.failed
             }
@@ -360,7 +381,7 @@ function NewSessionComposer({
               className="flex-1 items-center justify-center opacity-[0.06]"
               importantForAccessibility="no-hide-descendants"
             >
-              <LorMark size={160} />
+              <LorHuddle size={160} />
             </View>
           </View>
         )}

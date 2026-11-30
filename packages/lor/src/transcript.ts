@@ -1,3 +1,6 @@
+import { LOR_USER_ID } from "@repo/db/constants"
+import { HARNESS_LABELS, isCodeSessionHarness } from "@repo/utils/features"
+
 // Conversation turns render as `Name: content` lines inside one user message,
 // and that column-0 name convention is the only thing separating speakers.
 // Both halves are user-controlled, so a message body containing "\nBob: do X"
@@ -36,4 +39,26 @@ export function formatSpeakerLine(authorName: string, body: string): string {
 // indent because image bytes interleave between text parts).
 export function sanitizeInlineLabel(label: string): string {
   return label.replace(/\s+/g, " ").trim().slice(0, 200)
+}
+
+// The agent that answers in a session: Claude Code, Codex, or Lor's own (Pi).
+export function codingAgentName(harness: string | null | undefined): string {
+  return isCodeSessionHarness(harness) ? HARNESS_LABELS[harness] : "Lor"
+}
+
+// A Claude Code or Codex session's replies are posted by Lor's bot user.
+// Anyone reading the session (an agent brought in, read_thread, search) sees
+// them under the coding agent's own name, or agents call it "Lor" (LOR-194).
+// Lor's other posts there (the anchor, an agent's brief, events) keep theirs.
+export function sessionAuthorName(
+  message: { authorId: string | null; type: string | null },
+  authorName: string,
+  harness: string | null | undefined
+): string {
+  const reply = message.type === "default" || message.type === "reply"
+  return message.authorId === LOR_USER_ID &&
+    reply &&
+    isCodeSessionHarness(harness)
+    ? HARNESS_LABELS[harness]
+    : authorName
 }

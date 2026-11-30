@@ -194,15 +194,27 @@ function ReviewText({
   const [height, setHeight] = useState<number | null>(null)
   const [expanded, setExpanded] = useState(false)
   const long = height !== null && height > CLAMP_HEIGHT + CLAMP_SLACK
-  const folded = !expanded && (height === null || long)
+  // Native Markdown measures at most its box's max height, so the first
+  // reading, under the fold, is capped at the fold. Text that reaches it is
+  // laid out of flow, where nothing caps its height, and read again. Folding
+  // on the capped reading refolded the card on every layout (LOR-189).
+  const atFold = height !== null && Math.abs(height - CLAMP_HEIGHT) < 1
+  const folded = !expanded && (long || atFold)
   return (
     <View className="gap-two">
       {content ? (
         <View
           className="overflow-hidden"
-          style={folded ? { maxHeight: CLAMP_HEIGHT } : undefined}
+          style={
+            folded
+              ? { height: CLAMP_HEIGHT }
+              : height === null
+                ? { maxHeight: CLAMP_HEIGHT }
+                : undefined
+          }
         >
           <View
+            className={cn(folded && "absolute inset-x-0 top-0")}
             onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
           >
             <MessageProseContext.Provider value={prose}>
@@ -357,6 +369,8 @@ export function ReviewCard({ message }: { message: Message }) {
     data: review,
     isPending,
     isError,
+    isFetching,
+    refetch,
   } = useSessionReview(payload.sessionId, threadRootId)
   const fix = useFixWithLor(threadRootId, review?.pullRequest)
   const own = review?.reviews.find((item) => item.id === payload.reviewId)
@@ -440,9 +454,21 @@ export function ReviewCard({ message }: { message: Message }) {
             {isPending ? (
               <Skeleton className="m-three h-4 w-48" />
             ) : isError ? (
-              <Text className="p-three text-[13px] text-muted">
-                Couldn't load the review from GitHub
-              </Text>
+              <View className="flex-row items-center gap-two p-three">
+                <Text className="flex-1 text-[13px] text-muted">
+                  Couldn't load the review from GitHub
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={isFetching}
+                  onPress={() => void refetch()}
+                  hitSlop={8}
+                >
+                  <Text className="text-[13px] font-medium text-foreground">
+                    {isFetching ? "Retrying…" : "Retry"}
+                  </Text>
+                </Pressable>
+              </View>
             ) : !review ? (
               <Text className="p-three text-[13px] text-muted">
                 The pull request isn't available

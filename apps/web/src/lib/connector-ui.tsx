@@ -10,6 +10,7 @@ import { GitHubLogo } from "@repo/ui/components/logos/github"
 import { GranolaLogo } from "@repo/ui/components/logos/granola"
 import { LinearLogo } from "@repo/ui/components/logos/linear"
 import { NotionLogo } from "@repo/ui/components/logos/notion"
+import { RailwayLogo } from "@repo/ui/components/logos/railway"
 import { cn } from "@repo/ui/lib/utils"
 import type { ComponentType } from "react"
 import type { ConnectorKey } from "@/lib/api-types"
@@ -228,6 +229,20 @@ const CONNECTOR_UI: Record<ConnectorKey, ConnectorUI> = {
       "list_circleback_action_items",
     ],
     linkLabel: () => "Circleback",
+  },
+  railway: {
+    logo: RailwayLogo,
+    urlHost: CONNECTOR_URL_HOSTS.railway,
+    tools: [
+      "list_railway_projects",
+      "list_railway_services",
+      "list_railway_deployments",
+      "get_railway_logs",
+      "restart_railway_service",
+      "redeploy_railway_service",
+      "rollback_railway_deployment",
+    ],
+    linkLabel: () => "Railway",
   },
   // BYO inbound webhooks have no agent tools or URL host.
   webhook: {

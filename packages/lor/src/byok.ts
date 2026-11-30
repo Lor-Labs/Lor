@@ -17,17 +17,22 @@ import { createVertex } from "@ai-sdk/google-vertex"
 import { createOpenAI } from "@ai-sdk/openai"
 import {
   loadWorkspaceInferenceKey,
-  workspaceInferenceKeyId,
   workspaceInferenceKeyRef,
 } from "@repo/db/queries/inference"
 import { env } from "@repo/env/server"
 import {
-  type DirectKeyProvider,
+  BEDROCK_NEEDS_API_KEY,
+  HARNESS_KEY_PROVIDERS,
+  type HarnessApiBilling,
+  harnessBillingProvider,
+  harnessKeyPick,
+  harnessKeyProblem,
   type InferenceCredential,
   type InferenceFunding,
   type InferenceKeyConfig,
   KEY_PROVIDER_NAMES,
   KEY_PROVIDERS,
+  type KeyHarness,
   type KeyProvider,
   parseKeyModelId,
 } from "@repo/utils/inference"
@@ -57,6 +62,14 @@ function bedrockGeos(region: string) {
   return ["global"]
 }
 
+// How near a Bedrock model's geography is to a region (0: nearest, as
+// Claude Code picks its own prefix), so a picker lists each model once.
+export function bedrockGeoRank(region: string, id: string) {
+  const geos = bedrockGeos(region)
+  const at = geos.indexOf(BEDROCK_GEO.exec(id)?.[1] ?? "")
+  return at === -1 ? geos.length : at
+}
+
 // Bedrock models a region can call: its geography's inference profiles, plus
 // base model IDs that have no profile there (on-demand in-region models).
 function bedrockRegionModels(region: string) {
@@ -84,6 +97,88 @@ export function keyModels(config: InferenceKeyConfig) {
   if (config.provider === "amazon-bedrock")
     return bedrockRegionModels(config.region)
   return catalogModels(config.provider)
+}
+
+// The models a saved provider runs for a coding agent (LOR-190): Claude Code
+// only Bedrock's Claude models, Codex only the Azure deployments served over
+// the Responses API, the one wire format Codex speaks.
+export function harnessKeyModels(config: InferenceKeyConfig) {
+  const models = keyModels(config)
+  if (config.provider === "amazon-bedrock")
+    return models.filter((model) =>
+      model.id.replace(BEDROCK_GEO, "").startsWith("anthropic.claude-")
+    )
+  if (config.provider === "azure")
+    return models.filter((model) => model.api === "azure-openai-responses")
+  return models
+}
+
+// Why a saved provider can't pay for a coding agent, null when it can: the
+// key's own problem, or no model that coding agent runs (an Azure OpenAI
+// with no deployment of a Responses API model). One rule for the Runs tab,
+// saving it and the code session payer, read from the key as it is now, so a
+// later edit of the key is covered.
+export function harnessKeyUnusable(config: InferenceKeyConfig): string | null {
+  const problem = harnessKeyProblem(config)
+  if (problem || harnessKeyModels(config).length > 0) return problem
+  return config.provider === "azure"
+    ? "Codex needs an Azure OpenAI deployment of a Responses API model, and this workspace's Azure OpenAI has none. Add one in Workspace settings → AI providers."
+    : `The workspace's ${KEY_PROVIDER_NAMES[config.provider]} has no model this coding agent can run. Check Workspace settings → AI providers.`
+}
+
+// Whether a session's model pick runs on a saved provider instead of the
+// sender's own Claude or ChatGPT plan (LOR-190): a "key:…" pick for a
+// provider that coding agent can use, set up so it can pay, and running the
+// picked model, as harnessApiFunding will require.
+export async function harnessKeyPickPays(
+  workspaceId: string,
+  harness: string,
+  pick: string | null | undefined
+) {
+  const picked = harnessKeyPick(harness, pick)
+  if (!picked) return false
+  const key = await workspaceInferenceKeyRef(workspaceId, picked.provider)
+  return Boolean(
+    key &&
+      !harnessKeyUnusable(key.config) &&
+      harnessKeyModels(key.config).some((model) => model.id === picked.model)
+  )
+}
+
+// What a coding agent runs on a saved provider when the turn picked no model
+// of its own: the coding agent's default model in the provider's own form,
+// else Bedrock's newest Opus in the region's nearest geography, or Azure's
+// first deployment. A plain API key always runs the default.
+export function harnessKeyDefaultModel(
+  config: InferenceKeyConfig,
+  defaultModel: string
+): string | null {
+  const models = harnessKeyModels(config)
+  if (config.provider === "amazon-bedrock") {
+    const rank = (id: string) => bedrockGeoRank(config.region, id)
+    // "us.anthropic.claude-opus-4-6-v1" is "claude-opus-4-6": Bedrock adds a
+    // geography, a date and a version.
+    const name = (id: string) =>
+      id
+        .replace(BEDROCK_GEO, "")
+        .replace(/^anthropic\./, "")
+        .replace(/(-\d{8})?(-v\d+(:\d+)?)?$/, "")
+    const nearest = [...models].sort((a, b) => rank(a.id) - rank(b.id))
+    const opus = nearest.filter((model) => name(model.id).includes("opus"))
+    return (
+      nearest.find((model) => name(model.id) === defaultModel)?.id ??
+      opus.filter((model) => rank(model.id) === rank(opus[0]?.id ?? "")).at(-1)
+        ?.id ??
+      nearest[0]?.id ??
+      null
+    )
+  }
+  if (config.provider !== "azure") return defaultModel
+  return models.some((model) => model.id === defaultModel)
+    ? defaultModel
+    : (config.deployments.find((item) =>
+        models.some((model) => model.id === item.model)
+      )?.model ?? null)
 }
 
 // The workspace provider that pays for a "key:<provider>/<model>" composer
@@ -255,24 +350,52 @@ export const CLAUDE_API_DEFAULT_MODEL = LOR_MODEL.startsWith("anthropic/")
   ? LOR_MODEL.slice("anthropic/".length)
   : "claude-opus-5-5"
 
+// Who pays an API-billed Claude Code or Codex turn and the model it runs:
+// Lor credits through the AI Gateway, or the saved provider the billing
+// names. A "key:…" pick for that provider is the model; one it can't run is
+// refused rather than swapped, and any other pick runs the default.
 export async function harnessApiFunding(
   workspaceId: string,
-  provider: DirectKeyProvider,
-  billing: "lor" | "byok",
+  harness: KeyHarness,
+  billing: HarnessApiBilling,
   pick: string | undefined,
   defaultModel: string
 ): Promise<InferenceFunding> {
-  const raw = pick?.replace(/^(?:key:)?(?:anthropic|openai)\//, "")
-  const model = raw && isByokModel(provider, raw) ? raw : defaultModel
-  if (billing === "byok") {
-    const keyId = await workspaceInferenceKeyId(workspaceId, provider)
-    if (!keyId)
-      throw new InferenceConfigError(
-        `The workspace's ${KEY_PROVIDER_NAMES[provider]} API key is missing. Update Workspace settings → AI providers.`
-      )
-    return { source: "byok", keyId, provider, model }
+  const direct = HARNESS_KEY_PROVIDERS[harness][0]
+  const provider = harnessBillingProvider(harness, billing)
+  const bare = pick?.replace(/^(?:key:)?(?:anthropic|openai)\//, "")
+  if (!provider) {
+    const model = bare && isByokModel(direct, bare) ? bare : defaultModel
+    return { source: "lor", model: `${direct}/${model}` }
   }
-  return { source: "lor", model: `${provider}/${model}` }
+  const name = KEY_PROVIDER_NAMES[provider]
+  const key = await workspaceInferenceKeyRef(workspaceId, provider)
+  if (!key)
+    throw new InferenceConfigError(
+      `The workspace's ${name}${provider === direct ? " API key" : ""} is missing. Update Workspace settings → AI providers.`
+    )
+  const problem = harnessKeyUnusable(key.config)
+  if (problem) throw new InferenceConfigError(problem)
+  const models = harnessKeyModels(key.config)
+  const picked = pick ? parseKeyModelId(pick) : null
+  const wanted = picked
+    ? picked.provider === provider
+      ? picked.model
+      : null
+    : bare
+  const model =
+    wanted && models.some((item) => item.id === wanted)
+      ? wanted
+      : picked?.provider === provider
+        ? null
+        : harnessKeyDefaultModel(key.config, defaultModel)
+  if (!model)
+    throw new InferenceConfigError(
+      picked?.provider === provider
+        ? `The picked model isn't available on the workspace's ${name}. Pick another model, or check Workspace settings → AI providers.`
+        : `The workspace's ${name} has no model this coding agent can run. Check Workspace settings → AI providers.`
+    )
+  return { source: "byok", keyId: key.keyId, provider, model }
 }
 
 // The AI SDK model for turns outside Pi (channel agents, post-answer work).
@@ -329,24 +452,67 @@ export function nativeLanguageModel(
   }
 }
 
+// How an API-billed Claude Code or Codex turn reaches its model. `token` is
+// what the sandbox proxy fills in for the CLI's placeholder on `baseUrl`'s
+// host; `model` is what the CLI is told to run.
+export type HarnessApiConnection = {
+  token: string
+  // Lor's AI Gateway route (Lor credits).
+  gateway: boolean
+  baseUrl: string
+  model?: string
+  // Claude Code on AWS Bedrock, signed in with a Bedrock API key.
+  bedrock?: { region: string }
+}
+
 export function harnessApiConnection(
-  provider: DirectKeyProvider,
+  harness: KeyHarness,
   funding: InferenceFunding | undefined,
   native: Awaited<ReturnType<typeof nativeInference>> | null
-) {
-  const apiKey =
-    native?.credential.provider === "anthropic" ||
-    native?.credential.provider === "openai"
-      ? native.credential.apiKey
-      : null
-  return {
-    token: native ? (apiKey ?? "") : env.AI_GATEWAY_API_KEY,
-    gateway: !native,
-    baseUrl: native
-      ? provider === "anthropic"
-        ? "https://api.anthropic.com"
-        : "https://api.openai.com/v1"
-      : `${(env.AI_GATEWAY_BASE_URL ?? "https://ai-gateway.vercel.sh/v1").replace(/\/v1\/?$/, "").replace(/\/$/, "")}/${provider === "anthropic" ? "claude-code" : "codex/v1"}`,
-    model: native?.model ?? funding?.model,
+): HarnessApiConnection {
+  const claude = harness === "claude_code"
+  if (!native)
+    return {
+      token: env.AI_GATEWAY_API_KEY,
+      gateway: true,
+      baseUrl: `${(env.AI_GATEWAY_BASE_URL ?? "https://ai-gateway.vercel.sh/v1").replace(/\/v1\/?$/, "").replace(/\/$/, "")}/${claude ? "claude-code" : "codex/v1"}`,
+      model: funding?.model,
+    }
+  const credential = native.credential
+  const own = { gateway: false, model: native.model }
+  if (claude && credential.provider === "anthropic")
+    return {
+      ...own,
+      token: credential.apiKey,
+      baseUrl: "https://api.anthropic.com",
+    }
+  if (claude && credential.provider === "amazon-bedrock") {
+    if (credential.auth.method !== "api_key")
+      throw new InferenceConfigError(BEDROCK_NEEDS_API_KEY)
+    return {
+      ...own,
+      token: credential.auth.apiKey,
+      baseUrl: `https://bedrock-runtime.${credential.region}.amazonaws.com`,
+      bedrock: { region: credential.region },
+    }
   }
+  if (!claude && credential.provider === "openai")
+    return {
+      ...own,
+      token: credential.apiKey,
+      baseUrl: "https://api.openai.com/v1",
+    }
+  if (!claude && credential.provider === "azure")
+    return {
+      gateway: false,
+      token: credential.apiKey,
+      baseUrl: azureBaseUrl(credential.endpoint),
+      // Azure takes the deployment's name as the request's model.
+      model:
+        credential.deployments.find((item) => item.model === native.model)
+          ?.deployment ?? native.model,
+    }
+  throw new InferenceConfigError(
+    `${claude ? "Claude Code" : "Codex"} can't run on ${KEY_PROVIDER_NAMES[credential.provider]}. Pick another payer in the agent's settings → Runs.`
+  )
 }

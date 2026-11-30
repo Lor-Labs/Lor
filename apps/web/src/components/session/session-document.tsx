@@ -10,6 +10,7 @@ import {
 } from "@repo/ui/components/message-scroller"
 import { cn } from "@repo/ui/lib/utils"
 import { isHarnessEnabled } from "@repo/utils/features"
+import { takesLiveMessages } from "@repo/utils/lor"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   type DragEvent,
@@ -228,6 +229,21 @@ export function SessionDocument({
   })
   const { pendingLorMessage, queuedIds, queuedMessages, removeOptimistic } =
     lorRun
+  // Send now (LOR-137) is for the person whose turn Lor is on, since the
+  // turn runs on their plan, and where the harness takes a message mid-turn.
+  const turnStarterId = useMemo(() => {
+    const triggerId = pendingLorMessage?.lorTriggerMessageId
+    if (!triggerId) return undefined
+    const trigger =
+      rootMessage?.id === triggerId
+        ? rootMessage
+        : messages.find((message) => message.id === triggerId)
+    return trigger?.authorId
+  }, [pendingLorMessage?.lorTriggerMessageId, rootMessage, messages])
+  const canSendNow =
+    takesLiveMessages(harness) &&
+    currentUserId !== undefined &&
+    turnStarterId === currentUserId
   useEffect(() => {
     removeQueuedOptimisticRef.current = removeOptimistic
   }, [removeOptimistic])
@@ -454,8 +470,20 @@ export function SessionDocument({
   const [composerDraft, setComposerDraft] = useState<{
     id: string
     text: string
-    lines: true
+    lines?: true
+    stored?: true
   }>()
+  // Edit on a queued message: withdrawn already, its text goes back into
+  // the composer as it was written.
+  const editQueued = useStableCallback((message: Message) => {
+    if (!message.content) return
+    setComposerDraft({
+      id: crypto.randomUUID(),
+      text: message.content,
+      stored: true,
+    })
+    if (cover) onShowChat?.()
+  })
   useSessionComposerInbox(
     threadRootId,
     (text) => {
@@ -563,7 +591,9 @@ export function SessionDocument({
   const onComposerSend = useStableCallback(send)
   const onComposerStop = useStableCallback(lorRun.onStop)
   const onComposerSteer = useStableCallback(
-    lorRun.steering.steerLatestOwnMessage
+    canSendNow
+      ? lorRun.steering.sendLatestOwnMessageNow
+      : lorRun.steering.steerLatestOwnMessage
   )
   const onComposerDraftConsumed = useCallback(
     (id: string) =>
@@ -683,6 +713,9 @@ export function SessionDocument({
         currentUserId={currentUserId}
         pendingNonces={pendingNonces}
         onSteer={lorRun.steering.steerMessage}
+        onSendNow={lorRun.steering.sendMessageNow}
+        canSendNow={canSendNow}
+        onEdit={editQueued}
         steeringMessageId={lorRun.steering.steeringMessageId}
         variant="document"
       />
@@ -784,11 +817,15 @@ export function SessionDocument({
       />
       {header({ lorRunning: Boolean(pendingLorMessage), headingVisible })}
 
+      {/* Follow output only from the very end. The scroller resumes following
+      on any scroll that ends within this threshold, scrolling up included, so
+      with 64 a trackpad (a few px per event) could never leave the bottom
+      while a reply streamed (LOR-195). */}
       <MessageScrollerProvider
         key={threadRootId}
         autoScroll
         defaultScrollPosition="last-anchor"
-        scrollEdgeThreshold={64}
+        scrollEdgeThreshold={1}
         scrollPreviousItemPeek={64}
       >
         <MessageScrollerCommandBridge
@@ -801,12 +838,14 @@ export function SessionDocument({
             className={cn("flex min-h-0 flex-1 flex-col", cover && "invisible")}
           >
             <MessageScroller className="min-h-0 flex-1">
+              {/* Native scroll anchoring stays on: images and link previews
+              load after layout with no reserved height, and without it each
+              one above the reader pushed the transcript down (LOR-195). */}
               <MessageScrollerViewport
                 ref={scrollRef}
                 onPointerDown={scroll.onReaderPointerDown}
                 reconcileFollowOutput
                 followOutputThreshold={64}
-                className="[overflow-anchor:none]"
                 aria-label="Session messages"
               >
                 <MessageScrollerContent
@@ -854,12 +893,17 @@ export function SessionDocument({
                   {showInputLine && (
                     <div
                       ref={setInputLineElement}
-                      className="sticky bottom-0 z-30 bg-background pt-3"
+                      className="sticky bottom-0 z-30 bg-background pt-3 [overflow-anchor:none]"
                     >
                       {jumpToLatest("bottom-full mb-2")}
                       {composer}
                     </div>
                   )}
+                  {/* Marks the transcript's real end. The scroller measures it
+                  from its children's boxes, and the stuck input line's box
+                  sits at the viewport edge, so without this a reader the
+                  line's height above the end counted as at the end (LOR-195). */}
+                  {showInputLine && <div aria-hidden />}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
               {!showInputLine && jumpToLatest()}

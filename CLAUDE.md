@@ -146,6 +146,10 @@ Hosted beta permits Lor's own agent, Claude Code on the person's own Claude
 subscription (2026-10-29: beta teams bring their own Claude Code sub) and Codex
 on their own ChatGPT plan (2026-11-09); those turns never draw on the shared
 pool, and saved content remains readable after expiry. Enforced in `assertHostedHarness` (`packages/db/src/queries/beta-access.ts`).
+Claude Code also runs on the workspace's AWS Bedrock (a Bedrock API key only)
+and Codex on its Azure OpenAI, from an agent's Runs tab or a session's model
+pick, which decides the payer (LOR-190, built 2026-11-30, live QA owed, no
+`db:push`: `reference/harness-accounts.md`).
 `pnpm beta` manages policy/campaign records; `open`/`pause` change enrollment only.
 A purchase never starts a seat subscription or changes trial dates.
 
@@ -212,7 +216,10 @@ import. Keep its
 internal session core separate from Lor policy/UI; SDK publication is deferred.
 It covers only the main Lor loop's Pi conversion and shared foundation;
 built 2026-10-22 (as built: `reference/agent-harness.md`), with `db:push`,
-live QA and both evals still owed. Lor reads code with `clone_repo` in its
+live QA and both evals still owed. A Claude Code turn stays open while its background
+subagents, commands and monitors are due to report back (LOR-137, built
+2026-11-29, live QA owed: `reference/planned/code-sessions-runbook.md` 7h).
+Lor reads code with `clone_repo` in its
 session sandbox; the coding child agent is deleted and Lor never commits or
 opens PRs itself. Update its slices and gates as
 they land. Official provider adapters, Git checkpoints and fork/rewind remain
@@ -285,7 +292,7 @@ stay quiet. It
 needs `db:push` with the workers stopped, which first runs
 `agent-bot-users.ts` (a user per agent, earlier agent posts re-authored).
 The sidebar's chat list is built (decisions 33, 35 and 36): who is in a chat
-is its own `channel_member` rows, each with that person's pin and hide
+is its own `channel_member` rows, each with that person's pin
 (`packages/db/src/queries/chat-members.ts`, `apps/api/src/routes/v1/chats`,
 `apps/web/src/components/sidebar/chat-panel`); `db:push` moves an earlier
 `chat_member` table over (`chat-member-table.ts`) and, after the push, fills
@@ -329,7 +336,9 @@ nullable), for an agent in no chat too; an agent sets one up without being
 asked; and `create_loop` and `update_loop` are approval gate targets, off
 by default (`AGENT_LOOP_GATE_TOOLS`). A chat's
 group mentions are `@chat` and `@here`; `@everyone` and `@channel` are plain
-text (decision 47). Hiding a chat is each person's own; archiving is for
+text (decision 47). A person cannot hide a chat (removed 2026-11-30;
+`db:push`, after the deploy, drops `channel_member.hidden_at` with
+`chat-hide-removed.ts`); archiving is for
 everyone, from the chat's settings, and stops its agents there
 (`apps/api/src/lib/chat-archive.ts`, decision 52); unarchiving (Undo, or
 from the chat once the sidebar's archive icon shows archived chats)

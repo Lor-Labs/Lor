@@ -35,6 +35,11 @@ export function isCodeSessionHarness(
   return (CODE_SESSION_HARNESSES as readonly string[]).includes(harness ?? "")
 }
 
+export const HARNESS_LABELS: Record<CodeSessionHarness, string> = {
+  claude_code: "Claude Code",
+  codex: "Codex",
+}
+
 export function isHarnessAllowedInBeta(harness: string): boolean {
   return HOSTED_BETA_HARNESSES.includes(harness)
 }

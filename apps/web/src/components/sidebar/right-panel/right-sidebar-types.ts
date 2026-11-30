@@ -101,6 +101,17 @@ export type SessionBrowserSidebarView = {
   open?: { id: string; port: number; path: string }
 }
 
+// A code session's subagents and background tasks (LOR-137), beside the
+// session page. `focus` opens one of them: the call that started it.
+export type SessionAgentsSidebarView = {
+  type: "session-agents"
+  workspaceSlug: string
+  channelId: string
+  sessionId: string
+  threadRootId: string
+  focus?: string
+}
+
 // A session page's own panel views.
 export type SessionPanelView =
   | SessionWorkSidebarView
@@ -108,6 +119,7 @@ export type SessionPanelView =
   | SessionFilesSidebarView
   | SessionTerminalSidebarView
   | SessionBrowserSidebarView
+  | SessionAgentsSidebarView
 
 export type RightSidebarView =
   | WorkspaceMembersSidebarView
@@ -121,3 +133,4 @@ export type RightSidebarView =
   | SessionFilesSidebarView
   | SessionTerminalSidebarView
   | SessionBrowserSidebarView
+  | SessionAgentsSidebarView

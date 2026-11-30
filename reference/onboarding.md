@@ -808,6 +808,16 @@ on top, the step text under it, step dots and Back/Next at the bottom.
   The "Chat is for your team" step and its scene are gone; its point is a
   line in step 2. The "To Lor" switch left step 3, since the `session_reply`
   hint teaches it when it matters.
+
+  **A rewrite was tried and taken out, 2026-11-30 (Jacob: it needs a
+  session of its own).** Two versions were built on `lor/fernwick-62fd06`:
+  four steps on the chats-and-agents model (`3ea3703`), which he found
+  showed no new idea, then a five-step pitch, never committed. The dialog
+  and the phone's sheet are back as they were before both. His brief for
+  the redo: sell the dream of a shared workspace where agents work with the
+  team, each with its own computer, skills, memory, logins, inbox and
+  Claude Code, set on a Loop, and talked to here or in Slack and Discord.
+  The pitch attempt (a recording, stills and a patch) is on LOR-190.
 - `components/onboarding/how-lor-works-scenes.tsx` (new): three mockups that
   play once per step and hold the last frame (reduced motion shows the last
   frame): chat between people (replaced 2026-10-12 by the channel setup

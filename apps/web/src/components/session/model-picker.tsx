@@ -21,10 +21,10 @@ import {
 } from "@repo/ui/components/menu"
 import { cn } from "@repo/ui/lib/utils"
 import {
-  groupModelsByPayer,
+  groupSessionModels,
   KEY_PROVIDER_PAYERS,
   type KeyProvider,
-  modelPayerLabel,
+  sessionPayerLabel,
 } from "@repo/utils/inference"
 import { useQueries } from "@tanstack/react-query"
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
@@ -63,11 +63,13 @@ type ModelItem = {
 
 // One harness's models with one payer. Lor's list always splits into a group
 // per workspace key and one on Lor credits, each labelled, also while
-// searching, so the person sees who pays before picking (LOR-182). Claude
-// Code and Codex lists have one payer and no label.
+// searching, so the person sees who pays before picking (LOR-182). A Claude
+// Code or Codex list is labelled once a workspace provider pays for some of
+// its models (LOR-190): the person's own plan first, then each provider.
 type ModelGroup = {
   value: string
   label: string | null
+  harness: SessionHarness
   keyProvider: KeyProvider | null
   items: string[]
 }
@@ -122,10 +124,11 @@ export function ModelPicker({
     const models = catalogs[index]?.data?.models ?? []
     groupsOf.set(
       harness,
-      groupModelsByPayer(models).map(
+      groupSessionModels(harness, models).map(
         ({ keyProvider: payer, label, models: paid }) => ({
           value: `${harness}:${payer ?? "lor"}`,
-          label: harness === "pi" ? label : null,
+          label,
+          harness,
           keyProvider: payer,
           items: paid.map((model) => {
             const key = itemKey(harness, model.id)
@@ -140,7 +143,7 @@ export function ModelPicker({
                 model.description,
                 model.provider,
                 HARNESS_LABELS[harness],
-                harness === "pi" ? label : "",
+                label ?? "",
               ]
                 .join(" ")
                 .toLowerCase(),
@@ -214,9 +217,9 @@ export function ModelPicker({
             strokeWidth={2}
           />
         )}
-        {choice.harness === "pi" && choice.option && (
+        {(choice.harness === "pi" || keyProvider) && choice.option && (
           <span className="max-w-32 truncate text-muted-foreground/70">
-            {modelPayerLabel(keyProvider)}
+            {sessionPayerLabel(choice.harness, keyProvider)}
           </span>
         )}
         <HugeiconsIcon
@@ -296,7 +299,12 @@ export function ModelPicker({
                   >
                     {group.label && (
                       <ComboboxPrimitive.GroupLabel
-                        render={<PayerHeader keyProvider={group.keyProvider} />}
+                        render={
+                          <PayerHeader
+                            keyProvider={group.keyProvider}
+                            harness={group.harness}
+                          />
+                        }
                       />
                     )}
                     <ComboboxPrimitive.Collection>

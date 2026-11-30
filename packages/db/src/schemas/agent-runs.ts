@@ -280,6 +280,8 @@ export const agentRunQueue = pgTable(
     // step-0 snapshot). A takeover requeues consumed rows whose step never
     // checkpointed, so a crash can't drop a steered message.
     consumedAtStep: integer("consumed_at_step"),
+    // Refusal still awaiting confirmation when this attempt ended.
+    refundAttempt: integer("refund_attempt"),
   },
   (table) => [
     index("agent_run_queue_scopeKey_state_idx").on(table.scopeKey, table.state),

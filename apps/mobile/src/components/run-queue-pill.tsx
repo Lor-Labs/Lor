@@ -14,8 +14,10 @@ import type { Message } from "@/lib/api-types"
 import { toSearchPreviewText } from "@/lib/message-markdown"
 import { isOptimisticMessage } from "@/lib/messages"
 
-// Messages waiting while Lor works: each waits for the current answer unless
-// steered, which hands it to the active run at its next step. In a thread, a
+// Messages waiting while Lor works. Each waits for the current answer
+// unless it is sent now (the active run reads it at its next step, in the
+// reply it is writing) or interrupts (the run is stopped and answers it
+// next). In a thread, a
 // Codex-style card tucked behind the composer's input card (rendered via its
 // topAccessory slot; the negative bottom margin slides it under the opaque
 // card's rounded top edge). In a session document, waiting turns at the end
@@ -23,10 +25,18 @@ import { isOptimisticMessage } from "@/lib/messages"
 export function RunQueuePill({
   messages,
   currentUserId,
+  canSendNow = false,
+  onEdit,
   variant = "box",
 }: {
   messages: Message[]
   currentUserId: string | undefined
+  // Send now (LOR-137), for the viewer's own messages while the turn Lor is
+  // on is theirs and its harness takes a message mid-turn.
+  canSendNow?: boolean
+  // Edit: the viewer's own message leaves the queue and its text goes back
+  // into their composer, to reword or to drop.
+  onEdit?: (message: Message) => void
   variant?: "box" | "document"
 }) {
   if (messages.length === 0) return null
@@ -35,9 +45,11 @@ export function RunQueuePill({
       <View className="gap-one pb-two pt-three">
         {messages.map((message) => (
           <QueuedTurn
+            canSendNow={canSendNow && message.authorId === currentUserId}
             key={message.id}
             isOwn={message.authorId === currentUserId}
             message={message}
+            onEdit={onEdit}
           />
         ))}
       </View>
@@ -60,7 +72,9 @@ export function RunQueuePill({
 function useQueueActions(message: Message) {
   const socket = useSocket()
   const { toast } = useToast()
-  const [pending, setPending] = useState<"steer" | "remove" | null>(null)
+  const [pending, setPending] = useState<"steer" | "send" | "remove" | null>(
+    null
+  )
   // A just-sent row still carries its optimistic nonce id — the server
   // doesn't know it yet, so hold the actions until the created echo swaps in
   // the real id (milliseconds later).
@@ -72,20 +86,46 @@ function useQueueActions(message: Message) {
       const res = await api.v1.runs["queued-messages"][
         ":messageId"
       ].steer.$post({ param: { messageId: message.id } })
-      if (!res.ok) throw new Error()
-    } catch {
-      toast.show({ variant: "danger", label: "Couldn't steer this message" })
+      if (!res.ok) throw new Error(await refusal(res))
+    } catch (error) {
+      toast.show({
+        variant: "danger",
+        label: reason(error) ?? "Couldn't interrupt Lor with this message",
+      })
     } finally {
       setPending(null)
     }
   }
 
+  // Send now (LOR-137): the run that is already working reads the message
+  // at its next step. Nothing is stopped, so background subagents keep
+  // going. The routed event takes it out of the queue.
+  const sendNow = async () => {
+    setPending("send")
+    try {
+      const res = await api.v1.runs["queued-messages"][":messageId"][
+        "send-now"
+      ].$post({ param: { messageId: message.id } })
+      if (!res.ok) throw new Error(await refusal(res))
+    } catch (error) {
+      toast.show({
+        variant: "danger",
+        label: reason(error) ?? "Couldn't send this message now",
+      })
+    } finally {
+      setPending(null)
+    }
+  }
+
+  // Whether it was withdrawn and its delete confirmed: Edit puts the text
+  // back only then, so a message Lor already took, or one that could not be
+  // deleted and now stands in the transcript, is not sent twice.
   const remove = async () => {
     // Deleting needs the socket — withdrawing the queue row without the
     // delete would post the message instead of removing it.
     if (!socket) {
       toast.show({ variant: "danger", label: "Connection lost — try again" })
-      return
+      return false
     }
     setPending("remove")
     try {
@@ -95,27 +135,43 @@ function useQueueActions(message: Message) {
       const res = await api.v1.runs["queued-messages"][":messageId"].$delete({
         param: { messageId: message.id },
       })
-      if (!res.ok) throw new Error()
-      socket.emit(
-        "message:delete",
-        { channelId: message.channelId, messageId: message.id },
-        (result) => {
-          if (!result.ok) {
-            toast.show({
-              variant: "danger",
-              label: "Couldn't delete the queued message",
-            })
-          }
-        }
-      )
-    } catch {
-      toast.show({ variant: "danger", label: "Couldn't remove this message" })
+      if (!res.ok) throw new Error(await refusal(res))
+      const deleted = await socket
+        .timeout(12_000)
+        .emitWithAck("message:delete", {
+          channelId: message.channelId,
+          messageId: message.id,
+        })
+        .then(
+          (result) => result.ok,
+          () => false
+        )
+      if (!deleted) throw new Error("Couldn't delete the queued message")
+      return true
+    } catch (error) {
+      toast.show({
+        variant: "danger",
+        label: reason(error) ?? "Couldn't remove this message",
+      })
+      return false
     } finally {
       setPending(null)
     }
   }
 
-  return { pending, disabled, steer, remove }
+  return { pending, disabled, steer, sendNow, remove }
+}
+
+// Why the API refused ("Lor already picked this message up"), when it says.
+async function refusal(res: { json: () => Promise<unknown> }) {
+  const body = (await res.json().catch(() => null)) as {
+    message?: string
+  } | null
+  return body?.message ?? ""
+}
+
+function reason(error: unknown) {
+  return error instanceof Error && error.message ? error.message : null
 }
 
 function QueueRow({
@@ -149,10 +205,11 @@ function QueueRow({
         {message.content}
       </Text>
       {pending === "steer" ? (
-        <Text className="text-xs italic text-muted">Steering…</Text>
+        <Text className="text-xs italic text-muted">Stopping Lor…</Text>
       ) : (
         <Pressable
-          accessibilityLabel="Steer this message"
+          accessibilityHint="Lor stops what it is doing and starts on this"
+          accessibilityLabel="Interrupt Lor with this message"
           className={`min-h-7 flex-row items-center gap-one rounded-lor-sm px-two active:bg-accent-soft ${
             disabled ? "opacity-40" : ""
           }`}
@@ -165,7 +222,7 @@ function QueueRow({
             icon={ArrowMoveDownRightIcon}
             size={12}
           />
-          <Text className="text-xs font-medium text-muted">Steer</Text>
+          <Text className="text-xs font-medium text-muted">Interrupt</Text>
         </Pressable>
       )}
       {isOwn ? (
@@ -187,11 +244,24 @@ function QueueRow({
 
 // A waiting message in a session: reads as the next turn of the document,
 // faded until Lor takes it. Mirrors web's QueuedTurn.
-function QueuedTurn({ message, isOwn }: { message: Message; isOwn: boolean }) {
+function QueuedTurn({
+  message,
+  isOwn,
+  canSendNow,
+  onEdit,
+}: {
+  message: Message
+  isOwn: boolean
+  canSendNow: boolean
+  onEdit?: (message: Message) => void
+}) {
   const muted = useThemeColor("muted")
-  const { pending, disabled, steer, remove } = useQueueActions(message)
+  const { pending, disabled, steer, sendNow, remove } = useQueueActions(message)
   const name = messageDisplayName(message)
   const action = `text-xs font-medium text-muted ${disabled ? "opacity-50" : ""}`
+  // Its files cannot follow the text back into the composer, so a message
+  // with attachments can only be removed.
+  const editable = Boolean(onEdit) && !message.attachments?.length
 
   return (
     <View className="flex-row gap-three px-four">
@@ -213,24 +283,39 @@ function QueuedTurn({ message, isOwn }: { message: Message; isOwn: boolean }) {
             <HugeiconsIcon color={muted} icon={Clock01Icon} size={12} />
             <Text className="text-xs text-muted">
               {pending === "steer"
-                ? "Steering…"
+                ? "Stopping Lor…"
                 : isOwn
-                  ? "Queued for Lor"
+                  ? "Queued"
                   : `Queued by ${name}`}
             </Text>
           </View>
+          {pending !== "steer" && canSendNow ? (
+            <>
+              <Text className="text-xs text-muted">·</Text>
+              <Pressable
+                accessibilityHint="Lor keeps working and reads this at its next step"
+                accessibilityLabel="Send now"
+                accessibilityRole="button"
+                disabled={disabled}
+                hitSlop={8}
+                onPress={() => void sendNow()}
+              >
+                <Text className={action}>Send now</Text>
+              </Pressable>
+            </>
+          ) : null}
           {pending === "steer" ? null : (
             <>
               <Text className="text-xs text-muted">·</Text>
               <Pressable
-                accessibilityHint="Lor reads it at its next step instead of after this reply"
-                accessibilityLabel="Steer now"
+                accessibilityHint="Lor stops what it is doing, with any subagent it started, and starts on this"
+                accessibilityLabel="Interrupt"
                 accessibilityRole="button"
                 disabled={disabled}
                 hitSlop={8}
                 onPress={() => void steer()}
               >
-                <Text className={action}>Steer now</Text>
+                <Text className={action}>Interrupt</Text>
               </Pressable>
             </>
           )}
@@ -238,13 +323,22 @@ function QueuedTurn({ message, isOwn }: { message: Message; isOwn: boolean }) {
             <>
               <Text className="text-xs text-muted">·</Text>
               <Pressable
-                accessibilityLabel="Remove from queue"
+                accessibilityHint={
+                  editable
+                    ? "Takes it out of the queue and back into your message"
+                    : undefined
+                }
+                accessibilityLabel={editable ? "Edit" : "Remove from queue"}
                 accessibilityRole="button"
                 disabled={disabled}
                 hitSlop={8}
-                onPress={() => void remove()}
+                onPress={() =>
+                  void remove().then((removed) => {
+                    if (removed && editable) onEdit?.(message)
+                  })
+                }
               >
-                <Text className={action}>Remove</Text>
+                <Text className={action}>{editable ? "Edit" : "Remove"}</Text>
               </Pressable>
             </>
           ) : null}

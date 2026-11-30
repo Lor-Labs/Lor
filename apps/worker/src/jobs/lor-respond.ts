@@ -8,6 +8,7 @@ import {
   LOR_USER_ID,
   ne,
   or,
+  pgSafe,
   schema,
   sql,
 } from "@repo/db"
@@ -82,6 +83,7 @@ import {
   assertHarnessEnabled,
   HarnessDisabledError,
 } from "@repo/utils/features"
+import { harnessKeyPick } from "@repo/utils/inference"
 import { LOR_STOPPED_EMPTY_TEXT } from "@repo/utils/lor"
 import type { Emitter } from "@socket.io/redis-emitter"
 import type { Job, Queue } from "bullmq"
@@ -149,6 +151,34 @@ const SANDBOX_STARTING_MESSAGE =
 
 const SANDBOX_UNAVAILABLE_MESSAGE =
   "This session's sandbox is no longer available. Send your message again and Lor will start a new one."
+
+// Retry a transient read before handing the paused turn back to Claude.
+// Missing task rows cannot be rebuilt from its later partial updates.
+async function loadPausedRunningTasks(
+  runId: string,
+  retriedCalls: LorToolCall[]
+) {
+  const retried = new Map(retriedCalls.map((call) => [call.toolCallId, call]))
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const rows = await db
+        .select({ toolCalls: schema.message.lorToolCalls })
+        .from(schema.agentRun)
+        .innerJoin(
+          schema.message,
+          eq(schema.agentRun.messageId, schema.message.id)
+        )
+        .where(eq(schema.agentRun.id, runId))
+      return (rows[0]?.toolCalls ?? [])
+        .map((call) => retried.get(call.toolCallId) ?? call)
+        .filter((call) => call.task?.status === "running")
+    } catch (err) {
+      if (attempt >= 2) throw err
+      logger.warn({ err, runId }, "Retrying the paused turn's task read")
+      await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)))
+    }
+  }
+}
 
 export function createLorRespondProcessor(
   emitter: Emitter<ServerToClientEvents>,
@@ -345,6 +375,22 @@ export function createLorRespondProcessor(
         // Claim the durable run: lease + attempt accounting + event writer.
         // Legacy jobs (no run row) proceed with a no-op writer, exactly as
         // before durable runs existed.
+        const emitRouted = (
+          messageIds: string[],
+          outcome: "steered" | "queued"
+        ) => {
+          if (!job.data.runId) return
+          for (const messageId of messageIds) {
+            emitter.to(room).emit("message:routed", {
+              channelId,
+              threadRootId,
+              messageId,
+              outcome,
+              runId: job.data.runId,
+              lorMessageId,
+            })
+          }
+        }
         const claim = await claimAgentRun(job.data.runId, {
           // Live frame for a steer injection — the placeholder chip flips to
           // "applying new direction"; the event log already has the durable copy.
@@ -363,6 +409,11 @@ export function createLorRespondProcessor(
               saveTouches(recordPromptTouches(touchTarget, [e.text]))
             }
           },
+          // The run took queued messages while it only waited on background
+          // work: they leave the queue row and show in the transcript.
+          onSteerQueued: (messageIds) => emitRouted(messageIds, "steered"),
+          // The live turn did not take them: back in the queue row.
+          onSteerRefused: (messageIds) => emitRouted(messageIds, "queued"),
         })
         if (claim.kind === "busy") {
           await delayJobUntil(job, token, claim.retryAt)
@@ -732,19 +783,54 @@ export function createLorRespondProcessor(
             // One paragraph, so clients can split it from the kept output
             // (splitFailedReply).
             const failureDelta = `${streamedContent ? "\n\n" : ""}${failureText.replace(/\n{2,}/g, "\n").trim()}`
-            await db
-              .update(schema.message)
-              .set({
-                content: streamedContent + failureDelta,
-                status: "failed",
-                lorToolCalls: toolCalls,
-                lorReasoning: reasoning || null,
-                lorReasoningSegments: reasoningSegments,
-                lorMemories: remembered,
-              })
-              .where(eq(schema.message.id, lorMessageId))
-              .catch(() => {})
-            emit(failureDelta, true, "failed")
+            let noticeOnly = false
+            try {
+              await db
+                .update(schema.message)
+                .set(
+                  pgSafe({
+                    content: streamedContent + failureDelta,
+                    status: "failed" as const,
+                    lorToolCalls: toolCalls,
+                    lorReasoning: reasoning || null,
+                    lorReasoningSegments: reasoningSegments,
+                    lorMemories: remembered,
+                  })
+                )
+                .where(eq(schema.message.id, lorMessageId))
+            } catch (err) {
+              // Last resort: settle the row as failed without the trail, so
+              // it never stays "streaming".
+              logger.error(
+                { err, lorMessageId },
+                "Saving the failed Lor reply failed; saving the notice only"
+              )
+              await db
+                .update(schema.message)
+                .set({
+                  content: failureDelta.trim(),
+                  status: "failed",
+                  lorToolCalls: [],
+                  lorReasoning: null,
+                  lorReasoningSegments: [],
+                })
+                .where(eq(schema.message.id, lorMessageId))
+                .then(() => {
+                  noticeOnly = true
+                })
+                .catch((fallbackErr) =>
+                  logger.error(
+                    { err: fallbackErr, lorMessageId },
+                    "Saving the Lor failure notice failed"
+                  )
+                )
+            }
+            emit(
+              noticeOnly ? failureDelta.trim() : failureDelta,
+              true,
+              "failed",
+              noticeOnly
+            )
           }
           try {
             // Every Lor turn runs in its session's Pi conversation.
@@ -898,11 +984,14 @@ export function createLorRespondProcessor(
               "backgroundConversation" in snapshot
                 ? snapshot.backgroundConversation
                 : undefined
-            // A fresh snapshot covers every pending steer row, so consume them
-            // before the first boundary. A delta is bounded and may omit older
-            // steers; leave those rows pending rather than sweeping them all.
+            // Consume only messages actually read into this snapshot. A queued
+            // message sent now after the read still needs boundary injection.
             if (!execution.resume && !delta && !continueOnly) {
-              await execution.markConversationLoaded()
+              await execution.markConversationLoaded(
+                snapshot.conversation.flatMap((turn) =>
+                  turn.messageId ? [turn.messageId] : []
+                )
+              )
             }
 
             const channel = await db
@@ -1059,6 +1148,42 @@ export function createLorRespondProcessor(
                   .then((access) => access.ok)
                   .catch(() => false)
               : true
+            // The model, effort and fast mode the turn's sender picked, for
+            // any harness; a run that continues a paused turn keeps that
+            // turn's picks. Fast mode is for subscription harnesses only.
+            const picks =
+              continueOnly && harnessState?.lastRunId
+                ? await db
+                    .select({
+                      model: sql<
+                        string | null
+                      >`${schema.agentRun.context} ->> 'turnModel'`,
+                      effort: sql<
+                        string | null
+                      >`${schema.agentRun.context} ->> 'turnEffort'`,
+                      fast: sql<
+                        boolean | null
+                      >`(${schema.agentRun.context} ->> 'turnFast')::boolean`,
+                    })
+                    .from(schema.agentRun)
+                    .where(eq(schema.agentRun.id, harnessState.lastRunId))
+                    .then((rows) => rows[0] ?? null)
+                : triggerMessageId
+                  ? await db
+                      .select({
+                        model: schema.message.turnModel,
+                        effort: schema.message.turnEffort,
+                        fast: schema.message.turnFast,
+                      })
+                      .from(schema.message)
+                      .where(eq(schema.message.id, triggerMessageId))
+                      .then((rows) => rows[0] ?? null)
+                  : null
+            // A turn with no payer pinned yet whose model a saved AI
+            // provider pays for ("key:amazon-bedrock/…").
+            const keyPick = pinnedAccount
+              ? null
+              : harnessKeyPick(session.harness, picks?.model)
             let harnessAccount: HarnessAccountRoute | undefined
             let refusal: string | null = null
             // The asker's plan is at its usage limit: an agent steering the
@@ -1079,7 +1204,21 @@ export function createLorRespondProcessor(
               else if (!stillAuthorized)
                 refusal =
                   "The person who started this turn no longer has access to the channel."
-              else {
+              else if (keyPick) {
+                // The pick decides the payer (LOR-190): the workspace's
+                // own provider, not the sender's plan. The provider and the
+                // model are checked when the turn's funding is pinned.
+                harnessAccount = {
+                  workspaceId,
+                  userId: null,
+                  agentId: null,
+                  provider:
+                    session.harness === "claude_code" ? "claude" : "chatgpt",
+                  source: "api",
+                  accountId: null,
+                  apiBilling: keyPick.billing,
+                }
+              } else {
                 try {
                   harnessAccount = await resolveHarnessAccount(
                     {
@@ -1118,37 +1257,6 @@ export function createLorRespondProcessor(
                     .then((rows) => rows[0]?.mode)
                 : null) ??
               "auto"
-            // The model, effort and fast mode the turn's sender picked, for
-            // any harness; a run that continues a paused turn keeps that
-            // turn's picks. Fast mode is for subscription harnesses only.
-            const picks =
-              continueOnly && harnessState?.lastRunId
-                ? await db
-                    .select({
-                      model: sql<
-                        string | null
-                      >`${schema.agentRun.context} ->> 'turnModel'`,
-                      effort: sql<
-                        string | null
-                      >`${schema.agentRun.context} ->> 'turnEffort'`,
-                      fast: sql<
-                        boolean | null
-                      >`(${schema.agentRun.context} ->> 'turnFast')::boolean`,
-                    })
-                    .from(schema.agentRun)
-                    .where(eq(schema.agentRun.id, harnessState.lastRunId))
-                    .then((rows) => rows[0] ?? null)
-                : triggerMessageId
-                  ? await db
-                      .select({
-                        model: schema.message.turnModel,
-                        effort: schema.message.turnEffort,
-                        fast: schema.message.turnFast,
-                      })
-                      .from(schema.message)
-                      .where(eq(schema.message.id, triggerMessageId))
-                      .then((rows) => rows[0] ?? null)
-                  : null
             // A person's message that starts with "/" may be one of the
             // harness's own commands; respond() decides, since the repo's
             // skills are in the sandbox. Never for a session's first turn
@@ -1273,6 +1381,22 @@ export function createLorRespondProcessor(
               })
             }
             if (paused?.closed.length) notifyWorkspaceActivity(workspaceId)
+            // A paused Claude Code turn keeps its subagents and background
+            // tasks going. Their rows are on the paused run's reply; this
+            // run's reply gets them again, so the steps and report that
+            // follow have a row to land on (LOR-137). A retried attempt
+            // takes its own trail's copy, which may have ended since.
+            const pausedRunId = harnessState?.lastRunId
+            const pausedTasks =
+              paused &&
+              !paused.dropped &&
+              pausedRunId &&
+              session.harness === "claude_code"
+                ? await loadPausedRunningTasks(
+                    pausedRunId,
+                    execution.resume?.trail.toolCalls ?? []
+                  )
+                : []
             const sandboxMode = await turnSandboxMode({
               saved: execution.resume?.context.sandboxMode,
               paused: continueOnly ? paused?.sandboxMode : undefined,
@@ -1598,6 +1722,7 @@ export function createLorRespondProcessor(
                     paused && !paused.dropped ? paused.decisions : null,
                   pausedDropped: paused?.dropped ?? null,
                   continueOnly,
+                  pausedTasks,
                   sandboxMode,
                   pausedSandboxContext: paused?.sandboxContext,
                   pausedSandboxMode: paused?.sandboxMode,
@@ -1654,14 +1779,16 @@ export function createLorRespondProcessor(
               try {
                 await db
                   .update(schema.message)
-                  .set({
-                    content,
-                    status: "complete",
-                    lorToolCalls: toolCalls,
-                    lorReasoning: reasoning || null,
-                    lorReasoningSegments: reasoningSegments,
-                    lorMemories: remembered,
-                  })
+                  .set(
+                    pgSafe({
+                      content,
+                      status: "complete" as const,
+                      lorToolCalls: toolCalls,
+                      lorReasoning: reasoning || null,
+                      lorReasoningSegments: reasoningSegments,
+                      lorMemories: remembered,
+                    })
+                  )
                   .where(eq(schema.message.id, lorMessageId))
               } catch (persistErr) {
                 // Same recovery as a failed save of a finished reply.
@@ -1853,16 +1980,18 @@ export function createLorRespondProcessor(
 
             await db
               .update(schema.message)
-              .set({
-                content: finalText,
-                status: "complete",
-                lorToolCalls: persistedToolCalls,
-                lorReasoning: reasoning || null,
-                lorReasoningSegments: persistedReasoningSegments,
-                // Explicit "remember this" saves so far; write-back may add more
-                // after this and re-persists then.
-                lorMemories: remembered,
-              })
+              .set(
+                pgSafe({
+                  content: finalText,
+                  status: "complete" as const,
+                  lorToolCalls: persistedToolCalls,
+                  lorReasoning: reasoning || null,
+                  lorReasoningSegments: persistedReasoningSegments,
+                  // Explicit "remember this" saves so far; write-back may add
+                  // more after this and re-persists then.
+                  lorMemories: remembered,
+                })
+              )
               .where(eq(schema.message.id, lorMessageId))
           } catch (err) {
             logger.error(
@@ -2113,7 +2242,7 @@ export function createLorRespondProcessor(
             if (remembered.length > 0) {
               await db
                 .update(schema.message)
-                .set({ lorMemories: remembered })
+                .set({ lorMemories: pgSafe(remembered) })
                 .where(eq(schema.message.id, lorMessageId))
                 .catch((err) =>
                   logger.error(

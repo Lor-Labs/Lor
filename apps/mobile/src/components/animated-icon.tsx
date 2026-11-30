@@ -23,28 +23,24 @@ import Svg, {
 } from "react-native-svg"
 import { useWorkspace } from "@/context/workspace-context"
 import { useChats } from "@/hooks/use-chats"
+import {
+  HUDDLE_BODY as BODY,
+  HUDDLE_EYE as EYE,
+  HUDDLE_GUYS,
+  type HuddleGuyArt,
+  HUDDLE_VIEW_BOX as VIEW_BOX,
+} from "@/lib/lor-huddle"
 
 // The animated splash (LOR-179). The native launch screen is a still of the
 // huddle (splash-icon.png, 92 x 82 pt, app.json); this draws the same three
 // in the same place and takes over: each hops and lands with a squash, they
 // glance at one another and blink, and a beat later it fades, once the chat
-// list has loaded underneath. Art and positions are brand/huddle.svg's.
+// list has loaded underneath. Art and positions are brand/huddle.svg's
+// (lib/lor-huddle.ts).
 
 const WIDTH = 92
 const HEIGHT = 82
-const VIEW_BOX = "60 0 920 820"
-const EYE = "#07060f"
-const BODY =
-  "M100 0C100 15.1 99.7 34.8 99 45.4C98.4 56 97.4 58.4 96.1 63.6C94.8 68.8 93.2 72.8 91.2 76.6C89.2 80.4 86.9 83.6 84.1 86.4C81.3 89.3 78.2 91.7 74.5 93.7C70.8 95.8 66.9 97.5 61.9 98.8C56.8 100.2 54.5 101.1 44.2 101.8C33.9 102.5 14.7 102.8 0 102.8C-14.7 102.8 -33.9 102.5 -44.2 101.8C-54.5 101.1 -56.8 100.2 -61.9 98.8C-66.9 97.5 -70.8 95.8 -74.5 93.7C-78.2 91.7 -81.3 89.3 -84.1 86.4C-86.9 83.6 -89.2 80.4 -91.2 76.6C-93.2 72.8 -94.8 68.8 -96.1 63.6C-97.4 58.4 -98.4 56 -99 45.4C-99.7 34.8 -100 15.1 -100 0C-100 -15.1 -99.7 -34.8 -99 -45.4C-98.4 -56 -97.4 -58.4 -96.1 -63.6C-94.8 -68.8 -93.2 -72.8 -91.2 -76.6C-89.2 -80.4 -86.9 -83.6 -84.1 -86.4C-81.3 -89.3 -78.2 -91.7 -74.5 -93.7C-70.8 -95.8 -66.9 -97.5 -61.9 -98.8C-56.8 -100.2 -54.5 -101.1 -44.2 -101.8C-33.9 -102.5 -14.7 -102.8 0 -102.8C14.7 -102.8 33.9 -102.5 44.2 -101.8C54.5 -101.1 56.8 -100.2 61.9 -98.8C66.9 -97.5 70.8 -95.8 74.5 -93.7C78.2 -91.7 81.3 -89.3 84.1 -86.4C86.9 -83.6 89.2 -80.4 91.2 -76.6C93.2 -72.8 94.8 -68.8 96.1 -63.6C97.4 -58.4 98.4 -56 99 -45.4C99.7 -34.8 100 -15.1 100 0Z"
-
-type Guy = {
-  id: string
-  transform: string
-  // Gradient: its direction and two colours.
-  from: [string, string]
-  to: [string, string]
-  colors: [string, string]
-  eyes: { x: number; y: number; width: number; height: number; rx: number }[]
+type Guy = HuddleGuyArt & {
   // In points within the 92 x 82 box: where it stands (a squash holds its
   // feet still), the middle of its eyes (a blink closes about it), and how
   // far the eyes move to look at the others.
@@ -53,51 +49,16 @@ type Guy = {
   look: [number, number]
 }
 
-// Back to front, as the huddle is drawn.
-const GUYS: Guy[] = [
-  {
-    id: "deep",
-    transform: "translate(296 236) rotate(-16) scale(2.14)",
-    from: ["0.1", "0"],
-    to: ["0.9", "1"],
-    colors: ["#3a12bd", "#9f7ff8"],
-    eyes: [
-      { x: -44.4, y: -44.9, width: 30.8, height: 57.9, rx: 15.4 },
-      { x: 15, y: -42.1, width: 28, height: 54.2, rx: 14 },
-    ],
-    feet: [23.6, 45],
-    eyeCenter: [22.7, 20.3],
-    look: [1.3, 0.9],
-  },
-  {
-    id: "mid",
-    transform: "translate(640 470) rotate(-10) scale(3)",
-    from: ["0.1", "0"],
-    to: ["0.9", "1"],
-    colors: ["#bea4ff", "#6431ee"],
-    eyes: [
-      { x: -37.3, y: -62.3, width: 30.7, height: 63.3, rx: 15.3 },
-      { x: 27, y: -59.7, width: 27.3, height: 58, rx: 13.7 },
-    ],
-    feet: [58, 77],
-    eyeCenter: [58.9, 37.5],
-    look: [-1.8, -0.5],
-  },
-  {
-    id: "pale",
-    transform: "translate(300 600) rotate(10) scale(1.88)",
-    from: ["0.9", "0"],
-    to: ["0.1", "1"],
-    colors: ["#f4ebff", "#bb97f5"],
-    eyes: [
-      { x: -35.1, y: -56.4, width: 29.8, height: 57.4, rx: 14.9 },
-      { x: 20.7, y: -56.9, width: 33, height: 60.6, rx: 16.5 },
-    ],
-    feet: [24, 78.8],
-    eyeCenter: [26.6, 55.4],
-    look: [1, -0.8],
-  },
-]
+const MOTION: Record<
+  HuddleGuyArt["id"],
+  Pick<Guy, "feet" | "eyeCenter" | "look">
+> = {
+  deep: { feet: [23.6, 45], eyeCenter: [22.7, 20.3], look: [1.3, 0.9] },
+  mid: { feet: [58, 77], eyeCenter: [58.9, 37.5], look: [-1.8, -0.5] },
+  pale: { feet: [24, 78.8], eyeCenter: [26.6, 55.4], look: [1, -0.8] },
+}
+
+const GUYS: Guy[] = HUDDLE_GUYS.map((guy) => ({ ...guy, ...MOTION[guy.id] }))
 
 // One after another.
 const HOP_EVERY_MS = 130

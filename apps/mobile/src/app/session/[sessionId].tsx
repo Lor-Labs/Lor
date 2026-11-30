@@ -4,10 +4,12 @@ import { View } from "react-native"
 import { ThreadView } from "@/components/thread-view"
 import { Screen } from "@/components/ui/screen"
 import { StatePanel } from "@/components/ui/state-panel"
+import { useWorkspace } from "@/context/workspace-context"
 import {
   useAgentSession,
   useAgentSessionUpdates,
 } from "@/hooks/use-agent-session"
+import { WorkspaceAgentsProvider } from "@/hooks/use-channel-agent"
 
 export default function SessionScreen() {
   // `focusMessageId`: a forward, search result or pin lands on its message.
@@ -15,6 +17,7 @@ export default function SessionScreen() {
     sessionId: string
     focusMessageId?: string
   }>()
+  const { workspace } = useWorkspace()
   const { data, error } = useAgentSession(sessionId ?? "")
   useAgentSessionUpdates(sessionId ?? "")
   const goBack = () => {
@@ -25,14 +28,19 @@ export default function SessionScreen() {
   return (
     <Screen className="bg-background" edges={["top", "bottom"]}>
       {data ? (
-        <ThreadView
+        <WorkspaceAgentsProvider
           channelId={data.session.channelId}
-          focusMessageId={focusMessageId}
-          session={data.session}
-          sessionPending={data.pending === true}
-          startedByAgentId={data.startedByAgentId}
-          threadRootId={data.session.threadRootId}
-        />
+          workspaceSlug={workspace?.slug}
+        >
+          <ThreadView
+            channelId={data.session.channelId}
+            focusMessageId={focusMessageId}
+            session={data.session}
+            sessionPending={data.pending === true}
+            startedByAgentId={data.startedByAgentId}
+            threadRootId={data.session.threadRootId}
+          />
+        </WorkspaceAgentsProvider>
       ) : error ? (
         <StatePanel
           action={{ label: "Go back", onPress: goBack }}

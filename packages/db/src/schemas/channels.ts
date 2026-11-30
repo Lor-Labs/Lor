@@ -163,8 +163,6 @@ export const channelMember = pgTable(
     // This person's own, for a chat. Pinned chats lead their list, in the
     // order they were pinned.
     pinnedAt: timestamp("pinned_at"),
-    // Put away by this person. A message after this time brings it back.
-    hiddenAt: timestamp("hidden_at"),
   },
   (table) => [
     uniqueIndex("channelMember_channel_user_uidx").on(

@@ -1,15 +1,24 @@
 import { createRoute, z } from "@hono/zod-openapi"
 import { and, asc, db, eq, inArray, schema } from "@repo/db"
-import { workspaceInferenceKeyId } from "@repo/db/queries/inference"
+import {
+  workspaceInferenceKeyRef,
+  workspaceInferenceKeys,
+} from "@repo/db/queries/inference"
 import {
   getHarnessSettings,
   getPersonalHarnessSettings,
   harnessAccountOwner,
   orderHarnessAccounts,
 } from "@repo/db/queries/personal-accounts"
-import { keyFunding } from "@repo/lor/byok"
+import { harnessKeyUnusable, keyFunding } from "@repo/lor/byok"
 import { isLorCreditModel } from "@repo/lor/model-catalog"
 import { assertHarnessEnabled } from "@repo/utils/features"
+import {
+  HARNESS_API_BILLING,
+  HARNESS_KEY_PROVIDER_IDS,
+  harnessBillingProvider,
+  KEY_PROVIDER_NAMES,
+} from "@repo/utils/inference"
 import { HTTPException } from "hono/http-exception"
 import {
   connectHarnessAccount,
@@ -46,8 +55,8 @@ const personalSettings = z.object({
 const settings = z.object({
   defaultHarness: z.enum(["pi", "claude_code", "codex"]),
   apiModel: z.string().min(1).max(200).nullable(),
-  claudeApiBilling: z.enum(["lor", "byok"]),
-  codexApiBilling: z.enum(["lor", "byok"]),
+  claudeApiBilling: z.enum(HARNESS_API_BILLING.claude_code),
+  codexApiBilling: z.enum(HARNESS_API_BILLING.codex),
   claudeAccountId: z.string().uuid().nullable(),
   codexAccountId: z.string().uuid().nullable(),
   claudeUseSubscriptions: z.boolean(),
@@ -72,6 +81,14 @@ const response = z.object({
   accounts: z.array(account),
   preferences: z.object({ claude: preference, chatgpt: preference }),
   settings: settings.nullable(),
+  // The workspace's saved AI providers a coding agent's sessions can be
+  // billed to, each with why it can't run one (null: it can).
+  keyProviders: z.array(
+    z.object({
+      provider: z.enum(HARNESS_KEY_PROVIDER_IDS),
+      problem: z.string().nullable(),
+    })
+  ),
 })
 const ok = {
   200: jsonContent({
@@ -223,7 +240,7 @@ async function snapshot(
   agentId?: string
 ) {
   if (agentId) await assertAgent(workspaceId, agentId)
-  const [personal, accounts, preferences, saved, personalPolicy] =
+  const [personal, accounts, preferences, saved, personalPolicy, keys] =
     await Promise.all([
       db
         .select()
@@ -254,6 +271,7 @@ async function snapshot(
         ),
       canManage && agentId ? getHarnessSettings({ agentId }) : null,
       getPersonalHarnessSettings(workspaceId, userId),
+      canManage && agentId ? workspaceInferenceKeys(workspaceId) : [],
     ])
   const masked = (rows: typeof personal) =>
     rows.flatMap((row) =>
@@ -290,6 +308,12 @@ async function snapshot(
     accounts: masked(accounts),
     preferences: { claude: pick("claude"), chatgpt: pick("chatgpt") },
     settings: saved,
+    keyProviders: keys.flatMap(({ config }) => {
+      const provider = HARNESS_KEY_PROVIDER_IDS.find(
+        (id) => id === config.provider
+      )
+      return provider ? [{ provider, problem: harnessKeyUnusable(config) }] : []
+    }),
   }
 }
 
@@ -463,31 +487,34 @@ const router = createRouter()
       throw new HTTPException(400, {
         message: "Choose an available API model and billing source.",
       })
-    for (const [provider, harness, billing, subscription, was] of [
+    for (const [harness, billing, subscription, was] of [
       [
-        "anthropic",
         "claude_code",
         values.claudeApiBilling,
         values.claudeUseSubscriptions,
         [previous.claudeApiBilling, previous.claudeUseSubscriptions],
       ],
       [
-        "openai",
         "codex",
         values.codexApiBilling,
         values.codexUseSubscriptions,
         [previous.codexApiBilling, previous.codexUseSubscriptions],
       ],
     ] as const) {
+      // The saved provider the choice spends: an API key, AWS Bedrock for
+      // Claude Code or Azure OpenAI for Codex.
+      const provider = harnessBillingProvider(harness, billing)
       if (
-        !subscription &&
-        billing === "byok" &&
-        (billing !== was[0] || was[1] || activated(harness)) &&
-        !(await workspaceInferenceKeyId(c.var.workspace.id, provider))
+        subscription ||
+        !provider ||
+        !(billing !== was[0] || was[1] || activated(harness))
       )
-        throw new HTTPException(400, {
-          message: `Add your ${provider === "anthropic" ? "Anthropic" : "OpenAI"} API key in Billing first.`,
-        })
+        continue
+      const key = await workspaceInferenceKeyRef(c.var.workspace.id, provider)
+      const problem = key
+        ? harnessKeyUnusable(key.config)
+        : `Set up ${KEY_PROVIDER_NAMES[provider]} in Workspace settings → AI providers first.`
+      if (problem) throw new HTTPException(400, { message: problem })
     }
     // The model is the agent's own column; the rest is its settings row.
     const { apiModel, ...row } = patch

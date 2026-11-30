@@ -46,7 +46,7 @@ import {
   ServiceRow,
   useSessionRun,
 } from "@/components/sidebar/right-panel/session-browser-run"
-import { SessionPanelTabs } from "@/components/sidebar/right-panel/session-changes-panel"
+import { SessionPanelTabs } from "@/components/sidebar/right-panel/session-panel-tabs"
 import { useSocket } from "@/context/socket-context"
 import { sessionSend } from "@/hooks/use-session-send"
 import { apiClient } from "@/lib/api-client"

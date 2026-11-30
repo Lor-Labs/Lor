@@ -31,12 +31,17 @@ import { EASE_OUT } from "@repo/ui/lib/motion"
 import { cn } from "@repo/ui/lib/utils"
 import { getAvatarInitials } from "@repo/utils/avatar-colors"
 import { timeAgo } from "@repo/utils/date"
+import type { FaceRef } from "@repo/utils/faces"
 import { isHarnessEnabled } from "@repo/utils/features"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { AnimatePresence, motion } from "motion/react"
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
-import { useChannelAgent } from "@/components/agent/channel-agent"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
+import {
+  useChannelAgent,
+  WorkspaceAgentsProvider,
+} from "@/components/agent/channel-agent"
 import { ThreadSubscribers } from "@/components/chat/thread-subscribers"
 import { HeaderNavControls } from "@/components/desktop-titlebar"
 import { ActWaitingNote } from "@/components/session/act-waiting-note"
@@ -59,6 +64,7 @@ import { useRightSidebar } from "@/components/sidebar/right-panel/right-sidebar-
 import type { SessionPanelView } from "@/components/sidebar/right-panel/right-sidebar-types"
 import { RightPanelToggle } from "@/components/sidebar/sidebar-toggle"
 import { TypewriterText } from "@/components/ui/typewriter-text"
+import { agentModelsQueryOptions } from "@/hooks/use-agent-models"
 import {
   type AgentSessionDetail,
   prefetchSession,
@@ -68,7 +74,7 @@ import {
   useRewindSession,
   useUpdateAgentSession,
 } from "@/hooks/use-agent-session"
-import { useAgentsById } from "@/hooks/use-agents"
+import { agentCreature, useAgentsById } from "@/hooks/use-agents"
 import { useChannelApprovals } from "@/hooks/use-approvals"
 import { useLorBrowserShow } from "@/hooks/use-lor-browser-show"
 import { useChannelPeople } from "@/hooks/use-mention-candidates"
@@ -134,14 +140,19 @@ export function SessionView({
   }
 
   return (
-    <SessionConversation
-      key={data.session.id}
+    <WorkspaceAgentsProvider
       workspaceSlug={workspaceSlug}
-      detail={data}
-      targetMessageId={targetMessageId}
-      targetFolder={targetFolder}
-      targetPanel={targetPanel}
-    />
+      channelId={data.session.channelId}
+    >
+      <SessionConversation
+        key={data.session.id}
+        workspaceSlug={workspaceSlug}
+        detail={data}
+        targetMessageId={targetMessageId}
+        targetFolder={targetFolder}
+        targetPanel={targetPanel}
+      />
+    </WorkspaceAgentsProvider>
   )
 }
 
@@ -187,7 +198,8 @@ function SessionConversation({
 
   // The right panel shows this session's details while the page is open, the
   // way a channel page sets its own panel view. A code session's panel opens
-  // on the tab it was left on (Changes at first); Details is its last tab.
+  // on the tab it was left on (Changes at first); its details are the
+  // Context tab.
   const {
     view,
     setView,
@@ -363,11 +375,22 @@ function SessionConversation({
           : `Started by ${nameOf(session.creatorId)}`
   const starter =
     people.find((person) => person.userId === session.creatorId) ?? null
+  const starterCreature =
+    session.origin !== "agent"
+      ? null
+      : startingAgent
+        ? agentCreature(startingAgent)
+        : (channelAgent?.creature ?? null)
   const [renaming, setRenaming] = useState(false)
   // Claude Code and Codex answer only messages from people with their own
   // Claude subscription or ChatGPT plan; the server sends the rest to the
-  // session's people (code-sessions-runbook.md chunks 7 and 8f).
+  // session's people (code-sessions-runbook.md chunks 7 and 8f). With no
+  // plan, the composer offers only models a workspace AI provider pays for
+  // (LOR-190), and those are answered.
   const { data: accounts } = usePersonalAccounts()
+  const models = useQuery(
+    agentModelsQueryOptions(session.harness, workspaceSlug)
+  )
   const [connecting, setConnecting] = useState(false)
   const harnessEnabled = isHarnessEnabled(session.harness)
   const subscription =
@@ -380,7 +403,9 @@ function SessionConversation({
     harnessEnabled &&
     !session.archivedAt &&
     subscription !== undefined &&
-    subscription.account == null
+    subscription.account == null &&
+    !models.isPending &&
+    !models.data?.models.some((model) => model.keyProvider !== null)
 
   return (
     <SessionAgentProvider harness={session.harness}>
@@ -491,6 +516,7 @@ function SessionConversation({
             source={source}
             startedBy={startedBy}
             starter={starter}
+            starterCreature={starterCreature}
             renaming={renaming}
             onRenamingChange={setRenaming}
             onRename={(title) => updateSession.mutate({ ...change, title })}
@@ -737,6 +763,7 @@ function SessionHeading({
   source,
   startedBy,
   starter,
+  starterCreature,
   renaming,
   onRenamingChange,
   onRename,
@@ -753,6 +780,8 @@ function SessionHeading({
     image: string | null
     avatarColor: string | null
   } | null
+  // The agent that started it, in place of a person.
+  starterCreature: FaceRef | null
   renaming: boolean
   onRenamingChange: (renaming: boolean) => void
   onRename: (title: string) => void
@@ -831,7 +860,10 @@ function SessionHeading({
         )}
         <span aria-hidden="true">·</span>
         <span className="inline-flex items-center gap-1.5">
-          {starter && (
+          {starterCreature && (
+            <AgentAvatar creature={starterCreature} size={16} />
+          )}
+          {starter && !starterCreature && (
             <Avatar className="size-4">
               {starter.image && (
                 <AvatarImage src={starter.image} alt={starter.name} />

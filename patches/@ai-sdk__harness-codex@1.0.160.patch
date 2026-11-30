@@ -1,5 +1,5 @@
 diff --git a/dist/bridge/index.mjs b/dist/bridge/index.mjs
-index e4c1e200e578fb80349944d30e2eb1f55fb9cc4f..d7074c55296da75f75a5540b549e5f8191b0a4a0 100644
+index e4c1e200e578fb80349944d30e2eb1f55fb9cc4f..7b77af0a6dca6a75565e96d6f8701d2348a4d235 100644
 --- a/dist/bridge/index.mjs
 +++ b/dist/bridge/index.mjs
 @@ -1133,6 +1133,17 @@ function normalizeItem({ item, textByItem, reasoningByItem }) {
@@ -69,7 +69,21 @@ index e4c1e200e578fb80349944d30e2eb1f55fb9cc4f..d7074c55296da75f75a5540b549e5f81
  	const close = async () => {
  		const previous = client;
  		client = void 0;
-@@ -1499,6 +1547,8 @@ function createCodexAppServerRuntime() {
+@@ -1399,7 +1447,12 @@ function createCodexAppServerRuntime() {
+ 				executable: process.execPath,
+ 				args: createCodexAppServerArgs({ cliOverrides: trustedHook?.cliOverrides }),
+ 				cwd: workdir,
+-				env: process.env,
++				// Lor patch: keep the bearer in the child environment, never in the
++				// bridge's persisted start config (Boat forwards a real token).
++				env: {
++					...process.env,
++					...env.CODEX_API_KEY ? { CODEX_AUTHORIZATION: `Bearer ${env.CODEX_API_KEY}` } : {}
++				},
+ 				onNotification: (notification) => {
+ 					if (client !== created || activeTurn == null) return;
+ 					const params = asRecord(notification.params);
+@@ -1499,6 +1552,8 @@ function createCodexAppServerRuntime() {
  				clientName: "ai-sdk-harness-codex",
  				clientVersion: "1"
  			}) });
@@ -78,7 +92,7 @@ index e4c1e200e578fb80349944d30e2eb1f55fb9cc4f..d7074c55296da75f75a5540b549e5f81
  			if (start.restartThread && loadedThreadId != null) {
  				await raceWithProcess({ operation: runningClient.request({
  					method: "thread/unsubscribe",
-@@ -1550,20 +1600,37 @@ function createCodexAppServerRuntime() {
+@@ -1550,20 +1605,37 @@ function createCodexAppServerRuntime() {
  			}
  			handler.announceThread(currentTurn.threadId);
  			emit({ type: "stream-start" });
@@ -130,7 +144,7 @@ index e4c1e200e578fb80349944d30e2eb1f55fb9cc4f..d7074c55296da75f75a5540b549e5f81
  			userMessageLoop();
  			const result = await raceWithProcess({ operation: handler.waitForCompletion() });
  			keepClient = true;
-@@ -1594,7 +1661,8 @@ function createCodexAppServerRuntime() {
+@@ -1594,7 +1666,8 @@ function createCodexAppServerRuntime() {
  	};
  	return {
  		runTurn,
@@ -140,7 +154,7 @@ index e4c1e200e578fb80349944d30e2eb1f55fb9cc4f..d7074c55296da75f75a5540b549e5f81
  	};
  }
  function createCodexAppServerArgs({ cliOverrides = [] } = {}) {
-@@ -2101,9 +2169,15 @@ const bridgeStateDir = requireArg({
+@@ -2101,9 +2174,15 @@ const bridgeStateDir = requireArg({
  const HARNESS_CLIENT_APP = env.AI_SDK_HARNESS_CLIENT_APP;
  const threadState = { id: void 0 };
  const appServer = createCodexAppServerRuntime();
@@ -156,7 +170,7 @@ index e4c1e200e578fb80349944d30e2eb1f55fb9cc4f..d7074c55296da75f75a5540b549e5f81
  	onStart: runTurn,
  	onStop: async () => {
  		const data = threadState.id ? { threadId: threadState.id } : {};
-@@ -2146,13 +2220,15 @@ async function runTurn(start, turn) {
+@@ -2146,13 +2225,15 @@ async function runTurn(start, turn) {
  		});
  		return;
  	}
@@ -173,6 +187,15 @@ index e4c1e200e578fb80349944d30e2eb1f55fb9cc4f..d7074c55296da75f75a5540b549e5f81
  	});
  }
  function resolveCodexRuntime({ start }) {
+@@ -2174,6 +2255,8 @@ function resolveCodexRuntime({ start }) {
+ 			name: env.CODEX_MODEL_PROVIDER_NAME || "Agent Bridge OpenAI",
+ 			base_url: apiBaseUrl,
+ 			env_key: "CODEX_API_KEY",
++			requires_openai_auth: false,
++			env_http_headers: { Authorization: "CODEX_AUTHORIZATION" },
+ 			wire_api: "responses",
+ 			supports_websockets: false,
+ 			...start.headers != null || hasGatewayAuth && HARNESS_CLIENT_APP ? { http_headers: {
 diff --git a/dist/index.d.ts b/dist/index.d.ts
 index 7b51073322bc0603d266716cea7d6803a4356cea..9ca26e9f8d0fe3091a3a82d8b78d634a17cc5d6e 100644
 --- a/dist/index.d.ts

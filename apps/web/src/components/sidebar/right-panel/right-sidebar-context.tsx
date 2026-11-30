@@ -109,7 +109,8 @@ function sizeClassFor(
   // Changes and Files lists stay rail-width.
   return view?.type === "session-work" ||
     view?.type === "session-changes" ||
-    view?.type === "session-files"
+    view?.type === "session-files" ||
+    view?.type === "session-agents"
     ? "rail"
     : "compact"
 }

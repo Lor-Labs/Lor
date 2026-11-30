@@ -182,6 +182,9 @@ const serverSchema = z.object({
   ATTIO_CLIENT_SECRET: z.string().min(1).optional(),
   NOTION_CLIENT_ID: z.string().min(1).optional(),
   NOTION_CLIENT_SECRET: z.string().min(1).optional(),
+  // Login with Railway (a confidential web OAuth app), reference/railway-connector.md.
+  RAILWAY_OAUTH_CLIENT_ID: z.string().min(1).optional(),
+  RAILWAY_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
   // Lor's Discord bot (reference/always-on-agents.md §10). Optional: without
   // them a channel's chat stays in Lor. The bot needs the Message Content
   // intent; button clicks arrive over its gateway connection.
@@ -279,6 +282,29 @@ const refinedServerSchema = serverSchema.superRefine((val, ctx) => {
       code: z.ZodIssueCode.custom,
       message:
         "INTEGRATION_ENCRYPTION_KEY is required when Notion (a token-persisting connector) is configured",
+      path: ["INTEGRATION_ENCRYPTION_KEY"],
+    })
+  }
+  if (
+    Boolean(val.RAILWAY_OAUTH_CLIENT_ID) !==
+    Boolean(val.RAILWAY_OAUTH_CLIENT_SECRET)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "RAILWAY_OAUTH_CLIENT_ID and RAILWAY_OAUTH_CLIENT_SECRET must be set together",
+      path: [
+        val.RAILWAY_OAUTH_CLIENT_ID
+          ? "RAILWAY_OAUTH_CLIENT_SECRET"
+          : "RAILWAY_OAUTH_CLIENT_ID",
+      ],
+    })
+  }
+  if (val.RAILWAY_OAUTH_CLIENT_ID && !val.INTEGRATION_ENCRYPTION_KEY) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "INTEGRATION_ENCRYPTION_KEY is required when Railway (a token-persisting connector) is configured",
       path: ["INTEGRATION_ENCRYPTION_KEY"],
     })
   }

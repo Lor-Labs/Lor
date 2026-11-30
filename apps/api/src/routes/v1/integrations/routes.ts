@@ -8,6 +8,7 @@ import {
   internalServerErrorSchema,
   notFoundSchema,
   unauthorizedSchema,
+  validationErrorSchema,
 } from "@/lib/helpers/openapi/schemas"
 import { sessionAuthMiddleware } from "@/middleware/session-auth"
 import { workspaceAuthMiddleware } from "@/middleware/workspace-auth"
@@ -31,6 +32,8 @@ import {
   connectLinearResponseSchema,
   connectNotionRequestSchema,
   connectNotionResponseSchema,
+  connectRailwayRequestSchema,
+  connectRailwayResponseSchema,
   createListenerRequestSchema,
   createListenerResponseSchema,
   disconnectResponseSchema,
@@ -40,8 +43,14 @@ import {
   listenerParamsSchema,
   listenerSuggestionsResponseSchema,
   listIntegrationsResponseSchema,
+  railwayConnectionQuerySchema,
+  railwayProjectParamsSchema,
+  railwayProjectsResponseSchema,
+  railwayWebhookSecretResponseSchema,
   setCirclebackWebhookSecretRequestSchema,
   setCirclebackWebhookSecretResponseSchema,
+  setRailwayProjectWebhookRequestSchema,
+  setRailwayProjectWebhookResponseSchema,
   startGithubConnectResponseSchema,
   updateIntegrationToolsRequestSchema,
   updateListenerRequestSchema,
@@ -553,3 +562,107 @@ export const setCirclebackWebhookSecret = createRoute({
   },
 })
 export type SetCirclebackWebhookSecretRoute = typeof setCirclebackWebhookSecret
+
+export const connectRailway = createRoute({
+  path: "/workspaces/{workspaceSlug}/integrations/railway/connect",
+  method: "post",
+  summary: "Link a Railway account to a workspace",
+  description:
+    "Exchanges a Login with Railway authorization code (with PKCE) and stores the tokens encrypted.",
+  tags: ["Integrations"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: {
+    params: integrationsWorkspaceParamsSchema,
+    body: jsonContent({
+      schema: connectRailwayRequestSchema,
+      description: "The Railway OAuth authorization code and state",
+    }),
+  },
+  hide: true,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: connectRailwayResponseSchema,
+      description: "Connected",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.CONFLICT]: conflictSchema,
+    [HttpStatusCodes.INTERNAL_SERVER_ERROR]: internalServerErrorSchema,
+  },
+})
+export type ConnectRailwayRoute = typeof connectRailway
+
+export const listRailwayProjects = createRoute({
+  path: "/workspaces/{workspaceSlug}/integrations/railway/projects",
+  method: "get",
+  summary: "List Railway projects and Lor's webhook on each",
+  tags: ["Integrations"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: {
+    params: integrationsWorkspaceParamsSchema,
+    query: railwayConnectionQuerySchema,
+  },
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: railwayProjectsResponseSchema,
+      description: "Projects",
+    }),
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.UNPROCESSABLE_ENTITY]: validationErrorSchema,
+  },
+})
+export type ListRailwayProjectsRoute = typeof listRailwayProjects
+
+export const setRailwayProjectWebhook = createRoute({
+  path: "/workspaces/{workspaceSlug}/integrations/railway/projects/{projectId}/webhook",
+  method: "put",
+  summary: "Turn Lor's webhook on a Railway project on or off",
+  description:
+    "Creates, updates or deletes the Railway notification rule that sends this project's crash, failure and resource alert events to Lor.",
+  tags: ["Integrations"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: {
+    params: railwayProjectParamsSchema,
+    body: jsonContent({
+      schema: setRailwayProjectWebhookRequestSchema,
+      description: "Whether the project sends events, and from PR environments",
+    }),
+  },
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: setRailwayProjectWebhookResponseSchema,
+      description: "Saved",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+  },
+})
+export type SetRailwayProjectWebhookRoute = typeof setRailwayProjectWebhook
+
+export const getRailwayWebhookSecret = createRoute({
+  path: "/workspaces/{workspaceSlug}/integrations/railway/webhook-secret",
+  method: "get",
+  summary: "Reveal the custom header for a hand-made Railway webhook",
+  description:
+    "For setting up the webhook in Railway's project settings when Lor can't register it.",
+  tags: ["Integrations"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: { params: integrationsWorkspaceParamsSchema },
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: railwayWebhookSecretResponseSchema,
+      description: "The header name and value",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+  },
+})
+export type GetRailwayWebhookSecretRoute = typeof getRailwayWebhookSecret

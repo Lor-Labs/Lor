@@ -190,11 +190,21 @@ export function claudeCodeToolLabel(
       return "Checked a background command"
     case "TaskStop":
       return "Stopped a background command"
-    case "Monitor":
-      return "Watched a command"
+    case "Monitor": {
+      const description = asString(args?.description)
+      return description ? `Watched ${description}` : "Watched a command"
+    }
     case "Agent": {
       const description = asString(args?.description)
       return description ? `Ran a subagent: ${description}` : "Ran a subagent"
+    }
+    case "SendMessage":
+      return "Messaged a subagent"
+    case "ScheduleWakeup": {
+      const seconds = args?.delaySeconds
+      return typeof seconds === "number" && seconds > 0
+        ? `Set a wake-up in ${Math.max(1, Math.round(seconds / 60))} min`
+        : "Set a wake-up"
     }
     case "ToolSearch":
       return "Loaded tools"
@@ -228,6 +238,18 @@ function hunkPatch(path: string, hunks: unknown): PiFileDiff | undefined {
   return { path, ...countPatchLines(patch), ...boundPatch(patch) }
 }
 
+// What a subagent reported back, from the Agent tool's result
+// (`{ status: "completed", content: [{ type: "text", text }] }`). One started
+// in the background has only its launch notice (`status: "async_launched"`):
+// its report arrives later, as the task's own notification.
+function agentReport(result: Record<string, unknown> | undefined): string {
+  if (!Array.isArray(result?.content)) return ""
+  return result.content
+    .map((block) => asString(asRecord(block)?.text) ?? "")
+    .filter(Boolean)
+    .join("\n\n")
+}
+
 // Trail detail for one of Claude Code's own tools that ran. Its results are
 // Claude Code's structured tool results (checked in the 7d-3 spike): bash
 // `{ stdout, stderr }`, write `{ type, content, structuredPatch }`, edit
@@ -254,7 +276,9 @@ export function claudeCodeToolDetail(
         ? [result?.stdout, result?.stderr]
             .filter((part) => typeof part === "string" && part)
             .join("\n")
-        : (asString(result?.result) ?? asString(result?.content) ?? "")
+        : toolName === "Agent"
+          ? agentReport(result)
+          : (asString(result?.result) ?? asString(result?.content) ?? "")
   if (!text) return { status: "ok" }
   const summary =
     text.length <= MAX_OUTPUT_CHARS

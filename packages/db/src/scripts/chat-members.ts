@@ -4,7 +4,7 @@
 // sidebar, so a text channel nobody is in gets everyone who can see it.
 //
 // scripts/push.mjs runs this after the one `pnpm db:push` that adds
-// `channel_member.hidden_at` (it asks first with `--needed`: exit 0 when the
+// `channel_member.pinned_at` (it asks first with `--needed`: exit 0 when the
 // column is missing, 10 when not). After that a chat nobody is in is one
 // everyone left, so it is not filled again. Run by hand, it fills every chat
 // with no people. Take it out of push.mjs once every environment has pushed.
@@ -18,7 +18,7 @@ if (process.argv.includes("--needed")) {
   const [row] = await db.execute<{ found: number }>(sql`
     select count(*)::int as found from information_schema.columns
     where table_schema = current_schema()
-      and table_name = 'channel_member' and column_name = 'hidden_at'`)
+      and table_name = 'channel_member' and column_name = 'pinned_at'`)
   await closeDb()
   process.exit(row?.found ? 10 : 0)
 }

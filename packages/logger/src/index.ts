@@ -1,6 +1,7 @@
 import pino from "pino"
 import pretty from "pino-pretty"
 import { getAllContext } from "./context.js"
+import { postgresErrorFields, replaceQueryMessage } from "./db-error.js"
 import { reportLog } from "./error-reporting.js"
 
 const NODE_ENV = process.env.NODE_ENV ?? "development"
@@ -8,6 +9,27 @@ const isProd = NODE_ENV === "production"
 const APP_VERSION =
   process.env.APP_VERSION || process.env.RAILWAY_GIT_COMMIT_SHA || "dev"
 const LOG_LEVEL = process.env.LOG_LEVEL ?? (isProd ? "info" : "debug")
+
+// Drizzle query errors: drop the bound `params` (huge, customer data) and add
+// the Postgres error from `cause` (code, hint, constraint…) as `db`.
+function serializeError(err: Error) {
+  const out = pino.stdSerializers.err(err)
+  // Not error-like: returned as is, never mutate it.
+  if (out === (err as unknown) || typeof err.message !== "string") return out
+  if ("params" in out) {
+    delete out.params
+    out.message = replaceQueryMessage(out.message, err.message)
+    if (typeof out.stack === "string") {
+      out.stack = replaceQueryMessage(out.stack, err.message)
+    }
+  }
+  const db = postgresErrorFields(err)
+  if (db) {
+    delete out.detail
+    out.db = db
+  }
+  return out
+}
 
 /**
  * Creates a named Pino logger.
@@ -42,8 +64,8 @@ export function createLogger(name: string): pino.Logger {
     // *property* and the dev pretty stream's `errorLikeObjectKeys` has nothing
     // to render. Datadog/Better Stack both index this shape.
     serializers: {
-      err: pino.stdSerializers.err,
-      error: pino.stdSerializers.err,
+      err: serializeError,
+      error: serializeError,
     },
     // Canonical attributes for both Datadog and Better Stack. Attaching them
     // on every line means the drain side doesn't need any remapping config.

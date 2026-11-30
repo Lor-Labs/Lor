@@ -9,7 +9,7 @@ import { TerminalTab } from "@/components/session/terminal-tab"
 import { RightPanelHeader } from "@/components/sidebar/right-panel/right-panel-header"
 import { useRightSidebar } from "@/components/sidebar/right-panel/right-sidebar-context"
 import type { SessionTerminalSidebarView } from "@/components/sidebar/right-panel/right-sidebar-types"
-import { SessionPanelTabs } from "@/components/sidebar/right-panel/session-changes-panel"
+import { SessionPanelTabs } from "@/components/sidebar/right-panel/session-panel-tabs"
 import { apiClient } from "@/lib/api-client"
 
 // The API's MAX_TERMINAL_TABS (packages/lor/src/dev-env/terminal.ts).

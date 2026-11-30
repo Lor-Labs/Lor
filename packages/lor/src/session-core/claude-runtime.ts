@@ -56,9 +56,24 @@ export type ClaudeCodeMode =
 
 // Keep Claude Code's streamed error and partial conversation together.
 export class ClaudeCodeTurnError extends HarnessTurnError {
+  runtimeStopped = false
+
   constructor(cause: unknown) {
     super(cause)
     this.name = "ClaudeCodeTurnError"
+  }
+}
+
+// The turn finished, but a steered message it never took could not be put
+// back in the queue. The finished turn rides along so the caller saves it.
+export class ClaudeCodeSteeringError extends HarnessTurnError {
+  constructor(
+    cause: unknown,
+    readonly result: PiTurnResult
+  ) {
+    super(cause)
+    this.name = "ClaudeCodeSteeringError"
+    this.save = result.save
   }
 }
 
@@ -74,17 +89,18 @@ export const CLAUDE_CODE_BINDING: HarnessBinding = {
 export const CLAUDE_CODE_DEFAULT_MODEL = "opus"
 
 // Claude Code's own tools that Lor switches off: worktrees leave the work
-// folder that checkpoints and the Changes panel read; schedules and
-// notifications would outlive the turn's process (Loops do this in Lor);
-// plan mode is the sender's pick in the composer, so the model does not
-// enter it itself; the rest publish outside Lor.
+// folder that checkpoints and the Changes panel read; cron schedules recur
+// for days, longer than a turn's process lives (Loops do this in Lor); plan
+// mode is the sender's pick in the composer, so the model does not enter it
+// itself; the rest publish outside Lor. Background subagents, background
+// commands, Monitor and ScheduleWakeup stay on: the turn stays open until
+// they report back (LOR-137, the bridge patch's createBackgroundWork).
 const CLAUDE_CODE_INACTIVE_TOOLS = [
   "EnterWorktree",
   "ExitWorktree",
   "CronCreate",
   "CronDelete",
   "CronList",
-  "ScheduleWakeup",
   "RemoteTrigger",
   "PushNotification",
   "EnterPlanMode",
@@ -94,12 +110,66 @@ const CLAUDE_CODE_INACTIVE_TOOLS = [
   "ShareOnboardingGuide",
 ]
 
+// How long a background command or monitor keeps a turn open after the main
+// agent last worked, so a build or a test run can wake it. A background
+// subagent holds the turn until it reports back. The app's dev servers (a
+// command listening on a port .lor/environment.json gives a service) are
+// not waited for; any other command that never exits delays its turn's end
+// by this long.
+const CLAUDE_CODE_BACKGROUND_WAIT_MS = 5 * 60_000
+
 type ClaudeEffort = NonNullable<ClaudeCodeHarnessSettings["effort"]>
 // The adapter's effort names; which ones a model takes comes from Claude
 // Code's own model list.
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
-const isClaudeEffort = (value: string | undefined): value is ClaudeEffort =>
-  CLAUDE_EFFORTS.some((effort) => effort === value)
+export const isClaudeEffort = (
+  value: string | undefined
+): value is ClaudeEffort => CLAUDE_EFFORTS.some((effort) => effort === value)
+
+// An API-billed turn's route: Lor's AI Gateway, an Anthropic key, or AWS
+// Bedrock with a Bedrock API key (LOR-190).
+export type ClaudeCodeApi = {
+  baseUrl: string
+  gateway: boolean
+  bedrock?: { region: string }
+}
+
+// Claude Code's credential env. The CLI only ever holds `placeholder`: the
+// sandbox proxy fills the real key in on its way to the model API. On
+// Bedrock the key is a bearer token, so no AWS signing keys are involved.
+// Every other route blanks the Bedrock switch: a turn that follows a paused
+// one runs in that turn's bridge process and would inherit its env.
+export function claudeCodeCredentials(
+  api: ClaudeCodeApi | null | undefined,
+  placeholder: string
+): { auth: Record<string, string>; env: Record<string, string> } {
+  const none = {
+    ANTHROPIC_API_KEY: "",
+    ANTHROPIC_AUTH_TOKEN: "",
+    CLAUDE_CODE_OAUTH_TOKEN: "",
+  }
+  if (api?.bedrock)
+    return {
+      auth: none,
+      env: {
+        CLAUDE_CODE_USE_BEDROCK: "1",
+        AWS_REGION: api.bedrock.region,
+        AWS_BEARER_TOKEN_BEDROCK: placeholder,
+      },
+    }
+  return {
+    auth: !api
+      ? { ...none, CLAUDE_CODE_OAUTH_TOKEN: placeholder }
+      : {
+          ...none,
+          ANTHROPIC_BASE_URL: api.baseUrl,
+          ...(api.gateway
+            ? { ANTHROPIC_AUTH_TOKEN: placeholder }
+            : { ANTHROPIC_API_KEY: placeholder }),
+        },
+    env: { CLAUDE_CODE_USE_BEDROCK: "" },
+  }
+}
 
 export type ClaudeCodeTurnInput = {
   // Lor's session id: the harness session, and the work folder's name.
@@ -113,7 +183,7 @@ export type ClaudeCodeTurnInput = {
   }
   // The turn starter's token reaches Anthropic through the sandbox proxy;
   // Claude Code only ever sees this placeholder.
-  api?: { baseUrl: string; gateway: boolean }
+  api?: ClaudeCodeApi
   tokenPlaceholder: string
   // Claude Code's own permission mode. Its prompts pause the turn as builtin
   // approvals; Bypass raises none.
@@ -142,6 +212,16 @@ export type ClaudeCodeTurnInput = {
   // Claude Code reads the waiting calls as interrupted (7d-4a spike).
   dropPaused?: boolean
   prompt?: UserModelMessage
+  // Messages sent into the live turn (Send now, LOR-137), asked for every
+  // couple of seconds while the turn streams. Claude Code reads each at its
+  // next safe point, in the same turn; `refuse` takes back one it did not
+  // accept (the turn ended first).
+  steer?: () => Promise<{
+    text: string
+    accepted: () => void
+    refuse: () => Promise<void>
+    recover?: () => Promise<void>
+  } | null>
   tools: ToolSet
   toolsContext?: Record<string, unknown>
   toolApproval?: Record<string, ToolApprovalStatus>
@@ -149,8 +229,314 @@ export type ClaudeCodeTurnInput = {
   onPart: (part: TextStreamPart<ToolSet>) => void | Promise<void>
 }
 
+const STEER_POLL_MS = 2_000
+// Claude Code answers a message at once; this only bounds the wait for an
+// answer still out when the stream ends.
+const STEER_SETTLE_MS = 20_000
+
+type Steering = {
+  // The stream ended: no more messages are asked for.
+  stop: () => void
+  // Waits, bounded, for the answers still out.
+  answers: () => Promise<void>
+  // A paused bridge still must explicitly acknowledge ownership.
+  parking: () => void
+  // The session is stopped or destroyed, so its bridge takes nothing more:
+  // a message still unanswered goes back to the queue.
+  closed: () => Promise<void>
+}
+
+// Ownership is confirmed by the bridge; a closed channel is a refusal,
+// including when a continuation is parked.
+function steerWhileStreaming(
+  session: { experimental_steerTurn: (text: string) => Promise<void> },
+  next: NonNullable<ClaudeCodeTurnInput["steer"]>,
+  sessionId: string
+): Steering {
+  let stopped = false
+  let parking = false
+  let asking: Promise<void> | null = null
+  type Entry = {
+    answer: Promise<void>
+    take: () => void
+    refuse: (err: unknown) => Promise<void>
+    recover?: () => Promise<void>
+  }
+  const retained = new Set<Entry>()
+  const undecided = new Set<Entry>()
+  const refunds = new Map<Entry, Promise<void> | null>()
+  const bounded = async (work: Promise<unknown>, deadline: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        work.then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(
+            () => resolve(false),
+            Math.max(0, deadline - Date.now())
+          )
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const settleRefunds = async (deadline: number) => {
+    for (const entry of [...refunds.keys()]) {
+      let failure: unknown
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const refund = entry.refuse(
+            new Error("The turn did not accept the message")
+          )
+          if (!(await bounded(refund, deadline))) {
+            // Persist attempt-scoped recovery before leaving a hung queue write.
+            if (entry.recover) {
+              await entry.recover()
+              refunds.delete(entry)
+            } else await refund
+          }
+          failure = undefined
+          break
+        } catch (err) {
+          failure = err
+        }
+      }
+      if (failure) {
+        if (entry.recover) await entry.recover()
+        throw failure
+      }
+    }
+  }
+  const deliver = async () => {
+    const message = await next()
+    if (!message) return
+    const entry: Entry = {
+      answer: Promise.resolve(),
+      recover: message.recover,
+      take: () => {
+        if (undecided.delete(entry)) message.accepted()
+      },
+      refuse: async (err: unknown) => {
+        if (!undecided.delete(entry) && !refunds.has(entry)) return
+        retained.delete(entry)
+        const pending = refunds.get(entry)
+        if (pending) return pending
+        const refund = message.refuse()
+        refunds.set(entry, refund)
+        await refund.then(
+          () => refunds.delete(entry),
+          async (failure: unknown) => {
+            refunds.set(entry, null)
+            if (message.recover) {
+              await message.recover()
+              // A retry that started meanwhile tracks its own entry.
+              if (refunds.get(entry) === null) refunds.delete(entry)
+              return
+            }
+            throw failure
+          }
+        )
+        logger.info(
+          { sessionId, err },
+          "Claude Code refused a steered message; requeued"
+        )
+      },
+    }
+    undecided.add(entry)
+    if (stopped) {
+      // Do not keep the poll alive behind a refund: closed() owns its wait.
+      void entry
+        .refuse(new Error("The turn ended"))
+        .catch((err) =>
+          logger.warn({ err, sessionId }, "Late steering refund failed")
+        )
+      return
+    }
+    entry.answer = Promise.resolve()
+      .then(() => session.experimental_steerTurn(message.text))
+      .then(entry.take, (err: unknown) => {
+        const channelClosed =
+          err instanceof Error &&
+          err.message ===
+            "The bridge turn ended before accepting the user message."
+        if (parking && channelClosed) {
+          retained.add(entry)
+          return
+        }
+        return entry.refuse(err)
+      })
+      .catch((err: unknown) =>
+        logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
+      )
+  }
+  const refundPoll = setInterval(() => {
+    for (const [entry, pending] of refunds) {
+      if (!pending)
+        void entry
+          .refuse(new Error("Retrying steering refund"))
+          .catch((err) =>
+            logger.warn({ err, sessionId }, "Steering refund retry failed")
+          )
+    }
+  }, STEER_POLL_MS)
+  const poll = setInterval(() => {
+    if (stopped || asking) return
+    asking = deliver()
+      .catch((err: unknown) =>
+        logger.warn({ err, sessionId }, "Steering the Claude Code turn failed")
+      )
+      .finally(() => {
+        asking = null
+      })
+  }, STEER_POLL_MS)
+  return {
+    stop: () => {
+      stopped = true
+      clearInterval(poll)
+    },
+    answers: async () => {
+      const deadline = Date.now() + STEER_SETTLE_MS
+      await bounded(Promise.resolve(asking), deadline)
+      await bounded(
+        Promise.all([...undecided].map((entry) => entry.answer)),
+        deadline
+      )
+      await settleRefunds(deadline)
+    },
+    parking: () => {
+      parking = true
+    },
+    closed: async () => {
+      stopped = true
+      clearInterval(poll)
+      try {
+        const deadline = Date.now() + STEER_SETTLE_MS
+        // A claim still in flight past the deadline lands in deliver()'s
+        // stopped branch, which refuses it (and recovers on failure).
+        await bounded(Promise.resolve(asking), deadline)
+        await bounded(
+          Promise.all([...undecided].map((entry) => entry.answer)),
+          deadline
+        )
+        for (const entry of [...undecided]) {
+          void entry
+            .refuse(new Error("Claude Code did not answer the message"))
+            .catch(() => {})
+        }
+        await settleRefunds(deadline)
+      } finally {
+        clearInterval(refundPoll)
+      }
+    },
+  }
+}
+
 export async function runClaudeCodeTurn(
   input: ClaudeCodeTurnInput
+): Promise<PiTurnResult> {
+  if (!input.api) return runClaudeCodeAttempt(input, false)
+
+  const marker = `${await sandboxHome(input.sandbox)}/.claude/lor-hipaa-${input.sessionId}`
+  const disabled = (await input.sandbox.readTextFile({ path: marker })) === "1"
+  let progressed = false
+  const pendingParts: TextStreamPart<ToolSet>[] = []
+  const flush = async () => {
+    for (const part of pendingParts.splice(0)) await input.onPart(part)
+  }
+  try {
+    const result = await runClaudeCodeAttempt(
+      {
+        ...input,
+        onPart: async (part) => {
+          // Buffer empty attempts so a retry cannot duplicate stream frames.
+          // A finish-step can settle billing, so it also prevents replay.
+          if (
+            part.type !== "start" &&
+            part.type !== "start-step" &&
+            part.type !== "finish" &&
+            part.type !== "abort"
+          ) {
+            progressed = true
+          }
+          if (!progressed) {
+            pendingParts.push(part)
+            return
+          }
+          await flush()
+          await input.onPart(part)
+        },
+      },
+      disabled
+    )
+    await flush()
+    return result
+  } catch (err) {
+    if (
+      !(err instanceof ClaudeCodeTurnError) ||
+      !isHipaaContextManagementError(err) ||
+      input.abortSignal?.aborted
+    ) {
+      await flush()
+      throw err
+    }
+    try {
+      await input.sandbox.writeTextFile({ path: marker, content: "1" })
+    } catch {
+      await flush().catch(() => {})
+      throw err
+    }
+    // Approval continuations can contain completed work before this stream.
+    // Retry only a fresh prompt, from its original saved conversation.
+    if (
+      disabled ||
+      progressed ||
+      !err.runtimeStopped ||
+      !input.prompt ||
+      (input.saved?.continuation && !input.dropPaused) ||
+      input.decisions?.length ||
+      input.answers?.length
+    ) {
+      await flush()
+      explainHipaaError(err)
+      throw err
+    }
+    input.abortSignal?.throwIfAborted()
+    logger.warn(
+      { sessionId: input.sessionId },
+      "Retrying the HIPAA-rejected Claude Code turn with experimental betas disabled"
+    )
+    try {
+      return await runClaudeCodeAttempt(input, true)
+    } catch (retryError) {
+      if (
+        retryError instanceof ClaudeCodeTurnError &&
+        isHipaaContextManagementError(retryError)
+      ) {
+        explainHipaaError(retryError)
+      }
+      throw retryError
+    }
+  }
+}
+
+function isHipaaContextManagementError(error: Error): boolean {
+  return (
+    /\b400\b/.test(error.message) &&
+    /features are not available for HIPAA-configured organizations:.*\bcontext_management\b/is.test(
+      error.message
+    )
+  )
+}
+
+function explainHipaaError(error: ClaudeCodeTurnError): void {
+  error.message +=
+    " Experimental betas are disabled for subsequent API-billed turns in this session. Ask your Anthropic administrator to check HIPAA feature eligibility, or choose another API provider in Workspace settings → AI providers."
+}
+
+async function runClaudeCodeAttempt(
+  input: ClaudeCodeTurnInput,
+  disableExperimentalBetas: boolean
 ): Promise<PiTurnResult> {
   const { saved, sandbox } = input
   const compatibility = saved
@@ -200,29 +586,20 @@ export async function runClaudeCodeTurn(
     }
   }
 
+  const credentials = claudeCodeCredentials(input.api, input.tokenPlaceholder)
   const agent = new HarnessAgent({
     harness: createClaudeCode({
-      auth: input.api
-        ? {
-            ANTHROPIC_BASE_URL: input.api.baseUrl,
-            ...(input.api.gateway
-              ? {
-                  ANTHROPIC_AUTH_TOKEN: input.tokenPlaceholder,
-                  ANTHROPIC_API_KEY: "",
-                }
-              : {
-                  ANTHROPIC_API_KEY: input.tokenPlaceholder,
-                  ANTHROPIC_AUTH_TOKEN: "",
-                }),
-            CLAUDE_CODE_OAUTH_TOKEN: "",
-          }
-        : {
-            CLAUDE_CODE_OAUTH_TOKEN: input.tokenPlaceholder,
-            ANTHROPIC_API_KEY: "",
-            ANTHROPIC_AUTH_TOKEN: "",
-          },
+      auth: credentials.auth,
       port: input.bridge.port,
       portEndpoint: input.bridge.endpoint,
+      env: {
+        ...credentials.env,
+        // SDK 0.3.322 gates both the context_management body and beta on
+        // this.
+        ...(disableExperimentalBetas
+          ? { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" }
+          : {}),
+      },
       // Lor's adapter patch: Claude Code decides what to ask in its own mode.
       ...(input.mode === "bypassPermissions"
         ? {}
@@ -232,6 +609,7 @@ export async function runClaudeCodeTurn(
       ...(rewindTo ? { resumeSessionAt: rewindTo } : {}),
       ...(effort ? { effort } : {}),
       ...(input.fast ? { fastMode: true } : {}),
+      backgroundWaitMs: CLAUDE_CODE_BACKGROUND_WAIT_MS,
     }),
     model: input.model ?? CLAUDE_CODE_DEFAULT_MODEL,
     instructions: input.instructions,
@@ -287,31 +665,62 @@ export async function runClaudeCodeTurn(
 
   // Set once stop() or suspendTurn() ran; otherwise the session is destroyed.
   let settled = false
+  const steering: Steering[] = []
+  let primaryError: unknown
+  let hasPrimaryError = false
+  let outcome: PiTurnResult | undefined
+  let cleanupFailure: PromiseRejectedResult | undefined
   try {
     let aborted = false
     let failure: ClaudeCodeTurnError | null = null
+    // The turn itself finished; only putting a message back failed.
+    let steerFailure: unknown = null
     let contextUsage: PiContextUsage | null = null
     const results: Awaited<ReturnType<typeof agent.stream>>[] = []
     const drain = async (result: Awaited<ReturnType<typeof agent.stream>>) => {
       results.push(result)
-      for await (const part of result.stream) {
-        if (part.type === "error") {
-          failure ??= new ClaudeCodeTurnError(part.error)
-          continue
+      const steer = input.steer
+        ? steerWhileStreaming(session, input.steer, input.sessionId)
+        : null
+      if (steer) steering.push(steer)
+      let streamFailed = false
+      try {
+        for await (const part of result.stream) {
+          if (part.type === "error") {
+            failure ??= new ClaudeCodeTurnError(part.error)
+            continue
+          }
+          if (part.type === "abort") aborted = true
+          if (part.type === "finish") {
+            // The harness sets it on finish; the AI SDK type does not declare it.
+            const metadata = (part as { providerMetadata?: unknown })
+              .providerMetadata
+            contextUsage = claudeContextUsage(metadata) ?? contextUsage
+            // The SDK's initializationResult().models, per person.
+            const models = reportedModels(metadata, "claude-code")
+            if (models) input.onModels?.(models)
+            const commands = reportedCommands(metadata)
+            if (commands) input.onCommands?.(commands)
+          }
+          await input.onPart(part)
         }
-        if (part.type === "abort") aborted = true
-        if (part.type === "finish") {
-          // The harness sets it on finish; the AI SDK type does not declare it.
-          const metadata = (part as { providerMetadata?: unknown })
-            .providerMetadata
-          contextUsage = claudeContextUsage(metadata) ?? contextUsage
-          // The SDK's initializationResult().models, per person.
-          const models = reportedModels(metadata, "claude-code")
-          if (models) input.onModels?.(models)
-          const commands = reportedCommands(metadata)
-          if (commands) input.onCommands?.(commands)
-        }
-        await input.onPart(part)
+      } catch (err) {
+        streamFailed = true
+        throw err
+      } finally {
+        steer?.stop()
+        // One handed over just before the stream ended is answered in a
+        // moment.
+        await steer?.answers().catch((err: unknown) => {
+          if (!failure && !streamFailed) {
+            steerFailure ??= err
+            return
+          }
+          logger.error(
+            { err, sessionId: input.sessionId },
+            "Claude Code steering refund failed after stream failure"
+          )
+        })
       }
     }
     if (paused) {
@@ -325,7 +734,13 @@ export async function runClaudeCodeTurn(
       )
     }
     // A continued turn that paused again leaves the prompt for a later turn.
-    if (input.prompt && !aborted && !failure && !session.hasUnfinishedTurn()) {
+    if (
+      input.prompt &&
+      !aborted &&
+      !failure &&
+      !steerFailure &&
+      !session.hasUnfinishedTurn()
+    ) {
       await drain(
         await agent.stream({ session, messages: [input.prompt], ...abort })
       )
@@ -366,6 +781,7 @@ export async function runClaudeCodeTurn(
     // the process and returns how to reattach. Otherwise stop() returns the
     // conversation's id; a turn resumed by id keeps it.
     const waiting = !aborted && session.hasUnfinishedTurn()
+    if (waiting) for (const steer of steering) steer.parking()
     const continuation = waiting ? await session.suspendTurn() : null
     const state = continuation ?? (await session.stop())
     settled = true
@@ -380,7 +796,7 @@ export async function runClaudeCodeTurn(
       input.sessionId,
       saved
     )
-    return {
+    outcome = {
       aborted,
       usage,
       modelId: totals.at(-1)?.[1]?.modelId ?? null,
@@ -390,7 +806,10 @@ export async function runClaudeCodeTurn(
       pendingToolResults: [...(continuation?.pendingToolResults ?? [])],
       contextUsage,
     }
+    if (steerFailure) throw new ClaudeCodeSteeringError(steerFailure, outcome)
   } catch (err) {
+    primaryError = err
+    hasPrimaryError = true
     if (err instanceof ClaudeCodeTurnError && !input.abortSignal?.aborted) {
       try {
         const state = await session.stop().catch((stopError: unknown) => {
@@ -401,6 +820,7 @@ export async function runClaudeCodeTurn(
           return null
         })
         if (state) settled = true
+        err.runtimeStopped = state?.type === "resume-session"
         const named = (state?.data as { claudeSessionId?: unknown } | null)
           ?.claudeSessionId
         const log = await readConversation(
@@ -420,11 +840,27 @@ export async function runClaudeCodeTurn(
         )
       }
     }
-    throw err
   } finally {
     // Lor supplies the sandbox, so neither leaves it running down.
     if (!settled) await session.destroy().catch(() => {})
+    // Stopped or destroyed (a parked turn kept its own): the messages not
+    // taken are back in the queue before the run ends.
+    const cleanups = await Promise.allSettled(
+      steering.map((steer) => steer.closed())
+    )
+    cleanupFailure = cleanups.find((result) => result.status === "rejected")
   }
+  if (hasPrimaryError) {
+    if (cleanupFailure)
+      logger.error(
+        { err: cleanupFailure.reason, sessionId: input.sessionId },
+        "Claude Code steering cleanup failed after turn failure"
+      )
+    throw primaryError
+  }
+  if (cleanupFailure) throw cleanupFailure.reason
+  if (!outcome) throw new Error("Claude Code turn did not produce a result")
+  return outcome
 }
 
 // A turn that pauses, or finishes or drops a paused turn, saves its

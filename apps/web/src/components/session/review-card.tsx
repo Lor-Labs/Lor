@@ -12,6 +12,7 @@ import { formatTime } from "@repo/utils/date"
 import { useState } from "react"
 import { MessageMarkdown } from "@/components/chat/message-markdown"
 import {
+  type FixItem,
   ReviewerAvatar,
   ReviewThreadRow,
   sendFixWithLor,
@@ -70,12 +71,29 @@ export function ReviewCard({ message }: { message: Message }) {
     data: review,
     isPending,
     isError,
+    isFetching,
+    refetch,
   } = useSessionReview(payload.sessionId, threadRootId)
   const own = review?.reviews.find((item) => item.id === payload.reviewId)
   const threads =
     review?.threads.filter((thread) => thread.reviewId === payload.reviewId) ??
     []
   const open = threads.filter((thread) => !thread.resolved)
+  // One fix for everything open: a review bot's prompt for the whole review
+  // also covers findings with no thread (nitpicks, outside the diff), so it
+  // stays once every thread is resolved; Lor skips what no longer applies.
+  const fixAll: FixItem[] = own?.agentPrompt
+    ? [
+        {
+          where: "the whole review",
+          author: own.author.login,
+          url: own.url,
+          text: own.agentPrompt,
+        },
+      ]
+    : open.length > 1
+      ? open.map(threadFixItem)
+      : []
   const toggle = () => {
     writeCollapsed(message.id, !collapsed)
     setCollapsed(!collapsed)
@@ -133,21 +151,17 @@ export function ReviewCard({ message }: { message: Message }) {
           <span className="ml-auto shrink-0 text-[11px] text-muted-foreground/50 opacity-0 transition-opacity group-hover/event:opacity-100">
             {formatTime(message.createdAt)}
           </span>
-          {!collapsed && review && open.length > 1 && (
+          {!collapsed && review && fixAll.length > 0 && (
             <Button
               size="xs"
               variant="outline"
               className="shrink-0"
               onClick={() =>
-                sendFixWithLor(
-                  threadRootId,
-                  open.map(threadFixItem),
-                  review.pullRequest
-                )
+                sendFixWithLor(threadRootId, fixAll, review.pullRequest)
               }
             >
               <HugeiconsIcon icon={AiMagicIcon} className="size-3.5" />
-              Fix all open
+              Fix all with Lor
             </Button>
           )}
         </div>
@@ -156,9 +170,17 @@ export function ReviewCard({ message }: { message: Message }) {
             {isPending ? (
               <Skeleton className="mx-2 my-1 h-4 w-48" />
             ) : isError ? (
-              <p className="px-2 py-1 text-muted-foreground text-xs">
+              <div className="flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs">
                 Couldn't load the review from GitHub
-              </p>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={isFetching}
+                  onClick={() => void refetch()}
+                >
+                  {isFetching ? "Retrying…" : "Retry"}
+                </Button>
+              </div>
             ) : !review ? (
               <p className="px-2 py-1 text-muted-foreground text-xs">
                 The pull request isn't available
@@ -169,32 +191,6 @@ export function ReviewCard({ message }: { message: Message }) {
                   <div className="px-2 text-muted-foreground text-sm">
                     <MessageMarkdown content={own.body} mentions={[]} />
                   </div>
-                )}
-                {/* A review bot's prompt for the whole review also covers
-                  findings with no thread (nitpicks, outside the diff). */}
-                {own?.agentPrompt && (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    className="mx-1 self-start"
-                    onClick={() =>
-                      sendFixWithLor(
-                        threadRootId,
-                        [
-                          {
-                            where: "the whole review",
-                            author: own.author.login,
-                            url: own.url,
-                            text: own.agentPrompt ?? "",
-                          },
-                        ],
-                        review.pullRequest
-                      )
-                    }
-                  >
-                    <HugeiconsIcon icon={AiMagicIcon} className="size-3.5" />
-                    Fix the whole review with Lor
-                  </Button>
                 )}
                 {threads.map((thread) => (
                   <ReviewThreadRow

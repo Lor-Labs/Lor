@@ -105,7 +105,7 @@ const REFETCH_AFTER_MS = 600
 
 // Keeps the list current: a message someone else wrote moves its chat up
 // with its preview at once, and the person's own send refetches. A chat
-// that isn't in the list (hidden, or just joined) comes with a refetch.
+// that isn't in the list (just joined) comes with a refetch.
 export function useChatListUpdates(
   workspaceSlug: string | undefined,
   workspaceId: string | undefined
@@ -169,15 +169,11 @@ export function useChatListUpdates(
   }, [socket, queryClient, workspaceSlug, workspaceId])
 }
 
-// Pin or hide a chat for this person, shown before the server answers.
+// Pin or unpin a chat for this person, shown before the server answers.
 export function useUpdateChat(workspaceSlug: string | undefined) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (input: {
-      channelId: string
-      pinned?: boolean
-      hidden?: boolean
-    }) => {
+    mutationFn: async (input: { channelId: string; pinned: boolean }) => {
       const { channelId, ...json } = input
       const res = await chatsRoute[":channelId"].$patch({
         param: { workspaceSlug: workspaceSlug ?? "", channelId },
@@ -192,16 +188,14 @@ export function useUpdateChat(workspaceSlug: string | undefined) {
       await queryClient.cancelQueries({ queryKey: key })
       const previous = queryClient.getQueryData<Chat[]>(key)
       queryClient.setQueryData<Chat[]>(key, (chats) =>
-        chats?.flatMap((chat) => {
-          if (chat.id !== input.channelId) return chat
-          if (input.hidden) return []
-          return input.pinned === undefined
-            ? chat
-            : {
+        chats?.map((chat) =>
+          chat.id === input.channelId
+            ? {
                 ...chat,
                 pinnedAt: input.pinned ? new Date().toISOString() : null,
               }
-        })
+            : chat
+        )
       )
       return { previous }
     },

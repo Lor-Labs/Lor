@@ -30,6 +30,10 @@ export const SIDE_EFFECT_TOOLS = new Set([
   "add_notion_comment",
   "resolve_betterstack_incident",
   "update_betterstack_error_state",
+  // Railway deployments: a retried step must not restart or redeploy twice.
+  "restart_railway_service",
+  "redeploy_railway_service",
+  "rollback_railway_deployment",
   "propose_instructions",
   "react_to_message",
   // Adopts the run's thread as a plan; replay must not create a duplicate.
@@ -75,6 +79,24 @@ export function stableStringify(value: unknown): string {
 // Identity of one tool execution within a run. toolCallIds regenerate when a
 // step is retried; tool name + canonical input doesn't.
 export function toolExecutionKey(toolName: string, input: unknown): string {
+  if (
+    [
+      "restart_railway_service",
+      "redeploy_railway_service",
+      "rollback_railway_deployment",
+    ].includes(toolName) &&
+    input &&
+    typeof input === "object"
+  ) {
+    const { confirmDatabase: _confirmation, ...action } = input as Record<
+      string,
+      unknown
+    >
+    input =
+      toolName === "restart_railway_service" && action.deploymentId
+        ? { deploymentId: action.deploymentId }
+        : action
+  }
   return createHash("sha256")
     .update(`${toolName}\n${stableStringify(input)}`)
     .digest("hex")
@@ -90,7 +112,13 @@ type AnyToolExecute = (
   options: unknown
 ) => Promise<unknown> | unknown
 
-type WrappableTool = { execute?: AnyToolExecute }
+type WrappableTool = {
+  execute?: AnyToolExecute
+  normalizeExecutionInput?: (
+    input: unknown,
+    options: unknown
+  ) => Promise<unknown>
+}
 
 // Wraps every tool's execute with the per-call output cap and (for
 // side-effecting tools) the per-run idempotency store. Returns the same
@@ -101,6 +129,11 @@ export function guardTools<T extends Record<string, unknown>>(
 ): { tools: T; guard: ToolGuard } {
   const perCallBytes = env.AGENT_RUN_MAX_TOOL_OUTPUT_BYTES_PER_CALL
   let stepBytes = 0
+  // Side-effecting calls in flight, by execution key: an identical call made
+  // while one runs (the same call twice in one step) waits for it and gets
+  // its result instead of running the action again.
+  const inFlight = new Map<string, Promise<unknown>>()
+  const normalizing = new Map<string, Promise<unknown>>()
 
   const guard: ToolGuard = {
     takeStepBytes: () => {
@@ -115,6 +148,23 @@ export function guardTools<T extends Record<string, unknown>>(
       const original = (t as WrappableTool).execute
       if (typeof original !== "function") return [name, t]
       const execute: AnyToolExecute = async (input, options) => {
+        const normalize = (t as WrappableTool).normalizeExecutionInput
+        if (normalize) {
+          const targetKey = `target:${toolExecutionKey(name, input)}`
+          let pending = normalizing.get(targetKey)
+          if (!pending) {
+            pending = (async () => {
+              const saved = await opts.store?.get(targetKey)
+              if (saved !== undefined) return saved
+              const resolved = await normalize(input, options)
+              await opts.store?.put(targetKey, name, resolved)
+              return resolved
+            })()
+            normalizing.set(targetKey, pending)
+            void pending.catch(() => normalizing.delete(targetKey))
+          }
+          input = await pending
+        }
         const sideEffect = SIDE_EFFECT_TOOLS.has(name)
         const key = sideEffect ? toolExecutionKey(name, input) : null
         if (key && opts.store) {
@@ -129,6 +179,31 @@ export function guardTools<T extends Record<string, unknown>>(
             return cached
           }
         }
+        const running = key ? inFlight.get(key) : undefined
+        if (running) {
+          logger.info({ tool: name }, "Tool call joined an identical one")
+          // The shared output enters the context again, so it counts too.
+          const shared = await running
+          stepBytes += Math.min(
+            Buffer.byteLength(JSON.stringify(shared) ?? ""),
+            perCallBytes
+          )
+          return shared
+        }
+        const run = runGuarded(original, input, options)
+        if (key) {
+          inFlight.set(key, run)
+          void run.finally(() => inFlight.delete(key)).catch(() => {})
+        }
+        return run
+      }
+      const runGuarded = async (
+        original: AnyToolExecute,
+        input: unknown,
+        options: unknown
+      ) => {
+        const sideEffect = SIDE_EFFECT_TOOLS.has(name)
+        const key = sideEffect ? toolExecutionKey(name, input) : null
         let output = await original(input, options)
         // Preserve the execution outcome even if the receipt exceeds the cap.
         const failed =

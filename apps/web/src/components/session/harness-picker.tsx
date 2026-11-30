@@ -5,7 +5,8 @@ import { useBetaAvailability } from "@/hooks/use-beta-availability"
 // Which agent runs a code session, fixed at its start
 // (reference/planned/code-sessions-runbook.md chunks 7 and 8f): Claude Code
 // on each sender's own Claude subscription, or Codex on their own ChatGPT
-// plan. Lor's own agent ("pi") no longer starts sessions
+// plan, or either on a workspace AI provider when the picked model is one
+// it pays for (LOR-190). Lor's own agent ("pi") no longer starts sessions
 // (reference/always-on-agents.md, decision 34); older sessions keep it. Picked with its model in the New session view's ModelPicker.
 // Hosted beta hides any harness outside `HOSTED_BETA_HARNESSES`; the server
 // enforces the same set in `assertHostedHarness`.
@@ -26,9 +27,9 @@ export const HARNESS_LABELS: Record<SessionHarness, string> = {
 export const HARNESS_TOOLTIPS: Record<SessionHarness, string> = {
   pi: "Lor's own agent, using workspace credits or its API key.",
   claude_code:
-    "Runs on your own Claude Pro or Max plan. Each person's messages use their own plan.",
+    "Runs on your own Claude Pro or Max plan; each person's messages use their own. Models from your team's Anthropic key or AWS Bedrock are billed to the team.",
   codex:
-    "Runs on your own ChatGPT plan. Each person's messages use their own plan.",
+    "Runs on your own ChatGPT plan; each person's messages use their own. Models from your team's OpenAI key or Azure OpenAI are billed to the team.",
 }
 
 const HARNESS_KEY = "lor:new-session-harness"

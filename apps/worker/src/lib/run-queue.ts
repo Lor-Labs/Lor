@@ -193,7 +193,7 @@ async function runDrain(args: {
   if (finished.length > 0) {
     await db
       .update(schema.agentRunQueue)
-      .set({ state: "consumed" })
+      .set({ state: "consumed", refundAttempt: null })
       .where(
         inArray(
           schema.agentRunQueue.id,
@@ -243,7 +243,7 @@ async function runDrain(args: {
       beforeEnqueue: async () => {
         await db
           .update(schema.agentRunQueue)
-          .set({ state: "consumed" })
+          .set({ state: "consumed", refundAttempt: null })
           .where(eq(schema.agentRunQueue.id, winner.id))
         emitQueueUpdate([winner.messageId], "consumed")
       },

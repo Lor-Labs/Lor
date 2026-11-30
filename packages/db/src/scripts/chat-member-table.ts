@@ -3,7 +3,7 @@
 // private channels (reference/agents-and-chats.md, decisions 35 and 36).
 //
 // scripts/push.mjs runs this before every `pnpm db:push`: a database that
-// has `chat_member` keeps its rows, with their pins and hides, and the
+// has `chat_member` keeps its rows, with their pins, and the
 // table is dropped here so the push asks nothing about it. A no-op on a
 // database that never had it. Take it out of push.mjs once every
 // environment has pushed.
@@ -18,16 +18,15 @@ const [found] = await db.execute<{ found: number }>(sql`
 
 if (found?.found) {
   const moved = await db.transaction(async (tx) => {
-    // The push adds these too; here first, so the rows can carry them.
+    // The push adds this too; here first, so the rows can carry it.
     await tx.execute(sql`
       alter table channel_member
-        add column if not exists pinned_at timestamp,
-        add column if not exists hidden_at timestamp`)
+        add column if not exists pinned_at timestamp`)
     const rows = await tx.execute<{ id: string }>(sql`
-      insert into channel_member (channel_id, user_id, created_at, pinned_at, hidden_at)
-      select channel_id, user_id, created_at, pinned_at, hidden_at from chat_member
+      insert into channel_member (channel_id, user_id, created_at, pinned_at)
+      select channel_id, user_id, created_at, pinned_at from chat_member
       on conflict (channel_id, user_id) do update
-        set pinned_at = excluded.pinned_at, hidden_at = excluded.hidden_at
+        set pinned_at = excluded.pinned_at
       returning id`)
     await tx.execute(sql`drop table chat_member`)
     return rows.length

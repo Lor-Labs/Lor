@@ -16,6 +16,7 @@ import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
 import type { AgentSession, ForwardedMessage } from "@repo/db/schema"
 import { type CreateSessionArgs, createSession } from "@repo/lor/agent-sessions"
 import { validateMessageAttachments } from "@repo/lor/attachment-storage"
+import { harnessKeyPickPays } from "@repo/lor/byok"
 import {
   buildReactionNotification,
   channelEventContent,
@@ -455,9 +456,10 @@ export async function createMessage(
   if (existingSession?.archivedAt) throw new Error("This session is archived")
   const isPersonInSession =
     Boolean(input.newSession || existingSession) && input.userId !== LOR_USER_ID
-  // A Claude Code or Codex turn runs only on the sender's own Claude
-  // subscription or ChatGPT plan (code-sessions-runbook.md chunks 7 and 8f):
-  // without one, the message is for the session's people only.
+  // A Claude Code or Codex turn runs on the sender's own Claude subscription
+  // or ChatGPT plan (code-sessions-runbook.md chunks 7 and 8f), or on a
+  // workspace AI provider when the model they picked is one it pays for
+  // (LOR-190): with neither, the message is for the session's people only.
   const subscriptionProvider =
     existingSession?.harness === "claude_code"
       ? "claude"
@@ -466,7 +468,16 @@ export async function createMessage(
         : null
   const withoutSubscription =
     isPersonInSession &&
+    existingSession != null &&
     subscriptionProvider !== null &&
+    !(
+      channelRecord.workspaceId &&
+      (await harnessKeyPickPays(
+        channelRecord.workspaceId,
+        existingSession.harness,
+        input.payload.model
+      ))
+    ) &&
     !(await hasPersonalAccount(input.userId, subscriptionProvider))
 
   const runInsertTransaction = () =>
@@ -560,10 +571,11 @@ export async function createMessage(
         ? sessionMessageRunsLor({
             content: input.payload.content,
             toPeople:
-              input.payload.toPeople ||
               withoutSubscription ||
               (existingSession != null &&
-                !isHarnessEnabled(existingSession.harness)),
+                !isHarnessEnabled(existingSession.harness))
+                ? true
+                : input.payload.toPeople,
             replyAuthorId,
             senderId: input.userId,
             startsSession: Boolean(input.newSession),

@@ -6,6 +6,7 @@ import { LOR_USER_ID } from "@repo/db/constants"
 import { getAvatarInitials } from "@repo/utils/avatar-colors"
 import { formatDateDivider, formatDateTime, timeAgo } from "@repo/utils/date"
 import { isLorStoppedStockText } from "@repo/utils/lor"
+import { runningTasksNote } from "@repo/utils/lor-tasks"
 import { useThemeColor } from "heroui-native/hooks"
 import { type ReactNode, useMemo } from "react"
 import { Pressable, Text, View } from "react-native"
@@ -36,7 +37,11 @@ import { ProposalCard } from "@/components/proposal-card"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { Avatar } from "@/components/ui/avatar"
 import { CallSummaryCard } from "@/components/voice/call-summary-card"
-import { type ChannelAgent, useMessageAgent } from "@/hooks/use-channel-agent"
+import {
+  type ChannelAgent,
+  useAgentById,
+  useMessageAgent,
+} from "@/hooks/use-channel-agent"
 import { useSessionCoder } from "@/hooks/use-session-agent"
 import type { Message } from "@/lib/api-types"
 import { toSearchPreviewText } from "@/lib/message-markdown"
@@ -96,10 +101,19 @@ function MessageAvatar({
   const coder = useSessionCoder()
   const isLor = isLorMessage(message)
   if (agent && isLor) {
+    // The session gutter: centred on the 28px slot a person's avatar fills,
+    // so an agent's row is no taller than anyone else's.
+    if (size === "xs") {
+      return (
+        <View className="size-7 items-center justify-center">
+          <AgentCreature creature={agent.creature} size={32} still />
+        </View>
+      )
+    }
     return (
       <AgentCreature
         creature={agent.creature}
-        size={size === "md" ? 48 : size === "xs" ? 32 : 40}
+        size={size === "md" ? 48 : 40}
         still
       />
     )
@@ -227,7 +241,10 @@ function MessageRowBody({
             <ReplyPreview message={message} onJumpToMessage={onJumpToMessage} />
           ) : null}
           {isStreaming && (message.content || hasTimeline) ? (
-            <LorWorkingFor since={lorWorkStart(message)} />
+            <LorWorkingFor
+              background={runningTasksNote(message.lorToolCalls)}
+              since={lorWorkStart(message)}
+            />
           ) : null}
           {isLor &&
           message.lorReasoning &&
@@ -397,7 +414,9 @@ export function MessageRow({
   const channelAgent = useMessageAgent(message.agentId)
   if (message.type === "agent_session") return null
   const isLor = isLorMessage(message)
-  const agent = isLor && !isDocument ? channelAgent : null
+  // In a session Lor's own are the coding agent's; only an agent that
+  // joined posts as itself.
+  const agent = isLor && (!isDocument || message.agentId) ? channelAgent : null
   const displayName = agent?.name ?? messageDisplayName(message)
   const isApp = Boolean(message.overrideName || message.overrideAvatarUrl)
   const authorPress = authorPressHandler(message, onPressAuthor)
@@ -436,6 +455,7 @@ export function MessageRow({
               onPress={authorPress}
             >
               <MessageAvatar
+                agent={agent}
                 avatarColor={avatarColor}
                 className="size-7"
                 message={message}
@@ -637,8 +657,14 @@ function ReplyPreview({
   onJumpToMessage?: (messageId: string) => void
 }) {
   const referenced = message.referencedMessage
+  const repliedAgent = useMessageAgent(referenced?.agentId)
+  // The agent a reply is to: its own bot user wrote it, or Lor did.
+  const agent =
+    referenced && (referenced.author.id === LOR_USER_ID || referenced.agentId)
+      ? repliedAgent
+      : null
   const referencedName = referenced
-    ? (referenced.overrideName ?? referenced.author.name)
+    ? (agent?.name ?? referenced.overrideName ?? referenced.author.name)
     : null
   const canJump = !!referenced && !!onJumpToMessage
 
@@ -659,7 +685,9 @@ function ReplyPreview({
       }}
     >
       <View className="ml-two h-5 w-px bg-border" />
-      {referenced && referencedName ? (
+      {agent ? (
+        <AgentCreature creature={agent.creature} size={32} still />
+      ) : referenced && referencedName ? (
         <Avatar
           avatarColor={referenced.author.avatarColor}
           fallback={getAvatarInitials(referencedName)}
@@ -690,6 +718,7 @@ function ThreadFooter({
   onOpenThread: (message: Message) => void
 }) {
   const [muted, background] = useThemeColor(["muted", "background"])
+  const agentById = useAgentById()
   const summary = message.threadSummary
   if (!summary) return null
 
@@ -705,18 +734,29 @@ function ThreadFooter({
       onPress={() => onOpenThread(message)}
     >
       <View className="flex-row pl-one">
-        {summary.participants.slice(0, 3).map((participant, index) => (
-          <Avatar
-            avatarColor={participant.avatarColor}
-            className={index === 0 ? "size-6" : "-ml-two size-6"}
-            fallback={getAvatarInitials(participant.name)}
-            image={participant.image}
-            key={participant.id}
-            name={participant.name}
-            size="xs"
-            style={{ borderColor: background, borderWidth: 2 }}
-          />
-        ))}
+        {summary.participants.slice(0, 3).map((participant, index) => {
+          const agent = agentById(participant.id)
+          return agent ? (
+            <View
+              className={`size-6 items-center justify-center rounded-full ${index === 0 ? "" : "-ml-two"}`}
+              key={participant.id}
+              style={{ backgroundColor: background }}
+            >
+              <AgentCreature creature={agent.creature} size={24} still />
+            </View>
+          ) : (
+            <Avatar
+              avatarColor={participant.avatarColor}
+              className={index === 0 ? "size-6" : "-ml-two size-6"}
+              fallback={getAvatarInitials(participant.name)}
+              image={participant.image}
+              key={participant.id}
+              name={participant.name}
+              size="xs"
+              style={{ borderColor: background, borderWidth: 2 }}
+            />
+          )
+        })}
       </View>
       <Text className="text-[13px] font-semibold text-accent">
         {replyLabel}

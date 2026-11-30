@@ -59,8 +59,8 @@ export const getSessionsHome: AppRouteHandler<GetSessionsHomeRoute> = async (
   )
 
 // The caller's chat list (reference/agents-and-chats.md, decisions 33, 35
-// and 36): the chats they are in, minus the ones they hid and nothing was
-// said in since. The client orders them: pinned first, then by last message.
+// and 36): the chats they are in. The client orders them: pinned first,
+// then by last message.
 // `archived` is the other list: the archived chats they can see, in one
 // or not, which the sidebar shows greyed when asked (decision 52).
 export const listChats: AppRouteHandler<ListChatsRoute> = async (c) => {
@@ -121,7 +121,6 @@ export const listChats: AppRouteHandler<ListChatsRoute> = async (c) => {
         discordChannelId: schema.channelDiscordLink.discordChannelId,
         memberId: channelMember.userId,
         pinnedAt: channelMember.pinnedAt,
-        hiddenAt: channelMember.hiddenAt,
         lastId: last.lastId,
         lastAt: last.lastAt,
         lastContent: last.lastContent,
@@ -162,15 +161,8 @@ export const listChats: AppRouteHandler<ListChatsRoute> = async (c) => {
       ),
     listAccessibleChannelIds(me, workspace.id),
   ])
-  // A chat the caller can no longer see is not listed, and one they hid
-  // stays away until something is said in it.
-  const shown = rows.filter(
-    (row) =>
-      accessible.has(row.id) &&
-      (archived ||
-        places ||
-        !(row.hiddenAt && row.hiddenAt >= (row.lastAt ?? row.createdAt)))
-  )
+  // A chat the caller can no longer see is not listed.
+  const shown = rows.filter((row) => accessible.has(row.id))
   const ids = shown.map((row) => row.id)
   if (ids.length === 0) return c.json({ chats: [] }, HttpStatusCodes.OK)
 
@@ -287,8 +279,7 @@ export const listChats: AppRouteHandler<ListChatsRoute> = async (c) => {
   return c.json({ chats }, HttpStatusCodes.OK)
 }
 
-// Pins and hides are the caller's own (decision 36). Only for a chat they
-// are in.
+// A pin is the caller's own (decision 36). Only for a chat they are in.
 export const updateChat: AppRouteHandler<UpdateChatRoute> = async (c) => {
   const workspace = c.var.workspace
   const me = c.var.user.id
@@ -309,37 +300,18 @@ export const updateChat: AppRouteHandler<UpdateChatRoute> = async (c) => {
     )
   if (!chat) return c.json(notFound, HttpStatusCodes.NOT_FOUND)
 
-  const now = new Date()
   const [updated] = await db
     .update(channelMember)
-    .set({
-      ...(body.pinned !== undefined
-        ? {
-            pinnedAt: body.pinned ? now : null,
-            // Pinning a chat you had put away brings it back.
-            ...(body.pinned ? { hiddenAt: null } : {}),
-          }
-        : {}),
-      // A hidden chat is not pinned.
-      ...(body.hidden !== undefined
-        ? body.hidden
-          ? { hiddenAt: now, pinnedAt: null }
-          : { hiddenAt: null }
-        : {}),
-    })
+    .set({ pinnedAt: body.pinned ? new Date() : null })
     .where(
       and(eq(channelMember.channelId, channelId), eq(channelMember.userId, me))
     )
-    .returning({
-      pinnedAt: channelMember.pinnedAt,
-      hiddenAt: channelMember.hiddenAt,
-    })
+    .returning({ pinnedAt: channelMember.pinnedAt })
   if (!updated) return c.json(notFound, HttpStatusCodes.NOT_FOUND)
   return c.json(
     {
       success: true as const,
       pinnedAt: updated.pinnedAt?.toISOString() ?? null,
-      hiddenAt: updated.hiddenAt?.toISOString() ?? null,
     },
     HttpStatusCodes.OK
   )

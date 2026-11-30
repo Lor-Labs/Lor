@@ -139,7 +139,7 @@ export type RunExecution = {
   // Fresh runs call this right after loading the conversation snapshot: steer
   // rows that predate the snapshot are already in it, so they're consumed
   // here instead of being injected again at the first boundary.
-  markConversationLoaded: () => Promise<void>
+  markConversationLoaded: (messageIds: string[]) => Promise<void>
   aborted: () => boolean
   stop: () => void
 }
@@ -155,6 +155,12 @@ export type ClaimHooks = {
     text: string
     seq?: number
   }) => void
+  // Queued messages the run took as steered while it only waited on
+  // background work (LOR-137): they leave the queue row for the transcript.
+  onSteerQueued?: (messageIds: string[]) => void
+  // Steered messages the live turn did not take went back to the queue:
+  // clients show their queue rows again.
+  onSteerRefused?: (messageIds: string[]) => void
 }
 
 export type ClaimOutcome =
@@ -696,13 +702,34 @@ export async function claimAgentRun(
   // Consume steer rows and gather ambient conversation activity for the next
   // step boundary. Steered rows are the guaranteed tier: consumed
   // transactionally with the fetch, replayed via the checkpoint they ride.
-  const drainConversation = async (): Promise<ConversationUpdate> => {
+  const notifySteered = (messages: ConversationUpdate["steered"]) => {
+    for (const m of messages) {
+      const seq = writer.append({
+        kind: "steer",
+        messageId: m.messageId,
+        authorName: m.authorName,
+      })
+      hooks.onSteered?.({
+        messageId: m.messageId,
+        authorName: m.authorName,
+        text: m.text ?? m.content,
+        seq,
+      })
+    }
+  }
+  const drainConversation = async (options?: {
+    deferSteerEvents?: boolean
+  }): Promise<ConversationUpdate> => {
     const steered = await db.transaction(async (tx) => {
       // consumedAtStep = the step whose checkpoint will carry the injection;
       // a takeover requeues consumed rows past the last durable step.
       const consumed = await tx
         .update(schema.agentRunQueue)
-        .set({ state: "consumed", consumedAtStep: counters.steps + 1 })
+        .set({
+          state: "consumed",
+          consumedAtStep: counters.steps + 1,
+          refundAttempt: null,
+        })
         .where(
           and(
             eq(schema.agentRunQueue.runId, runId),
@@ -740,19 +767,10 @@ export async function claimAgentRun(
           text: r.content ?? "",
         }))
     })
-    for (const m of steered) {
-      const seq = writer.append({
-        kind: "steer",
-        messageId: m.messageId,
-        authorName: m.authorName,
-      })
-      hooks.onSteered?.({
-        messageId: m.messageId,
-        authorName: m.authorName,
-        text: m.text,
-        seq,
-      })
-    }
+    if (!options?.deferSteerEvents) notifySteered(steered)
+    // Claude's polling path only claims guaranteed messages. Ambient reads can
+    // wait for its next prompt, and must not stall the handoff after a claim.
+    if (options?.deferSteerEvents) return { steered, ambient: [] }
 
     // Ambient tier: whatever else landed in the run's scope since the last
     // boundary — context only, no delivery guarantee.
@@ -885,6 +903,80 @@ export async function claimAgentRun(
       runContext = context
     },
     drainConversation,
+    acceptSteered: notifySteered,
+    hasSteered: async () => {
+      const row = await db
+        .select({ id: schema.agentRunQueue.id })
+        .from(schema.agentRunQueue)
+        .where(
+          and(
+            eq(schema.agentRunQueue.runId, runId),
+            eq(schema.agentRunQueue.state, "steered")
+          )
+        )
+        .limit(1)
+        .then((rows) => rows[0])
+      return row !== undefined
+    },
+    recoverSteered: async (messageIds) => {
+      if (messageIds.length === 0) return
+      const rows = await db
+        .update(schema.agentRunQueue)
+        .set({
+          state: "queued",
+          refundAttempt: claimed.attempt,
+          consumedAtStep: null,
+        })
+        .where(
+          and(
+            eq(schema.agentRunQueue.runId, runId),
+            eq(schema.agentRunQueue.state, "consumed"),
+            isNotNull(schema.agentRunQueue.consumedAtStep),
+            inArray(schema.agentRunQueue.messageId, messageIds),
+            sql`exists (select 1 from ${schema.agentRun} where ${schema.agentRun.id} = ${runId} and ${schema.agentRun.attempt} = ${claimed.attempt})`
+          )
+        )
+        .returning({ messageId: schema.agentRunQueue.messageId })
+      if (rows.length > 0)
+        hooks.onSteerRefused?.(rows.map((row) => row.messageId))
+    },
+    requeueSteered: async (messageIds) => {
+      if (messageIds.length === 0) return
+      const rows = await db
+        .update(schema.agentRunQueue)
+        .set({ state: "queued", consumedAtStep: null, refundAttempt: null })
+        .where(
+          and(
+            eq(schema.agentRunQueue.runId, runId),
+            eq(schema.agentRunQueue.state, "consumed"),
+            isNotNull(schema.agentRunQueue.consumedAtStep),
+            inArray(schema.agentRunQueue.messageId, messageIds),
+            sql`exists (select 1 from ${schema.agentRun} where ${schema.agentRun.id} = ${runId} and ${schema.agentRun.attempt} = ${claimed.attempt})`
+          )
+        )
+        .returning({ messageId: schema.agentRunQueue.messageId })
+      if (rows.length > 0) {
+        hooks.onSteerRefused?.(rows.map((row) => row.messageId))
+      }
+    },
+    steerQueued: async (senderId) => {
+      // A decided approval set rides the queue too; it is not a message.
+      const rows = await db
+        .update(schema.agentRunQueue)
+        .set({ state: "steered" })
+        .where(
+          and(
+            eq(schema.agentRunQueue.runId, runId),
+            eq(schema.agentRunQueue.state, "queued"),
+            eq(schema.agentRunQueue.senderId, senderId),
+            isNull(schema.agentRunQueue.resumeApprovalId)
+          )
+        )
+        .returning({ messageId: schema.agentRunQueue.messageId })
+      if (rows.length > 0) {
+        hooks.onSteerQueued?.(rows.map((row) => row.messageId))
+      }
+    },
     stopRequested: () => stopRequested,
     toolResults: {
       get: async (toolKey) => {
@@ -967,17 +1059,18 @@ export async function claimAgentRun(
           .where(eq(schema.agentRun.id, runId))
           .catch(() => {})
       },
-      // Steer rows that predate the just-loaded snapshot are already in it —
-      // consume them so the first boundary doesn't inject duplicates. (Resumed
-      // runs skip this: their snapshot is old, so pending rows must inject.)
-      markConversationLoaded: async () => {
+      // Consume only steer rows included in the fresh snapshot. A Send now
+      // request committed after its read still needs to reach the next drain.
+      markConversationLoaded: async (messageIds) => {
+        if (messageIds.length === 0) return
         await db
           .update(schema.agentRunQueue)
-          .set({ state: "consumed", consumedAtStep: 0 })
+          .set({ state: "consumed", consumedAtStep: 0, refundAttempt: null })
           .where(
             and(
               eq(schema.agentRunQueue.runId, runId),
-              eq(schema.agentRunQueue.state, "steered")
+              eq(schema.agentRunQueue.state, "steered"),
+              inArray(schema.agentRunQueue.messageId, messageIds)
             )
           )
           .catch((err) =>

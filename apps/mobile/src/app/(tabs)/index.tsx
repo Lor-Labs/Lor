@@ -226,8 +226,6 @@ export default function WorkspaceScreen() {
 
   const pin = (chat: Chat) =>
     updateChat.mutate({ channelId: chat.id, pinned: !chat.pinnedAt })
-  const hide = (chat: Chat) =>
-    updateChat.mutate({ channelId: chat.id, hidden: true })
 
   const afterWorkspaceSheet = (open: () => void) => {
     setIsWorkspaceSheetOpen(false)
@@ -337,12 +335,10 @@ export default function WorkspaceScreen() {
                 isLoading={chatsQuery.isPending}
                 // A workspace's list and first reveal are its own.
                 key={workspace.id}
-                onHide={hide}
                 onLongPressChat={setActionChat}
                 onOpenChat={openChat}
                 onOpenFilter={() => setIsFilterOpen(true)}
                 onOpenNeed={openNeed}
-                onOpenSessions={() => router.push("/sessions")}
                 onPin={pin}
                 workspaceId={workspace.id}
                 workspaceSlug={workspace.slug}
@@ -356,7 +352,6 @@ export default function WorkspaceScreen() {
         canManage={permissions.canUpdateChannel}
         chat={actionChat}
         me={me}
-        onHide={hide}
         onOpenChange={(isOpen) => {
           if (!isOpen) setActionChat(null)
         }}

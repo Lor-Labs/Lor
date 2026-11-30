@@ -5,6 +5,10 @@ import { cn } from "@repo/ui/lib/utils"
 import { getAvatarColorStyle } from "@repo/utils/avatar-colors"
 import type React from "react"
 
+// Plain classes, not data-[size] variants: a variant outranks a size class
+// passed in `className`, so `size="sm" className="size-4"` drew at 24px.
+const AVATAR_SIZES = { default: "size-8", sm: "size-6", lg: "size-10" }
+
 export function Avatar({
   className,
   size = "default",
@@ -15,7 +19,8 @@ export function Avatar({
   return (
     <AvatarPrimitive.Root
       className={cn(
-        "group/avatar relative flex size-8 shrink-0 select-none overflow-hidden rounded-full data-[size=lg]:size-10 data-[size=sm]:size-6",
+        "group/avatar relative flex shrink-0 select-none overflow-hidden rounded-full",
+        AVATAR_SIZES[size],
         className
       )}
       data-size={size}

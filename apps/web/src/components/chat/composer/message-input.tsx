@@ -62,6 +62,7 @@ import {
   type PingedPerson,
   type SubscriberFace,
 } from "@/components/chat/composer/destination-bar"
+import { withLinearIssueNodes } from "@/components/chat/composer/linear-issue-node"
 import { LinearIssuePicker } from "@/components/chat/composer/linear-issue-picker"
 import {
   LinkPopover,
@@ -98,9 +99,17 @@ interface MessageInputProps {
   // What's typed is kept under this key (with currentUserId) on this device
   // until sent, e.g. `channel:<id>`. Changing it swaps in that draft.
   draftKey?: string
-  // lines: insert each line of `text` as its own plain paragraph after @Lor,
-  // parsing no Markdown (Fix with Lor's untrusted review comments).
-  composerDraft?: { id: string; text: string; lines?: boolean }
+  // lines: insert each line of `text` as its own plain paragraph (after @Lor
+  // outside sessions), parsing no Markdown (Fix with Lor's untrusted review
+  // comments).
+  // stored: `text` is a message as it was sent (Edit on a queued message):
+  // put back as written, with its mentions and no @Lor in front.
+  composerDraft?: {
+    id: string
+    text: string
+    lines?: boolean
+    stored?: boolean
+  }
   onComposerDraftConsumed?: (id: string) => void
   composerFileReference?: ComposerFileReference
   onComposerFileReferenceConsumed?: (id: string) => void
@@ -288,6 +297,7 @@ function resolveRouting({
   currentUserId,
   candidates,
   manualToPeople,
+  forceSessionAgent,
   peopleOnly,
 }: {
   destination: ComposerDestination | undefined
@@ -296,6 +306,7 @@ function resolveRouting({
   currentUserId: string | undefined
   candidates: MentionCandidate[]
   manualToPeople: boolean
+  forceSessionAgent: boolean
   peopleOnly: boolean
 }) {
   const isSession = destination === "session"
@@ -332,12 +343,19 @@ function resolveRouting({
     ) ||
     (isSession && replyAuthor?.id === LOR_USER_ID)
   const toLor = isSession
-    ? !peopleOnly && (addressesLor || (!manualToPeople && pinged.size === 0))
+    ? !peopleOnly &&
+      (forceSessionAgent ||
+        addressesLor ||
+        (!manualToPeople && pinged.size === 0))
     : destination === "new" || addressesLor
   return {
     toLor,
     pinged: [...pinged.values()],
-    canSwitch: isSession && !peopleOnly && !addressesLor && pinged.size === 0,
+    canSwitch:
+      isSession &&
+      !peopleOnly &&
+      !addressesLor &&
+      (forceSessionAgent || pinged.size === 0),
   }
 }
 
@@ -613,6 +631,13 @@ export const MessageInput = memo(function MessageInput({
     selector: selectMentionIds,
   })
   const [manualToPeople, setManualToPeople] = useState(false)
+  const [forceSessionAgent, setForceSessionAgent] = useState(false)
+  useEffect(() => {
+    setForceSessionAgent(false)
+  }, [draftKey])
+  useEffect(() => {
+    if (isEmpty) setForceSessionAgent(false)
+  }, [isEmpty])
   const routing = useMemo(
     () =>
       resolveRouting({
@@ -622,6 +647,7 @@ export const MessageInput = memo(function MessageInput({
         currentUserId,
         candidates: normalizedMentionCandidates,
         manualToPeople,
+        forceSessionAgent,
         peopleOnly,
       }),
     [
@@ -631,6 +657,7 @@ export const MessageInput = memo(function MessageInput({
       currentUserId,
       normalizedMentionCandidates,
       manualToPeople,
+      forceSessionAgent,
       peopleOnly,
     ]
   )
@@ -694,10 +721,19 @@ export const MessageInput = memo(function MessageInput({
       if (appliedDraftRef.current === composerDraft.id) return
       appliedDraftRef.current = composerDraft.id
       // Append to an existing draft; selecting a suggestion must not erase
-      // writing. A New session prompt already goes to Lor, so no @Lor.
-      const { text, lines } = composerDraft
+      // writing. A New session prompt already goes to Lor, so no @Lor. In a
+      // session an unaddressed message goes to its coding agent, while a
+      // mention would bring a workspace agent in (Fix with Lor, LOR-188).
+      const { text, lines, stored } = composerDraft
       const chain = editor.chain().focus("end")
-      if (destination !== "new") {
+      const toSessionAgent = destination === "new" || destination === "session"
+      if (stored) {
+        chain.insertContent(
+          editor.markdown?.parse(withLinearIssueNodes(text)).content ?? [
+            { type: "paragraph", content: [{ type: "text", text }] },
+          ]
+        )
+      } else if (!toSessionAgent) {
         chain.insertContent({
           type: "paragraph",
           content: [
@@ -711,8 +747,21 @@ export const MessageInput = memo(function MessageInput({
           content: [{ type: "text", text }],
         })
       }
+      // The server keeps the agent out of a reply to a person, so the fix
+      // drops one along with the people switch.
+      if (destination === "session" && !stored) {
+        setForceSessionAgent(true)
+        setManualToPeople(false)
+        const replyAuthorId = replyingTo?.author.id
+        if (
+          replyAuthorId &&
+          replyAuthorId !== LOR_USER_ID &&
+          replyAuthorId !== currentUserId
+        )
+          onCancelReply?.()
+      }
       // Sent as escaped text, so the review's lines arrive as written.
-      if (lines) {
+      if (lines && !stored) {
         chain.insertContent(
           text
             .split("\n")
@@ -740,6 +789,9 @@ export const MessageInput = memo(function MessageInput({
     destination,
     lorLabel,
     lorMentionId,
+    replyingTo,
+    currentUserId,
+    onCancelReply,
   ])
 
   const appliedFileReferenceRef = useRef<string | null>(null)
@@ -832,6 +884,7 @@ export const MessageInput = memo(function MessageInput({
       clearAttachments()
       onCancelReply?.()
       setManualToPeople(false)
+      setForceSessionAgent(false)
     },
     [
       editor,
@@ -1255,6 +1308,7 @@ export const MessageInput = memo(function MessageInput({
                   onSwitch={
                     routing.canSwitch
                       ? () => {
+                          setForceSessionAgent(false)
                           setManualToPeople((current) => !current)
                           sessionReplyHint.dismiss()
                         }

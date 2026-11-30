@@ -4,6 +4,7 @@ import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
 import { isHarnessAllowedInBeta, isHarnessEnabled } from "@repo/utils/features"
+import { takesLiveMessages } from "@repo/utils/lor"
 import { useQuery } from "@tanstack/react-query"
 import { router } from "expo-router"
 import { SymbolView } from "expo-symbols"
@@ -93,6 +94,7 @@ import { useTypingIndicator } from "@/hooks/use-typing-indicator"
 import { useWorkspaceMentionCandidates } from "@/hooks/use-workspace-mention-candidates"
 import type { AgentSession, Message } from "@/lib/api-types"
 import { authClient } from "@/lib/auth-client"
+import { toDisplayMarkdown } from "@/lib/message-markdown"
 import { confirmRemoveEmbed } from "@/lib/remove-embed"
 import { useSessionComposerInbox } from "@/lib/session-composer-inbox"
 
@@ -225,6 +227,29 @@ export function ThreadView({
         .filter((message): message is Message => Boolean(message)),
     [queuedIds, thread.messages]
   )
+  // Send now (LOR-137) is for the person whose turn Lor is on, since the
+  // turn runs on their plan, and where the harness takes a message mid-turn.
+  const turnStarterId = useMemo(() => {
+    const triggerId = pendingLorMessage?.lorTriggerMessageId
+    if (!triggerId) return undefined
+    const trigger =
+      thread.root?.id === triggerId
+        ? thread.root
+        : thread.messages.find((message) => message.id === triggerId)
+    return trigger?.authorId
+  }, [pendingLorMessage?.lorTriggerMessageId, thread.root, thread.messages])
+  const canSendNow =
+    takesLiveMessages(lorSession?.harness) &&
+    session?.user.id !== undefined &&
+    turnStarterId === session.user.id
+  // Edit on a queued message: its text, mentions included, goes back into
+  // the composer after what is already typed.
+  const editQueued = useCallback((message: Message) => {
+    if (!message.content) return
+    void composerMentionRef.current?.appendDraft(
+      toDisplayMarkdown(message.content, message.mentions)
+    )
+  }, [])
   // Queued messages live only in the composer's queue pill until the drain
   // releases them — the transcript skips them (Codex model). An old call's
   // summary card leaves its chat: the Summary tab shows it.
@@ -352,15 +377,11 @@ export function ThreadView({
   const { data: accounts } = usePersonalAccounts(subscriptionHarness !== null)
   const subscription =
     subscriptionHarness === "codex" ? accounts?.chatgpt : accounts?.claude
-  const withoutSubscription =
+  const withoutPlan =
     subscriptionHarness !== null &&
     !lorSession?.archivedAt &&
     subscription !== undefined &&
     subscription.account == null
-  // The session's agent answers this person's messages, which carry the
-  // model, effort and fast mode picked in the composer.
-  const agentAnswers =
-    Boolean(lorSession) && harnessEnabled && !withoutSubscription
   // The session's newest run seeds its picker on a device that never picked
   // here (LOR-160).
   const lastRun = thread.messages.find(
@@ -391,6 +412,16 @@ export function ThreadView({
     enabled: Boolean(lorSession),
     scope: modelScope,
   })
+  // With no plan, the picker offers only models a workspace AI provider pays
+  // for (LOR-190), and those are answered. People-only until the models load
+  // and offer one.
+  const withoutSubscription =
+    withoutPlan &&
+    !modelChoice.catalog?.models.some((model) => model.keyProvider !== null)
+  // The session's agent answers this person's messages, which carry the
+  // model, effort and fast mode picked in the composer.
+  const agentAnswers =
+    Boolean(lorSession) && harnessEnabled && !withoutSubscription
   // A Claude Code turn also carries the mode picked beside the model.
   const claudeCode = lorSession?.harness === "claude_code"
   const claudeCodeMode = useClaudeCodeMode()
@@ -968,8 +999,11 @@ export function ThreadView({
                 footer={
                   lorSession ? (
                     <RunQueuePill
+                      canSendNow={canSendNow}
                       currentUserId={session?.user.id}
                       messages={queuedMessages}
+                      // The composer is busy while a sent message is edited.
+                      onEdit={editingMessage ? undefined : editQueued}
                       variant="document"
                     />
                   ) : undefined

@@ -11,6 +11,7 @@ import {
   linearIssueKey,
   normalizeUrl,
   notionPageKey,
+  railwayServiceKey,
   STANDALONE_TOOLS,
   type StandaloneToolName,
 } from "@repo/connectors"
@@ -81,6 +82,12 @@ function betterstackError(input: Rec): Item | null {
 const circlebackMeeting = (input: Rec) => {
   const id = str(input, "meetingId")
   return item("circleback_meeting", id ? circlebackMeetingKey(id) : null)
+}
+
+// Write tools echo the service they acted on.
+const railwayService = (output: Rec) => {
+  const id = str(output, "serviceId")
+  return item("railway_service", id ? railwayServiceKey(id) : null)
 }
 
 const granolaNote = (input: Rec) => {
@@ -206,6 +213,13 @@ const CATALOG_SPECS: Record<
   get_circleback_meeting: (input) => [circlebackMeeting(input)],
   get_circleback_transcript: (input) => [circlebackMeeting(input)],
   list_circleback_action_items: null,
+  list_railway_projects: null,
+  list_railway_services: null,
+  list_railway_deployments: null,
+  get_railway_logs: null,
+  restart_railway_service: (_input, output) => [railwayService(output)],
+  redeploy_railway_service: (_input, output) => [railwayService(output)],
+  rollback_railway_deployment: (_input, output) => [railwayService(output)],
   search_web: null,
   // A plain web page is not an item: only a connector link counts.
   fetch_web: (input, output) => [

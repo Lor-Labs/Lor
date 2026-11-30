@@ -27,6 +27,7 @@ import { getAvatarInitials } from "@repo/utils/avatar-colors"
 import { formatTime, timeAgo } from "@repo/utils/date"
 import { isLorStoppedStockText } from "@repo/utils/lor"
 import { memo, useCallback, useEffect, useRef, useState } from "react"
+import { AgentAvatar } from "@/components/agent/agent-avatar"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import { useAgentById, useMessageAgent } from "@/components/agent/channel-agent"
 import { AgentAskMarker } from "@/components/chat/agent-ask"
@@ -68,6 +69,7 @@ import {
   connectorForName,
   connectorLogo,
 } from "@/lib/connector-ui"
+import { runningTasksNote } from "@/lib/lor-subagents"
 import { toSearchPreviewText } from "@/lib/search-preview"
 
 interface MessageItemProps {
@@ -199,7 +201,7 @@ function ReplyPreview({
     >
       {connector}
       {agent ? (
-        <AgentCreature creature={agent.creature} size={18} still />
+        <AgentAvatar creature={agent.creature} size={16} />
       ) : (
         <Avatar size="sm" className="size-4">
           {referencedAvatar && (
@@ -259,11 +261,10 @@ function ThreadFooter({
         {summary.participants.slice(0, 3).map((p) => {
           const agent = agentById(p.id)
           return agent ? (
-            <AgentCreature
+            <AgentAvatar
               key={p.id}
               creature={agent.creature}
               size={22}
-              still
               label={agent.name}
             />
           ) : (
@@ -389,9 +390,11 @@ export const MessageItem = memo(function MessageItem({
   // creature (reference/always-on-agents.md, decisions 32 and 33).
   const messageAgent = useMessageAgent(message.agentId)
   // An agent's message is by its own bot user; Lor's own is the first
-  // agent's.
+  // agent's. In a session Lor's own are the coding agent's, and only an
+  // agent that joined posts as itself.
   const byAgent = message.authorId === LOR_USER_ID || !!message.agentId
-  const agent = byAgent && layout !== "document" ? messageAgent : null
+  const agent =
+    byAgent && (layout !== "document" || message.agentId) ? messageAgent : null
   const agentInFlight =
     !!agent && (!!message.streaming || message.status === "pending")
   // Webhook/connector messages render an overridden identity and aren't a
@@ -407,7 +410,7 @@ export const MessageItem = memo(function MessageItem({
   // In a code session Lor's replies are its coding agent's, Claude or Codex.
   const sessionAgentContext = useSessionAgent()
   const sessionAgent =
-    message.authorId === LOR_USER_ID && layout === "document"
+    message.authorId === LOR_USER_ID && layout === "document" && !agent
       ? sessionAgentContext
       : null
   const displayName =
@@ -614,7 +617,18 @@ export const MessageItem = memo(function MessageItem({
           title={`${displayName} · ${formatTime(message.createdAt)}`}
         />
       )}
-      {showHeader && !sessionAgent && (
+      {showHeader && agent && (
+        <AgentAvatar
+          creature={agent.creature}
+          size={28}
+          state={agentInFlight ? "working" : "idle"}
+          still={!agentInFlight}
+          label={agent.name}
+          title={`${displayName} · ${formatTime(message.createdAt)}`}
+          className="-mt-0.5"
+        />
+      )}
+      {showHeader && !sessionAgent && !agent && (
         <Avatar
           className="-mt-0.5 size-7"
           title={`${displayName} · ${formatTime(message.createdAt)}`}
@@ -948,7 +962,12 @@ export const MessageItem = memo(function MessageItem({
             (message.content ||
               message.lorReasoning ||
               hasReasoningSegments ||
-              hasToolCalls) && <LorWorkingFor since={lorWorkStart(message)} />}
+              hasToolCalls) && (
+              <LorWorkingFor
+                since={lorWorkStart(message)}
+                background={runningTasksNote(message.lorToolCalls)}
+              />
+            )}
           {message.lorReasoning && !hasReasoningSegments && !hasToolCalls ? (
             <LorReasoning
               text={message.lorReasoning}

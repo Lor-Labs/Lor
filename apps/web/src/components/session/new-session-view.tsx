@@ -33,7 +33,10 @@ import {
 import { ChatgptConnectDialog } from "@/components/settings/chatgpt-connect-dialog"
 import { ClaudeConnectDialog } from "@/components/settings/claude-connect-dialog"
 import { useSocket } from "@/context/socket-context"
-import { useModelChoice } from "@/hooks/use-agent-models"
+import {
+  agentModelsQueryOptions,
+  useModelChoice,
+} from "@/hooks/use-agent-models"
 import { agentSessionQueryOptions } from "@/hooks/use-agent-session"
 import { useCodeEnvironment } from "@/hooks/use-environments"
 import { useFileUpload } from "@/hooks/use-file-upload"
@@ -180,18 +183,35 @@ function NewSessionComposer({
   const toolProfile = useSessionToolProfile(workspaceSlug)
   // Claude Code and Codex run on the starter's own Claude subscription or
   // ChatGPT plan, so without one the start waits for a connect
-  // (code-sessions-runbook.md chunks 7 and 8f).
+  // (code-sessions-runbook.md chunks 7 and 8f), unless the picked model is
+  // one a workspace AI provider pays for (LOR-190).
   const [harness, setHarness] = useSessionHarness(startHarness)
   const harnesses = useAvailableHarnesses()
   const claudeCode = harness === "claude_code"
   const claudeMode = useClaudeCodeMode()
   const modelChoice = useModelChoice(harness)
+  const { isPending: modelsPending } = useQuery(
+    agentModelsQueryOptions(harness, workspaceSlug)
+  )
   const { data: accounts } = usePersonalAccounts()
-  // Unknown while the accounts load.
-  const needsClaude = claudeCode && accounts?.claude.account === null
+  const noClaude = claudeCode && accounts?.claude.account === null
+  const noChatgpt = harness === "codex" && accounts?.chatgpt.account === null
+  // Unknown while the accounts or the models load.
+  const needsOwnPlan = !modelsPending && !modelChoice.option?.keyProvider
+  const needsClaude = noClaude && needsOwnPlan
   const [connectingClaude, setConnectingClaude] = useState(false)
-  const needsChatgpt = harness === "codex" && accounts?.chatgpt.account === null
+  const needsChatgpt = noChatgpt && needsOwnPlan
   const [connectingChatgpt, setConnectingChatgpt] = useState(false)
+  // With no plan and the models still loading, whether the picked model is
+  // a workspace AI provider's is not known yet: nothing sends, and the
+  // connect notice waits for the answer.
+  // The accounts still loading block the send too, unless the loaded model
+  // is one a workspace AI provider pays for.
+  const keyPays = !modelsPending && Boolean(modelChoice.option?.keyProvider)
+  const accountsPending =
+    (claudeCode || harness === "codex") && accounts === undefined && !keyPays
+  const payerUnknown =
+    ((noClaude || noChatgpt) && modelsPending) || accountsPending
   const sessionStart = useSessionStart({ workspaceSlug, channel })
   const { handleSend } = useMessageSending({
     socket,
@@ -346,14 +366,18 @@ function NewSessionComposer({
             channelId={channel.id}
             code={code}
           />
-          <ToolProfilePicker profile={toolProfile} />
-          {code.repo && (
-            <EnvironmentPicker
-              workspaceSlug={workspaceSlug}
-              repo={code.repo}
-              environment={environment}
-            />
-          )}
+          {/* One group on the right: each pushing itself right left the
+            first of them stranded mid-strip. */}
+          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
+            <ToolProfilePicker profile={toolProfile} />
+            {code.repo && (
+              <EnvironmentPicker
+                workspaceSlug={workspaceSlug}
+                repo={code.repo}
+                environment={environment}
+              />
+            )}
+          </div>
         </div>
         <MessageInput
           key={workspaceSlug}
@@ -370,6 +394,7 @@ function NewSessionComposer({
             !code.target ||
             needsClaude ||
             needsChatgpt ||
+            payerUnknown ||
             toolProfile.loading ||
             toolProfile.failed
           }

@@ -12,6 +12,7 @@ import {
 import { assertHostedHarness } from "@repo/db/queries/beta-access"
 import { hasPersonalAccount } from "@repo/db/queries/personal-accounts"
 import { env } from "@repo/env/server"
+import { harnessKeyPickPays } from "@repo/lor/byok"
 import { allowedCodeRepo, isSafeBranch } from "@repo/lor/code-repo"
 import { environmentForRepo } from "@repo/lor/dev-env/environments"
 import { extractDirectMentionUserIds } from "@repo/messaging"
@@ -124,7 +125,8 @@ async function codeStartFor(
       )
     : undefined
   // On the starter's own Claude subscription or ChatGPT plan
-  // (code-sessions-runbook.md chunks 7 and 8f).
+  // (code-sessions-runbook.md chunks 7 and 8f), unless the model they picked
+  // is one a workspace AI provider pays for (LOR-190).
   const claudeCode = payload.harness === "claude_code"
   if (!code) {
     throw new Error(
@@ -132,6 +134,7 @@ async function codeStartFor(
     )
   }
   if (
+    !(await harnessKeyPickPays(workspaceId, payload.harness, payload.model)) &&
     !(await hasPersonalAccount(senderId, claudeCode ? "claude" : "chatgpt"))
   ) {
     throw new Error(
@@ -283,9 +286,9 @@ export type RunRouteOutcome = {
 // Route a triggering message at the scope's active run instead of starting a
 // sibling. Channel scopes steer (injected at the next step boundary) while
 // the run can still absorb it, else queue. Thread scopes always queue — the
-// thread UI surfaces the queue with an explicit "steer" action (stop +
-// reprompt) instead of silently redirecting the in-flight answer. Null =
-// scope free.
+// thread UI surfaces the queue with explicit actions instead of silently
+// redirecting the in-flight answer: Send now (the row becomes `steered`,
+// LOR-137) and Interrupt (stop + reprompt). Null = scope free.
 export async function routeToActiveRun(args: {
   scopeKey: string
   threadScope: boolean
