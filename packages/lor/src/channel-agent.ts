@@ -1003,10 +1003,11 @@ export async function loadInboxBatch(
           referencedMessageId: schema.message.referencedMessageId,
           content: schema.message.content,
           attachments: schema.message.attachments,
-          // An agent's message goes by the agent's name.
+          // An agent's message goes by the agent's name; the App user's
+          // (webhooks, Discord authors) by the name it showed.
           authorName: sql<
             string | null
-          >`coalesce(${schema.agent.name}, ${schema.user.name})`,
+          >`coalesce(${schema.agent.name}, ${schema.message.overrideName}, ${schema.user.name})`,
         })
         .from(schema.agentInbox)
         .leftJoin(
@@ -1122,7 +1123,7 @@ async function repliedTo(
       threadRootId: schema.message.threadRootId,
       authorName: sql<
         string | null
-      >`coalesce(${schema.agent.name}, ${schema.user.name})`,
+      >`coalesce(${schema.agent.name}, ${schema.message.overrideName}, ${schema.user.name})`,
     })
     .from(schema.message)
     .leftJoin(schema.user, eq(schema.message.authorId, schema.user.id))
