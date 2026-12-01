@@ -33,6 +33,7 @@ import { threadInfo } from "@/lib/discord/threads"
 import { logger } from "@/lib/logger"
 import { userCanAccessChannel } from "@/lib/queries/channel-access"
 import { getRedisClient } from "@/lib/redis"
+import { renderDiscordEmbeds } from "@/lib/webhook-payloads"
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
@@ -65,6 +66,7 @@ export type DiscordMessageEvent = {
     author?: { id: string }
   } | null
   attachments?: DiscordAttachment[]
+  embeds?: Array<{ type?: string }>
   // When it was written: a backfilled message keeps its own time.
   timestamp?: string
 }
@@ -100,7 +102,8 @@ async function lorUsersFor(discordUserIds: string[]) {
 // Discord's text in Lor's terms: an agent's role is that agent's mention,
 // the bot's mention is Lor's (the place's first agent), people who linked
 // their account are mentioned by their Lor id, everyone else by name.
-function fromDiscordContent(
+function fromDiscordText(
+  raw: string,
   event: DiscordMessageEvent,
   botUserId: string,
   agentRoles: Map<string, string>,
@@ -109,7 +112,7 @@ function fromDiscordContent(
   const names = new Map(
     (event.mentions ?? []).map((user) => [user.id, displayName(user)])
   )
-  const text = event.content
+  const text = raw
     .replace(/<@!?(\d+)>/g, (_, id: string) => {
       if (id === botUserId) return `<@${LOR_USER_ID}>`
       const lorId = lorIds.get(id)
@@ -122,6 +125,41 @@ function fromDiscordContent(
     .replace(/<#(\d+)>/g, "#channel")
     .replace(/<a?:(\w+):\d+>/g, ":$1:")
   return text.trim()
+}
+
+// Bot and webhook posts in a place (feedback forms, alerts) often carry all
+// their text in rich embeds with empty content, so the copy keeps them as
+// markdown for the agents to read. People's link previews are left out.
+function cardsText(event: DiscordMessageEvent) {
+  if (!event.author.bot && !event.webhook_id) return ""
+  return renderDiscordEmbeds(
+    (event.embeds ?? []).filter((embed) => !embed.type || embed.type === "rich")
+  )
+}
+
+// A message's text and cards in Lor's terms. `said` is the text alone: a
+// mention inside an embed doesn't ping in Discord, so it wakes no agent.
+function fromDiscordContent(
+  event: DiscordMessageEvent,
+  botUserId: string,
+  agentRoles: Map<string, string>,
+  lorIds: Map<string, string>
+) {
+  const said = fromDiscordText(
+    event.content,
+    event,
+    botUserId,
+    agentRoles,
+    lorIds
+  )
+  const cards = fromDiscordText(
+    cardsText(event),
+    event,
+    botUserId,
+    agentRoles,
+    lorIds
+  )
+  return { said, text: [said, cards].filter(Boolean).join("\n\n") }
 }
 
 const NO_AGENT_HINT_S = 10 * 60
@@ -393,7 +431,12 @@ async function mirrorInto(
       ? linkedAuthor
       : null
   const agentRoles = await agentRolesIn(link.guildId)
-  const text = fromDiscordContent(event, botUserId, agentRoles, lorIds)
+  const { said, text } = fromDiscordContent(
+    event,
+    botUserId,
+    agentRoles,
+    lorIds
+  )
   // Its files are copied into Lor; one that can't be is linked instead.
   const files = event.attachments?.length
     ? await copyDiscordFiles(link.channelId, event.attachments)
@@ -504,6 +547,7 @@ async function mirrorInto(
         discordMessageId: event.id,
         messageId: saved.id,
         channelId: link.channelId,
+        fromBot: Boolean(event.author.bot || event.webhook_id),
       })
       // A thread whose starter was never mirrored: this message is its root.
       if (threadId && !saved.threadRootId) {
@@ -623,8 +667,8 @@ async function mirrorInto(
       logger.warn({ err, discordMessageId: event.id }, "Discord hint failed")
     )
   }
-  const named = new Set(placed.filter((id) => content.includes(`<@${id}>`)))
-  if (content.includes(`<@${LOR_USER_ID}>`)) named.add(first)
+  const named = new Set(placed.filter((id) => said.includes(`<@${id}>`)))
+  if (said.includes(`<@${LOR_USER_ID}>`)) named.add(first)
   const repliedTo = event.referenced_message?.webhook_id
     ? (await agentOfWebhook(event.referenced_message.webhook_id))?.agentId
     : referenced?.authorId === LOR_USER_ID
@@ -714,7 +758,7 @@ export async function updateMirroredMessage(
     event.author.id,
     ...(event.mentions ?? []).map((user) => user.id),
   ])
-  const text = fromDiscordContent(
+  const { text } = fromDiscordContent(
     event,
     botUserId,
     await agentRolesIn(copy.link.guildId),
@@ -811,15 +855,24 @@ const BACKFILL_MESSAGES = 50
 
 // A new place starts with the channel's recent history, so an agent added
 // to it can read what was said before it joined ("what do you think of the
-// above?"). People's messages only; nothing wakes an agent.
+// above?"). Everyone's but Lor's and the agents' own; nothing wakes an agent.
 export async function backfillPlace(link: DiscordLink, botUserId: string) {
   // A failed history read throws to the caller, which logs it.
   const recent = await discordRequest<DiscordMessageEvent[]>(
     `/channels/${link.discordChannelId}/messages?limit=${BACKFILL_MESSAGES}`
   )
+  const agentHooks = new Map<string, boolean>()
   for (const event of recent.reverse()) {
-    if (event.author.id === botUserId || event.webhook_id) continue
+    if (event.author.id === botUserId) continue
     if (event.type !== 0 && event.type !== 19) continue
+    if (event.webhook_id) {
+      let isAgent = agentHooks.get(event.webhook_id)
+      if (isAgent === undefined) {
+        isAgent = Boolean(await agentOfWebhook(event.webhook_id))
+        agentHooks.set(event.webhook_id, isAgent)
+      }
+      if (isAgent) continue
+    }
     await mirrorInto(link, event, botUserId, null, { backfill: true }).catch(
       (err) =>
         logger.warn(

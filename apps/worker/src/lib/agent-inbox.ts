@@ -279,7 +279,7 @@ async function requestBackdrop(
     .select({
       id: schema.message.id,
       content: schema.message.content,
-      authorName: schema.user.name,
+      authorName: sql<string>`coalesce(${schema.message.overrideName}, ${schema.user.name})`,
     })
     .from(schema.message)
     .innerJoin(schema.user, eq(schema.user.id, schema.message.authorId))

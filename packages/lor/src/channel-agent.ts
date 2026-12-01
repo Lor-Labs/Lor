@@ -1,4 +1,14 @@
-import { and, asc, db, eq, inArray, LOR_USER_ID, schema, sql } from "@repo/db"
+import {
+  APP_USER_ID,
+  and,
+  asc,
+  db,
+  eq,
+  inArray,
+  LOR_USER_ID,
+  schema,
+  sql,
+} from "@repo/db"
 import {
   conversationForMessage,
   loadConversation,
@@ -902,6 +912,7 @@ export async function loadInboxBatch(
       authorId: schema.message.authorId,
       messageType: schema.message.type,
       authorIsBot: schema.user.isBot,
+      discordFromBot: schema.discordMessage.fromBot,
       threadRootId: schema.message.threadRootId,
     })
     .from(schema.agentInbox)
@@ -915,6 +926,10 @@ export async function loadInboxBatch(
       eq(schema.agentInbox.messageId, schema.message.id)
     )
     .leftJoin(schema.user, eq(schema.message.authorId, schema.user.id))
+    .leftJoin(
+      schema.discordMessage,
+      eq(schema.discordMessage.messageId, schema.message.id)
+    )
     .where(
       and(
         eq(schema.agentInbox.conversationId, conversationId),
@@ -948,13 +963,18 @@ export async function loadInboxBatch(
       (row.threadRootId ?? null) === place &&
       (row.lane !== "wake" || (row.channelId ?? null) === wakeChat)
   )
-  const humanWake = Boolean(wake.authorId && !wake.authorIsBot)
+  // A Discord person with no linked account posts as the App user.
+  const byPerson = (row: (typeof pending)[number]) =>
+    row.authorId === APP_USER_ID
+      ? row.discordFromBot === false
+      : Boolean(row.authorId && !row.authorIsBot)
+  const humanWake = byPerson(wake)
   // Each human request gets its own payer. Autonomous wakes wait for their own turn.
   const samePayer = here.filter((row) => {
     if (row === wake) return true
     if (humanWake && (row.loopId || row.deliveryId)) return false
     if (row.lane !== "wake") return true
-    return !humanWake && !(row.authorId && !row.authorIsBot)
+    return !humanWake && !byPerson(row)
   })
   const loopFire = samePayer.find((row) => row.loopId)
   const rows = samePayer.filter((row) => !row.loopId || row === loopFire)
@@ -1003,10 +1023,11 @@ export async function loadInboxBatch(
           referencedMessageId: schema.message.referencedMessageId,
           content: schema.message.content,
           attachments: schema.message.attachments,
-          // An agent's message goes by the agent's name.
+          // An agent's message goes by the agent's name; the App user's
+          // (webhooks, Discord authors) by the name it showed.
           authorName: sql<
             string | null
-          >`coalesce(${schema.agent.name}, ${schema.user.name})`,
+          >`coalesce(${schema.agent.name}, ${schema.message.overrideName}, ${schema.user.name})`,
         })
         .from(schema.agentInbox)
         .leftJoin(
@@ -1122,7 +1143,7 @@ async function repliedTo(
       threadRootId: schema.message.threadRootId,
       authorName: sql<
         string | null
-      >`coalesce(${schema.agent.name}, ${schema.user.name})`,
+      >`coalesce(${schema.agent.name}, ${schema.message.overrideName}, ${schema.user.name})`,
     })
     .from(schema.message)
     .leftJoin(schema.user, eq(schema.message.authorId, schema.user.id))

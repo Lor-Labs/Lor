@@ -18,11 +18,14 @@ export const INBOX_ADDRESSED_MIN = 0.5
 const RECENT_CHARS = 400
 const BRIEF_CHARS = 400
 
+// "bot": an automated post (a webhook, a connector, a Discord bot).
+export type SpeakerKind = "person" | "agent" | "bot"
+
 export type InboxAddressInput = {
   chatName: string
   // Earlier messages in the chat, oldest first.
-  recent: { author: string; isAgent: boolean; text: string }[]
-  message: { author: string; isAgent: boolean; text: string }
+  recent: { author: string; kind: SpeakerKind; text: string }[]
+  message: { author: string; kind: SpeakerKind; text: string }
   agents: {
     id: string
     name: string
@@ -53,8 +56,14 @@ const short = (text: string, max: number) => {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat
 }
 
-const who = (line: { author: string; isAgent: boolean }) =>
-  `[${line.author}${line.isAgent ? ", an AI agent" : ""}]`
+const KIND_LABELS: Record<SpeakerKind, string> = {
+  person: "",
+  agent: ", an AI agent",
+  bot: ", an automated post",
+}
+
+const who = (line: { author: string; kind: SpeakerKind }) =>
+  `[${line.author}${KIND_LABELS[line.kind]}]`
 
 function state(input: InboxAddressInput) {
   const agents = input.agents
@@ -90,7 +99,7 @@ export async function decideInboxAddress(
       key,
       {
         type: "boolean" as const,
-        instructions: `Is the latest message meant for ${agent.name} to answer or act on now? Yes when it asks for something in ${agent.name}'s role or work, continues an exchange ${agent.name} is part of, or answers a question ${agent.name} asked. No when it is people talking to each other, is for someone else, only mentions ${agent.name} or its work in passing, is an update that needs no answer, or closes an exchange (thanks, ok).`,
+        instructions: `Is the latest message meant for ${agent.name} to answer or act on now? Yes when it asks for something in ${agent.name}'s role or work, continues an exchange ${agent.name} is part of, answers a question ${agent.name} asked, or is an automated post (an alert, a report, a form) about what ${agent.name} looks after. No when it is people talking to each other, is for someone else, only mentions ${agent.name} or its work in passing, is an update that needs no answer, or closes an exchange (thanks, ok).`,
       },
     ])
   )

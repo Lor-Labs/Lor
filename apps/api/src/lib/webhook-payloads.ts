@@ -148,6 +148,17 @@ function renderDiscordEmbed(embed: z.infer<typeof discordEmbedSchema>): string {
   return parts.join("\n\n")
 }
 
+// Embeds on a message heard in a Discord place (another bot's or webhook's
+// cards), as markdown. One that doesn't parse is skipped.
+export function renderDiscordEmbeds(embeds: unknown[]): string {
+  const sections = embeds.flatMap((embed) => {
+    const parsed = discordEmbedSchema.safeParse(embed)
+    const rendered = parsed.success ? renderDiscordEmbed(parsed.data) : ""
+    return rendered ? [blockquote(rendered)] : []
+  })
+  return clip(sections.join("\n\n"))
+}
+
 export function renderDiscordWebhookBody(body: DiscordWebhookBody): string {
   const sections: string[] = []
   const content = body.content?.trim()
