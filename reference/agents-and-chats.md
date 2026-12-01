@@ -812,6 +812,15 @@ bot user of its own (decision 37, built 2026-11-25):
   0.11; "does anyone know when the next release goes out?" 0.21. About
   1,000 tokens, $0.00004 and under half a second a message, recorded as an
   unbilled usage row (`lor.inbox.classify`).
+- **Who Jev sees** (2026-12-01): each line is a person, an AI agent or an
+  automated post (`speakerKind`, `agent-inbox-classify.ts`). Discord copies
+  by people with no linked account are the App user's, as are webhook and
+  connector cards; `discord_message.from_bot` tells the Discord person from
+  a Discord bot or webhook. An automated post about what an agent looks
+  after reads as meant for it. Discord bot and webhook embeds are kept as
+  markdown in the copy, and agents read App posts by their shown name.
+  Rollout: `pnpm db:push` adds the column before the API and worker deploy
+  (the mirror writes it); default false, so earlier copies read as people.
 - **Left out on purpose:** one agent mentioning another does not wake it
   (they could answer each other without end), and each agent is told so.
   Discord stays the first agent's.

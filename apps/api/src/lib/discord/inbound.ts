@@ -547,6 +547,7 @@ async function mirrorInto(
         discordMessageId: event.id,
         messageId: saved.id,
         channelId: link.channelId,
+        fromBot: Boolean(event.author.bot || event.webhook_id),
       })
       // A thread whose starter was never mirrored: this message is its root.
       if (threadId && !saved.threadRootId) {

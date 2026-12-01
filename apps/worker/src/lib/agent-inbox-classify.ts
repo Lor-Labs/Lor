@@ -17,6 +17,7 @@ import { wakeForWaitingMessage } from "@repo/lor/channel-agent"
 import {
   decideInboxAddress,
   type InboxAddressInput,
+  type SpeakerKind,
 } from "@repo/lor/inbox-address"
 import {
   AGENT_INBOX_BATCH_MS,
@@ -28,6 +29,25 @@ import { logger } from "@/lib/logger"
 
 const RECENT_MESSAGES = 12
 const WORKING_MAX = 3
+
+// Who wrote a chat line, for Jev. The App user posts for webhooks and
+// connectors and for Discord authors with no linked account: a Discord
+// person reads as a person, everything else it posts as an automated post.
+function speakerKind(line: {
+  authorId: string
+  authorIsBot: boolean
+  agentId: string | null
+  discordFromBot: boolean | null
+}): SpeakerKind {
+  if (line.authorId === APP_USER_ID) {
+    return line.discordFromBot === false ? "person" : "bot"
+  }
+  return line.agentId !== null ||
+    line.authorId === LOR_USER_ID ||
+    line.authorIsBot
+    ? "agent"
+    : "person"
+}
 
 // A chat message that named no agent waits in every agent's inbox. This
 // asks Jev which of them it is meant for and wakes those now, each in a
@@ -45,14 +65,21 @@ export async function classifyInboxMessage(
       createdAt: schema.message.createdAt,
       threadRootId: schema.message.threadRootId,
       authorId: schema.message.authorId,
-      authorName: sql<string>`coalesce(${schema.message.overrideName}, ${schema.user.name})`,
+      authorName: sql<string>`coalesce(${schema.agent.name}, ${schema.message.overrideName}, ${schema.user.name})`,
       authorIsBot: schema.user.isBot,
+      agentId: schema.agent.id,
+      discordFromBot: schema.discordMessage.fromBot,
       chatName: schema.channel.name,
       workspaceId: schema.channel.workspaceId,
     })
     .from(schema.message)
     .innerJoin(schema.user, eq(schema.user.id, schema.message.authorId))
     .innerJoin(schema.channel, eq(schema.channel.id, schema.message.channelId))
+    .leftJoin(schema.agent, eq(schema.agent.id, schema.message.authorId))
+    .leftJoin(
+      schema.discordMessage,
+      eq(schema.discordMessage.messageId, schema.message.id)
+    )
     .where(
       and(
         eq(schema.message.id, data.messageId),
@@ -77,7 +104,7 @@ export async function classifyInboxMessage(
     recent: context.recent,
     message: {
       author: message.authorName,
-      isAgent: message.authorIsBot,
+      kind: speakerKind(message),
       text,
     },
     agents: context.agents,
@@ -163,11 +190,17 @@ export async function loadAddressContext(data: {
         content: schema.message.content,
         authorId: schema.message.authorId,
         authorName: sql<string>`coalesce(${schema.agent.name}, ${schema.message.overrideName}, ${schema.user.name})`,
+        authorIsBot: schema.user.isBot,
         agentId: schema.agent.id,
+        discordFromBot: schema.discordMessage.fromBot,
       })
       .from(schema.message)
       .innerJoin(schema.user, eq(schema.user.id, schema.message.authorId))
       .leftJoin(schema.agent, eq(schema.agent.id, schema.message.authorId))
+      .leftJoin(
+        schema.discordMessage,
+        eq(schema.discordMessage.messageId, schema.message.id)
+      )
       .where(
         and(
           eq(schema.message.channelId, data.channelId),
@@ -201,15 +234,10 @@ export async function loadAddressContext(data: {
       .orderBy(desc(schema.agentSession.createdAt))
       .limit(WORKING_MAX * agentIds.length),
   ])
-  const isAgent = (line: { authorId: string; agentId: string | null }) =>
-    line.agentId !== null ||
-    line.authorId === LOR_USER_ID ||
-    line.authorId === APP_USER_ID
-
   return {
     recent: recent.reverse().map((line) => ({
       author: line.authorName,
-      isAgent: isAgent(line),
+      kind: speakerKind(line),
       text: line.content ?? "",
     })),
     agents: agents.map((agent) => ({
