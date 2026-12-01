@@ -1157,8 +1157,9 @@ async function readThread(
           createdAt: schema.message.createdAt,
           authorId: schema.message.authorId,
           type: schema.message.type,
-          // An agent's message goes by the agent's name.
-          authorName: sql<string>`coalesce(${schema.agent.name}, ${schema.user.name})`,
+          // An agent's message goes by the agent's name; the App user's
+          // (webhooks, Discord authors) by the name it showed.
+          authorName: sql<string>`coalesce(${schema.agent.name}, ${schema.message.overrideName}, ${schema.user.name})`,
           attachments: schema.message.attachments,
         })
         .from(schema.message)

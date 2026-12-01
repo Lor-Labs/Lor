@@ -1,4 +1,5 @@
 import {
+  boolean,
   index,
   pgTable,
   primaryKey,
@@ -131,6 +132,9 @@ export const discordMessage = pgTable("discord_message", {
   channelId: uuid("channel_id")
     .notNull()
     .references(() => channel.id, { onDelete: "cascade" }),
+  // Written by a Discord bot or webhook, not a person: its copy is the App
+  // user's either way, and Jev tells an automated post from a person by this.
+  fromBot: boolean("from_bot").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 })
 

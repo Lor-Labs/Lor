@@ -245,7 +245,7 @@ export function agentMessenger(
       const decision = await decideInboxAddress({
         chatName: from.channelName ?? "chat",
         recent: context.recent,
-        message: { author: me.name, isAgent: true, text: content },
+        message: { author: me.name, kind: "agent", text: content },
         agents: context.agents,
       })
       if (decision.responded) {
