@@ -3,6 +3,7 @@ import { and, db, desc, eq, inArray, isUniqueViolation, schema } from "@repo/db"
 import type { McpServer } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { customToolUrlIssue, renderTemplate } from "@repo/lor/custom-tools"
+import { mcpErrorDiagnostics } from "@repo/lor/mcp-error-diagnostics"
 import { initialMcpServerOAuthStatus } from "@repo/lor/mcp-server-oauth"
 import {
   discoverMcpServer as discoverMcp,
@@ -47,8 +48,19 @@ import type {
   UpdateMcpServerRoute,
 } from "@/routes/v1/mcp-servers/routes"
 
-function oauthErrorClass(error: unknown): string {
-  return error instanceof Error ? error.name : "UnknownError"
+// Log fields plus a message suffix: Railway drops attributes past the first
+// ~12, so the upstream reason must also ride in the message.
+function oauthFailure(error: unknown) {
+  const diagnostics = mcpErrorDiagnostics(
+    error,
+    error instanceof McpOAuthServiceError
+      ? { upstreamTrace: () => error.upstreamTrace }
+      : undefined
+  )
+  return {
+    fields: { mcpError: diagnostics },
+    suffix: `: ${diagnostics.summary}`,
+  }
 }
 
 function endpointHost(url: string): string {
@@ -506,14 +518,15 @@ export const startMcpServerOAuth: AppRouteHandler<
     )
     return c.json(result, HttpStatusCodes.OK)
   } catch (error) {
+    const failure = oauthFailure(error)
     logger.warn(
       {
         mcpServerId,
         workspaceId: workspace.id,
         oauthPhase: "start",
-        errorClass: oauthErrorClass(error),
+        ...failure.fields,
       },
-      "MCP OAuth authorization start failed"
+      `MCP OAuth authorization start failed${failure.suffix}`
     )
     const status =
       error instanceof McpOAuthServiceError && error.code === "not_found"
@@ -598,9 +611,10 @@ export const mcpServerOAuthCallback: AppRouteHandler<
     })
     logger.info(logContext, "MCP OAuth callback completed")
   } catch (error) {
+    const failure = oauthFailure(error)
     logger.warn(
-      { ...logContext, errorClass: oauthErrorClass(error) },
-      "MCP OAuth callback failed"
+      { ...logContext, ...failure.fields },
+      `MCP OAuth callback failed${failure.suffix}`
     )
   }
   return c.redirect(returnUrl, HttpStatusCodes.MOVED_TEMPORARILY)
@@ -664,15 +678,16 @@ export const completeMcpServerOAuth: AppRouteHandler<
       HttpStatusCodes.OK
     )
   } catch (error) {
+    const failure = oauthFailure(error)
     logger.warn(
       {
         mcpServerId,
         workspaceId: workspace.id,
         endpointHost: endpointHost(server.url),
         oauthPhase: "tool_review",
-        errorClass: oauthErrorClass(error),
+        ...failure.fields,
       },
-      "MCP OAuth tool review failed"
+      `MCP OAuth tool review failed${failure.suffix}`
     )
     return c.json(
       {
@@ -721,14 +736,15 @@ export const disconnectMcpServerOAuth: AppRouteHandler<
       HttpStatusCodes.OK
     )
   } catch (error) {
+    const failure = oauthFailure(error)
     logger.warn(
       {
         mcpServerId,
         workspaceId: workspace.id,
         oauthPhase: "disconnect",
-        errorClass: oauthErrorClass(error),
+        ...failure.fields,
       },
-      "MCP OAuth disconnect failed"
+      `MCP OAuth disconnect failed${failure.suffix}`
     )
     return c.json(
       {

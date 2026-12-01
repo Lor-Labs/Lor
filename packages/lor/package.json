@@ -47,6 +47,7 @@
     "./listener-suggest": "./src/listener-suggest.ts",
     "./loop-schedule": "./src/loop-schedule.ts",
     "./loops": "./src/loops.ts",
+    "./mcp-error-diagnostics": "./src/mcp-error-diagnostics.ts",
     "./mcp-guarded-fetch": "./src/mcp-guarded-fetch.ts",
     "./mcp-oauth-provider": "./src/mcp-oauth-provider.ts",
     "./mcp-runtime-oauth": "./src/mcp-runtime-oauth.ts",
