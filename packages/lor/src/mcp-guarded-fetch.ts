@@ -23,13 +23,26 @@ type FetchLike = (
 
 export type GuardedMcpFetch = FetchLike & {
   validateUrl: (url: string | URL) => Promise<URL>
-  // Recent requests as "POST /mcp tools/list -> 401 application/json
+  // Recent requests as "POST host <mcp> tools/list -> 401 application/json
   // [www-authenticate: ...]" lines for failure logs. Never holds headers,
   // bodies or query strings.
   upstreamTrace: () => string[]
 }
 
 const TRACE_LIMIT = 12
+const OAUTH_ROUTES = new Set(["authorize", "token", "register", "revoke"])
+
+// Paths can embed credentials (some MCP URLs carry a key in the path), so the
+// trace names the route instead of copying it.
+function traceRoute(url: URL, resourcePath: string): string {
+  if (url.pathname === resourcePath) return "<mcp>"
+  const wellKnown = /^\/\.well-known\/([a-z0-9-]{1,64})(?:\/|$)/.exec(
+    url.pathname
+  )
+  if (wellKnown?.[1]) return `/.well-known/${wellKnown[1]}`
+  const last = url.pathname.split("/").filter(Boolean).at(-1)?.toLowerCase()
+  return last && OAUTH_ROUTES.has(last) ? `<${last}>` : "<other>"
+}
 
 function jsonRpcMethod(body: BodyInit | null | undefined): string | null {
   if (typeof body !== "string" || body.length > 64 * 1024) return null
@@ -286,7 +299,7 @@ export function createGuardedMcpFetch(options: {
     let target = request.method
     try {
       const parsed = new URL(request.url)
-      target = `${request.method} ${parsed.host}${parsed.pathname}${rpcMethod ? ` ${rpcMethod}` : ""}`
+      target = `${request.method} ${parsed.host} ${traceRoute(parsed, resourceUrl.pathname)}${rpcMethod ? ` ${rpcMethod}` : ""}`
     } catch {}
     try {
       const response = await send(request)

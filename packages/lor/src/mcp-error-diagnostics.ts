@@ -9,7 +9,9 @@ const MAX_TEXT = 300
 const MAX_CAUSES = 4
 
 const SECRET_PATTERNS: [RegExp, string][] = [
-  [/\b(bearer|basic)\s+(?![\w-]+=)[^\s"',;]+/gi, "$1 [redacted]"],
+  // A challenge parameter is `name="…"` or `name=value`; base64 padding (`==`
+  // at the end of a credential) is not, so padded Basic credentials redact.
+  [/\b(bearer|basic)\s+(?![\w-]+=(?:"|[^=\s,;]))[^\s"',;]+/gi, "$1 [redacted]"],
   [
     /("?(?:access_token|refresh_token|id_token|client_secret|code_verifier|token|api[_-]?key|password|authorization)"?\s*[:=]\s*"?)[^"&\s,;}]+/gi,
     "$1[redacted]",
@@ -105,19 +107,19 @@ export function mcpErrorDiagnostics(
     .reverse()
     .find((line) => !/ -> 2\d\d\b/.test(line))
   const deepest = causes.at(-1)
-  const summary = sanitizeDiagnosticText(
-    [
-      `${root.name}: ${root.message}`,
-      deepest && deepest.message !== root.message
-        ? `cause ${deepest.name}: ${deepest.message}`
-        : null,
-      upstreamStatus !== undefined ? `HTTP ${upstreamStatus}` : null,
-      failed ? `last upstream ${failed}` : null,
-    ]
-      .filter(Boolean)
-      .join(" | "),
-    500
-  )
+  // Each segment is capped on its own so status and the failing upstream
+  // request always survive (worst case ~490 chars).
+  const summary = [
+    sanitizeDiagnosticText(`${root.name}: ${root.message}`, 180),
+    deepest && deepest.message !== root.message
+      ? sanitizeDiagnosticText(`cause ${deepest.name}: ${deepest.message}`, 120)
+      : null,
+    upstreamStatus !== undefined ? `HTTP ${upstreamStatus}` : null,
+    failed ? sanitizeDiagnosticText(`last upstream ${failed}`, 170) : null,
+  ]
+    .filter(Boolean)
+    .join(" | ")
+    .slice(0, 500)
   return {
     errorClass: root.name,
     errorMessage: root.message,
