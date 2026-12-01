@@ -23,6 +23,48 @@ type FetchLike = (
 
 export type GuardedMcpFetch = FetchLike & {
   validateUrl: (url: string | URL) => Promise<URL>
+  // Recent requests as "POST host <mcp> tools/list -> 401 application/json
+  // [www-authenticate: ...]" lines for failure logs. Never holds headers,
+  // bodies or query strings.
+  upstreamTrace: () => string[]
+}
+
+const TRACE_LIMIT = 12
+const OAUTH_ROUTES = new Set(["authorize", "token", "register", "revoke"])
+
+// Paths can embed credentials (some MCP URLs carry a key in the path), so the
+// trace names the route instead of copying it.
+function traceRoute(url: URL, resourcePath: string): string {
+  if (url.pathname === resourcePath) return "<mcp>"
+  const wellKnown = /^\/\.well-known\/([a-z0-9-]{1,64})(?:\/|$)/.exec(
+    url.pathname
+  )
+  if (wellKnown?.[1]) return `/.well-known/${wellKnown[1]}`
+  const last = url.pathname.split("/").filter(Boolean).at(-1)?.toLowerCase()
+  return last && OAUTH_ROUTES.has(last) ? `<${last}>` : "<other>"
+}
+
+function jsonRpcMethod(body: BodyInit | null | undefined): string | null {
+  if (typeof body !== "string" || body.length > 64 * 1024) return null
+  try {
+    const parsed: unknown = JSON.parse(body)
+    const method =
+      parsed && typeof parsed === "object" && "method" in parsed
+        ? parsed.method
+        : null
+    return typeof method === "string" ? method.slice(0, 64) : null
+  } catch {
+    return null
+  }
+}
+
+// WWW-Authenticate carries error/error_description/scope/resource_metadata —
+// no credentials — but cap it and strip anything token-shaped anyway.
+function safeChallenge(value: string | null): string | null {
+  if (!value) return null
+  return value
+    .replace(/[A-Za-z0-9_\-~+/]{40,}={0,2}/g, "[redacted]")
+    .slice(0, 300)
 }
 
 function ipv4Parts(address: string): number[] | null {
@@ -211,8 +253,13 @@ export function createGuardedMcpFetch(options: {
     return url
   }
 
-  const guardedFetch: FetchLike = async (input, init) => {
-    const request = new Request(input, init)
+  const trace: string[] = []
+  const record = (line: string) => {
+    trace.push(line)
+    if (trace.length > TRACE_LIMIT) trace.shift()
+  }
+
+  const send = async (request: Request): Promise<Response> => {
     const url = await validateUrl(request.url)
     const authorization = request.headers.get("authorization")
     if (
@@ -239,10 +286,38 @@ export function createGuardedMcpFetch(options: {
     )
     if (response.status >= 300 && response.status < 400) {
       void response.body?.cancel()
-      throw new McpNetworkPolicyError("Endpoint redirects are not allowed")
+      throw new McpNetworkPolicyError(
+        `Endpoint redirects are not allowed (HTTP ${response.status})`
+      )
     }
     return limitedResponse(response, maxResponseBytes)
   }
 
-  return Object.assign(guardedFetch, { validateUrl })
+  const guardedFetch: FetchLike = async (input, init) => {
+    const request = new Request(input, init)
+    const rpcMethod = jsonRpcMethod(init?.body)
+    let target = request.method
+    try {
+      const parsed = new URL(request.url)
+      target = `${request.method} ${parsed.host} ${traceRoute(parsed, resourceUrl.pathname)}${rpcMethod ? ` ${rpcMethod}` : ""}`
+    } catch {}
+    try {
+      const response = await send(request)
+      const challenge = safeChallenge(response.headers.get("www-authenticate"))
+      record(
+        `${target} -> ${response.status} ${response.headers.get("content-type")?.split(";")[0] ?? "-"}${challenge ? ` [www-authenticate: ${challenge}]` : ""}`
+      )
+      return response
+    } catch (error) {
+      record(
+        `${target} -> ${error instanceof Error ? `${error.name}: ${error.message.slice(0, 160)}` : "failed"}`
+      )
+      throw error
+    }
+  }
+
+  return Object.assign(guardedFetch, {
+    validateUrl,
+    upstreamTrace: () => [...trace],
+  })
 }

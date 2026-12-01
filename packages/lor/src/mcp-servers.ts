@@ -6,11 +6,16 @@ import { decryptSecret } from "@repo/utils/crypto"
 import type { ToolSet } from "ai"
 import { customToolUrlIssue, renderTemplate } from "./custom-tools"
 import { logger } from "./logger"
+import { mcpErrorDiagnostics } from "./mcp-error-diagnostics"
 import {
   createGuardedMcpFetch,
   type GuardedMcpFetch,
   McpNetworkPolicyError,
 } from "./mcp-guarded-fetch"
+import {
+  McpOAuthInteractionRequiredError,
+  McpOAuthTransientError,
+} from "./mcp-oauth-provider"
 import { createRuntimeMcpOAuthProvider } from "./mcp-runtime-oauth"
 
 // Remote MCP servers (mcp_server rows), generalizing the Datadog MCP
@@ -204,10 +209,6 @@ export type DiscoveredTool = {
   readOnlyHint?: boolean
 }
 
-function errorClass(error: unknown): string {
-  return error instanceof Error ? error.name : "UnknownError"
-}
-
 function endpointHost(url: string): string {
   try {
     return new URL(url).hostname
@@ -216,10 +217,38 @@ function endpointHost(url: string): string {
   }
 }
 
-function discoveryError(error: unknown): string {
-  return error instanceof McpNetworkPolicyError
-    ? error.message
-    : "Couldn't reach the server"
+// User-facing reason. Upstream status is safe to show; bodies stay in logs.
+function discoveryError(error: unknown, upstreamStatus?: number): string {
+  if (error instanceof McpNetworkPolicyError) return error.message
+  if (error instanceof McpOAuthInteractionRequiredError) {
+    return "OAuth authorization expired. Reconnect the server."
+  }
+  if (error instanceof McpOAuthTransientError) {
+    return "The server rejected the saved OAuth token and refreshing it failed. Try again or reconnect."
+  }
+  if (upstreamStatus === 401 || upstreamStatus === 403) {
+    return `The server rejected the credentials (HTTP ${upstreamStatus})`
+  }
+  if (upstreamStatus !== undefined) {
+    return `The server returned an error (HTTP ${upstreamStatus})`
+  }
+  return "Couldn't reach the server"
+}
+
+function guardedFetchFor(
+  url: string,
+  headers: Record<string, string>
+): GuardedMcpFetch | undefined {
+  try {
+    return createGuardedMcpFetch({
+      resourceUrl: url,
+      sensitiveHeaderNames: Object.keys(headers),
+      timeoutMs: 60_000,
+    })
+  } catch {
+    // connectMcpServer re-creates it and throws the policy error.
+    return undefined
+  }
 }
 
 // Static/header handshake + tools/list without persisting anything — the
@@ -228,19 +257,24 @@ export async function discoverMcpServer(input: {
   url: string
   headers: Record<string, string>
 }): Promise<{ tools: DiscoveredTool[] } | { error: string }> {
+  const guardedFetch = guardedFetchFor(input.url, input.headers)
   try {
-    const { client, discovered } = await connectMcpServer(input)
+    const { client, discovered } = await connectMcpServer({
+      ...input,
+      guardedFetch,
+    })
     await client.close().catch(() => {})
     return { tools: discovered }
   } catch (err) {
+    const diagnostics = mcpErrorDiagnostics(err, guardedFetch)
     logger.warn(
       {
         endpointHost: endpointHost(input.url),
-        errorClass: errorClass(err),
+        mcpError: diagnostics,
       },
-      "MCP discovery failed"
+      `MCP discovery failed: ${diagnostics.summary}`
     )
-    return { error: discoveryError(err) }
+    return { error: discoveryError(err, diagnostics.upstreamStatus) }
   }
 }
 
@@ -290,17 +324,18 @@ export async function discoverSavedOAuthMcpServer(input: {
     await client.close().catch(() => {})
     return { tools: discovered }
   } catch (error) {
+    const diagnostics = mcpErrorDiagnostics(error, guardedFetch)
     logger.warn(
       {
         mcpServerId: input.server.id,
         workspaceId: input.server.workspaceId,
         endpointHost: endpointHost(input.server.url),
         oauthPhase: "discovery",
-        errorClass: errorClass(error),
+        mcpError: diagnostics,
       },
-      "OAuth MCP discovery failed"
+      `OAuth MCP discovery failed: ${diagnostics.summary}`
     )
-    return { error: discoveryError(error) }
+    return { error: discoveryError(error, diagnostics.upstreamStatus) }
   }
 }
 
@@ -385,6 +420,7 @@ export async function channelMcpServers(
       const i = nextIndex++
       const row = servers[i]
       if (!row) continue
+      let guardedFetch: GuardedMcpFetch | undefined
       try {
         const headers = decryptedHeaders(row, key)
         const connection =
@@ -395,23 +431,26 @@ export async function channelMcpServers(
                 encryptionKey: key,
               })
             : null
+        guardedFetch =
+          connection?.guardedFetch ?? guardedFetchFor(row.url, headers)
         const { client, tools } = await connectMcpServer({
           url: row.url,
           headers,
           authProvider: connection?.provider,
-          guardedFetch: connection?.guardedFetch,
+          guardedFetch,
         })
         sessions[i] = { row, client, tools }
       } catch (err) {
+        const diagnostics = mcpErrorDiagnostics(err, guardedFetch)
         logger.warn(
           {
             mcpServerId: row.id,
             workspaceId: row.workspaceId,
             endpointHost: endpointHost(row.url),
             authMode: row.authMode,
-            errorClass: errorClass(err),
+            mcpError: diagnostics,
           },
-          "MCP server unavailable"
+          `MCP server unavailable: ${diagnostics.summary}`
         )
       }
     }

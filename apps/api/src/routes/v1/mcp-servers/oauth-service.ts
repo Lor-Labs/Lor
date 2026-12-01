@@ -6,7 +6,10 @@ import type {
 } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { renderTemplate } from "@repo/lor/custom-tools"
-import { createGuardedMcpFetch } from "@repo/lor/mcp-guarded-fetch"
+import {
+  createGuardedMcpFetch,
+  type GuardedMcpFetch,
+} from "@repo/lor/mcp-guarded-fetch"
 import {
   DurableMcpOAuthProvider,
   discoverAuthorizedMcpTools,
@@ -30,6 +33,8 @@ import {
 } from "@/lib/mcp-tool-metadata"
 
 export class McpOAuthServiceError extends Error {
+  // Upstream request trace from the guarded fetch, for failure logs only.
+  upstreamTrace: string[] = []
   constructor(
     readonly code:
       | "configuration"
@@ -44,6 +49,14 @@ export class McpOAuthServiceError extends Error {
     super(message, options)
     this.name = "McpOAuthServiceError"
   }
+}
+
+function withUpstreamTrace(
+  error: McpOAuthServiceError,
+  guardedFetch: Pick<GuardedMcpFetch, "upstreamTrace">
+): McpOAuthServiceError {
+  error.upstreamTrace = guardedFetch.upstreamTrace()
+  return error
 }
 
 function encryptionKey(): string {
@@ -267,10 +280,13 @@ export async function beginMcpOAuth(input: {
     await db
       .delete(schema.mcpServerOAuthAttempt)
       .where(eq(schema.mcpServerOAuthAttempt.id, prepared.attempt.id))
-    throw new McpOAuthServiceError(
-      "upstream",
-      "The MCP server could not begin OAuth authorization",
-      { cause }
+    throw withUpstreamTrace(
+      new McpOAuthServiceError(
+        "upstream",
+        "The MCP server could not begin OAuth authorization",
+        { cause }
+      ),
+      guardedFetch
     )
   }
 }
@@ -398,10 +414,13 @@ export async function finishMcpOAuthCallback(input: {
       .delete(schema.mcpServerOAuthAttempt)
       .where(eq(schema.mcpServerOAuthAttempt.id, input.context.attempt.id))
   } catch (cause) {
-    throw new McpOAuthServiceError(
-      "upstream",
-      "OAuth authorization could not be completed",
-      { cause }
+    throw withUpstreamTrace(
+      new McpOAuthServiceError(
+        "upstream",
+        "OAuth authorization could not be completed",
+        { cause }
+      ),
+      guardedFetch
     )
   }
 }
@@ -438,10 +457,13 @@ export async function completeMcpOAuth(input: {
       guardedFetch,
     })
   } catch (cause) {
-    throw new McpOAuthServiceError(
-      "upstream",
-      "The MCP server tools could not be verified",
-      { cause }
+    throw withUpstreamTrace(
+      new McpOAuthServiceError(
+        "upstream",
+        "The MCP server tools could not be verified",
+        { cause }
+      ),
+      guardedFetch
     )
   }
   const available = new Set(tools.map((tool) => tool.name))
