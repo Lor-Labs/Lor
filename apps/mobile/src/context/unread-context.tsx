@@ -22,13 +22,22 @@ type UnreadState = {
 
 type UnreadContextValue = {
   stateMap: Map<string, UnreadState>
+  // The server's first unread snapshot has arrived.
+  bootstrapped: boolean
   markChannelRead: (channelId: string, lastReadMessageId?: string) => void
 }
 
 const UnreadContext = createContext<UnreadContextValue>({
   stateMap: new Map(),
+  bootstrapped: false,
   markChannelRead: () => {},
 })
+
+// Whether unread marks are known yet: the app's first reveal waits for
+// them, so dots and bold names don't arrive on a list already on screen.
+export function useUnreadReady() {
+  return useContext(UnreadContext).bootstrapped
+}
 
 export function useUnread() {
   const { stateMap, markChannelRead } = useContext(UnreadContext)
@@ -57,6 +66,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const [stateMap, setStateMap] = useState<Map<string, UnreadState>>(
     () => new Map()
   )
+  const [bootstrapped, setBootstrapped] = useState(false)
 
   useEffect(() => {
     if (!socket) return
@@ -70,6 +80,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         })
       }
       setStateMap(newMap)
+      setBootstrapped(true)
     }
 
     const onUnread = (payload: UnreadNotification) => {
@@ -168,7 +179,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   )
 
   return (
-    <UnreadContext.Provider value={{ stateMap, markChannelRead }}>
+    <UnreadContext.Provider value={{ stateMap, bootstrapped, markChannelRead }}>
       {children}
     </UnreadContext.Provider>
   )

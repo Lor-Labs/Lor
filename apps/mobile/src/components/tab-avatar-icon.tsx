@@ -13,7 +13,7 @@ import Svg, {
   Image as SvgImage,
   Text as SvgText,
 } from "react-native-svg"
-import { useSocketConnected } from "@/context/socket-context"
+import { useConnectionLost } from "@/context/socket-context"
 import { useWorkspace } from "@/context/workspace-context"
 import { useTheme } from "@/hooks/use-theme"
 import { authClient } from "@/lib/auth-client"
@@ -39,7 +39,8 @@ export function useTabAvatarIcon(): {
 } {
   const { data: session } = authClient.useSession()
   const { avatarColor } = useWorkspace()
-  const isConnected = useSocketConnected()
+  // The icon is redrawn when this changes, so a blip never flickers it.
+  const isConnected = !useConnectionLost()
   const theme = useTheme()
   const [source, setSource] = useState<ImageSourcePropType | null>(null)
   const [failedImage, setFailedImage] = useState<string | null>(null)

@@ -1,14 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { diffLines } from "diff"
 import { router, useLocalSearchParams } from "expo-router"
-import { SymbolView } from "expo-symbols"
-import { useThemeColor } from "heroui-native/hooks"
 import { useToast } from "heroui-native/toast"
 import { useMemo } from "react"
 import { ScrollView, Text, View } from "react-native"
 import { Button } from "@/components/ui/button"
-import { IconButton } from "@/components/ui/icon-button"
 import { Screen } from "@/components/ui/screen"
+import { ScreenHeader } from "@/components/ui/screen-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { StatePanel } from "@/components/ui/state-panel"
 import { useWorkspace } from "@/context/workspace-context"
@@ -50,7 +48,6 @@ function DiffView({ before, after }: { before: string; after: string }) {
 }
 
 export default function InstructionsApprovalScreen() {
-  const foreground = useThemeColor("foreground")
   const { toast } = useToast()
   const queryClient = useQueryClient()
   const { workspace } = useWorkspace()
@@ -121,28 +118,12 @@ export default function InstructionsApprovalScreen() {
 
   return (
     <Screen className="bg-background" edges={["top", "bottom"]}>
-      <View className="min-h-[60px] flex-row items-center gap-two border-b border-separator px-three">
-        <IconButton
-          accessibilityLabel="Back"
-          onPress={() =>
-            router.canGoBack() ? router.back() : router.replace("/" as never)
-          }
-          variant="ghost"
-        >
-          <SymbolView
-            name={{
-              ios: "chevron.left",
-              android: "arrow_back",
-              web: "arrow_back",
-            }}
-            size={21}
-            tintColor={foreground}
-          />
-        </IconButton>
-        <Text className="flex-1 text-[17px] font-bold text-foreground">
-          Lor Instructions
-        </Text>
-      </View>
+      <ScreenHeader
+        onBackPress={() =>
+          router.canGoBack() ? router.back() : router.replace("/" as never)
+        }
+        title="Lor Instructions"
+      />
 
       <ScrollView
         className="flex-1"

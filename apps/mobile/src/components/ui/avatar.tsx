@@ -2,6 +2,7 @@ import {
   getAvatarColorStyle,
   getAvatarInitials,
 } from "@repo/utils/avatar-colors"
+import { Image } from "expo-image"
 import {
   type AvatarColor,
   type AvatarRootProps,
@@ -10,6 +11,7 @@ import {
 } from "heroui-native/avatar"
 import { cn } from "heroui-native/utils"
 import type { ReactNode } from "react"
+import { StyleSheet } from "react-native"
 
 export type AvatarSize = "xs" | HeroAvatarSize
 
@@ -23,6 +25,11 @@ export type AvatarProps = Omit<AvatarRootProps, "children" | "size"> & {
   shape?: "circle" | "square"
 }
 
+// A person's or workspace's picture over their coloured initials. The
+// initials are always drawn and the photo is laid over them from expo-image's
+// memory and disk cache, so an avatar already seen is there in its row's
+// first frame. HeroUI's own image hid the initials while it loaded and faded
+// the photo in on every mount: each row scrolled into view blinked.
 export function Avatar({
   className,
   avatarColor,
@@ -42,6 +49,7 @@ export function Avatar({
   return (
     <HeroAvatar
       {...props}
+      animation="disable-all"
       className={cn(
         shape === "circle" ? "rounded-full" : "rounded-lor-sm",
         size === "xs" && "size-8",
@@ -51,7 +59,6 @@ export function Avatar({
       size={heroSize}
       variant={variant}
     >
-      {image ? <HeroAvatar.Image source={{ uri: image }} /> : null}
       <HeroAvatar.Fallback
         classNames={{
           container: shape === "circle" ? "rounded-full" : "rounded-lor-sm",
@@ -63,6 +70,16 @@ export function Avatar({
       >
         {initial}
       </HeroAvatar.Fallback>
+      {image ? (
+        <Image
+          accessibilityIgnoresInvertColors
+          cachePolicy="memory-disk"
+          contentFit="cover"
+          recyclingKey={image}
+          source={{ uri: image }}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
     </HeroAvatar>
   )
 }

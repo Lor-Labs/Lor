@@ -1,8 +1,9 @@
 import { router, useLocalSearchParams } from "expo-router"
-import { Spinner } from "heroui-native/spinner"
 import { View } from "react-native"
 import { ThreadView } from "@/components/thread-view"
 import { Screen } from "@/components/ui/screen"
+import { ScreenHeader } from "@/components/ui/screen-header"
+import { Skeleton } from "@/components/ui/skeleton"
 import { StatePanel } from "@/components/ui/state-panel"
 import { useWorkspace } from "@/context/workspace-context"
 import {
@@ -42,17 +43,44 @@ export default function SessionScreen() {
           />
         </WorkspaceAgentsProvider>
       ) : error ? (
-        <StatePanel
-          action={{ label: "Go back", onPress: goBack }}
-          className="flex-1"
-          detail="It may have been deleted, or it didn't start."
-          status="danger"
-          title="Session unavailable"
-        />
+        <>
+          <ScreenHeader title="" />
+          <StatePanel
+            action={{ label: "Go back", onPress: goBack }}
+            className="flex-1"
+            detail="It may have been deleted, or it didn't start."
+            status="danger"
+            title="Session unavailable"
+          />
+        </>
       ) : (
-        <View className="flex-1 items-center justify-center">
-          <Spinner accessibilityLabel="Loading session" />
-        </View>
+        // The session's bar and the shape of its transcript at once, not a
+        // spinner on a bare screen.
+        <>
+          <ScreenHeader title="" />
+          <View
+            accessibilityLabel="Loading session"
+            className="flex-1 gap-five px-four pt-five"
+          >
+            <View className="gap-two">
+              <Skeleton className="h-6 w-[64%] rounded-full" />
+              <Skeleton className="h-3 w-[40%] rounded-full" />
+            </View>
+            {[0, 1, 2].map((item) => (
+              <View className="flex-row gap-three" key={item}>
+                <Skeleton className="size-7 rounded-full" />
+                <View className="flex-1 gap-two pt-[2px]">
+                  <Skeleton
+                    className={`${item % 2 ? "w-[58%]" : "w-[86%]"} h-3 rounded-full`}
+                  />
+                  <Skeleton
+                    className={`${item % 2 ? "w-[36%]" : "w-[70%]"} h-3 rounded-full`}
+                  />
+                </View>
+              </View>
+            ))}
+          </View>
+        </>
       )}
     </Screen>
   )

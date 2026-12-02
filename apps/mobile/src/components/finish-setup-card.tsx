@@ -1,7 +1,7 @@
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import * as SecureStore from "expo-secure-store"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Pressable, Text, View } from "react-native"
 import { IconButton } from "@/components/ui/icon-button"
 import { useTheme } from "@/hooks/use-theme"
@@ -10,6 +10,14 @@ import { openExternalUrl } from "@/lib/open-url"
 
 const hiddenKey = (workspaceId: string) =>
   `lor.finish-setup-hidden.${workspaceId}`
+
+function readHidden(workspaceId: string) {
+  try {
+    return SecureStore.getItem(hiddenKey(workspaceId)) === "1"
+  } catch {
+    return false
+  }
+}
 
 // Mobile has no setup checklist, and connector sign-in only completes on the
 // web, so connector managers get pointed there. The ✕ hides it on this device
@@ -22,22 +30,17 @@ export function FinishSetupCard({
   workspaceSlug: string
 }) {
   const theme = useTheme()
-  // null until the stored choice loads, so the card never flashes.
-  const [hidden, setHidden] = useState<boolean | null>(null)
-
-  useEffect(() => {
-    setHidden(null)
-    SecureStore.getItemAsync(hiddenKey(workspaceId))
-      .then((value) => setHidden(value === "1"))
-      .catch(() => setHidden(false))
-  }, [workspaceId])
+  // Read in the first render (the caller keys the card by workspace): an
+  // async read put the card above the list a moment after the list showed,
+  // pushing every chat down.
+  const [hidden, setHidden] = useState(() => readHidden(workspaceId))
 
   const hide = () => {
     setHidden(true)
     SecureStore.setItemAsync(hiddenKey(workspaceId), "1").catch(() => {})
   }
 
-  if (hidden !== false) return null
+  if (hidden) return null
 
   return (
     <View className="mb-four flex-row items-start gap-two rounded-lor-md border border-border bg-surface py-three pr-two pl-four">

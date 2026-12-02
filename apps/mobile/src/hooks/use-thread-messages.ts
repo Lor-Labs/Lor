@@ -12,13 +12,19 @@ import type { Message, ThreadMessageList } from "@/lib/api-types"
 import {
   applyReactionUpdate,
   applyThreadSummaryUpdate,
+  carryClientKeys,
   createOptimisticMessage,
+  createReactionGuesses,
   isOptimisticMessage,
   mergeMessages,
   realtimeMessageToMessage,
   removeMessage,
   replaceMessage,
+  replaceOptimisticWith,
   rollbackOptimisticReply,
+  setOwnReaction,
+  sortsBefore,
+  toggleOwnReaction,
   updateMessageContent,
 } from "@/lib/messages"
 import {
@@ -89,23 +95,45 @@ export function useThreadMessages({
 }) {
   useChannelRoom(socket, channelId)
   const queryClient = useQueryClient()
-  const [messages, setMessages] = useState<Message[]>([])
-  const [root, setRoot] = useState<Message | null>(null)
-  const [participants, setParticipants] = useState<ThreadParticipant[]>([])
-  const [voiceSessionId, setVoiceSessionId] = useState<string | null>(null)
-  const [voiceSessionTitle, setVoiceSessionTitle] = useState<string | null>(
-    null
+  // The cached snapshot is in the first render, so a thread or session
+  // seen before opens on its messages. Seeding in an effect (below, which
+  // still handles a change of thread) showed the loading state for a frame
+  // at the start of every push.
+  const [seed] = useState(() =>
+    threadRootId
+      ? queryClient.getQueryData<ThreadSnapshot>(["thread", threadRootId])
+      : undefined
   )
-  const [voiceSessionEnded, setVoiceSessionEnded] = useState(false)
-  const [totalReplyCount, setTotalReplyCount] = useState(0)
-  const [isLoading, setIsLoading] = useState(true)
+  const [messages, setMessages] = useState<Message[]>(seed?.messages ?? [])
+  const [root, setRoot] = useState<Message | null>(seed?.root ?? null)
+  const [participants, setParticipants] = useState<ThreadParticipant[]>(
+    seed?.participants ?? []
+  )
+  const [voiceSessionId, setVoiceSessionId] = useState<string | null>(
+    seed?.voiceSessionId ?? null
+  )
+  const [voiceSessionTitle, setVoiceSessionTitle] = useState<string | null>(
+    seed?.voiceSessionTitle ?? null
+  )
+  const [voiceSessionEnded, setVoiceSessionEnded] = useState(
+    seed?.voiceSessionEnded ?? false
+  )
+  const [totalReplyCount, setTotalReplyCount] = useState(
+    seed?.totalReplyCount ?? 0
+  )
+  const [isLoading, setIsLoading] = useState(
+    !(seed && (seed.root || isSession))
+  )
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [isLoadingOlder, setIsLoadingOlder] = useState(false)
-  const [reachedOldest, setReachedOldest] = useState(true)
+  const [reachedOldest, setReachedOldest] = useState(
+    seed?.reachedOldest ?? true
+  )
   const [error, setError] = useState<string | null>(null)
   const [paginationError, setPaginationError] = useState<string | null>(null)
   const [isMissing, setIsMissing] = useState(false)
   const [isSending, setIsSending] = useState(false)
+  const [reactionGuesses] = useState(createReactionGuesses)
   const messagesRef = useRef<Message[]>([])
   const rootRef = useRef<Message | null>(null)
   const beforeCursorRef = useRef<string | null>(null)
@@ -168,6 +196,42 @@ export function useThreadMessages({
       )
     },
     [threadRootId, updateMessages, updateRoot]
+  )
+
+  // The earlier pages a refresh kept, replaced by the server's copy of the
+  // same stretch: replies deleted or edited while offline don't linger, and
+  // paging goes on from the end of what came back. Up to the API's page
+  // limit; anything older is dropped and paged in again. On a failed fetch
+  // the kept pages stay as they were.
+  const reconcileEarlier = useCallback(
+    async (oldest: Message, count: number, isCurrent: () => boolean) => {
+      try {
+        const response = await api.v1.workspaces[":workspaceSlug"].channels[
+          ":channelId"
+        ].messages[":messageId"].thread.$get({
+          param: { workspaceSlug, channelId, messageId: threadRootId },
+          query: { before: oldest.id, limit: String(Math.min(count, 100)) },
+        })
+        if (!response.ok) return
+        const page = await response.json()
+        if (!isCurrent()) return
+        reactionGuesses.touchAll()
+        updateMessages((current) =>
+          mergeMessages(
+            current.filter(
+              (message) =>
+                isOptimisticMessage(message) || !sortsBefore(message, oldest)
+            ),
+            carryClientKeys(page.data, current)
+          )
+        )
+        beforeCursorRef.current = page.beforeCursor
+        setReachedOldest(page.reachedOldest)
+      } catch {
+        // The kept pages stay; the next refresh checks them again.
+      }
+    },
+    [workspaceSlug, channelId, threadRootId, updateMessages, reactionGuesses]
   )
 
   // `replace` drops local state in favor of the fetched page — used on socket
@@ -245,10 +309,41 @@ export function useThreadMessages({
           // Replace still keeps unacked optimistic replies — dropping them
           // would make an in-flight send look already-reconciled to the
           // rollback guard and vanish without an error.
+          // A refresh fetches the newest page. Earlier pages the person
+          // had scrolled back through stay when they join up with it (its
+          // oldest message is already loaded, so nothing lies between):
+          // dropped, the rows being read vanished on every return to the
+          // app. They are checked against the server just after.
+          const oldest = payload.data.reduce<Message | undefined>(
+            (found, message) =>
+              !found || sortsBefore(message, found) ? message : found,
+            undefined
+          )
+          const loaded = messagesRef.current
+          const earlier =
+            replace && oldest
+              ? loaded.filter(
+                  (message) =>
+                    !isOptimisticMessage(message) &&
+                    sortsBefore(message, oldest)
+                )
+              : []
+          const keepsEarlier =
+            earlier.length > 0 &&
+            loaded.some((message) => message.id === oldest?.id)
+          reactionGuesses.touchAll()
           updateMessages((current) =>
             mergeMessages(
-              payload.data,
-              replace ? current.filter(isOptimisticMessage) : current
+              carryClientKeys(payload.data, current),
+              replace
+                ? current.filter(
+                    (message) =>
+                      isOptimisticMessage(message) ||
+                      (keepsEarlier &&
+                        oldest !== undefined &&
+                        sortsBefore(message, oldest))
+                  )
+                : current
             )
           )
           if (payload.root) updateRoot(() => payload.root)
@@ -256,8 +351,11 @@ export function useThreadMessages({
           setVoiceSessionId(payload.voiceSessionId)
           setVoiceSessionTitle(payload.voiceSessionTitle)
           setVoiceSessionEnded(payload.voiceSessionEnded)
-          beforeCursorRef.current = payload.beforeCursor
-          setReachedOldest(payload.reachedOldest)
+          // With earlier pages kept, paging goes on from where it was.
+          if (!keepsEarlier) {
+            beforeCursorRef.current = payload.beforeCursor
+            setReachedOldest(payload.reachedOldest)
+          }
           setTotalReplyCount(nextTotalReplyCount)
           setIsMissing(!payload.root && !isSession)
           if (payload.root || isSession) {
@@ -272,6 +370,15 @@ export function useThreadMessages({
               voiceSessionTitle: payload.voiceSessionTitle,
               voiceSessionEnded: payload.voiceSessionEnded,
             })
+          }
+          if (keepsEarlier && oldest) {
+            await reconcileEarlier(
+              oldest,
+              earlier.length,
+              () =>
+                requestId === requestRef.current &&
+                requestIdentity === identityRef.current
+            )
           }
           return { data: payload.data, root: payload.root ?? null }
         }
@@ -306,6 +413,8 @@ export function useThreadMessages({
       queryClient,
       updateMessages,
       updateRoot,
+      reactionGuesses,
+      reconcileEarlier,
     ]
   )
 
@@ -454,12 +563,9 @@ export function useThreadMessages({
           ? current
           : [...current, received.author]
       )
-      updateMessages((current) => {
-        const withoutOptimistic = message.nonce
-          ? removeMessage(current, message.nonce)
-          : current
-        return mergeMessages(withoutOptimistic, [received])
-      })
+      updateMessages((current) =>
+        replaceOptimisticWith(current, message.nonce, received)
+      )
       if (!alreadyExists) setTotalReplyCount((current) => current + 1)
     }
     const updateMessage: ServerToClientEvents["message:updated"] = (
@@ -648,6 +754,7 @@ export function useThreadMessages({
       payload
     ) => {
       if (payload.channelId !== channelId) return
+      reactionGuesses.touch(payload.messageId, payload.emoji)
       updateMessages((current) =>
         current.map((message) =>
           applyReactionUpdate(message, payload, currentUser?.id)
@@ -722,6 +829,7 @@ export function useThreadMessages({
     updateRoot,
     currentUser?.id,
     applyFrame,
+    reactionGuesses,
   ])
 
   // Late-join trace recovery: replay the durable event log of any pending
@@ -868,28 +976,76 @@ export function useThreadMessages({
     [socket, currentUser, channelId, threadRootId, updateMessages]
   )
 
+  const myId = currentUser?.id
+  const myName = currentUser?.name
   const toggleReaction = useCallback(
     (messageId: string, emoji: string) => {
       if (!socket?.connected) return
+      // Shown at the tap; the answer sets the true count, a refusal undoes it.
+      const me = myId ? { id: myId, name: myName ?? "" } : undefined
+      const target =
+        rootRef.current?.id === messageId
+          ? rootRef.current
+          : messagesRef.current.find((message) => message.id === messageId)
+      const reacted =
+        target?.reactions.find((reaction) => reaction.emoji === emoji)
+          ?.reactedByCurrentUser ?? false
+      const flip = () => {
+        updateMessages((current) =>
+          current.map((message) =>
+            toggleOwnReaction(message, messageId, emoji, me)
+          )
+        )
+        updateRoot((current) =>
+          current ? toggleOwnReaction(current, messageId, emoji, me) : current
+        )
+      }
+      const guess = reactionGuesses.mark(messageId, emoji)
+      flip()
       socket.emit(
         "message:reaction:toggle",
         { channelId, messageId, emoji },
         (result) => {
-          if (!result.ok) return
+          if (!result.ok) {
+            if (reactionGuesses.isUntouched(guess)) {
+              flip()
+              return
+            }
+            updateMessages((current) =>
+              current.map((message) =>
+                setOwnReaction(message, messageId, emoji, me, reacted)
+              )
+            )
+            updateRoot((current) =>
+              current
+                ? setOwnReaction(current, messageId, emoji, me, reacted)
+                : current
+            )
+            return
+          }
+          reactionGuesses.touch(messageId, emoji)
           updateMessages((current) =>
             current.map((message) =>
-              applyReactionUpdate(message, result.update, currentUser?.id)
+              applyReactionUpdate(message, result.update, myId)
             )
           )
           updateRoot((current) =>
             current
-              ? applyReactionUpdate(current, result.update, currentUser?.id)
+              ? applyReactionUpdate(current, result.update, myId)
               : current
           )
         }
       )
     },
-    [socket, channelId, currentUser?.id, updateMessages, updateRoot]
+    [
+      socket,
+      channelId,
+      myId,
+      myName,
+      updateMessages,
+      updateRoot,
+      reactionGuesses,
+    ]
   )
 
   const editMessage = useCallback(
@@ -961,9 +1117,14 @@ export function useThreadMessages({
                   message.id === messageId && message.content === content
               )
         if (isTimeout && editApplied) return
-        // Reload failed too — put the pre-edit message back unless something
-        // newer already replaced our optimistic content.
-        if (!canonical) {
+        // Put the pre-edit message back unless something newer already
+        // replaced the optimistic content: when the reload failed, and for
+        // an older reply the newest page left out (it may still show the
+        // refused edit).
+        const replyLeftOut =
+          messageId !== threadRootId &&
+          !canonical?.data.some((message) => message.id === messageId)
+        if (!canonical || replyLeftOut) {
           if (messageId === threadRootId && previousRoot) {
             updateRoot((current) =>
               current?.id === messageId && current.content === content

@@ -25,13 +25,24 @@ import { restoreThemePreference } from "@/lib/theme-preference"
 
 SplashScreen.preventAutoHideAsync()
 if (features.voiceChannels) registerGlobals()
+restoreThemePreference()
+
+// The navigator paints its own background behind every screen: during a
+// push, under a modal's corners, while a screen has nothing to draw yet. On
+// React Navigation's grey (or pure black) that shows as a flash, so it is
+// Lor's page colour (--color-lor-bg, the splash's too).
+const LIGHT_THEME = {
+  ...DefaultTheme,
+  colors: { ...DefaultTheme.colors, background: "#fdfcf9", card: "#fdfcf9" },
+}
+const DARK_THEME = {
+  ...DarkTheme,
+  colors: { ...DarkTheme.colors, background: "#0e0d0b", card: "#0e0d0b" },
+}
 
 export default function RootLayout() {
   const colorScheme = useColorScheme()
 
-  useEffect(() => {
-    void restoreThemePreference()
-  }, [])
   // The app is portrait; only the screen share viewer turns with the phone.
   useEffect(() => {
     void ScreenOrientation.lockAsync(
@@ -45,7 +56,7 @@ export default function RootLayout() {
         <HeroUINativeProvider>
           <KeyboardProvider>
             <ThemeProvider
-              value={colorScheme === "dark" ? DarkTheme : DefaultTheme}
+              value={colorScheme === "dark" ? DARK_THEME : LIGHT_THEME}
             >
               <StatusBar style={colorScheme === "dark" ? "light" : "dark"} />
               <SocketProvider>

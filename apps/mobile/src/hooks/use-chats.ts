@@ -387,17 +387,26 @@ const NO_FILTER: ChatFilter = { archived: false, places: false }
 const filterKey = (workspaceSlug: string) =>
   `lor.chat-filter.${workspaceSlug.replace(/[^a-zA-Z0-9._-]/g, "_")}`
 
+function readChatFilter(workspaceSlug: string | undefined): ChatFilter {
+  if (!workspaceSlug) return NO_FILTER
+  try {
+    const stored = SecureStore.getItem(filterKey(workspaceSlug))
+    return stored ? { ...NO_FILTER, ...JSON.parse(stored) } : NO_FILTER
+  } catch {
+    return NO_FILTER
+  }
+}
+
+// Read in the render, not after it: the splash waits for the chats the
+// filter adds (use-home-ready), and read late they joined a list already on
+// screen.
 export function useChatFilter(workspaceSlug: string | undefined) {
-  const [filter, setFilter] = useState<ChatFilter>(NO_FILTER)
-  useEffect(() => {
-    if (!workspaceSlug) return
-    try {
-      const stored = SecureStore.getItem(filterKey(workspaceSlug))
-      setFilter(stored ? { ...NO_FILTER, ...JSON.parse(stored) } : NO_FILTER)
-    } catch {
-      setFilter(NO_FILTER)
-    }
-  }, [workspaceSlug])
+  const [filter, setFilter] = useState(() => readChatFilter(workspaceSlug))
+  const [readFor, setReadFor] = useState(workspaceSlug)
+  if (readFor !== workspaceSlug) {
+    setReadFor(workspaceSlug)
+    setFilter(readChatFilter(workspaceSlug))
+  }
   const set = useCallback(
     (kind: keyof ChatFilter, on: boolean) => {
       setFilter((previous) => {

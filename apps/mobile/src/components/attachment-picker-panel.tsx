@@ -5,6 +5,7 @@ import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { Image } from "expo-image"
 import { useThemeColor } from "heroui-native/hooks"
+import { useEffect } from "react"
 import {
   ActivityIndicator,
   Linking,
@@ -15,13 +16,19 @@ import {
   View,
 } from "react-native"
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller"
-import Animated, { SlideInUp, useAnimatedStyle } from "react-native-reanimated"
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated"
 import { type RecentPhoto, useRecentPhotos } from "@/hooks/use-recent-photos"
+import { EASE_OUT, REFLOW_MS } from "@/lib/motion"
 
 const gridGap = 3
 const gridPadding = 12
 
 export function AttachmentPickerPanel({
+  animateOpen,
   height,
   onPickFiles,
   onPickMedia,
@@ -29,6 +36,8 @@ export function AttachmentPickerPanel({
   onTakeMedia,
   selectedPhotoUris,
 }: {
+  // No keyboard was up for the panel to take the place of.
+  animateOpen: boolean
   height: number
   onPickFiles: () => Promise<void>
   onPickMedia: () => Promise<void>
@@ -54,8 +63,15 @@ export function AttachmentPickerPanel({
   } = useRecentPhotos()
   const { progress } = useReanimatedKeyboardAnimation()
   const tileSize = Math.floor((windowWidth - gridPadding * 2 - gridGap * 2) / 3)
+  // Opened over the keyboard, the panel grows as the keyboard leaves, so
+  // the composer stays where it is. With no keyboard to follow it grows on
+  // its own: at full height at once, the composer jumped up in one frame.
+  const open = useSharedValue(animateOpen ? 0 : 1)
+  useEffect(() => {
+    open.set(withTiming(1, { duration: REFLOW_MS, easing: EASE_OUT }))
+  }, [open])
   const containerStyle = useAnimatedStyle(
-    () => ({ height: height * (1 - progress.value) }),
+    () => ({ height: height * (1 - progress.value) * open.value }),
     [height]
   )
 
@@ -64,7 +80,7 @@ export function AttachmentPickerPanel({
       className="-mx-three mt-two overflow-hidden bg-surface-secondary"
       style={containerStyle}
     >
-      <Animated.View className="flex-1" entering={SlideInUp.duration(120)}>
+      <View className="flex-1">
         <View className="h-5 items-center justify-center">
           <View className="h-1 w-8 rounded-full bg-surface-tertiary" />
         </View>
@@ -199,7 +215,7 @@ export function AttachmentPickerPanel({
             </Text>
           </Pressable>
         ) : null}
-      </Animated.View>
+      </View>
     </Animated.View>
   )
 }

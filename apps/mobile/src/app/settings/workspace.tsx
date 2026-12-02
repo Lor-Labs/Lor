@@ -15,8 +15,9 @@ import { Pressable, Text, View } from "react-native"
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller"
 import { Avatar } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
-import { IconButton } from "@/components/ui/icon-button"
+import { triggerHaptic } from "@/components/ui/haptics"
 import { Screen } from "@/components/ui/screen"
+import { ScreenHeader } from "@/components/ui/screen-header"
 import { StatePanel } from "@/components/ui/state-panel"
 import { useWorkspace, type Workspace } from "@/context/workspace-context"
 import { useBetaEntitlements } from "@/hooks/use-beta"
@@ -190,9 +191,11 @@ function WorkspaceSettingsForm({
       await queryClient.invalidateQueries({
         queryKey: ["workspace-members", workspace.slug],
       })
+      triggerHaptic("success")
       toast.show({ variant: "success", label: "Workspace updated" })
       router.back()
     } catch (cause) {
+      triggerHaptic("error")
       toast.show({
         variant: "danger",
         label: "Workspace not saved",
@@ -208,30 +211,16 @@ function WorkspaceSettingsForm({
 
   return (
     <Screen className="bg-background" edges={["top", "bottom"]}>
-      <View className="min-h-[60px] flex-row items-center gap-two border-b border-separator px-three">
-        <IconButton
-          accessibilityLabel="Back"
-          isDisabled={isSaving}
-          onPress={goBack}
-          variant="ghost"
-        >
-          <SymbolView
-            name={{
-              ios: "chevron.left",
-              android: "arrow_back",
-              web: "arrow_back",
-            }}
-            size={21}
-            tintColor={foreground}
-          />
-        </IconButton>
-        <Text className="flex-1 text-[17px] font-bold text-foreground">
-          Workspace Settings
-        </Text>
-        <Button isDisabled={!canSave} onPress={() => void save()} size="sm">
-          {isSaving ? "Saving…" : "Save"}
-        </Button>
-      </View>
+      <ScreenHeader
+        isBackDisabled={isSaving}
+        onBackPress={goBack}
+        right={
+          <Button isDisabled={!canSave} onPress={() => void save()} size="sm">
+            {isSaving ? "Saving…" : "Save"}
+          </Button>
+        }
+        title="Workspace Settings"
+      />
 
       <KeyboardAwareScrollView
         bottomOffset={24}

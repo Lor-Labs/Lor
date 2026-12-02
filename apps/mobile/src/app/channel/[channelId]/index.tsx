@@ -25,7 +25,7 @@ import {
   type MessageComposerMentionHandle,
 } from "@/components/message-composer"
 import { MessageList } from "@/components/message-list"
-import { TypingIndicator } from "@/components/typing-indicator"
+import { useTypingLine } from "@/components/typing-indicator"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { IconButton } from "@/components/ui/icon-button"
 import { PressableScale } from "@/components/ui/pressable-scale"
@@ -33,7 +33,11 @@ import { Screen } from "@/components/ui/screen"
 import { StatePanel } from "@/components/ui/state-panel"
 import { UserProfileSheet } from "@/components/user-profile-sheet"
 import { VoiceCallScreen } from "@/components/voice/voice-call-screen"
-import { useSocket, useSocketConnected } from "@/context/socket-context"
+import {
+  useConnectionLost,
+  useSocket,
+  useSocketConnected,
+} from "@/context/socket-context"
 import { useWorkspace } from "@/context/workspace-context"
 import { useAutoMarkRead } from "@/hooks/use-auto-mark-read"
 import {
@@ -50,6 +54,8 @@ import { useChannelDiscord } from "@/hooks/use-channel-discord"
 import { useChannelMessages } from "@/hooks/use-channel-messages"
 import { useChannelPermissions } from "@/hooks/use-channel-permissions"
 import {
+  type Chat,
+  chatsKey,
   useChatArchive,
   useChatPeople,
   useChatPeopleChanges,
@@ -137,9 +143,10 @@ function ChannelScreen() {
     pendingAskRef.current = null
     writeAskDraft(composerMentionRef.current, agent, pending.prompt)
   }, [editingMessage, agent])
-  const [foreground, muted] = useThemeColor(["foreground", "muted"])
+  const foreground = useThemeColor("foreground")
   const socket = useSocket()
   const isSocketConnected = useSocketConnected()
+  const connectionLost = useConnectionLost()
   const { workspace } = useWorkspace()
   const { channelId, focusMessageId, draft } = useLocalSearchParams<{
     channelId: string
@@ -177,6 +184,13 @@ function ChannelScreen() {
     channelId: channelId ?? "",
     currentUserId: session?.user.id,
   })
+  // People typing show in the header line, as in Messages-style apps: a
+  // line above the composer moved the whole list each time it came and
+  // went. An agent typing already reads as "is working".
+  const peopleTyping = typingUsers.filter(
+    (user) => user.userId !== LOR_USER_ID && !user.agentId
+  )
+  const typingLine = useTypingLine(peopleTyping)
   const mentions = useWorkspaceMentionCandidates({
     workspaceSlug: workspace?.slug ?? "",
     currentUserId: session?.user.id,
@@ -331,10 +345,25 @@ function ChannelScreen() {
   const channel = channelState.channel
   const channelName = channel.name ?? "Chat"
   const me = session?.user.id
-  const others = (people.data ?? []).filter((person) => person.id !== me)
+  // Until the chat's people load, the header wears what its row in the
+  // Home list showed: the same faces and count, so nothing pops in.
+  const listed = people.data
+    ? undefined
+    : queryClient
+        .getQueryData<Chat[]>(chatsKey(workspaceSlug))
+        ?.find((chat) => chat.id === channelId)
+  const everyone = people.data ?? listed?.people ?? []
+  const others = everyone.filter((person) => person.id !== me)
+  const peopleCount = people.data?.length ?? listed?.peopleCount ?? null
+  const othersCount = people.data
+    ? others.length
+    : Math.max(
+        (listed?.peopleCount ?? 0) - (listed?.joined ? 1 : 0),
+        others.length
+      )
   const joined = people.data
     ? people.data.some((person) => person.id === me)
-    : true
+    : (listed?.joined ?? true)
   const openDetails = () => {
     triggerHaptic("light")
     router.push({
@@ -342,15 +371,18 @@ function ChannelScreen() {
       params: { channelId },
     } as never)
   }
-  const subtitle = !isSocketConnected
-    ? "Reconnecting"
-    : chatSubtitle({
-        agents,
-        state: agentState,
-        need: agentNeed,
-        peopleCount: people.data?.length ?? null,
-        place: isPlace,
-      })
+  const isTyping = peopleTyping.length > 0 && !agentNeed && !connectionLost
+  const subtitle = connectionLost
+    ? "Reconnecting…"
+    : isTyping && typingLine
+      ? typingLine
+      : chatSubtitle({
+          agents,
+          state: agentState,
+          need: agentNeed,
+          peopleCount,
+          place: isPlace,
+        })
   // The header's "needs your approval" / "asked you a question" opens what
   // waits: the card or the post, here or in its thread.
   const showNeed = (need: AgentNeed) => {
@@ -395,7 +427,8 @@ function ChannelScreen() {
   const subtitleText = (
     <Text
       className={`text-xs font-medium leading-4 ${
-        agentState === "working" || agentState === "needs_you"
+        !connectionLost &&
+        (isTyping || agentState === "working" || agentState === "needs_you")
           ? "text-accent"
           : "text-muted"
       }`}
@@ -529,12 +562,12 @@ function ChannelScreen() {
               agents={agents.map((item) => ({
                 id: item.id,
                 creature: item.creature,
+                // With several agents the state doesn't say which one.
+                working: agents.length === 1 && agentState === "working",
               }))}
-              people={
-                others.length + agents.length > 0 ? others : (people.data ?? [])
-              }
+              people={others.length + agents.length > 0 ? others : everyone}
               size={36}
-              total={agents.length + others.length}
+              total={agents.length + othersCount}
             />
             <View className="min-w-0 flex-1 gap-px">
               <Text
@@ -544,10 +577,10 @@ function ChannelScreen() {
                 {channelName}
               </Text>
               <View className="flex-row items-center gap-one">
-                {isSocketConnected ? null : (
+                {connectionLost ? (
                   <View className="size-[7px] rounded-full bg-warning" />
-                )}
-                {agentNeed && isSocketConnected ? (
+                ) : null}
+                {agentNeed && !connectionLost ? (
                   <PressableScale
                     accessibilityRole="button"
                     className="min-w-0 flex-1"
@@ -582,7 +615,7 @@ function ChannelScreen() {
                 web: "more_horiz",
               }}
               size={20}
-              tintColor={isSocketConnected ? foreground : muted}
+              tintColor={foreground}
             />
           </IconButton>
         </View>
@@ -732,7 +765,6 @@ function ChannelScreen() {
               onWatchVisibleChange={setNeedInView}
             />
           )}
-          typingIndicator={<TypingIndicator users={typingUsers} />}
         />
       </View>
       {isSearchOpen ? (

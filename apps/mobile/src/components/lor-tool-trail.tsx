@@ -21,7 +21,7 @@ import {
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { type ReactNode, useState } from "react"
-import { Image, Pressable, ScrollView, Text, View } from "react-native"
+import { Image, ScrollView, Text, View } from "react-native"
 import {
   ConnectorIcon,
   connectorForTool,
@@ -29,8 +29,11 @@ import {
 } from "@/components/connector-icon"
 import { FileTypeIcon } from "@/components/file-type-icon"
 import { MessageContent } from "@/components/message-content"
+import { PressableRow } from "@/components/ui/pressable-row"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { API_URL } from "@/lib/auth-client"
 import type { LorToolCall } from "@/lib/lor"
+import { SCROLL_PRESS_DELAY_MS } from "@/lib/motion"
 import { openFile } from "@/lib/open-file"
 import { openExternalUrl } from "@/lib/open-url"
 
@@ -335,12 +338,15 @@ function SandboxRow({
 
   return (
     <View>
-      <Pressable
+      <PressableScale
+        feedback="dim"
+        unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
         accessibilityLabel={displayLabel(toolCall)}
         accessibilityRole={expandable ? "button" : undefined}
         accessibilityState={expandable ? { expanded: open } : undefined}
         className="min-h-7 flex-row items-center gap-two"
         disabled={!expandable}
+        quietDisabled
         onPress={() => setOpen((current) => !current)}
       >
         {browser ? (
@@ -350,11 +356,13 @@ function SandboxRow({
         )}
         <Text className="text-[11px] text-muted">{verb}</Text>
         {file ? (
-          <Pressable
+          <PressableScale
+            scale={0.96}
+            unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
             accessibilityHint="Opens the file"
             accessibilityLabel={file.path}
             accessibilityRole="button"
-            className="min-w-0 shrink flex-row items-center gap-one rounded-lor-sm bg-surface-secondary px-one py-px active:bg-surface-tertiary"
+            className="min-w-0 shrink flex-row items-center gap-one rounded-lor-sm bg-surface-secondary px-one py-px"
             onPress={() => openFile({ artifactId: file.artifactId })}
           >
             <FileTypeIcon filename={file.path} size={14} />
@@ -364,7 +372,7 @@ function SandboxRow({
             >
               {file.path}
             </Text>
-          </Pressable>
+          </PressableScale>
         ) : target ? (
           <Text
             className="min-w-0 shrink font-mono text-[11px] text-muted"
@@ -383,7 +391,7 @@ function SandboxRow({
             style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}
           />
         ) : null}
-      </Pressable>
+      </PressableScale>
       {open ? (
         <OutputBox capped={capped}>
           {diff?.patch ? (
@@ -438,12 +446,15 @@ function PlainRow({
   const accent = useThemeColor("accent")
   return (
     <View>
-      <Pressable
+      <PressableScale
+        feedback="dim"
+        unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
         accessibilityLabel={toolCall.label}
         accessibilityRole={hasResult ? "button" : undefined}
         accessibilityState={hasResult ? { expanded: open } : undefined}
         className="min-h-7 flex-row items-center gap-two"
         disabled={!hasResult}
+        quietDisabled
         onPress={() => setOpen((current) => !current)}
       >
         <ToolGlyph color={muted} size={12} toolName={toolCall.toolName} />
@@ -462,7 +473,7 @@ function PlainRow({
             style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}
           />
         ) : null}
-      </Pressable>
+      </PressableScale>
       {open && summary ? (
         <OutputBox capped={false}>
           <Text
@@ -475,7 +486,8 @@ function PlainRow({
       ) : null}
       {open &&
         toolCall.detail?.items?.map((item, index) => (
-          <Pressable
+          <PressableRow
+            highlightClassName="rounded-lor-sm bg-surface-tertiary"
             key={`${item.url ?? item.title}:${index}`}
             accessibilityRole={item.url ? "link" : undefined}
             accessibilityHint={item.url ? "Opens in the browser" : undefined}
@@ -492,7 +504,7 @@ function PlainRow({
             >
               {item.title}
             </Text>
-          </Pressable>
+          </PressableRow>
         ))}
     </View>
   )
@@ -545,7 +557,9 @@ export function TaskDetail({
   return (
     <View className="gap-one">
       {hidden > 0 ? (
-        <Pressable
+        <PressableScale
+          feedback="dim"
+          unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
           accessibilityRole="button"
           className="min-h-7 justify-center self-start"
           hitSlop={6}
@@ -554,7 +568,7 @@ export function TaskDetail({
           <Text className="text-xs font-medium text-muted">
             Show {hidden} earlier step{hidden === 1 ? "" : "s"}
           </Text>
-        </Pressable>
+        </PressableScale>
       ) : null}
       {steps
         .slice(hidden)
@@ -629,7 +643,9 @@ function SubagentRow({
           .filter(Boolean)
           .join(" · ")
   return (
-    <Pressable
+    <PressableScale
+      feedback="dim"
+      unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
       accessibilityHint="Opens the subagent's steps and report"
       accessibilityLabel={toolCall.label}
       accessibilityRole="button"
@@ -656,7 +672,7 @@ function SubagentRow({
           {under}
         </Text>
       ) : null}
-    </Pressable>
+    </PressableScale>
   )
 }
 
@@ -709,7 +725,9 @@ export function LorToolTrail({
 
   return (
     <View className="mt-one">
-      <Pressable
+      <PressableScale
+        feedback="dim"
+        unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
         accessibilityLabel={summary}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
@@ -725,7 +743,7 @@ export function LorToolTrail({
         <Text className="max-w-[280px] text-xs text-muted" numberOfLines={1}>
           {summary}
         </Text>
-      </Pressable>
+      </PressableScale>
       {expanded ? (
         <View className="ml-one gap-one border-l border-border pl-three">
           {toolCalls.map((toolCall) => {
@@ -753,7 +771,9 @@ export function LorToolTrail({
             }
             const drillable = hasDetail(toolCall)
             return (
-              <Pressable
+              <PressableScale
+                feedback="dim"
+                unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
                 accessibilityHint={
                   drillable ? "Opens the tool result drawer" : undefined
                 }
@@ -761,6 +781,7 @@ export function LorToolTrail({
                 accessibilityRole={drillable ? "button" : undefined}
                 className="min-h-8 flex-row items-center gap-two py-one"
                 disabled={!drillable}
+                quietDisabled
                 key={toolCall.toolCallId}
                 onPress={() => setSelectedToolId(toolCall.toolCallId)}
               >
@@ -789,7 +810,7 @@ export function LorToolTrail({
                     size={13}
                   />
                 ) : null}
-              </Pressable>
+              </PressableScale>
             )
           })}
         </View>
@@ -875,7 +896,8 @@ export function LorToolTrail({
                 ) : null}
                 {selectedTool.detail?.items?.map((item) => {
                   return (
-                    <Pressable
+                    <PressableRow
+                      highlightClassName="rounded-lor-sm bg-surface-tertiary"
                       accessibilityHint={
                         item.url ? "Opens in the browser" : undefined
                       }
@@ -894,7 +916,7 @@ export function LorToolTrail({
                       >
                         {item.title}
                       </Text>
-                    </Pressable>
+                    </PressableRow>
                   )
                 })}
                 {selectedTool.status === "error" ? (

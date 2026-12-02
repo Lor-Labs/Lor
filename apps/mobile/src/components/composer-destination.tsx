@@ -3,10 +3,11 @@ import { HugeiconsIcon } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
 import { useThemeColor } from "heroui-native/hooks"
 import type { ReactNode } from "react"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated"
 import { HarnessLogo } from "@/components/harness-logo"
 import { Avatar } from "@/components/ui/avatar"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { LorMark } from "@/components/voice/lor-window"
 import { useSessionCoder } from "@/hooks/use-session-agent"
 import type { Message } from "@/lib/api-types"
@@ -219,11 +220,12 @@ function DestinationPill({
     )
   }
   return (
-    <Pressable
+    <PressableScale
+      scale={0.96}
       accessibilityHint="Switches who this message goes to"
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
-      className={`${className} active:bg-default`}
+      className={`${className}`}
       hitSlop={6}
       onPress={onSwitch}
     >
@@ -233,7 +235,7 @@ function DestinationPill({
         icon={ArrowDataTransferHorizontalIcon}
         size={12}
       />
-    </Pressable>
+    </PressableScale>
   )
 }
 

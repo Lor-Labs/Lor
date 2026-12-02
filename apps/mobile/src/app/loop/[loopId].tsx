@@ -34,7 +34,13 @@ export default function LoopScreen() {
     <Screen className="bg-background" edges={["top", "bottom"]}>
       <ScreenHeader
         onBack={back}
-        subtitle={loop?.channelId ? (channel?.name ?? undefined) : "No chat"}
+        subtitle={
+          loop === undefined || loop === null
+            ? undefined
+            : loop.channelId
+              ? (channel?.name ?? undefined)
+              : "No chat"
+        }
         title={loop?.name ?? "Loop"}
       />
       {loop ? (

@@ -25,3 +25,21 @@ export function getSocket(): AppSocket {
   }
   return socket
 }
+
+// Resolves once the socket is up, or rejects after `timeoutMs`. For work
+// that should ride out the reconnect on a return from the background
+// instead of failing on a socket that is a moment from ready.
+export function whenSocketConnected(socket: AppSocket, timeoutMs: number) {
+  if (socket.connected) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    const onConnect = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      socket.off("connect", onConnect)
+      reject(new Error("You're offline. Reconnect and try again."))
+    }, timeoutMs)
+    socket.once("connect", onConnect)
+  })
+}

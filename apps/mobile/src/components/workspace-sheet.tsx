@@ -9,8 +9,9 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { SymbolView } from "expo-symbols"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import { Avatar } from "@/components/ui/avatar"
+import { PressableRow } from "@/components/ui/pressable-row"
 import { SectionLabel } from "@/components/ui/section-label"
 import type { Workspace } from "@/context/workspace-context"
 
@@ -128,7 +129,8 @@ export function WorkspaceSheet({
                 {workspaces.map((item, index) => {
                   const isActive = item.id === workspace.id
                   return (
-                    <Pressable
+                    <PressableRow
+                      highlightClassName="rounded-none bg-surface-tertiary"
                       accessibilityLabel={
                         isActive
                           ? `Current workspace ${item.name}`
@@ -136,7 +138,7 @@ export function WorkspaceSheet({
                       }
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive }}
-                      className={`min-h-14 flex-row items-center gap-three px-three active:bg-surface-tertiary ${
+                      className={`min-h-14 flex-row items-center gap-three px-three ${
                         index === workspaces.length - 1
                           ? ""
                           : "border-b border-separator"
@@ -169,14 +171,15 @@ export function WorkspaceSheet({
                           tintColor={accent}
                         />
                       ) : null}
-                    </Pressable>
+                    </PressableRow>
                   )
                 })}
               </View>
-              <Pressable
+              <PressableRow
+                highlightClassName="rounded-lor-sm"
                 accessibilityLabel="Create or join a workspace"
                 accessibilityRole="button"
-                className="min-h-12 flex-row items-center gap-three rounded-lor-sm px-three active:bg-surface-secondary"
+                className="min-h-12 flex-row items-center gap-three rounded-lor-sm px-three"
                 onPress={onAddWorkspace}
               >
                 <View className="size-7 items-center justify-center rounded-lor-sm bg-surface-secondary">
@@ -189,7 +192,7 @@ export function WorkspaceSheet({
                 <Text className="text-[15px] font-medium text-muted">
                   Create or join a workspace
                 </Text>
-              </Pressable>
+              </PressableRow>
             </View>
           </BottomSheetScrollView>
         </BottomSheet.Content>
@@ -213,11 +216,12 @@ function SheetActionRow({
 }) {
   const foreground = useThemeColor("foreground")
   return (
-    <Pressable
+    <PressableRow
+      highlightClassName="rounded-lor-sm bg-surface-tertiary"
       accessibilityHint={hint}
       accessibilityLabel={label}
       accessibilityRole="button"
-      className="min-h-14 flex-row items-center gap-three rounded-lor-sm bg-surface-secondary px-three py-three active:bg-surface-tertiary"
+      className="min-h-14 flex-row items-center gap-three rounded-lor-sm bg-surface-secondary px-three py-three"
       onPress={onPress}
     >
       <View className="size-9 items-center justify-center rounded-lor-sm bg-surface-tertiary">
@@ -238,6 +242,6 @@ function SheetActionRow({
         size={17}
         tintColor={foreground}
       />
-    </Pressable>
+    </PressableRow>
   )
 }

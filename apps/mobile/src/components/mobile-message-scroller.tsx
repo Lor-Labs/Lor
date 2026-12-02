@@ -16,14 +16,16 @@ import {
 } from "react"
 import { Keyboard, Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
-import {
-  runOnJS,
+import Animated, {
   useAnimatedReaction,
   useSharedValue,
 } from "react-native-reanimated"
+import { scheduleOnRN } from "react-native-worklets"
 import { withUniwind } from "uniwind"
 import type { ChatMessageListKeyboardProps } from "@/components/chat-keyboard-layout"
-import { Button } from "@/components/ui/button"
+import { PressableScale } from "@/components/ui/pressable-scale"
+import { isKeyboardHeld } from "@/lib/keyboard-hold"
+import { POP_ENTER, POP_EXIT } from "@/lib/motion"
 
 type MobileMessageScrollerProps<ItemT> = Omit<
   LegendListProps<ItemT>,
@@ -38,6 +40,9 @@ type MobileMessageScrollerProps<ItemT> = Omit<
 const CHAT_MAINTAIN_SCROLL_AT_END = { animated: false } as const
 const CHAT_MAINTAIN_VISIBLE_CONTENT = { data: true } as const
 const JUMP_TO_LATEST_REVEAL_DISTANCE = 160
+// A touch that moves further than this is a scroll, not a tap.
+const TAP_SLOP = 10
+const TAP_DISMISS_DELAY_MS = 80
 
 export function MobileMessageScroller<ItemT>({
   alignItemsAtEnd = true,
@@ -48,7 +53,11 @@ export function MobileMessageScroller<ItemT>({
   maintainVisibleContentPosition = CHAT_MAINTAIN_VISIBLE_CONTENT,
   newestItemKey,
   onScroll,
+  onScrollBeginDrag,
+  onScrollEndDrag,
   onTouchStart,
+  onTouchEnd,
+  onTouchCancel,
   ref,
   // Message rows own local UI state (reasoning disclosure, image viewer,
   // stop controls), so view reuse stays opt-in until those use recycling state.
@@ -73,13 +82,16 @@ export function MobileMessageScroller<ItemT>({
   const [isMeaningfullyScrolledUp, setIsMeaningfullyScrolledUp] =
     useState(false)
   const [hasNewActivity, setHasNewActivity] = useState(false)
+  // While a finger is on the list it is not pinned to the end: a reply
+  // streaming in would pull a slow scroll up back down on every chunk.
+  const [isDragging, setIsDragging] = useState(false)
   const previousNewestItemKeyRef = useRef(newestItemKey)
   const foreground = useThemeColor("foreground")
 
   useAnimatedReaction(
     () => isAtEnd.value,
     (atEnd, wasAtEnd) => {
-      if (atEnd !== wasAtEnd) runOnJS(setIsAwayFromEnd)(!atEnd)
+      if (atEnd !== wasAtEnd) scheduleOnRN(setIsAwayFromEnd, !atEnd)
     },
     [isAtEnd]
   )
@@ -122,15 +134,62 @@ export function MobileMessageScroller<ItemT>({
     if (!isAwayFromEnd) setHasNewActivity(false)
   }, [isAwayFromEnd])
 
-  const dismissKeyboardOnTouch = useCallback<
+  // A tap on the messages puts the keyboard away. Only a tap: a touch that
+  // becomes a scroll is cancelled by the list, so dragging down pulls the
+  // keyboard with the finger (keyboardDismissMode "interactive") and
+  // scrolling up through history leaves it where it is. Dismissing on touch
+  // start dropped the keyboard under every scroll and long press.
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
+    },
+    []
+  )
+  const handleTouchStart = useCallback<
     NonNullable<LegendListProps<ItemT>["onTouchStart"]>
   >(
     (event) => {
-      Keyboard.dismiss()
-      void KeyboardController.dismiss().catch(() => undefined)
+      const { pageX, pageY } = event.nativeEvent
+      touchStartRef.current = { x: pageX, y: pageY }
       onTouchStart?.(event)
     },
     [onTouchStart]
+  )
+  const handleTouchEnd = useCallback<
+    NonNullable<LegendListProps<ItemT>["onTouchEnd"]>
+  >(
+    (event) => {
+      const start = touchStartRef.current
+      touchStartRef.current = null
+      const { pageX, pageY } = event.nativeEvent
+      if (
+        start &&
+        Math.abs(pageX - start.x) < TAP_SLOP &&
+        Math.abs(pageY - start.y) < TAP_SLOP
+      ) {
+        // A beat later, so a tap on Reply or Edit can hold the keyboard.
+        if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
+        dismissTimerRef.current = setTimeout(() => {
+          dismissTimerRef.current = null
+          if (isKeyboardHeld()) return
+          Keyboard.dismiss()
+          void KeyboardController.dismiss().catch(() => undefined)
+        }, TAP_DISMISS_DELAY_MS)
+      }
+      onTouchEnd?.(event)
+    },
+    [onTouchEnd]
+  )
+  const handleTouchCancel = useCallback<
+    NonNullable<LegendListProps<ItemT>["onTouchCancel"]>
+  >(
+    (event) => {
+      touchStartRef.current = null
+      onTouchCancel?.(event)
+    },
+    [onTouchCancel]
   )
 
   const jumpToLatest = useCallback(() => {
@@ -159,27 +218,42 @@ export function MobileMessageScroller<ItemT>({
         keyboardLiftBehavior="whenAtEnd"
         keyboardOffset={keyboardProps.bottomOffset}
         keyboardShouldPersistTaps="handled"
-        maintainScrollAtEnd={maintainScrollAtEnd}
+        maintainScrollAtEnd={isDragging ? false : maintainScrollAtEnd}
         maintainScrollAtEndThreshold={maintainScrollAtEndThreshold}
         maintainVisibleContentPosition={maintainVisibleContentPosition}
         onScroll={handleScroll}
-        onTouchStart={dismissKeyboardOnTouch}
+        onScrollBeginDrag={(event) => {
+          setIsDragging(true)
+          onScrollBeginDrag?.(event)
+        }}
+        onScrollEndDrag={(event) => {
+          setIsDragging(false)
+          onScrollEndDrag?.(event)
+        }}
+        onTouchCancel={handleTouchCancel}
+        onTouchEnd={handleTouchEnd}
+        onTouchStart={handleTouchStart}
         recycleItems={recycleItems}
         sharedValues={{ isAtEnd }}
       />
       {showJumpButton ? (
-        <Button
-          accessibilityLabel={jumpLabel}
-          className="absolute bottom-three self-center rounded-full border border-separator bg-background px-three shadow-sm"
-          onPress={jumpToLatest}
-          size="sm"
-          variant="outline"
+        <Animated.View
+          className="absolute inset-x-0 bottom-three items-center"
+          entering={POP_ENTER}
+          exiting={POP_EXIT}
+          pointerEvents="box-none"
         >
-          <View className="flex-row items-center gap-two">
+          <PressableScale
+            accessibilityLabel={jumpLabel}
+            accessibilityRole="button"
+            className="min-h-9 flex-row items-center gap-two rounded-full border border-separator bg-background px-four shadow-sm"
+            onPress={jumpToLatest}
+            scale={0.95}
+          >
             {isLorResponding ? (
               <Spinner accessibilityLabel="Lor is responding" size="sm" />
             ) : null}
-            <Text className="text-xs font-medium text-foreground">
+            <Text className="text-[13px] font-medium text-foreground">
               {jumpLabel}
             </Text>
             <SymbolView
@@ -188,11 +262,11 @@ export function MobileMessageScroller<ItemT>({
                 android: "arrow_downward",
                 web: "arrow_downward",
               }}
-              size={14}
+              size={13}
               tintColor={foreground}
             />
-          </View>
-        </Button>
+          </PressableScale>
+        </Animated.View>
       ) : null}
     </View>
   )

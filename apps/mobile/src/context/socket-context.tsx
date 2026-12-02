@@ -39,6 +39,36 @@ export function useSocketConnected() {
   return isConnected
 }
 
+// A dropped connection that comes back within this long is never shown.
+// Most are a blip: every return from the background reopens the socket, and
+// the first connect after launch takes a moment.
+const CONNECTION_LOST_AFTER_MS = 2_000
+
+// True once the realtime connection has been down long enough to say so.
+// What shows "Reconnecting" reads this, not useSocketConnected, so status
+// never flickers on app resume.
+export function useConnectionLost() {
+  const connected = useSocketConnected()
+  const [lost, setLost] = useState(false)
+  // Timers pause in the background: one started before it would fire the
+  // moment the app returns, so a return starts the wait again.
+  const [resumes, setResumes] = useState(0)
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") setResumes((count) => count + 1)
+    })
+    return () => subscription.remove()
+  }, [])
+  // `resumes` is a dependency so that a return to the app restarts the wait.
+  useEffect(() => {
+    setLost(false)
+    if (connected) return
+    const timer = setTimeout(() => setLost(true), CONNECTION_LOST_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [connected, resumes])
+  return lost
+}
+
 export function SocketProvider({ children }: { children: ReactNode }) {
   const { data: session, isPending } = authClient.useSession()
   const queryClient = useQueryClient()

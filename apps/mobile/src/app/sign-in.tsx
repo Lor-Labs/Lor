@@ -1,15 +1,9 @@
 import { Redirect, router } from "expo-router"
 import { useRef, useState } from "react"
-import {
-  ActivityIndicator,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  Text,
-  TextInput,
-  View,
-} from "react-native"
+import { ActivityIndicator, Image, Text, TextInput, View } from "react-native"
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller"
+import { triggerHaptic } from "@/components/ui/haptics"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { Screen } from "@/components/ui/screen"
 import { useBetaAvailability } from "@/hooks/use-beta"
 import { useTheme } from "@/hooks/use-theme"
@@ -26,6 +20,7 @@ export default function SignInScreen() {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const pendingInviteCodeRef = useRef<string | null | undefined>(undefined)
+  const passwordRef = useRef<TextInput>(null)
 
   if (session) {
     if (pendingInviteCodeRef.current === undefined) {
@@ -66,9 +61,11 @@ export default function SignInScreen() {
           })
           return
         }
+        triggerHaptic("error")
         setError(result.error.message ?? "Sign in failed")
       }
     } catch {
+      triggerHaptic("error")
       setError("Sign in failed. Check your connection and try again.")
     } finally {
       setSubmitting(false)
@@ -77,11 +74,16 @@ export default function SignInScreen() {
 
   return (
     <Screen className="bg-lor-bg dark:bg-lor-bg-dark">
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1"
+      {/* Scrolls the focused field and the button clear of the keyboard. A
+          fixed column under a KeyboardAvoidingView was clipped on a small
+          phone, with Sign in under the keyboard and no way to reach it. */}
+      <KeyboardAwareScrollView
+        bottomOffset={96}
+        contentContainerClassName="flex-grow justify-center px-seven py-six"
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <View className="flex-1 justify-center px-seven">
+        <View>
           <Image
             source={lorMark}
             className="mb-seven"
@@ -103,10 +105,14 @@ export default function SignInScreen() {
               <TextInput
                 autoCapitalize="none"
                 autoComplete="email"
+                autoCorrect={false}
                 className="min-h-[52px] rounded-lor-md border border-lor-border bg-lor-surface px-three text-base text-lor-text dark:border-lor-border-dark dark:bg-lor-surface-dark dark:text-lor-text-dark"
                 keyboardType="email-address"
                 onChangeText={setEmail}
+                onSubmitEditing={() => passwordRef.current?.focus()}
                 placeholder="you@company.com"
+                returnKeyType="next"
+                submitBehavior="submit"
                 placeholderTextColor={theme.textTertiary}
                 textContentType="emailAddress"
                 value={email}
@@ -123,24 +129,32 @@ export default function SignInScreen() {
                 onSubmitEditing={() => void signIn()}
                 placeholder="Your password"
                 placeholderTextColor={theme.textTertiary}
+                ref={passwordRef}
+                returnKeyType="go"
                 secureTextEntry
                 textContentType="password"
                 value={password}
               />
             </View>
-            {error ? (
-              <Text className="text-[13px] leading-[18px] text-lor-danger dark:text-lor-danger-dark">
-                {error}
-              </Text>
-            ) : null}
-            <Pressable
-              className={`mt-two min-h-[52px] items-center justify-center rounded-lor-md ${
+            {/* Its line is always there, so a failed sign in doesn't move
+                the form. */}
+            <Text
+              accessibilityLiveRegion="polite"
+              className="min-h-[18px] text-[13px] leading-[18px] text-lor-danger dark:text-lor-danger-dark"
+            >
+              {error ?? ""}
+            </Text>
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityState={{ busy: submitting, disabled: !canSubmit }}
+              className={`min-h-[52px] items-center justify-center rounded-lor-md ${
                 canSubmit
-                  ? "bg-lor-accent active:scale-[0.985] active:opacity-85 dark:bg-lor-accent-dark"
+                  ? "bg-lor-accent dark:bg-lor-accent-dark"
                   : "bg-lor-divider dark:bg-lor-divider-dark"
               }`}
-              disabled={!canSubmit}
+              hitSlop={0}
               onPress={() => void signIn()}
+              scale={canSubmit ? 0.98 : 1}
             >
               {submitting ? (
                 <ActivityIndicator color={theme.accentForeground} />
@@ -155,24 +169,29 @@ export default function SignInScreen() {
                   Sign in
                 </Text>
               )}
-            </Pressable>
-            {beta?.open && (
-              <Pressable
-                accessibilityRole="button"
-                className="min-h-11 items-center justify-center active:opacity-70"
-                onPress={() => router.replace("/sign-up")}
-              >
-                <Text className="text-sm font-medium text-lor-text-secondary dark:text-lor-text-secondary-dark">
-                  Don’t have an account?{" "}
-                  <Text className="font-semibold text-lor-accent dark:text-lor-accent-dark">
-                    Sign up
+            </PressableScale>
+            {/* The link's room is kept while the beta check loads. */}
+            <View className="min-h-11 justify-center">
+              {beta?.open ? (
+                <PressableScale
+                  accessibilityRole="button"
+                  className="min-h-11 items-center justify-center"
+                  feedback="dim"
+                  hitSlop={0}
+                  onPress={() => router.replace("/sign-up")}
+                >
+                  <Text className="text-sm font-medium text-lor-text-secondary dark:text-lor-text-secondary-dark">
+                    Don’t have an account?{" "}
+                    <Text className="font-semibold text-lor-accent dark:text-lor-accent-dark">
+                      Sign up
+                    </Text>
                   </Text>
-                </Text>
-              </Pressable>
-            )}
+                </PressableScale>
+              ) : null}
+            </View>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAwareScrollView>
     </Screen>
   )
 }

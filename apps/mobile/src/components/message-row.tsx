@@ -9,8 +9,12 @@ import { isLorStoppedStockText } from "@repo/utils/lor"
 import { runningTasksNote } from "@repo/utils/lor-tasks"
 import { useThemeColor } from "heroui-native/hooks"
 import { type ReactNode, useMemo } from "react"
-import { Pressable, Text, View } from "react-native"
-import Animated, { FadeIn, FadeOut } from "react-native-reanimated"
+import { Pressable, Text, View, type ViewStyle } from "react-native"
+import Animated, {
+  type CSSStyle,
+  FadeIn,
+  FadeOut,
+} from "react-native-reanimated"
 import { AgentCreature } from "@/components/agent-creature"
 import { MessageApprovalCard } from "@/components/approval-card"
 import { ConnectorIcon, connectorForName } from "@/components/connector-icon"
@@ -36,6 +40,9 @@ import { PlanCard } from "@/components/plan-card"
 import { ProposalCard } from "@/components/proposal-card"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { Avatar } from "@/components/ui/avatar"
+import { triggerToggleHaptic } from "@/components/ui/haptics"
+import { PressableRow } from "@/components/ui/pressable-row"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { CallSummaryCard } from "@/components/voice/call-summary-card"
 import {
   type ChannelAgent,
@@ -46,6 +53,7 @@ import { useSessionCoder } from "@/hooks/use-session-agent"
 import type { Message } from "@/lib/api-types"
 import { toSearchPreviewText } from "@/lib/message-markdown"
 import { isOptimisticMessage } from "@/lib/messages"
+import { CSS_EASE_OUT, STATE_MS } from "@/lib/motion"
 
 // Lor's own message, or an agent's: an agent posts as its own bot user, and
 // `agentId` says so.
@@ -53,6 +61,21 @@ const isLorMessage = (message: Pick<Message, "authorId" | "agentId">) =>
   message.authorId === LOR_USER_ID || Boolean(message.agentId)
 
 export const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
+
+const SENT_FADE: CSSStyle<ViewStyle> = {
+  transitionProperty: "opacity",
+  transitionDuration: STATE_MS,
+  transitionTimingFunction: CSS_EASE_OUT,
+}
+
+// A message on its way to the server is dimmed and brightens in place once
+// it lands. (A "Sending" line above the text moved the message when it
+// went.) Only rows sent from this device carry the transition.
+function sentFade(message: Message) {
+  const pending = isOptimisticMessage(message)
+  if (!pending && !message.clientKey) return undefined
+  return [SENT_FADE, { opacity: pending ? 0.5 : 1 }]
+}
 
 export function messageDisplayName(message: Message) {
   return message.overrideName ?? message.author.name
@@ -222,11 +245,6 @@ function MessageRowBody({
 
   return (
     <>
-      {isPending ? (
-        <Text className="self-end text-[11px] font-semibold text-muted">
-          Sending
-        </Text>
-      ) : null}
       {message.type === "plan_card" ? (
         <PlanCard message={message} onOpenThread={onOpenThread} />
       ) : message.type === "loop_card" || message.type === "loop_fire" ? (
@@ -336,7 +354,7 @@ function MessageRowBody({
       {message.reactions.length > 0 ? (
         <View className="mt-one flex-row flex-wrap gap-one">
           {message.reactions.map((reaction) => (
-            <Pressable
+            <PressableScale
               accessibilityLabel={`${reaction.emoji}, ${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}`}
               accessibilityRole="button"
               accessibilityState={{
@@ -347,9 +365,17 @@ function MessageRowBody({
                   ? "border-accent bg-accent-soft"
                   : "border-border bg-background"
               }`}
-              disabled={!onToggleReaction}
+              // Not dimmed where reacting is off: the chip still reads.
               key={reaction.emoji}
-              onPress={() => onToggleReaction?.(message, reaction.emoji)}
+              onPress={
+                onToggleReaction && !isPending
+                  ? () => {
+                      triggerToggleHaptic(!reaction.reactedByCurrentUser)
+                      onToggleReaction(message, reaction.emoji)
+                    }
+                  : undefined
+              }
+              scale={0.92}
             >
               <Text className="text-xs">{reaction.emoji}</Text>
               <Text
@@ -359,7 +385,7 @@ function MessageRowBody({
               >
                 {reaction.count}
               </Text>
-            </Pressable>
+            </PressableScale>
           ))}
         </View>
       ) : null}
@@ -464,7 +490,10 @@ export function MessageRow({
             </Pressable>
           ) : null}
         </View>
-        <View className="min-w-0 flex-1 gap-[2px]">
+        <Animated.View
+          className="min-w-0 flex-1 gap-[2px]"
+          style={sentFade(message)}
+        >
           {message.pinned ? <PinnedBadge /> : null}
           <MessageProseContext.Provider value={prose}>
             <MessageRowBody
@@ -477,7 +506,7 @@ export function MessageRow({
             />
           </MessageProseContext.Provider>
           {footer}
-        </View>
+        </Animated.View>
       </View>
     )
   }
@@ -516,7 +545,10 @@ export function MessageRow({
           </Pressable>
         ) : null}
       </View>
-      <View className="min-w-0 flex-1 gap-[2px]">
+      <Animated.View
+        className="min-w-0 flex-1 gap-[2px]"
+        style={sentFade(message)}
+      >
         {message.pinned ? <PinnedBadge /> : null}
         {showHeader ? (
           <View className="flex-row items-baseline gap-two">
@@ -547,7 +579,7 @@ export function MessageRow({
           onToggleReaction={onToggleReaction}
         />
         {footer}
-      </View>
+      </Animated.View>
     </View>
   )
 }
@@ -667,9 +699,10 @@ function ReplyPreview({
     ? (agent?.name ?? referenced.overrideName ?? referenced.author.name)
     : null
   const canJump = !!referenced && !!onJumpToMessage
+  const Quote = canJump ? PressableScale : View
 
   return (
-    <Pressable
+    <Quote
       accessibilityLabel={
         referencedName
           ? canJump
@@ -679,10 +712,14 @@ function ReplyPreview({
       }
       accessibilityRole={canJump ? "button" : undefined}
       className="mb-one min-h-7 flex-row items-center gap-two"
-      disabled={!canJump}
-      onPress={() => {
-        if (referenced) onJumpToMessage?.(referenced.id)
-      }}
+      {...(canJump
+        ? {
+            feedback: "dim" as const,
+            onPress: () => {
+              if (referenced) onJumpToMessage?.(referenced.id)
+            },
+          }
+        : null)}
     >
       <View className="ml-two h-5 w-px bg-border" />
       {agent ? (
@@ -706,7 +743,7 @@ function ReplyPreview({
           {toSearchPreviewText(referenced.content, referenced.mentions ?? [])}
         </Text>
       ) : null}
-    </Pressable>
+    </Quote>
   )
 }
 
@@ -727,10 +764,12 @@ function ThreadFooter({
   }`
 
   return (
-    <Pressable
+    <PressableRow
       accessibilityLabel={`${replyLabel}. Last reply ${timeAgo(summary.lastReplyAt)}`}
       accessibilityRole="button"
-      className="mt-two min-h-9 flex-row items-center gap-two rounded-lor-sm py-one pr-two"
+      className="-ml-two mt-two min-h-9 flex-row items-center gap-two py-one pl-two pr-two"
+      highlightClassName="rounded-lor-sm"
+      hitSlop={{ top: 4, bottom: 4 }}
       onPress={() => onOpenThread(message)}
     >
       <View className="flex-row pl-one">
@@ -765,7 +804,7 @@ function ThreadFooter({
         Last reply {timeAgo(summary.lastReplyAt)}
       </Text>
       <HugeiconsIcon color={muted} icon={ArrowRight01Icon} size={15} />
-    </Pressable>
+    </PressableRow>
   )
 }
 

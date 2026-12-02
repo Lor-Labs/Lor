@@ -13,7 +13,7 @@ import {
 import { useEffect } from "react"
 import { AppState } from "react-native"
 import { useSocket } from "@/context/socket-context"
-import type { AppSocket } from "@/lib/socket"
+import { type AppSocket, whenSocketConnected } from "@/lib/socket"
 
 // Bursty invalidations (run transition + plan update) collapse into one
 // fetch. Fixed deadline: a constant stream cannot postpone it.
@@ -31,22 +31,32 @@ export const workspaceActivityKey = (workspaceId: string) =>
 // server saved it can't undo the optimistic row. Same key as web.
 export const sidebarSessionMutationKey = ["sidebar-session"] as const
 
-function fetchWorkspaceActivity(socket: AppSocket, workspaceId: string) {
-  return new Promise<ChannelActivity[]>((resolve, reject) => {
-    if (!socket.connected) {
-      reject(new Error("Socket disconnected"))
-      return
-    }
-    const timer = setTimeout(
-      () => reject(new Error("Workspace activity timed out")),
-      FETCH_TIMEOUT_MS
-    )
-    socket.emit("workspace:activity", { workspaceId }, (result) => {
-      clearTimeout(timer)
-      if (result.ok) resolve(result.channels)
-      else reject(new Error("Workspace activity failed"))
+// Workspaces whose fetch in flight waited for the socket: it asks after the
+// connect, so that connect's own refresh would only repeat it.
+const fetchesAwaitingConnect = new Set<string>()
+
+// A socket still connecting (launch, a return from the background) is
+// waited for instead of failed: a failure held the Home list's session rows
+// back by the query's retry delay, and they arrived after the list was
+// already on screen.
+async function fetchWorkspaceActivity(socket: AppSocket, workspaceId: string) {
+  if (!socket.connected) fetchesAwaitingConnect.add(workspaceId)
+  try {
+    await whenSocketConnected(socket, FETCH_TIMEOUT_MS)
+    return await new Promise<ChannelActivity[]>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("Workspace activity timed out")),
+        FETCH_TIMEOUT_MS
+      )
+      socket.emit("workspace:activity", { workspaceId }, (result) => {
+        clearTimeout(timer)
+        if (result.ok) resolve(result.channels)
+        else reject(new Error("Workspace activity failed"))
+      })
     })
-  })
+  } finally {
+    fetchesAwaitingConnect.delete(workspaceId)
+  }
 }
 
 // Refetches once any fetch in flight has settled: one started before a
@@ -121,14 +131,17 @@ export function useWorkspaceActivity(workspaceId?: string) {
     const appState = AppState.addEventListener("change", (state) => {
       if (state === "active") refresh()
     })
-    socket.on("connect", refresh)
+    const onConnect = () => {
+      if (!fetchesAwaitingConnect.has(workspaceId)) refresh()
+    }
+    socket.on("connect", onConnect)
     socket.on("workspace:activity:updated", onActivityUpdated)
     socket.on("session:uncommitted:updated", onUncommitted)
     // Reading a session (on any of the user's devices) clears its dot.
     socket.on("thread-read:updated", refresh)
     return () => {
       appState.remove()
-      socket.off("connect", refresh)
+      socket.off("connect", onConnect)
       socket.off("workspace:activity:updated", onActivityUpdated)
       socket.off("session:uncommitted:updated", onUncommitted)
       socket.off("thread-read:updated", refresh)
@@ -136,6 +149,13 @@ export function useWorkspaceActivity(workspaceId?: string) {
   }, [socket, workspaceId, queryClient])
 
   return { data, isError, refetch }
+}
+
+// Whether the session rows have had their first answer, either way: the
+// app's first reveal waits for it.
+export function useWorkspaceActivitySettled(workspaceId?: string) {
+  const { data, isError } = useWorkspaceActivity(workspaceId)
+  return data !== undefined || isError
 }
 
 // Only a row the snapshot lists; never adds one. Mirrors web.

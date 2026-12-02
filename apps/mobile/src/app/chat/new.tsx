@@ -402,7 +402,7 @@ function Pick({
     >
       {face}
       <Text
-        className={`text-[15px] ${picked ? "font-semibold text-foreground" : "text-foreground"}`}
+        className="text-[15px] font-medium text-foreground"
         numberOfLines={1}
       >
         {name}
@@ -412,14 +412,17 @@ function Pick({
           {note}
         </Text>
       ) : null}
-      {picked ? (
+      {/* The tick's room is always there and the name keeps one weight:
+          a chip that grew when picked pushed the others around under the
+          finger. */}
+      <View style={{ opacity: picked ? 1 : 0 }}>
         <HugeiconsIcon
           color={foreground}
           icon={Tick02Icon}
           size={14}
           strokeWidth={2.6}
         />
-      ) : null}
+      </View>
     </PressableScale>
   )
 }
