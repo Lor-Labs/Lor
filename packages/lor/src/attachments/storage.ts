@@ -28,7 +28,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Only canonical URLs for this bucket's attachment/artifact namespaces are refs.
 // Attachment keys are attachments/<channel>/<uploader>/<file>/<name>; legacy
-// uploads have no uploader segment.
+// uploads have no uploader segment. Files copied from Discord have "discord"
+// as the uploader (apps/api/src/lib/discord/files.ts).
 export function attachmentObjectKey(rawUrl: string): string | null {
   const prefix = `${env.S3_PUBLIC_URL.replace(/\/+$/, "")}/`
   if (!rawUrl.startsWith(prefix)) return null
@@ -36,7 +37,11 @@ export function attachmentObjectKey(rawUrl: string): string | null {
   const parts = key.split("/")
   const ids =
     parts[0] === "attachments" && (parts.length === 4 || parts.length === 5)
-      ? parts.slice(1, -1)
+      ? parts
+          .slice(1, -1)
+          .filter(
+            (id, i) => !(i === 1 && parts.length === 5 && id === "discord")
+          )
       : parts[0] === "artifacts" && parts.length === 5
         ? parts.slice(1, 4)
         : null
