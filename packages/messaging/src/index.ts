@@ -644,6 +644,33 @@ export async function buildMessageFanout(input: MessageFanoutInput) {
     }
   }
 
+  const mentionRows = Array.from(mentionTypeByUserId.entries()).map(
+    ([userId, mentionType]) => ({
+      messageId: input.message.id,
+      channelId: input.channel.id,
+      mentionedUserId: userId,
+      mentionType,
+    })
+  )
+
+  await db
+    .insert(schema.messageMention)
+    .values(mentionRows)
+    .onConflictDoNothing()
+
+  // A Discord place's mentions ping in Discord, so Lor keeps the mention
+  // (shown and counted) but sends no mention notification or push.
+  if (outside) {
+    return {
+      unreadNotifications,
+      messageMentions,
+      mentionNotifications: [] as Array<
+        UserTargetedPayload<MentionNotification>
+      >,
+      callMentionPushes: [] as Array<UserTargetedPayload<CallMentionPush>>,
+    }
+  }
+
   // Push-only entries for people mentioned from a call they aren't in; they
   // never count as unread, and never point at the message or its chat.
   const callMentionPushes: Array<UserTargetedPayload<CallMentionPush>> = [
@@ -662,20 +689,6 @@ export async function buildMessageFanout(input: MessageFanoutInput) {
         },
       }
     })
-
-  const mentionRows = Array.from(mentionTypeByUserId.entries()).map(
-    ([userId, mentionType]) => ({
-      messageId: input.message.id,
-      channelId: input.channel.id,
-      mentionedUserId: userId,
-      mentionType,
-    })
-  )
-
-  await db
-    .insert(schema.messageMention)
-    .values(mentionRows)
-    .onConflictDoNothing()
 
   const notificationRows = Array.from(mentionTypeByUserId.entries()).map(
     ([userId, mentionType]) => ({
