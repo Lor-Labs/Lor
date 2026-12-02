@@ -18,6 +18,7 @@ import { useUnread } from "@/context/unread-context"
 import { agentCreature, useAgentsById } from "@/hooks/use-agents"
 import { mutedUntilLabel, useChannelMutes } from "@/hooks/use-channel-mutes"
 import type { Chat } from "@/hooks/use-chats"
+import { useLastShown } from "@/hooks/use-last-shown"
 import { openExternalUrl } from "@/lib/open-url"
 
 // A chat's actions, from a long press on its row: what the web's right
@@ -46,8 +47,11 @@ export function ChatActionsSheet({
   const { promptMute, muteSheet } = useMutePrompt()
   const { getUnreadCount, getMentionCount, markChannelRead } = useUnread()
   const close = () => onOpenChange(false)
+  const isOpen = chat !== null
+  const shown = useLastShown(chat)
 
   const body = (() => {
+    const chat = shown
     if (!chat) return null
     const name = chat.name ?? "Chat"
     const agents = chat.agentIds.flatMap((id) => agentsById.get(id) ?? [])
@@ -93,6 +97,7 @@ export function ChatActionsSheet({
         <View className="overflow-hidden rounded-lor-lg bg-surface-secondary">
           {place ? (
             <Action
+              disabled={!isOpen}
               icon={DiscordIcon}
               label="Open in Discord"
               onPress={() => {
@@ -103,6 +108,7 @@ export function ChatActionsSheet({
           ) : archived ? (
             canManage ? (
               <Action
+                disabled={!isOpen}
                 icon={ArchiveRestoreIcon}
                 label="Unarchive chat"
                 onPress={() => {
@@ -114,6 +120,7 @@ export function ChatActionsSheet({
           ) : (
             <>
               <Action
+                disabled={!isOpen}
                 icon={chat.pinnedAt ? PinOffIcon : PinIcon}
                 label={chat.pinnedAt ? "Unpin" : "Pin"}
                 onPress={() => {
@@ -124,6 +131,7 @@ export function ChatActionsSheet({
               />
               {hasActivity ? (
                 <Action
+                  disabled={!isOpen}
                   icon={MailOpen01Icon}
                   label="Mark as read"
                   onPress={() => {
@@ -134,6 +142,7 @@ export function ChatActionsSheet({
                 />
               ) : null}
               <Action
+                disabled={!isOpen}
                 detail={mute ? mutedUntilLabel(mute.mutedUntil) : undefined}
                 icon={mute ? Notification01Icon : NotificationOff01Icon}
                 label={mute ? "Unmute" : "Mute"}
@@ -145,6 +154,7 @@ export function ChatActionsSheet({
             </>
           )}
           <Action
+            disabled={!isOpen}
             icon={InformationCircleIcon}
             label="Chat details"
             last
@@ -160,7 +170,7 @@ export function ChatActionsSheet({
 
   return (
     <>
-      <BottomSheet isOpen={chat !== null} onOpenChange={onOpenChange}>
+      <BottomSheet isOpen={isOpen} onOpenChange={onOpenChange}>
         <BottomSheet.Portal unstable_accessibilityContainerViewIsModal>
           <BottomSheet.Overlay className="bg-neutral-950/50" />
           <BottomSheet.Content>
@@ -179,12 +189,15 @@ function Action({
   detail,
   onPress,
   last = false,
+  disabled = false,
 }: {
   icon: IconSvgElement
   label: string
   detail?: string
   onPress: () => void
   last?: boolean
+  // While the sheet slides shut it still shows the chat, but takes no taps.
+  disabled?: boolean
 }) {
   const foreground = useThemeColor("foreground")
   return (
@@ -192,6 +205,7 @@ function Action({
       accessibilityLabel={label}
       accessibilityRole="button"
       className="min-h-[52px] flex-row items-center gap-three px-four"
+      disabled={disabled}
       highlightClassName="bg-surface-tertiary"
       onPress={onPress}
     >

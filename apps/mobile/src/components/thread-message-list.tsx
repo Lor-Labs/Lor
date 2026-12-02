@@ -39,7 +39,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useMessageActionPress } from "@/hooks/use-message-action-press"
 import type { Message } from "@/lib/api-types"
-import { isOptimisticMessage } from "@/lib/messages"
+import { isOptimisticMessage, messageKey } from "@/lib/messages"
 
 type ThreadListItem =
   | {
@@ -150,6 +150,8 @@ export function ThreadMessageList({
     useMessageActionPress(setSelectedMessage)
 
   const orderedMessages = useMemo(() => [...messages].reverse(), [messages])
+  const newest = orderedMessages.at(-1)
+  const newestKey = newest ? messageKey(newest) : undefined
   // Sessions fold the turns a rewind set aside (rewound-turns.tsx).
   const groups = useMemo(
     () => (layout === "document" ? rewoundGroups(orderedMessages) : []),
@@ -413,6 +415,10 @@ export function ThreadMessageList({
     <>
       <View className="relative flex-1">
         <MobileMessageScroller
+          // A session reads from the top like a document. Bottom-aligned,
+          // a short one started above the composer and climbed a line at a
+          // time while the reply streamed.
+          alignItemsAtEnd={layout !== "document"}
           key={openingScrollerKey}
           ref={listRef}
           className="flex-1 bg-background"
@@ -428,12 +434,12 @@ export function ThreadMessageList({
           keyboardProps={keyboardProps}
           keyExtractor={(item) => {
             if (item.kind === "reply" || item.kind === "root") {
-              return `${item.kind}-${item.message.id}`
+              return `${item.kind}-${messageKey(item.message)}`
             }
             if (item.kind === "rewound") return `rewound-${item.group.event.id}`
             return item.kind
           }}
-          newestItemKey={orderedMessages.at(-1)?.id ?? `root-${root?.id}`}
+          newestItemKey={newestKey ?? `root-${root?.id}`}
           onFirstVisibleItemChanged={handleFirstVisibleItemChanged}
           onStartReached={() => {
             // Don't auto-retry after a failed page — that's the Try again button.

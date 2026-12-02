@@ -92,7 +92,9 @@ function AttachmentPreviewItem({
   const isImage = attachment.contentType.startsWith("image/")
   const isUploadError = attachment.status === "error"
   const isUploading = attachment.status === "uploading"
-  const previewUri = attachment.url ?? attachment.uri
+  // The file on the device, not its uploaded copy: switching to the URL when
+  // the upload finished reloaded the thumbnail, which blinked.
+  const previewUri = attachment.uri || (attachment.url ?? "")
   const previewFailed = failedPreviewUri === previewUri
 
   // Images speak for themselves as a square; files need their name and size.
@@ -182,6 +184,7 @@ function AttachmentPreviewItem({
       <IconButton
         accessibilityLabel={`Remove ${attachment.filename}`}
         className="absolute -right-two -top-two size-7 border border-border bg-foreground"
+        hitSlop={8}
         onPress={() => onRemove(attachment.id)}
         size="sm"
         variant="ghost"

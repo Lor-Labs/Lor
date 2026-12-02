@@ -9,11 +9,13 @@ import { HugeiconsIcon } from "@hugeicons/react-native"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { Fragment, useMemo, useState } from "react"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
 import { AgentCreature } from "@/components/agent-creature"
 import { Avatar } from "@/components/ui/avatar"
 import { triggerHaptic } from "@/components/ui/haptics"
+import { PressableRow } from "@/components/ui/pressable-row"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import {
   agentCreature,
   useAgentsById,
@@ -61,11 +63,12 @@ export function ThreadSubscribers({
 
   return (
     <>
-      <Pressable
+      <PressableScale
+        scale={0.95}
         accessibilityHint="Opens the subscriber list"
         accessibilityLabel={`${subscribers.length} ${subscribers.length === 1 ? "subscriber" : "subscribers"}`}
         accessibilityRole="button"
-        className="min-h-9 flex-row items-center rounded-full px-one active:bg-surface-secondary"
+        className="min-h-9 flex-row items-center rounded-full px-one"
         hitSlop={6}
         onPress={() => setIsOpen(true)}
       >
@@ -107,7 +110,7 @@ export function ThreadSubscribers({
         ) : (
           <HugeiconsIcon color={muted} icon={UserAdd01Icon} size={18} />
         )}
-      </Pressable>
+      </PressableScale>
       <SubscribersSheet
         agentsById={agentsById}
         channelId={channelId}
@@ -246,9 +249,10 @@ function SubscribersSheet({
             {/* Puts it under the channel for every member without posting
                 in the chat. */}
             {!everyoneSubscribed && people.length > 1 && !query && !noChat ? (
-              <Pressable
+              <PressableRow
+                highlightClassName="rounded-lor-sm"
                 accessibilityRole="button"
-                className="min-h-12 flex-row items-center gap-three rounded-lor-sm px-three active:bg-surface-secondary"
+                className="min-h-12 flex-row items-center gap-three rounded-lor-sm px-three"
                 onPress={() => {
                   triggerHaptic("soft")
                   onSubscribeEveryone(people)
@@ -261,7 +265,7 @@ function SubscribersSheet({
                 <Text className="min-w-0 flex-1 text-[15px] text-foreground">
                   Everyone in #{channelName}
                 </Text>
-              </Pressable>
+              </PressableRow>
             ) : null}
             {groups.length === 0 ? (
               <Text className="px-three py-three text-[15px] text-muted">
@@ -276,10 +280,11 @@ function SubscribersSheet({
                 {group.map((person) => {
                   const subscribed = subscribedIds.has(person.id)
                   return (
-                    <Pressable
+                    <PressableRow
+                      highlightClassName="rounded-lor-sm"
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: subscribed }}
-                      className="min-h-12 flex-row items-center gap-three rounded-lor-sm px-three active:bg-surface-secondary"
+                      className="min-h-12 flex-row items-center gap-three rounded-lor-sm px-three"
                       key={person.id}
                       onPress={() => {
                         triggerHaptic("soft")
@@ -331,7 +336,7 @@ function SubscribersSheet({
                           <Text className="text-muted"> (you)</Text>
                         ) : null}
                       </Text>
-                    </Pressable>
+                    </PressableRow>
                   )
                 })}
               </Fragment>

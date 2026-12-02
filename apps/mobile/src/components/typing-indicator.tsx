@@ -1,6 +1,6 @@
 import { LOR_USER_ID } from "@repo/db/constants"
-import { useEffect, useState } from "react"
-import { Text, View } from "react-native"
+import { useEffect } from "react"
+import { View } from "react-native"
 import Animated, {
   cancelAnimation,
   Easing,
@@ -34,7 +34,7 @@ const lineIn = FadeIn.duration(220)
 const lineOut = FadeOut.duration(150)
 const lineLayout = LinearTransition.duration(220)
 
-function formatTypingText(users: TypingUser[]) {
+function formatTypingText(users: { name: string }[]) {
   const first = users[0]
   const second = users[1]
   if (!first) return ""
@@ -44,58 +44,19 @@ function formatTypingText(users: TypingUser[]) {
   return `${first.name} and ${users.length - 1} others are typing`
 }
 
-function TypingDots() {
-  const [count, setCount] = useState(1)
-
-  useEffect(() => {
-    const interval = setInterval(
-      () => setCount((current) => (current % 3) + 1),
-      350
-    )
-    return () => clearInterval(interval)
-  }, [])
-
-  return (
-    <Text className="w-3 text-xs font-semibold text-muted">
-      {".".repeat(count)}
-    </Text>
-  )
-}
-
-export function TypingIndicator({ users: typers }: { users: TypingUser[] }) {
-  // The channel agent types under its own name, with its creature at work.
+// Who is typing, as a chat's or thread's header line says it. The agent
+// types under its own name; an older server says Lor.
+export function useTypingLine(typers: TypingUser[]) {
   const agent = useChannelAgent()
-  const agentTyping =
-    agent !== null && typers.some((user) => user.userId === LOR_USER_ID)
+  if (typers.length === 0) return null
   const users = agent
     ? typers.map((user) =>
-        // The server names the agent that is typing; an older one says Lor.
         user.userId === LOR_USER_ID && user.name === "Lor"
           ? { ...user, name: agent.name }
           : user
       )
     : typers
-  if (users.length === 0) return null
-
-  return (
-    <Animated.View
-      className="h-5 flex-row items-center gap-one px-four"
-      entering={FadeIn.duration(150)}
-      exiting={FadeOut.duration(150)}
-    >
-      {agentTyping && agent ? (
-        <AgentCreature creature={agent.creature} size={20} state="working" />
-      ) : null}
-      <Text
-        accessibilityLiveRegion="polite"
-        className="shrink text-xs text-muted"
-        numberOfLines={1}
-      >
-        {formatTypingText(users)}
-      </Text>
-      <TypingDots />
-    </Animated.View>
-  )
+  return `${formatTypingText(users)}…`
 }
 
 // Session typing lines: each typer gets a line shaped like a reply, their

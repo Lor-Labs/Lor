@@ -51,6 +51,7 @@ import { MentionSuggestionMenu } from "@/components/mention-suggestion-menu"
 import { messageDisplayName } from "@/components/message-row"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { IconButton } from "@/components/ui/icon-button"
+import { useConnectionLost, useSocket } from "@/context/socket-context"
 import {
   useChannelAgent,
   useChannelHasNoAgent,
@@ -59,6 +60,7 @@ import { useHint } from "@/hooks/use-hints"
 import { useMessageAttachments } from "@/hooks/use-message-attachments"
 import type { RecentPhoto } from "@/hooks/use-recent-photos"
 import type { Message } from "@/lib/api-types"
+import { holdKeyboard } from "@/lib/keyboard-hold"
 import { filterMentionCandidates, type MentionCandidate } from "@/lib/mentions"
 import {
   draftMentionIds,
@@ -66,8 +68,11 @@ import {
   toDisplayMarkdown,
   toStoredMessageMarkdown,
 } from "@/lib/message-markdown"
+import { whenSocketConnected } from "@/lib/socket"
 
 const attachmentPanelGap = 8
+// How long a send waits for a socket that is a moment from reconnecting.
+const SEND_RECONNECT_WAIT_MS = 6_000
 const toolbarSwapIn = FadeIn.duration(160)
 const toolbarSwapOut = FadeOut.duration(120)
 
@@ -204,6 +209,8 @@ export function MessageComposer({
   const [isMentionMenuOpen, setIsMentionMenuOpen] = useState(false)
   const [isAttachmentPickerOpen, setIsAttachmentPickerOpen] = useState(false)
   const [attachmentPickerHeight, setAttachmentPickerHeight] = useState(320)
+  const [pickerOpenedOverKeyboard, setPickerOpenedOverKeyboard] =
+    useState(false)
   const [mentionQuery, setMentionQuery] = useState("")
   contentRef.current = content
   plainTextRef.current = plainText
@@ -216,7 +223,7 @@ export function MessageComposer({
     Boolean(onEdit) &&
     hasMessage &&
     pendingStoredContent !== editingMessage?.content?.trim()
-  const canSend =
+  const readyToSend =
     (isEditing
       ? canSaveEdit
       : (hasMessage || hasUploadedAttachments) &&
@@ -224,8 +231,19 @@ export function MessageComposer({
         !attachmentUpload.isUploading &&
         !sendBlocked) &&
     !isSending &&
-    !appendRequest &&
-    isConnected
+    !appendRequest
+  // Offline is said on the send button itself, only once it has lasted and
+  // only when there is something to send: no banner above the keyboard, and
+  // the field stays editable so a draft is never interrupted. Through a
+  // blip (every return from the background reopens the socket) the button
+  // stays live, and a send waits for the connection.
+  const socket = useSocket()
+  const connectionLost = useConnectionLost()
+  const [isAwaitingConnection, setIsAwaitingConnection] = useState(false)
+  const canSend =
+    readyToSend && !isAwaitingConnection && (isConnected || !connectionLost)
+  const isWaitingToSend =
+    isAwaitingConnection || (readyToSend && !isConnected && connectionLost)
   const isStopMode =
     Boolean(onStop) &&
     !isEditing &&
@@ -363,6 +381,7 @@ export function MessageComposer({
       closeMentionMenu()
       inputRef.current?.setValue(editContent)
 
+      holdKeyboard()
       const timeout = setTimeout(() => inputRef.current?.focus(), 220)
       return () => clearTimeout(timeout)
     }
@@ -380,6 +399,16 @@ export function MessageComposer({
       inputRef.current?.setValue(draft.content)
     }
   }, [closeMentionMenu, editingMessage, onCustomInputViewChange])
+
+  // Choosing Reply is asking to type: the field takes focus, as it does for
+  // an edit, once the menu the choice came from has closed.
+  const replyingToId = replyingTo?.id
+  useEffect(() => {
+    if (!replyingToId) return
+    holdKeyboard()
+    const timeout = setTimeout(() => inputRef.current?.focus(), 220)
+    return () => clearTimeout(timeout)
+  }, [replyingToId])
 
   const startMention = useCallback(() => {
     inputRef.current?.focus()
@@ -420,6 +449,7 @@ export function MessageComposer({
         : fallbackHeight - attachmentPanelGap
 
     onCustomInputViewChange?.(true)
+    setPickerOpenedOverKeyboard(keyboardHeight > 0)
     setAttachmentPickerHeight(Math.min(Math.max(nextHeight, 250), 360))
     setIsAttachmentPickerOpen(true)
 
@@ -467,6 +497,7 @@ export function MessageComposer({
   )
 
   const writeDraft = useCallback((markdown: string) => {
+    holdKeyboard()
     contentRef.current = markdown
     setContent(markdown)
     setPlainText(markdown)
@@ -513,6 +544,7 @@ export function MessageComposer({
       // insertMention is a native no-op without an active mention session,
       // so start one (inserts the "@") and immediately complete it.
       insertMention: ({ id, label }) => {
+        holdKeyboard()
         inputRef.current?.focus()
         inputRef.current?.startMention("@")
         inputRef.current?.insertMention(`@${label}`, `${MENTION_SCHEME}${id}`)
@@ -534,6 +566,16 @@ export function MessageComposer({
     [writeDraft]
   )
 
+  const reconnected = async () => {
+    if (!socket || socket.connected) return
+    setIsAwaitingConnection(true)
+    try {
+      await whenSocketConnected(socket, SEND_RECONNECT_WAIT_MS)
+    } finally {
+      setIsAwaitingConnection(false)
+    }
+  }
+
   const send = async () => {
     if (!canSend) return
     const next = (await inputRef.current?.getMarkdown()) ?? content
@@ -546,6 +588,7 @@ export function MessageComposer({
 
       setSubmitError(null)
       try {
+        await reconnected()
         await onEdit(editingMessage.id, storedContent)
       } catch (cause) {
         setSubmitError(
@@ -566,6 +609,7 @@ export function MessageComposer({
     closeMentionMenu()
     setSubmitError(null)
     try {
+      await reconnected()
       await onSend(storedContent, attachmentUpload.uploadedAttachments, {
         toPeople: isSession && !routing.toLor,
       })
@@ -574,9 +618,18 @@ export function MessageComposer({
       // Asking Lor is what the lor_intro hint teaches, from any composer.
       if (storedContent.includes(`<@${LOR_USER_ID}>`)) lorHint.dismiss()
     } catch (cause) {
-      setContent(next)
-      setPlainText(nextPlainText)
-      inputRef.current?.setValue(next)
+      // What was typed while it was sending stays, after the message that
+      // comes back.
+      const typed = (
+        (await inputRef.current?.getMarkdown().catch(() => "")) ?? ""
+      ).trim()
+      const typedPlainText = plainTextRef.current.trim()
+      const restored = typed ? `${next}\n\n${typed}` : next
+      setContent(restored)
+      setPlainText(
+        typed ? `${nextPlainText}\n\n${typedPlainText}` : nextPlainText
+      )
+      inputRef.current?.setValue(restored)
       inputRef.current?.focus()
       setSubmitError(
         cause instanceof Error
@@ -588,17 +641,6 @@ export function MessageComposer({
 
   return (
     <View className="bg-background px-three pb-three pt-two">
-      {!isConnected ? (
-        <Alert
-          className="mb-two rounded-lor-sm bg-warning-soft p-two shadow-none"
-          status="warning"
-        >
-          <Alert.Indicator className="pt-px" iconProps={{ size: 16 }} />
-          <Alert.Content>
-            <Alert.Title className="text-sm">Reconnecting…</Alert.Title>
-          </Alert.Content>
-        </Alert>
-      ) : null}
       {attachmentUpload.error ? (
         <Alert
           className="mb-two rounded-lor-sm bg-danger-soft p-two shadow-none"
@@ -709,7 +751,14 @@ export function MessageComposer({
           }
           autoCapitalize="sentences"
           cursorColor={accent}
-          editable={isConnected && !isSending && !appendRequest}
+          // Never locked while a new message sends or the connection is
+          // down: that drops keystrokes typed straight after Send. An edit
+          // locks while it saves, since leaving edit mode restores the draft
+          // and would drop what was typed meanwhile.
+          editable={
+            !appendRequest &&
+            !(isEditing && (isSending || isAwaitingConnection))
+          }
           markdownStyle={markdownStyle}
           mentionIndicators={["@"]}
           multiline
@@ -838,15 +887,18 @@ export function MessageComposer({
                   ? isStopping
                     ? "Stopping Lor"
                     : "Stop Lor"
-                  : isEditing
-                    ? "Save message changes"
-                    : "Send message"
+                  : isWaitingToSend
+                    ? "Reconnecting, can't send yet"
+                    : isEditing
+                      ? "Save message changes"
+                      : "Send message"
               }
               activeColor={isStopMode ? danger : accent}
               canSend={canActivateSubmit}
               className="ml-auto"
               icon={isStopMode ? StopIcon : isEditing ? Tick02Icon : SentIcon}
               isSending={isStopMode ? isStopping : isSending}
+              isWaiting={!isStopMode && isWaitingToSend}
               muted={muted}
               onPress={() => {
                 if (isStopMode) void onStop?.()
@@ -889,6 +941,7 @@ export function MessageComposer({
       </View>
       {isAttachmentPickerOpen && !isEditing ? (
         <AttachmentPickerPanel
+          animateOpen={!pickerOpenedOverKeyboard}
           height={attachmentPickerHeight}
           onPickFiles={attachmentUpload.pickFiles}
           onPickMedia={attachmentUpload.pickMedia}
@@ -948,6 +1001,7 @@ function ComposerSendButton({
   className,
   icon,
   isSending,
+  isWaiting = false,
   muted,
   onPress,
 }: {
@@ -957,6 +1011,8 @@ function ComposerSendButton({
   className?: string
   icon: IconSvgElement
   isSending: boolean
+  // Something to send and no connection: a quiet spinner in place of the icon.
+  isWaiting?: boolean
   muted: string
   onPress: () => void
 }) {
@@ -971,6 +1027,8 @@ function ComposerSendButton({
     >
       {isSending ? (
         <Spinner color={activeColor} size="sm" />
+      ) : isWaiting ? (
+        <Spinner color={muted} size="sm" />
       ) : (
         <HugeiconsIcon
           color={canSend ? activeColor : muted}

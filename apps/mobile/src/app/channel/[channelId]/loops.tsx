@@ -3,12 +3,12 @@ import { HugeiconsIcon } from "@hugeicons/react-native"
 import { describeLoopSchedule } from "@repo/realtime-types/loops"
 import { router, useLocalSearchParams } from "expo-router"
 import { useThemeColor } from "heroui-native/hooks"
-import { Spinner } from "heroui-native/spinner"
 import { FlatList, Text, View } from "react-native"
 import { LoopStatusChip, openLoop } from "@/components/loop-card"
 import { PressableRow } from "@/components/ui/pressable-row"
 import { Screen } from "@/components/ui/screen"
 import { ScreenHeader } from "@/components/ui/screen-header"
+import { Skeleton } from "@/components/ui/skeleton"
 import { StatePanel } from "@/components/ui/state-panel"
 import { useWorkspace } from "@/context/workspace-context"
 import { useChannelDetail } from "@/hooks/use-channel-detail"
@@ -49,8 +49,22 @@ export default function ChannelLoopsScreen() {
         title="Loops"
       />
       {loops.isPending ? (
-        <View className="flex-1 items-center justify-center">
-          <Spinner accessibilityLabel="Loading loops" />
+        // The rows' own shape while they load, not a spinner mid-screen.
+        <View accessibilityLabel="Loading loops" className="p-two">
+          {[0, 1, 2, 3, 4].map((row) => (
+            <View
+              className="min-h-14 flex-row items-center gap-three px-two py-two"
+              key={row}
+            >
+              <Skeleton className="size-7 rounded-full" />
+              <View className="flex-1 gap-two">
+                <Skeleton
+                  className={`${row % 2 ? "w-[46%]" : "w-[62%]"} h-3 rounded-full`}
+                />
+                <Skeleton className="h-2.5 w-[30%] rounded-full" />
+              </View>
+            </View>
+          ))}
         </View>
       ) : loops.isError ? (
         <StatePanel

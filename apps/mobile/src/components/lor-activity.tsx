@@ -3,7 +3,9 @@ import { HugeiconsIcon } from "@hugeicons/react-native"
 import { formatWorkTime } from "@repo/utils/date"
 import { useThemeColor } from "heroui-native/hooks"
 import { type ReactNode, useState } from "react"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
+import { PressableScale } from "@/components/ui/pressable-scale"
+import { SCROLL_PRESS_DELAY_MS } from "@/lib/motion"
 
 // Work log ahead of a Lor message's answer (web lor-activity.tsx port).
 // Auto-opens while streaming and retains the work on failure; manual
@@ -69,7 +71,9 @@ export function LorActivity({
 
   return (
     <View className="mb-one">
-      <Pressable
+      <PressableScale
+        feedback="dim"
+        unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
         accessibilityLabel={accessibilityLabel}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
@@ -91,17 +95,19 @@ export function LorActivity({
         {errorCount > 0 ? (
           <Text className="text-xs text-danger">· {errorCount} failed</Text>
         ) : null}
-      </Pressable>
+      </PressableScale>
       {open ? (
         <View className="ml-one border-l border-border pl-three">
           {children}
-          <Pressable
+          <PressableScale
+            feedback="dim"
+            unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
             accessibilityRole="button"
             className="min-h-7 justify-center self-start"
             onPress={() => setOpen(false)}
           >
             <Text className="text-[11px] text-muted">Hide activity</Text>
-          </Pressable>
+          </PressableScale>
         </View>
       ) : null}
     </View>

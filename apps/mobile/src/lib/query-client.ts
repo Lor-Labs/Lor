@@ -16,6 +16,12 @@ queryClient.setQueryDefaults(["channel"], { gcTime: Number.POSITIVE_INFINITY })
 queryClient.setQueryDefaults(["messages"], {
   gcTime: Number.POSITIVE_INFINITY,
 })
+// The same for a session and its transcript: reopened after a while, it is
+// there at once instead of behind a loading screen.
+queryClient.setQueryDefaults(["agent-session"], {
+  gcTime: Number.POSITIVE_INFINITY,
+})
+queryClient.setQueryDefaults(["thread"], { gcTime: Number.POSITIVE_INFINITY })
 
 // React Query can't observe window focus on native — drive it from AppState.
 export function subscribeQueryFocus() {

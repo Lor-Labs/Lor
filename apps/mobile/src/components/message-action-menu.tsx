@@ -13,30 +13,18 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import * as Clipboard from "expo-clipboard"
 import { useThemeColor } from "heroui-native/hooks"
 import { Menu } from "heroui-native/menu"
-import type { ReactNode } from "react"
-import { Pressable, ScrollView, Text, View } from "react-native"
+import { type ReactNode, useState } from "react"
+import { ScrollView, Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
-import { triggerHaptic } from "@/components/ui/haptics"
+import { triggerHaptic, triggerToggleHaptic } from "@/components/ui/haptics"
+import { PressableRow } from "@/components/ui/pressable-row"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { LorMark } from "@/components/voice/lor-window"
 import type { Message } from "@/lib/api-types"
 
 const QUICK_REACTIONS = ["👍", "😂", "❤️", "🎉", "👀", "🔥"] as const
 
-export function MessageActionMenu({
-  message,
-  onOpenChange,
-  onReply,
-  onOpenThread,
-  onAskLor,
-  onForward,
-  onEdit,
-  onDelete,
-  onToggleReaction,
-  onTogglePin,
-  onFork,
-  onRewind,
-  onRemoveEmbed,
-}: {
+type MessageActionMenuProps = {
   message: Message | null
   onOpenChange: (isOpen: boolean) => void
   // Unset where nothing can be sent (an archived session).
@@ -56,7 +44,41 @@ export function MessageActionMenu({
   onRewind?: () => void
   // Unset unless the person may remove this message's link previews.
   onRemoveEmbed?: (message: Message, url: string) => void
-}) {
+}
+
+// The menu shows what it opened with until it has slid shut. Its callers
+// clear the message to close it, and with it the handlers they derive from
+// it: drawn live, the reactions and rows vanished and the tiles re-flowed
+// while the sheet was still on its way down.
+export function MessageActionMenu(props: MessageActionMenuProps) {
+  const [opened, setOpened] = useState(props)
+  if (props.message && props.message !== opened.message) setOpened(props)
+  const shown = props.message ? props : opened
+  return (
+    <MessageActionMenuView
+      {...shown}
+      isOpen={props.message !== null}
+      onOpenChange={props.onOpenChange}
+    />
+  )
+}
+
+function MessageActionMenuView({
+  isOpen,
+  message,
+  onOpenChange,
+  onReply,
+  onOpenThread,
+  onAskLor,
+  onForward,
+  onEdit,
+  onDelete,
+  onToggleReaction,
+  onTogglePin,
+  onFork,
+  onRewind,
+  onRemoveEmbed,
+}: MessageActionMenuProps & { isOpen: boolean }) {
   const [foreground, accent, danger] = useThemeColor([
     "foreground",
     "accent",
@@ -73,7 +95,7 @@ export function MessageActionMenu({
 
   return (
     <Menu
-      isOpen={message !== null}
+      isOpen={isOpen}
       onOpenChange={onOpenChange}
       presentation="bottom-sheet"
     >
@@ -107,7 +129,7 @@ export function MessageActionMenu({
                 )
 
                 return (
-                  <Pressable
+                  <PressableScale
                     accessibilityLabel={`React with ${emoji}`}
                     accessibilityRole="button"
                     accessibilityState={{ selected: isSelected }}
@@ -116,14 +138,17 @@ export function MessageActionMenu({
                         ? "border-accent bg-accent-soft"
                         : "border-transparent bg-surface-secondary"
                     }`}
+                    hitSlop={0}
                     key={emoji}
                     onPress={() => {
+                      triggerToggleHaptic(!isSelected)
                       onToggleReaction(message, emoji)
                       onOpenChange(false)
                     }}
+                    scale={0.9}
                   >
                     <Text className="text-[26px] leading-8">{emoji}</Text>
-                  </Pressable>
+                  </PressableScale>
                 )
               })}
             </ScrollView>
@@ -305,10 +330,11 @@ function ActionRow({
   tint: string
 }) {
   return (
-    <Pressable
+    <PressableRow
       accessibilityLabel={label}
       accessibilityRole="button"
-      className="min-h-14 flex-row items-center gap-three px-four py-three active:bg-surface-tertiary"
+      className="min-h-14 flex-row items-center gap-three px-four py-three"
+      highlightClassName="rounded-none bg-surface-tertiary"
       onPress={onPress}
     >
       <HugeiconsIcon color={tint} icon={icon} size={21} strokeWidth={1.8} />
@@ -317,7 +343,7 @@ function ActionRow({
       >
         {label}
       </Text>
-    </Pressable>
+    </PressableRow>
   )
 }
 
@@ -338,10 +364,11 @@ function ActionTile({
   tint?: string
 }) {
   return (
-    <Pressable
+    <PressableScale
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityRole="button"
-      className="min-h-24 flex-1 items-center justify-center gap-two rounded-lor-lg bg-surface-secondary px-three py-four active:bg-surface-tertiary"
+      className="min-h-24 flex-1 items-center justify-center gap-two rounded-lor-lg bg-surface-secondary px-three py-four"
+      hitSlop={0}
       onPress={onPress}
     >
       {glyph ??
@@ -349,6 +376,6 @@ function ActionTile({
           <HugeiconsIcon color={tint} icon={icon} size={25} strokeWidth={1.8} />
         ) : null)}
       <Text className="text-sm font-semibold text-foreground">{label}</Text>
-    </Pressable>
+    </PressableScale>
   )
 }

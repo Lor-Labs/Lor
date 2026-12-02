@@ -10,7 +10,7 @@ import { router } from "expo-router"
 import { SymbolView } from "expo-symbols"
 import { useThemeColor } from "heroui-native/hooks"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Alert, Pressable, ScrollView, Text, View } from "react-native"
+import { Alert, ScrollView, Text, View } from "react-native"
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated"
 import { ChatKeyboardLayout } from "@/components/chat-keyboard-layout"
 import {
@@ -38,10 +38,11 @@ import { ThreadParticipantStack } from "@/components/thread-participant-stack"
 import { ThreadSubscribers } from "@/components/thread-subscribers"
 import {
   DocumentTypingIndicator,
-  TypingIndicator,
+  useTypingLine,
 } from "@/components/typing-indicator"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { StatePanel } from "@/components/ui/state-panel"
 import { Tabs } from "@/components/ui/tabs"
 import { UserProfileSheet } from "@/components/user-profile-sheet"
@@ -309,6 +310,7 @@ export function ThreadView({
   }, [stoppableLorMessageId, requestStop])
 
   const channelName = channelState.channel?.name ?? "channel"
+  const typingLine = useTypingLine(typingUsers)
   // Who a message "To subscribers" reaches, shown as faces in the composer.
   const subscriberQuery = threadSubscribersQueryOptions({
     workspaceSlug: workspace?.slug ?? "",
@@ -455,8 +457,12 @@ export function ThreadView({
     const starter = memberById(lorSession.creatorId)
     return (
       <SessionHeading
+        // Nothing until the chat is known: a made-up "channel" showed
+        // first, then changed or went.
         channelName={
-          channelState.channel?.kind === "sessions" ? null : channelName
+          !channelState.channel || channelState.channel.kind === "sessions"
+            ? null
+            : channelName
         }
         createdAt={lorSession.createdAt}
         generatedTitle={lorSession.titleEditedAt === null}
@@ -730,11 +736,19 @@ export function ThreadView({
           >
             {voiceSessionId ? (thread.voiceSessionTitle ?? "Call") : "Thread"}
           </Text>
+          {/* Who is typing shows here, not on a line above the composer,
+              which moved the whole thread each time it came and went. */}
           <Text
-            className="text-xs font-medium leading-4 text-muted"
+            className={`text-xs font-medium leading-4 ${
+              typingLine ? "text-accent" : "text-muted"
+            }`}
             numberOfLines={1}
           >
-            #{channelName}
+            {typingLine
+              ? typingLine
+              : channelState.channel
+                ? `#${channelName}`
+                : ""}
           </Text>
         </View>
       )}
@@ -750,14 +764,15 @@ export function ThreadView({
         // Grouped without the row's gap, so the faces sit by the "…".
         <View className="flex-row items-center">
           {codeSession ? (
-            <Pressable
+            <PressableScale
+              scale={0.95}
               accessibilityLabel={`Changes${
                 lineTotals.additions || lineTotals.deletions
                   ? `, ${lineTotals.additions} lines added, ${lineTotals.deletions} removed`
                   : ""
               }`}
               accessibilityRole="button"
-              className="min-h-10 flex-row items-center gap-one rounded-lor-sm px-two active:bg-surface-secondary"
+              className="min-h-10 flex-row items-center gap-one rounded-lor-sm px-two"
               onPress={() => setIsCodeOpen(true)}
             >
               <HugeiconsIcon
@@ -779,7 +794,7 @@ export function ThreadView({
                   ) : null}
                 </Text>
               ) : null}
-            </Pressable>
+            </PressableScale>
           ) : null}
           <ThreadSubscribers
             channelId={channelId}
@@ -821,7 +836,10 @@ export function ThreadView({
       <ChatKeyboardLayout
         renderComposer={({ inputNativeID, onCustomInputViewChange }) =>
           archivedBar ??
-          (isReady && !thread.isMissing && !thread.error && !showCallRecord ? (
+          // There through loading and a failed load too (it can't send
+          // until the thread is there), so it doesn't pop in under the
+          // messages and a draft survives a retry.
+          (!thread.isMissing && !showCallRecord ? (
             <MessageComposer
               accessibilityLabel={lorSession ? "Reply" : "Reply in thread"}
               currentUserId={session?.user.id}
@@ -847,6 +865,7 @@ export function ThreadView({
               isMentionCandidatesLoading={mentions.isLoading}
               // The thread doesn't exist until the start is confirmed.
               isSending={thread.isSending || isSavingEdit || sessionPending}
+              sendBlocked={!isReady}
               mentionCandidates={mentions.candidates}
               mentionCandidatesError={mentions.error}
               mentionRef={composerMentionRef}
@@ -1089,10 +1108,9 @@ export function ThreadView({
           !isReady ||
           thread.isMissing ||
           thread.error ||
-          showCallRecord ? null : lorSession ? (
+          showCallRecord ||
+          !lorSession ? null : (
             <DocumentTypingIndicator people={typingPeople} />
-          ) : (
-            <TypingIndicator users={typingUsers} />
           )
         }
       />

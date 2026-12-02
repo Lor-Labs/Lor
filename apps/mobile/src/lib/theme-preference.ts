@@ -9,9 +9,10 @@ function isThemePreference(value: string | null): value is ThemePreference {
   return value === "light" || value === "dark" || value === "system"
 }
 
-export async function loadThemePreference(): Promise<ThemePreference> {
+// Read without waiting, so the first frame already has it.
+export function readThemePreference(): ThemePreference {
   try {
-    const stored = await SecureStore.getItemAsync(THEME_PREFERENCE_KEY)
+    const stored = SecureStore.getItem(THEME_PREFERENCE_KEY)
     return isThemePreference(stored) ? stored : "system"
   } catch {
     return "system"
@@ -31,7 +32,14 @@ export async function saveThemePreference(preference: ThemePreference) {
   }
 }
 
-export async function restoreThemePreference() {
-  const preference = await loadThemePreference()
-  if (preference !== "system") applyThemePreference(preference)
+// Called before the first render: applied after it, a light or dark theme
+// picked against the device's flipped the whole app a moment into launch.
+export function restoreThemePreference() {
+  const preference = readThemePreference()
+  if (preference === "system") return
+  try {
+    applyThemePreference(preference)
+  } catch {
+    // The device's appearance applies.
+  }
 }

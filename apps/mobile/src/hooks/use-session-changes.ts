@@ -2,6 +2,7 @@ import type { LorToolEventPayload } from "@repo/realtime-types"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useToast } from "heroui-native/toast"
 import { useEffect } from "react"
+import { triggerHaptic } from "@/components/ui/haptics"
 import { useSocket } from "@/context/socket-context"
 import { api, responseMessage } from "@/lib/api"
 import { authClient } from "@/lib/auth-client"
@@ -332,6 +333,7 @@ export function usePushChanges(sessionId: string) {
     },
     onSuccess: ({ pushed, pullRequest, changes }) => {
       queryClient.setQueryData(sessionChangesKey(sessionId), changes)
+      triggerHaptic("success")
       toast.show({
         label: `Pushed ${pushed.branch} to GitHub`,
         variant: "success",

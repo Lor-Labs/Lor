@@ -10,12 +10,17 @@ import type { Message } from "@/lib/api-types"
 import {
   applyReactionUpdate,
   applyThreadSummaryUpdate,
+  carryClientKeys,
   createOptimisticMessage,
+  createReactionGuesses,
   isOptimisticMessage,
   mergeMessages,
   realtimeMessageToMessage,
   removeMessage,
   replaceMessage,
+  replaceOptimisticWith,
+  setOwnReaction,
+  toggleOwnReaction,
   updateMessageContent,
 } from "@/lib/messages"
 import type { AppSocket } from "@/lib/socket"
@@ -85,10 +90,19 @@ export function useChannelMessages({
   const channelId = source.kind === "channel" ? source.channelId : source.dmId
   useChannelRoom(socket, channelId)
   const queryClient = useQueryClient()
-  const [messages, setMessages] = useState<Message[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  // Seeded from the cached page in the first render, so a chat warmed ahead
+  // (use-prefetch-channels) or visited before opens on its messages. Seeding
+  // in an effect showed the skeleton for a frame at the start of every push.
+  const [messages, setMessages] = useState<Message[]>(
+    () =>
+      (channelId
+        ? queryClient.getQueryData<Message[]>(["messages", channelId])
+        : undefined) ?? []
+  )
+  const [isLoading, setIsLoading] = useState(() => messages.length === 0)
   const [error, setError] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
+  const [reactionGuesses] = useState(createReactionGuesses)
   const sendingRef = useRef(false)
   const messagesRef = useRef<Message[]>([])
   const reloadRequestRef = useRef(0)
@@ -137,11 +151,12 @@ export function useChannelMessages({
           requestIdentity === channelIdentityRef.current
         ) {
           queryClient.setQueryData(["messages", channelId], payload.data)
+          reactionGuesses.touchAll()
           // Replace still keeps unacked optimistic sends so an in-flight
           // message survives a reconnect reload until its ack resolves.
           setMessages((current) =>
             mergeMessages(
-              payload.data,
+              carryClientKeys(payload.data, current),
               replace ? current.filter(isOptimisticMessage) : current
             )
           )
@@ -167,7 +182,7 @@ export function useChannelMessages({
         }
       }
     },
-    [sourceKind, workspaceSlug, channelId, queryClient]
+    [sourceKind, workspaceSlug, channelId, queryClient, reactionGuesses]
   )
 
   useEffect(() => {
@@ -210,7 +225,9 @@ export function useChannelMessages({
     ) => {
       if (message.channelId !== channelId || message.threadRootId) return
       const next = realtimeMessageToMessage(message)
-      setMessages((current) => mergeMessages(current, [next]))
+      setMessages((current) =>
+        replaceOptimisticWith(current, message.nonce, next)
+      )
     }
     const updateThreadSummary = (payload: RealtimeMessageThreadUpdated) => {
       if (payload.channelId !== channelId) return
@@ -252,6 +269,7 @@ export function useChannelMessages({
       payload
     ) => {
       if (payload.channelId !== channelId) return
+      reactionGuesses.touch(payload.messageId, payload.emoji)
       setMessages((current) =>
         current.map((message) =>
           applyReactionUpdate(message, payload, currentUser?.id)
@@ -290,7 +308,7 @@ export function useChannelMessages({
       socket.off("message:pin:toggled", updatePin)
       socket.off("message:thread:updated", updateThreadSummary)
     }
-  }, [socket, channelId, reload, currentUser?.id])
+  }, [socket, channelId, reload, currentUser?.id, reactionGuesses])
 
   const loadAround = useCallback(
     async (messageId: string) => {
@@ -395,23 +413,50 @@ export function useChannelMessages({
     [socket, currentUser, channelId]
   )
 
+  const myId = currentUser?.id
+  const myName = currentUser?.name
   const toggleReaction = useCallback(
     (messageId: string, emoji: string) => {
       if (!socket?.connected) return
+      // Shown at the tap; the answer sets the true count, a refusal undoes it.
+      const me = myId ? { id: myId, name: myName ?? "" } : undefined
+      const reacted =
+        messagesRef.current
+          .find((message) => message.id === messageId)
+          ?.reactions.find((reaction) => reaction.emoji === emoji)
+          ?.reactedByCurrentUser ?? false
+      const flip = () =>
+        setMessages((current) =>
+          current.map((message) =>
+            toggleOwnReaction(message, messageId, emoji, me)
+          )
+        )
+      const guess = reactionGuesses.mark(messageId, emoji)
+      flip()
       socket.emit(
         "message:reaction:toggle",
         { channelId, messageId, emoji },
         (result) => {
-          if (!result.ok) return
+          if (!result.ok) {
+            if (reactionGuesses.isUntouched(guess)) flip()
+            else
+              setMessages((current) =>
+                current.map((message) =>
+                  setOwnReaction(message, messageId, emoji, me, reacted)
+                )
+              )
+            return
+          }
+          reactionGuesses.touch(messageId, emoji)
           setMessages((current) =>
             current.map((message) =>
-              applyReactionUpdate(message, result.update, currentUser?.id)
+              applyReactionUpdate(message, result.update, myId)
             )
           )
         }
       )
     },
-    [socket, channelId, currentUser?.id]
+    [socket, channelId, myId, myName, reactionGuesses]
   )
 
   const editMessage = useCallback(

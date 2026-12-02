@@ -18,6 +18,9 @@ export type Message = MessageList["data"][number] & {
   steeringBy?: string
   // What happened to this (user) message when it landed mid-run.
   routedOutcome?: "steered" | "queued"
+  // The optimistic id a message sent from this device was first shown under:
+  // its row's list key, so the server's copy updates the row in place.
+  clientKey?: string
 }
 export type ThreadMessageList = InferResponseType<
   MessageClient["thread"]["$get"],

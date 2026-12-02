@@ -2,7 +2,8 @@ import ExternalLinkIcon from "@hugeicons/core-free-icons/ExternalLinkIcon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import { Image } from "expo-image"
 import { useThemeColor } from "heroui-native/hooks"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import type { Message } from "@/lib/api-types"
 import { openExternalUrl } from "@/lib/open-url"
 
@@ -87,9 +88,12 @@ export function MessageEmbed({ embed }: { embed: Message["embeds"][number] }) {
       {(embed.image ?? embed.thumbnail) ? (
         <Image
           accessibilityLabel={embed.title ?? "Embed image"}
-          className="h-[180px] w-full"
+          cachePolicy="memory-disk"
           contentFit="cover"
           source={{ uri: embed.image ?? embed.thumbnail }}
+          // A style, not a class: expo-image takes no className, so the
+          // picture had no height and never showed.
+          style={{ height: 180, width: "100%" }}
         />
       ) : null}
       {footer ? (
@@ -114,7 +118,9 @@ export function MessageEmbed({ embed }: { embed: Message["embeds"][number] }) {
     )
   }
   return (
-    <Pressable
+    <PressableScale
+      scale={0.98}
+      hitSlop={0}
       accessibilityHint="Opens the link"
       accessibilityLabel={embed.title ?? embed.url}
       accessibilityRole="link"
@@ -125,6 +131,6 @@ export function MessageEmbed({ embed }: { embed: Message["embeds"][number] }) {
       }}
     >
       {body}
-    </Pressable>
+    </PressableScale>
   )
 }

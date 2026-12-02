@@ -1,6 +1,7 @@
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import { FileTypeIcon } from "@/components/file-type-icon"
 import { formatFileSize } from "@/components/message-attachments"
+import { PressableRow } from "@/components/ui/pressable-row"
 
 // A chip's detail line, e.g. "CSV · 12.0 KB" (web's describeFile).
 export function describeFile(name: string, size: number | null) {
@@ -24,11 +25,12 @@ export function FileChip({
 }) {
   const detail = describeFile(name, size)
   return (
-    <Pressable
+    <PressableRow
+      highlightClassName="rounded-lor-md"
       accessibilityHint="Opens the file"
       accessibilityLabel={`${name}, ${detail}`}
       accessibilityRole="button"
-      className="flex-row items-center gap-three rounded-lor-md border border-border bg-surface px-three py-two active:bg-surface-secondary"
+      className="flex-row items-center gap-three rounded-lor-md border border-border bg-surface px-three py-two"
       disabled={!onPress}
       onPress={onPress}
     >
@@ -39,6 +41,6 @@ export function FileChip({
         </Text>
         <Text className="text-xs text-muted">{detail}</Text>
       </View>
-    </Pressable>
+    </PressableRow>
   )
 }

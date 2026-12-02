@@ -2,9 +2,10 @@ import AtSignIcon from "@hugeicons/core-free-icons/AtSignIcon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
-import { Pressable, ScrollView, Text, View } from "react-native"
+import { ScrollView, Text, View } from "react-native"
 import { AgentCreature } from "@/components/agent-creature"
 import { Avatar } from "@/components/ui/avatar"
+import { PressableRow } from "@/components/ui/pressable-row"
 import type { MentionCandidate } from "@/lib/mentions"
 import { BROADCAST_MENTION_IDS } from "@/lib/mentions"
 
@@ -68,10 +69,11 @@ export function MentionSuggestionMenu({
                       : "Offline"
 
             return (
-              <Pressable
+              <PressableRow
+                highlightClassName="rounded-lor-sm bg-default"
                 accessibilityLabel={`Mention @${candidate.label}`}
                 accessibilityRole="button"
-                className="mx-one min-h-12 flex-row items-center gap-three rounded-lor-sm px-two py-two active:bg-default"
+                className="mx-one min-h-12 flex-row items-center gap-three rounded-lor-sm px-two py-two"
                 key={candidate.id}
                 onPress={() => onSelect(candidate)}
               >
@@ -114,7 +116,7 @@ export function MentionSuggestionMenu({
                     className="size-[7px] rounded-full bg-success"
                   />
                 ) : null}
-              </Pressable>
+              </PressableRow>
             )
           })}
         </ScrollView>

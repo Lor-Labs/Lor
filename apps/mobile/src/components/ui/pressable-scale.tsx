@@ -20,6 +20,9 @@ type PressableScaleProps = Omit<
   // "dim" fades instead of shrinking: for text-only controls (a section
   // header, a link), where a shrink reads as a nudge sideways.
   feedback?: "scale" | "dim"
+  // Disabled without the faded look: a row that only sometimes opens (a
+  // step with nothing to show) reads the same as the ones that do.
+  quietDisabled?: boolean
 }
 
 const REST: CSSStyle<ViewStyle> = {
@@ -41,6 +44,7 @@ export function PressableScale({
   style,
   scale = 0.97,
   feedback = "scale",
+  quietDisabled = false,
   hitSlop = 8,
   pressRetentionOffset = 16,
   onPressIn,
@@ -70,7 +74,9 @@ export function PressableScale({
         REST,
         style,
         disabled
-          ? { opacity: 0.5 }
+          ? quietDisabled
+            ? null
+            : { opacity: 0.5 }
           : held
             ? reduced || feedback === "dim"
               ? { opacity: 0.55 }

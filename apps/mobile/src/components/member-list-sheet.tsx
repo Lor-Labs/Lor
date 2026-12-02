@@ -10,6 +10,7 @@ import { Pressable, Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
 import { AgentCreature } from "@/components/agent-creature"
 import { Avatar } from "@/components/ui/avatar"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { SectionLabel } from "@/components/ui/section-label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AGENT_STATE_TEXT } from "@/hooks/use-channel-agent"
@@ -129,16 +130,16 @@ export function MemberListSheet({
                   <Text className="text-sm leading-5 text-muted">{error}</Text>
                 </View>
                 {onRetry ? (
-                  <Pressable
+                  <PressableScale
                     accessibilityLabel="Retry loading members"
                     accessibilityRole="button"
-                    className="min-h-10 self-start justify-center rounded-lor-sm bg-surface-tertiary px-three active:opacity-70"
+                    className="min-h-10 self-start justify-center rounded-lor-sm bg-surface-tertiary px-three"
                     onPress={onRetry}
                   >
                     <Text className="text-sm font-semibold text-foreground">
                       Try again
                     </Text>
-                  </Pressable>
+                  </PressableScale>
                 ) : null}
               </View>
             ) : members.length === 0 ? (
