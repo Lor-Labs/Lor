@@ -476,7 +476,7 @@ function AgentTaskCard({ task }: { task: SessionTask<LorToolCall> }) {
   return (
     <View className="rounded-lor-sm bg-surface-secondary">
       <PressableRow
-        highlightClassName="rounded-lor-sm"
+        highlightClassName="rounded-lor-sm bg-surface-tertiary"
         accessibilityLabel={taskTitle(call)}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}

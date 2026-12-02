@@ -836,12 +836,10 @@ export function ThreadView({
       <ChatKeyboardLayout
         renderComposer={({ inputNativeID, onCustomInputViewChange }) =>
           archivedBar ??
-          // There while a thread loads too (it can't send yet), so it
-          // doesn't pop in under the messages once they arrive.
-          ((isReady || thread.isLoading) &&
-          !thread.isMissing &&
-          !thread.error &&
-          !showCallRecord ? (
+          // There through loading and a failed load too (it can't send
+          // until the thread is there), so it doesn't pop in under the
+          // messages and a draft survives a retry.
+          (!thread.isMissing && !showCallRecord ? (
             <MessageComposer
               accessibilityLabel={lorSession ? "Reply" : "Reply in thread"}
               currentUserId={session?.user.id}

@@ -234,6 +234,7 @@ export default function AgentProfilesScreen() {
   return (
     <Screen className="bg-background" edges={["top", "bottom"]}>
       <ScreenHeader
+        isBackDisabled={save.isPending}
         onBackPress={() => {
           if (save.isPending) return
           if (editingId !== null) confirmDiscard(() => router.back())

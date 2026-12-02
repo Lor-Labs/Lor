@@ -97,6 +97,7 @@ export function ChatActionsSheet({
         <View className="overflow-hidden rounded-lor-lg bg-surface-secondary">
           {place ? (
             <Action
+              disabled={!isOpen}
               icon={DiscordIcon}
               label="Open in Discord"
               onPress={() => {
@@ -107,6 +108,7 @@ export function ChatActionsSheet({
           ) : archived ? (
             canManage ? (
               <Action
+                disabled={!isOpen}
                 icon={ArchiveRestoreIcon}
                 label="Unarchive chat"
                 onPress={() => {
@@ -118,6 +120,7 @@ export function ChatActionsSheet({
           ) : (
             <>
               <Action
+                disabled={!isOpen}
                 icon={chat.pinnedAt ? PinOffIcon : PinIcon}
                 label={chat.pinnedAt ? "Unpin" : "Pin"}
                 onPress={() => {
@@ -128,6 +131,7 @@ export function ChatActionsSheet({
               />
               {hasActivity ? (
                 <Action
+                  disabled={!isOpen}
                   icon={MailOpen01Icon}
                   label="Mark as read"
                   onPress={() => {
@@ -138,6 +142,7 @@ export function ChatActionsSheet({
                 />
               ) : null}
               <Action
+                disabled={!isOpen}
                 detail={mute ? mutedUntilLabel(mute.mutedUntil) : undefined}
                 icon={mute ? Notification01Icon : NotificationOff01Icon}
                 label={mute ? "Unmute" : "Mute"}
@@ -149,6 +154,7 @@ export function ChatActionsSheet({
             </>
           )}
           <Action
+            disabled={!isOpen}
             icon={InformationCircleIcon}
             label="Chat details"
             last
@@ -183,12 +189,15 @@ function Action({
   detail,
   onPress,
   last = false,
+  disabled = false,
 }: {
   icon: IconSvgElement
   label: string
   detail?: string
   onPress: () => void
   last?: boolean
+  // While the sheet slides shut it still shows the chat, but takes no taps.
+  disabled?: boolean
 }) {
   const foreground = useThemeColor("foreground")
   return (
@@ -196,6 +205,7 @@ function Action({
       accessibilityLabel={label}
       accessibilityRole="button"
       className="min-h-[52px] flex-row items-center gap-three px-four"
+      disabled={disabled}
       highlightClassName="bg-surface-tertiary"
       onPress={onPress}
     >

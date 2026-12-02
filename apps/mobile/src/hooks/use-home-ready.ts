@@ -3,17 +3,26 @@ import { useUnreadReady } from "@/context/unread-context"
 import type { Workspace } from "@/context/workspace-context"
 import { useActiveMember } from "@/hooks/use-active-member"
 import { agentsQueryOptions } from "@/hooks/use-agents"
-import { useChats } from "@/hooks/use-chats"
+import {
+  useArchivedChats,
+  useChatFilter,
+  useChats,
+  usePlaceChats,
+} from "@/hooks/use-chats"
 import { useWorkspaceActivitySettled } from "@/hooks/use-workspace-activity"
 
-// Everything the Home list draws on its first paint: the chats, the agents
-// whose faces they wear, the session rows and the unread marks. The splash
+// Everything the Home list draws on its first paint: the chats (with the
+// archived chats and Discord channels its filter adds), the agents whose
+// faces they wear, the session rows and the unread marks. The splash
 // waits for all of it to answer (or fail), so the list appears whole instead
 // of filling in and shifting once it is on screen. These are the same
 // queries the list reads, so waiting here is their first fetch.
 export function useHomeReady(workspace: Workspace | null) {
   const slug = workspace?.slug ?? ""
   const chats = useChats(slug)
+  const [filter] = useChatFilter(slug)
+  const archived = useArchivedChats(slug, filter.archived)
+  const places = usePlaceChats(slug, filter.places)
   const agents = useQuery({
     ...agentsQueryOptions(slug),
     enabled: Boolean(slug),
@@ -28,6 +37,8 @@ export function useHomeReady(workspace: Workspace | null) {
   if (!workspace) return true
   return (
     !chats.isPending &&
+    !(filter.archived && archived.isPending) &&
+    !(filter.places && places.isPending) &&
     !agents.isPending &&
     activitySettled &&
     unreadReady &&

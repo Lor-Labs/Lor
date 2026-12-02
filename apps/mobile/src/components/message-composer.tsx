@@ -751,9 +751,14 @@ export function MessageComposer({
           }
           autoCapitalize="sentences"
           cursorColor={accent}
-          // Never locked while a message sends or the connection is down:
-          // that drops keystrokes typed straight after Send.
-          editable={!appendRequest}
+          // Never locked while a new message sends or the connection is
+          // down: that drops keystrokes typed straight after Send. An edit
+          // locks while it saves, since leaving edit mode restores the draft
+          // and would drop what was typed meanwhile.
+          editable={
+            !appendRequest &&
+            !(isEditing && (isSending || isAwaitingConnection))
+          }
           markdownStyle={markdownStyle}
           mentionIndicators={["@"]}
           multiline

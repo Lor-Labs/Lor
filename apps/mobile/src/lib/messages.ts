@@ -26,6 +26,14 @@ export function mergeMessages(...groups: Message[][]) {
 
 const isNonce = (id: string) => id.startsWith("mobile-")
 
+// The server's message order, oldest first: by time, then id.
+export function sortsBefore(left: Message, right: Message) {
+  return (
+    left.createdAt < right.createdAt ||
+    (left.createdAt === right.createdAt && left.id < right.id)
+  )
+}
+
 // Client-generated nonce ids (`mobile-…`) mark sends awaiting server ack.
 export function isOptimisticMessage(message: Message) {
   return isNonce(message.id)
@@ -77,6 +85,64 @@ export function replaceOptimisticWith(
     messages.filter((message) => message.id !== nonce),
     [optimistic ? { ...received, clientKey: nonce } : received]
   )
+}
+
+// Whether a reaction the person tapped is still shown as guessed. The
+// server's word on it (a broadcast, an answer, a refetch) replaces the
+// guess, so a refused tap undoes itself only while nothing has.
+export function createReactionGuesses() {
+  const versions = new Map<string, number>()
+  let epoch = 0
+  const keyOf = (messageId: string, emoji: string) => `${messageId}:${emoji}`
+  return {
+    // Taken as the guess is shown; isUntouched answers for it later.
+    mark(messageId: string, emoji: string) {
+      const key = keyOf(messageId, emoji)
+      return { key, version: versions.get(key) ?? 0, epoch }
+    },
+    touch(messageId: string, emoji: string) {
+      const key = keyOf(messageId, emoji)
+      versions.set(key, (versions.get(key) ?? 0) + 1)
+    },
+    // A refetch replaced every message.
+    touchAll() {
+      epoch += 1
+    },
+    isUntouched(mark: { key: string; version: number; epoch: number }) {
+      return (
+        mark.epoch === epoch && (versions.get(mark.key) ?? 0) === mark.version
+      )
+    },
+  }
+}
+
+// A refused tap whose reaction the server has rewritten since: the count is
+// the server's, only the person's own mark is still the guess.
+export function setOwnReaction(
+  message: Message,
+  messageId: string,
+  emoji: string,
+  me: { id: string; name: string } | undefined,
+  reacted: boolean
+): Message {
+  if (message.id !== messageId) return message
+  const reactions = message.reactions ?? []
+  if (!reactions.some((reaction) => reaction.emoji === emoji)) return message
+  return {
+    ...message,
+    reactions: reactions.map((reaction) => {
+      if (reaction.emoji !== emoji) return reaction
+      const others = (reaction.reactors ?? []).filter(
+        (reactor) => reactor.id !== me?.id
+      )
+      return {
+        ...reaction,
+        reactedByCurrentUser: reacted,
+        reactors:
+          reacted && me ? [...others, { id: me.id, name: me.name }] : others,
+      }
+    }),
+  }
 }
 
 // The person's own reaction, shown the moment they tap; the server's answer

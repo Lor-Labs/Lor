@@ -53,12 +53,14 @@ export function LoopStatusChip({ status }: { status: ChannelLoop["status"] }) {
 }
 
 // The row or card already holds the loop: its page opens on it, with no
-// loading screen, and refreshes behind.
+// loading screen. Seeded only when nothing is cached, and stale at once, so
+// the page still fetches the loop's current state.
 export function openLoop(loop: ChannelLoop) {
-  queryClient.setQueryData<ChannelLoop | null>(
-    loopKey(loop.id),
-    (current) => current ?? loop
-  )
+  if (queryClient.getQueryData(loopKey(loop.id)) === undefined) {
+    queryClient.setQueryData<ChannelLoop | null>(loopKey(loop.id), loop, {
+      updatedAt: 0,
+    })
+  }
   router.push({
     pathname: "/loop/[loopId]",
     params: { loopId: loop.id },

@@ -44,7 +44,9 @@ export function UserProfileSheet({
 
   const query = useQuery({
     queryKey: ["user-profile", userId],
-    enabled: Boolean(userId),
+    // Off once dismissed: the sheet keeps showing the profile while it
+    // slides shut, without fetching it again.
+    enabled: Boolean(openUser && userId),
     queryFn: async () => {
       if (!userId) throw new Error("Could not load this profile")
       const response = await api.v1.users[":userId"].$get({
@@ -66,10 +68,12 @@ export function UserProfileSheet({
   const subtitle = user?.detail || "Member"
   const mentionLabel = displayName.trim() || "member"
 
+  // Actions act on the open profile only: a tap while the sheet slides
+  // shut does nothing.
   const mention = () => {
-    if (!(user && onMention)) return
+    if (!(openUser && onMention)) return
     triggerHaptic("soft")
-    onMention({ id: user.id, label: mentionLabel })
+    onMention({ id: openUser.id, label: mentionLabel })
   }
 
   return (
@@ -138,8 +142,9 @@ export function UserProfileSheet({
                       icon={Message01Icon}
                       label="Message"
                       onPress={() => {
+                        if (!openUser) return
                         triggerHaptic("soft")
-                        onMessage(user)
+                        onMessage(openUser)
                       }}
                       tint={accent}
                     />

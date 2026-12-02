@@ -13,6 +13,7 @@ export function ScreenHeader({
   subtitle,
   onBack,
   onBackPress,
+  isBackDisabled = false,
   right,
 }: {
   title: string
@@ -21,6 +22,8 @@ export function ScreenHeader({
   onBack?: () => void
   // Takes over the back button: a form that asks before discarding edits.
   onBackPress?: () => void
+  // Shown disabled while a save runs and back would be ignored.
+  isBackDisabled?: boolean
   right?: ReactNode
 }) {
   const foreground = useThemeColor("foreground")
@@ -32,7 +35,12 @@ export function ScreenHeader({
   }
   return (
     <View className="min-h-[60px] flex-row items-center gap-two border-b border-separator px-three">
-      <IconButton accessibilityLabel="Back" onPress={goBack} variant="ghost">
+      <IconButton
+        accessibilityLabel="Back"
+        isDisabled={isBackDisabled}
+        onPress={goBack}
+        variant="ghost"
+      >
         <SymbolView
           name={{
             ios: "chevron.left",

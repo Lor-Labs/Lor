@@ -212,6 +212,7 @@ function WorkspaceSettingsForm({
   return (
     <Screen className="bg-background" edges={["top", "bottom"]}>
       <ScreenHeader
+        isBackDisabled={isSaving}
         onBackPress={goBack}
         right={
           <Button isDisabled={!canSave} onPress={() => void save()} size="sm">
