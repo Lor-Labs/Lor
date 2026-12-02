@@ -18,6 +18,7 @@ import { useUnread } from "@/context/unread-context"
 import { agentCreature, useAgentsById } from "@/hooks/use-agents"
 import { mutedUntilLabel, useChannelMutes } from "@/hooks/use-channel-mutes"
 import type { Chat } from "@/hooks/use-chats"
+import { useLastShown } from "@/hooks/use-last-shown"
 import { openExternalUrl } from "@/lib/open-url"
 
 // A chat's actions, from a long press on its row: what the web's right
@@ -46,8 +47,11 @@ export function ChatActionsSheet({
   const { promptMute, muteSheet } = useMutePrompt()
   const { getUnreadCount, getMentionCount, markChannelRead } = useUnread()
   const close = () => onOpenChange(false)
+  const isOpen = chat !== null
+  const shown = useLastShown(chat)
 
   const body = (() => {
+    const chat = shown
     if (!chat) return null
     const name = chat.name ?? "Chat"
     const agents = chat.agentIds.flatMap((id) => agentsById.get(id) ?? [])
@@ -160,7 +164,7 @@ export function ChatActionsSheet({
 
   return (
     <>
-      <BottomSheet isOpen={chat !== null} onOpenChange={onOpenChange}>
+      <BottomSheet isOpen={isOpen} onOpenChange={onOpenChange}>
         <BottomSheet.Portal unstable_accessibilityContainerViewIsModal>
           <BottomSheet.Overlay className="bg-neutral-950/50" />
           <BottomSheet.Content>

@@ -22,7 +22,7 @@ import Svg, {
   Stop,
 } from "react-native-svg"
 import { useWorkspace } from "@/context/workspace-context"
-import { useChats } from "@/hooks/use-chats"
+import { useHomeReady } from "@/hooks/use-home-ready"
 import {
   HUDDLE_BODY as BODY,
   HUDDLE_EYE as EYE,
@@ -187,15 +187,21 @@ function HuddleGuy({
 }
 
 // Mounted inside the workspace provider: it stays up until the animation is
-// over and the home screen's chat list has loaded, so the app appears
-// filled in rather than loading.
+// over and everything the home list draws has loaded (useHomeReady), so the
+// app appears filled in rather than loading and shifting.
 export function AnimatedSplashOverlay() {
+  // Gone for good once it has lifted, and its readiness queries with it.
+  const [done, setDone] = useState(false)
+  if (done) return null
+  return <SplashUntilReady onDone={() => setDone(true)} />
+}
+
+function SplashUntilReady({ onDone }: { onDone: () => void }) {
   const scheme = useColorScheme()
   const reduced = useReducedMotion()
   const { workspace, isLoading } = useWorkspace()
-  // The same query the chat list reads, so this is its first fetch.
-  const chats = useChats(workspace?.slug)
-  const loaded = !isLoading && (!workspace || !chats.isPending)
+  const homeReady = useHomeReady(workspace)
+  const loaded = !isLoading && homeReady
   const [played, setPlayed] = useState(false)
   const [late, setLate] = useState(false)
 
@@ -212,7 +218,10 @@ export function AnimatedSplashOverlay() {
     }
   }, [reduced])
 
-  if (played && (loaded || late)) return null
+  const lifted = played && (loaded || late)
+  useEffect(() => {
+    if (lifted) onDone()
+  }, [lifted, onDone])
 
   return (
     <Animated.View

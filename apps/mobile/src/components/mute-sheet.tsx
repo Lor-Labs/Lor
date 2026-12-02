@@ -9,6 +9,7 @@ import {
   mutedUntilLabel,
   useChannelMutes,
 } from "@/hooks/use-channel-mutes"
+import { useLastShown } from "@/hooks/use-last-shown"
 
 type MuteTarget = { channelId: string; channelLabel: string }
 
@@ -25,6 +26,7 @@ const showError = (cause: unknown) => {
 export function useMutePrompt() {
   const { muteChannel, unmuteChannel } = useChannelMutes()
   const [target, setTarget] = useState<MuteTarget | null>(null)
+  const shownTarget = useLastShown(target)
 
   const promptMute = useCallback(
     (options: MuteTarget & { mute: ChannelMute | null }) => {
@@ -67,7 +69,7 @@ export function useMutePrompt() {
           <View className="gap-four pb-six">
             <View className="gap-one px-one">
               <BottomSheet.Title numberOfLines={1}>
-                Mute {target?.channelLabel ?? "chat"}
+                Mute {shownTarget?.channelLabel ?? "chat"}
               </BottomSheet.Title>
               <BottomSheet.Description>
                 You won't get notifications from this chat while it's muted, on

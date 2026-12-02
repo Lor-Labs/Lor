@@ -7,11 +7,13 @@ import { features } from "@repo/utils/features"
 import { useQuery } from "@tanstack/react-query"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import { Avatar } from "@/components/ui/avatar"
 import { triggerHaptic } from "@/components/ui/haptics"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { SectionLabel } from "@/components/ui/section-label"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useLastShown } from "@/hooks/use-last-shown"
 import { api } from "@/lib/api"
 
 export type UserProfileTarget = {
@@ -28,7 +30,7 @@ export function UserProfileSheet({
   onMention,
   onMessage,
   onOpenChange,
-  user,
+  user: openUser,
 }: {
   currentUserId?: string
   onMention?: (mention: { id: string; label: string }) => void
@@ -37,6 +39,7 @@ export function UserProfileSheet({
   user: UserProfileTarget | null
 }) {
   const [accent, background] = useThemeColor(["accent", "background"])
+  const user = useLastShown(openUser)
   const userId = user?.id ?? null
 
   const query = useQuery({
@@ -70,7 +73,7 @@ export function UserProfileSheet({
   }
 
   return (
-    <BottomSheet isOpen={user !== null} onOpenChange={onOpenChange}>
+    <BottomSheet isOpen={openUser !== null} onOpenChange={onOpenChange}>
       <BottomSheet.Portal unstable_accessibilityContainerViewIsModal>
         <BottomSheet.Overlay className="bg-neutral-950/50" />
         <BottomSheet.Content
@@ -163,16 +166,16 @@ export function UserProfileSheet({
                         {error}
                       </Text>
                     </View>
-                    <Pressable
+                    <PressableScale
                       accessibilityLabel="Retry loading profile"
                       accessibilityRole="button"
-                      className="min-h-10 self-start justify-center rounded-lor-sm bg-surface-tertiary px-three active:opacity-70"
+                      className="min-h-10 self-start justify-center rounded-lor-sm bg-surface-tertiary px-three"
                       onPress={() => void refetch()}
                     >
                       <Text className="text-sm font-semibold text-foreground">
                         Try again
                       </Text>
-                    </Pressable>
+                    </PressableScale>
                   </View>
                 ) : profile ? (
                   <>
@@ -225,15 +228,16 @@ function ActionTile({
   tint: string
 }) {
   return (
-    <Pressable
+    <PressableScale
+      hitSlop={0}
       accessibilityLabel={label}
       accessibilityRole="button"
-      className="min-h-20 flex-1 items-center justify-center gap-two rounded-lor-sm bg-surface-secondary px-three py-three active:bg-surface-tertiary"
+      className="min-h-20 flex-1 items-center justify-center gap-two rounded-lor-sm bg-surface-secondary px-three py-three"
       onPress={onPress}
     >
       <HugeiconsIcon color={tint} icon={icon} size={22} />
       <Text className="text-sm font-semibold text-foreground">{label}</Text>
-    </Pressable>
+    </PressableScale>
   )
 }
 

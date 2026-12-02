@@ -10,8 +10,9 @@ import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
 import { useState } from "react"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
+import { PressableRow } from "@/components/ui/pressable-row"
 
 export type PickerOption = {
   value: string
@@ -137,10 +138,11 @@ export function PickerSheet({
                     {option.section}
                   </Text>
                 ) : null}
-                <Pressable
+                <PressableRow
+                  highlightClassName="rounded-lor-sm"
                   accessibilityRole="button"
                   accessibilityState={{ selected: option.value === selected }}
-                  className="min-h-12 flex-row items-center gap-two rounded-lor-sm px-three py-two active:bg-surface-secondary"
+                  className="min-h-12 flex-row items-center gap-two rounded-lor-sm px-three py-two"
                   onPress={() => {
                     onPick(option.value)
                     changeQuery("")
@@ -168,13 +170,14 @@ export function PickerSheet({
                   {option.value === selected ? (
                     <HugeiconsIcon color={accent} icon={Tick02Icon} size={18} />
                   ) : null}
-                </Pressable>
+                </PressableRow>
               </View>
             ))}
             {create && createLabel ? (
-              <Pressable
+              <PressableRow
+                highlightClassName="rounded-lor-sm"
                 accessibilityRole="button"
-                className="min-h-12 flex-row items-center gap-two rounded-lor-sm px-three py-two active:bg-surface-secondary"
+                className="min-h-12 flex-row items-center gap-two rounded-lor-sm px-three py-two"
                 onPress={() => {
                   create.onCreate(typed)
                   changeQuery("")
@@ -187,7 +190,7 @@ export function PickerSheet({
                 >
                   {createLabel}
                 </Text>
-              </Pressable>
+              </PressableRow>
             ) : null}
           </BottomSheetScrollView>
         </BottomSheet.Content>

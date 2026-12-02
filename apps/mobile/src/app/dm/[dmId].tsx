@@ -17,12 +17,16 @@ import {
   type MessageComposerMentionHandle,
 } from "@/components/message-composer"
 import { MessageList } from "@/components/message-list"
-import { TypingIndicator } from "@/components/typing-indicator"
+import { useTypingLine } from "@/components/typing-indicator"
 import { IconButton } from "@/components/ui/icon-button"
 import { Screen } from "@/components/ui/screen"
 import { StatePanel } from "@/components/ui/state-panel"
 import { UserProfileSheet } from "@/components/user-profile-sheet"
-import { useSocket, useSocketConnected } from "@/context/socket-context"
+import {
+  useConnectionLost,
+  useSocket,
+  useSocketConnected,
+} from "@/context/socket-context"
 import { useAutoMarkRead } from "@/hooks/use-auto-mark-read"
 import { useChannelMessages } from "@/hooks/use-channel-messages"
 import { useDM } from "@/hooks/use-dms"
@@ -48,6 +52,7 @@ function EnabledDMScreen() {
   const foreground = useThemeColor("foreground")
   const socket = useSocket()
   const isSocketConnected = useSocketConnected()
+  const connectionLost = useConnectionLost()
   const { dmId, focusMessageId } = useLocalSearchParams<{
     dmId: string
     focusMessageId?: string
@@ -66,6 +71,7 @@ function EnabledDMScreen() {
     channelId: dmId ?? "",
     currentUserId: session?.user.id,
   })
+  const typingLine = useTypingLine(typingUsers)
   const mentionCandidates = useMemo(
     () => dmState.dm?.members.map(dmMemberToMentionCandidate) ?? [],
     [dmState.dm]
@@ -224,7 +230,7 @@ function EnabledDMScreen() {
             className="text-xs font-medium leading-4 text-muted"
             numberOfLines={1}
           >
-            {isSocketConnected ? subtitle : "Reconnecting"}
+            {connectionLost ? "Reconnecting…" : (typingLine ?? subtitle)}
           </Text>
         </View>
       </View>
@@ -293,7 +299,6 @@ function EnabledDMScreen() {
             replyingToId={replyingTo?.id}
           />
         )}
-        typingIndicator={<TypingIndicator users={typingUsers} />}
       />
       <UserProfileSheet
         currentUserId={session?.user.id}

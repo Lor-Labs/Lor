@@ -12,17 +12,21 @@ export function ScreenHeader({
   title,
   subtitle,
   onBack,
+  onBackPress,
   right,
 }: {
   title: string
   subtitle?: string
   // Where back goes when there is no screen to return to (a deep link).
   onBack?: () => void
+  // Takes over the back button: a form that asks before discarding edits.
+  onBackPress?: () => void
   right?: ReactNode
 }) {
   const foreground = useThemeColor("foreground")
   const goBack = () => {
-    if (router.canGoBack()) router.back()
+    if (onBackPress) onBackPress()
+    else if (router.canGoBack()) router.back()
     else if (onBack) onBack()
     else router.replace("/")
   }

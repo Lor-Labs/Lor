@@ -13,7 +13,12 @@ export type ChatAvatarPerson = {
   avatarColor: string | null
 }
 
-export type ChatAvatarAgent = { id: string; creature: FaceRef }
+export type ChatAvatarAgent = {
+  id: string
+  creature: FaceRef
+  // Its face moves while its turn runs (a chat's header, never a list row).
+  working?: boolean
+}
 
 // Where the faces of a chat sit inside its round avatar, by how many show.
 // Laid out for a 44pt circle and scaled to the size asked for. As web's
@@ -100,7 +105,8 @@ export function ChatAvatar({
               <AgentCreature
                 creature={face.agent.creature}
                 size={spot.size}
-                still
+                state={face.agent.working ? "working" : "idle"}
+                still={!face.agent.working}
               />
             ) : (
               <Avatar

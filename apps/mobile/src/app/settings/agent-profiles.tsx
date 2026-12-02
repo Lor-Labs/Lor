@@ -14,7 +14,6 @@ import {
 } from "@repo/db/schema"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { router } from "expo-router"
-import { SymbolView } from "expo-symbols"
 import { useThemeColor } from "heroui-native/hooks"
 import { Input } from "heroui-native/input"
 import { useToast } from "heroui-native/toast"
@@ -25,6 +24,7 @@ import { ProfileToolAccessEditor } from "@/components/profile-tool-access-editor
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Screen } from "@/components/ui/screen"
+import { ScreenHeader } from "@/components/ui/screen-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { StatePanel } from "@/components/ui/state-panel"
 import { useWorkspace } from "@/context/workspace-context"
@@ -233,31 +233,14 @@ export default function AgentProfilesScreen() {
 
   return (
     <Screen className="bg-background" edges={["top", "bottom"]}>
-      <View className="min-h-[60px] flex-row items-center gap-two border-b border-separator px-three">
-        <IconButton
-          accessibilityLabel="Back"
-          isDisabled={save.isPending}
-          onPress={() => {
-            if (save.isPending) return
-            if (editingId !== null) confirmDiscard(() => router.back())
-            else router.back()
-          }}
-          variant="ghost"
-        >
-          <SymbolView
-            name={{
-              ios: "chevron.left",
-              android: "arrow_back",
-              web: "arrow_back",
-            }}
-            size={21}
-            tintColor={foreground}
-          />
-        </IconButton>
-        <Text className="flex-1 text-[17px] font-bold text-foreground">
-          Agent Profiles
-        </Text>
-      </View>
+      <ScreenHeader
+        onBackPress={() => {
+          if (save.isPending) return
+          if (editingId !== null) confirmDiscard(() => router.back())
+          else router.back()
+        }}
+        title="Agent Profiles"
+      />
 
       <KeyboardAwareScrollView
         bottomOffset={24}

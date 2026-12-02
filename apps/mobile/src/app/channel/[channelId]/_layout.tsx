@@ -1,8 +1,7 @@
 import { isChannelFeatureEnabled } from "@repo/utils/features"
-import { Redirect, Slot, useLocalSearchParams } from "expo-router"
-import { Spinner } from "heroui-native/spinner"
-import { View } from "react-native"
+import { Redirect, Stack, useLocalSearchParams } from "expo-router"
 import { Screen } from "@/components/ui/screen"
+import { ScreenHeader } from "@/components/ui/screen-header"
 import { StatePanel } from "@/components/ui/state-panel"
 import { useWorkspace } from "@/context/workspace-context"
 import { ChannelAgentProvider } from "@/hooks/use-channel-agent"
@@ -22,17 +21,20 @@ export default function ChannelLayout() {
     channelId: channelId ?? "",
   })
 
+  // A chat not loaded ahead (a notification tap, a cold start): its bar with
+  // the way back is there at once, not a spinner on a bare screen.
   if (isLoading || loadingChannel) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <Spinner />
-      </View>
+      <Screen className="bg-background" edges={["top", "bottom"]}>
+        <ScreenHeader title="" />
+      </Screen>
     )
   }
   if (!workspace) return <Redirect href="/" />
   if (error) {
     return (
       <Screen className="bg-background" edges={["top", "bottom"]}>
+        <ScreenHeader title="" />
         <StatePanel
           title="Channel unavailable"
           detail={error}
@@ -45,7 +47,10 @@ export default function ChannelLayout() {
     return <Redirect href="/" />
   return (
     <ChannelAgentProvider workspaceSlug={workspace.slug} channelId={channel.id}>
-      <Slot />
+      {/* A stack of its own, so a chat's thread, details, pins, sessions and
+          loops push over it and swipe back to it. A Slot swapped them in
+          place: no transition, and the back swipe left the chat for Home. */}
+      <Stack screenOptions={{ headerShown: false }} />
     </ChannelAgentProvider>
   )
 }

@@ -324,6 +324,7 @@ export default function WorkspaceScreen() {
               {canManageWorkspace && workspace.setupPending ? (
                 <View className="px-two">
                   <FinishSetupCard
+                    key={workspace.id}
                     workspaceId={workspace.id}
                     workspaceSlug={workspace.slug}
                   />
@@ -442,7 +443,10 @@ function LoadingScreen() {
         </View>
         <Skeleton className="mt-two h-10 rounded-[12px]" />
       </View>
-      <ChatListSkeleton />
+      {/* The list's own top padding. */}
+      <View className="pt-one">
+        <ChatListSkeleton />
+      </View>
     </Screen>
   )
 }

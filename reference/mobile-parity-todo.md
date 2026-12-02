@@ -5,6 +5,25 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done. Keep this file updated as
 
 Last audited: 2026-10-12 for sessions (the workspace model); other sections as of their own dates. Nothing here gates the TestFlight beta — everything below is deferred post-launch polish.
 
+## Native feel pass (2026-12-02)
+
+A quality pass over how the app loads, moves and answers a touch, not its features. JS only (ships by `eas update`). Type-checked, linted and bundled for iOS; **none of it has run on a device yet**, so the list at the end is owed.
+
+- **Connection.** "Reconnecting" is said only once the socket has been down two seconds (`useConnectionLost`, `context/socket-context.tsx`): every return from the background reopens the socket, and status keyed on the raw state flickered each time. The composer has no banner above the keyboard: its send button shows a spinner while there is something to send and no connection, a send made during a blip waits for the socket, and the field is never made non-editable (on iOS that gave up the keyboard on every send and every drop).
+- **First paint.** The splash lifts once everything the Home list draws has answered (`hooks/use-home-ready.ts`: chats, agents, session rows, unread marks, the setup card's role), up to its 3s cap, so the list no longer fills in and reflows after it shows. The session rows' socket fetch waits for the connection instead of failing into a retry delay. The theme preference, the setup card's hidden flag and a chat's or thread's cached messages are read in the first render.
+- **Navigation.** A chat's thread, details, pins, sessions and loops are a native stack over the chat (`app/channel/[channelId]/_layout.tsx`): they push and swipe back to it, where a `Slot` swapped them with no transition and the back swipe left for Home. The navigator's own background is Lor's page colour.
+- **Messages.** A sent message keeps its row when the server's copy replaces it (`messageKey`, `lib/messages.ts`) and is dimmed until then, with no "Sending" line; reactions show at the tap; avatars and message images come from expo-image's cache; who is typing shows in the header line of chats and threads, not on a line above the composer; a tap on the messages puts the keyboard away and a drag pulls it down with the finger (it used to drop on touch start); Reply focuses the field; a session's transcript starts at the top; the list is not pinned to the end while a finger is on it; a refresh keeps earlier pages already scrolled back through.
+- **Touch.** Raw `Pressable`s in the transcript, sheets, menus, settings and sign-in use `PressableRow` / `PressableScale`; sheets keep their content while they close (`hooks/use-last-shown.ts`); settings screens use `ScreenHeader`; sign-in and sign-up scroll clear of the keyboard and chain their fields.
+
+Owed on a device:
+
+- [ ] The keyboard in a chat: tap to dismiss, drag down to pull it, Reply and Edit with it already up (it should stay), and that it stays up through a send.
+- [ ] Back swipe from a thread, details, pins, sessions and loops lands on the chat; a pin's "jump to message" still scrolls the chat to it.
+- [ ] Launch on a slow connection: the splash lifts by 3s and what arrives after it animates in.
+- [ ] Airplane mode in a chat: the header says "Reconnecting…" after two seconds, the send button spins, typing still works.
+- [ ] A new session streaming its first reply (top-aligned), and scrolling up while it streams.
+- [ ] Not done, need eyes on a phone first: the long-press menu's fixed 54% height (clips "Delete message" on a 6.1-inch screen), one sheet opening after another on a 300ms timer, image viewer gestures (hard stops, no velocity on release), the work log auto-opening and snapping shut while Lor streams, the back swipe skipping the unsaved-changes prompt on settings forms, and whether Home's list should scroll under the tab bar on iOS 26.
+
 ## Sessions (workspace model, mobile shipped 2026-10-12, `reference/workspace-model-runbook.md` Phase F)
 
 The phone matches web's session model: `@Lor` starts a session, Lor works only in sessions, and chat is for people. Built in Steps 20–34 (as-built notes per step in the runbook). Needs a new EAS build (`expo-crypto` is native) and on-device QA.

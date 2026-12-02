@@ -5,21 +5,15 @@ import { timeAgo } from "@repo/utils/date"
 import { router, useLocalSearchParams } from "expo-router"
 import { SymbolView } from "expo-symbols"
 import { useThemeColor } from "heroui-native/hooks"
-import { Spinner } from "heroui-native/spinner"
 import { useState } from "react"
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Pressable,
-  Text,
-  View,
-} from "react-native"
+import { ActivityIndicator, Alert, FlatList, Text, View } from "react-native"
 import { confirmArchiveSession } from "@/components/session-sheet"
 import { Avatar } from "@/components/ui/avatar"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { IconButton } from "@/components/ui/icon-button"
+import { PressableRow } from "@/components/ui/pressable-row"
 import { Screen } from "@/components/ui/screen"
+import { Skeleton } from "@/components/ui/skeleton"
 import { StatePanel } from "@/components/ui/state-panel"
 import { Tabs } from "@/components/ui/tabs"
 import { useWorkspace } from "@/context/workspace-context"
@@ -107,8 +101,22 @@ export default function ChannelSessionsScreen() {
         </Tabs>
       </View>
       {sessions.isPending ? (
-        <View className="flex-1 items-center justify-center">
-          <Spinner accessibilityLabel="Loading sessions" />
+        // The rows' own shape while they load, not a spinner mid-screen.
+        <View accessibilityLabel="Loading sessions" className="p-two">
+          {[0, 1, 2, 3, 4].map((row) => (
+            <View
+              className="min-h-14 flex-row items-center gap-three px-two py-two"
+              key={row}
+            >
+              <Skeleton className="size-7 rounded-full" />
+              <View className="flex-1 gap-two">
+                <Skeleton
+                  className={`${row % 2 ? "w-[46%]" : "w-[62%]"} h-3 rounded-full`}
+                />
+                <Skeleton className="h-2.5 w-[30%] rounded-full" />
+              </View>
+            </View>
+          ))}
         </View>
       ) : sessions.isError ? (
         <StatePanel
@@ -179,13 +187,14 @@ function SessionListRow({
   }
 
   return (
-    <Pressable
+    <PressableRow
+      highlightClassName="rounded-lor-sm"
       accessibilityActions={[
         { label: archived ? "Unarchive" : "Archive", name: "archive" },
       ]}
       accessibilityLabel={`${session.title}, ${byline}, ${when}${session.running ? ", Lor is working" : ""}`}
       accessibilityRole="button"
-      className="min-h-14 flex-row items-center gap-three rounded-lor-sm px-two py-two active:bg-surface-secondary"
+      className="min-h-14 flex-row items-center gap-three rounded-lor-sm px-two py-two"
       delayLongPress={350}
       onAccessibilityAction={() =>
         archived
@@ -246,6 +255,6 @@ function SessionListRow({
           style={{ transform: [{ scale: 0.6 }] }}
         />
       ) : null}
-    </Pressable>
+    </PressableRow>
   )
 }

@@ -4,9 +4,10 @@ import { formatDateTime } from "@repo/utils/date"
 import { router } from "expo-router"
 import { useThemeColor } from "heroui-native/hooks"
 import { useState } from "react"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import { MessageContent } from "@/components/message-content"
 import { Avatar } from "@/components/ui/avatar"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import type { Message } from "@/lib/api-types"
 
 type Forwarded = NonNullable<Message["forwarded"]>
@@ -89,22 +90,24 @@ export function ForwardedMessageCard({
         </View>
       </View>
       {canExpand ? (
-        <Pressable
+        <PressableScale
+          feedback="dim"
           accessibilityRole="button"
-          className="mt-one self-start active:opacity-60"
+          className="mt-one self-start"
           hitSlop={8}
           onPress={() => setExpanded((current) => !current)}
         >
           <Text className="text-xs text-muted">
             {expanded ? "Show less" : "Show more"}
           </Text>
-        </Pressable>
+        </PressableScale>
       ) : null}
       {preview ? null : (
-        <Pressable
+        <PressableScale
+          feedback="dim"
           accessibilityHint="Opens the original message"
           accessibilityRole="button"
-          className="mt-[6px] min-h-7 flex-row items-center gap-one self-start active:opacity-60"
+          className="mt-[6px] min-h-7 flex-row items-center gap-one self-start"
           onPress={openSource}
         >
           <Text className="shrink text-xs text-muted" numberOfLines={1}>
@@ -114,7 +117,7 @@ export function ForwardedMessageCard({
           <Text className="text-xs text-muted">
             {formatDateTime(forwarded.createdAt)}
           </Text>
-        </Pressable>
+        </PressableScale>
       )}
     </View>
   )

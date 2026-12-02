@@ -4,8 +4,9 @@ import { SymbolView } from "expo-symbols"
 import { type ComponentProps, type ReactNode, useState } from "react"
 import { Alert, Pressable, ScrollView, Text, View } from "react-native"
 import { Avatar } from "@/components/ui/avatar"
+import { PressableRow } from "@/components/ui/pressable-row"
 import { Screen } from "@/components/ui/screen"
-import { useSocketConnected } from "@/context/socket-context"
+import { useConnectionLost } from "@/context/socket-context"
 import { useWorkspace } from "@/context/workspace-context"
 import { clearSessionPicks } from "@/hooks/use-agent-models"
 import { useTheme } from "@/hooks/use-theme"
@@ -31,10 +32,11 @@ function SettingsRow({
 }) {
   const theme = useTheme()
   return (
-    <Pressable
+    <PressableRow
+      highlightClassName="rounded-none"
       accessibilityLabel={label}
       accessibilityRole="button"
-      className="min-h-[52px] flex-row items-center gap-three px-four active:bg-surface-secondary"
+      className="min-h-[52px] flex-row items-center gap-three px-four"
       onPress={onPress}
     >
       <View className="size-8 items-center justify-center rounded-lor-sm bg-surface-secondary">
@@ -67,7 +69,7 @@ function SettingsRow({
           tintColor={theme.textTertiary}
         />
       ) : null}
-    </Pressable>
+    </PressableRow>
   )
 }
 
@@ -86,7 +88,7 @@ function RowSeparator() {
 export default function YouScreen() {
   const { data: session } = authClient.useSession()
   const { avatarColor } = useWorkspace()
-  const isConnected = useSocketConnected()
+  const isConnected = !useConnectionLost()
   const [isSigningOut, setIsSigningOut] = useState(false)
 
   const user = session?.user

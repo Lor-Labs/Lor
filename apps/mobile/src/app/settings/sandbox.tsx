@@ -1,13 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { router } from "expo-router"
-import { SymbolView } from "expo-symbols"
-import { useThemeColor } from "heroui-native/hooks"
 import { Radio } from "heroui-native/radio"
 import { useToast } from "heroui-native/toast"
 import { ScrollView, Text, View } from "react-native"
-import { IconButton } from "@/components/ui/icon-button"
 import { RadioGroup } from "@/components/ui/radio-group"
 import { Screen } from "@/components/ui/screen"
+import { ScreenHeader } from "@/components/ui/screen-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { StatePanel } from "@/components/ui/state-panel"
 import { api } from "@/lib/api"
@@ -34,7 +31,6 @@ const SANDBOX_MODE_OPTIONS = [
 ] as const
 
 export default function SandboxSettingsScreen() {
-  const foreground = useThemeColor("foreground")
   const { toast } = useToast()
   const queryClient = useQueryClient()
   const settingsQuery = useQuery({
@@ -78,26 +74,7 @@ export default function SandboxSettingsScreen() {
 
   return (
     <Screen className="bg-background" edges={["top", "bottom"]}>
-      <View className="min-h-[60px] flex-row items-center gap-two border-b border-separator px-three">
-        <IconButton
-          accessibilityLabel="Back"
-          onPress={() => router.back()}
-          variant="ghost"
-        >
-          <SymbolView
-            name={{
-              ios: "chevron.left",
-              android: "arrow_back",
-              web: "arrow_back",
-            }}
-            size={21}
-            tintColor={foreground}
-          />
-        </IconButton>
-        <Text className="flex-1 text-[17px] font-bold text-foreground">
-          Sandbox
-        </Text>
-      </View>
+      <ScreenHeader title="Sandbox" />
 
       <ScrollView
         className="flex-1"

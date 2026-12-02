@@ -27,13 +27,15 @@ import { router } from "expo-router"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { type ReactNode, useMemo, useState } from "react"
-import { Alert, Pressable, Text, View } from "react-native"
+import { Alert, Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
 import { FileChip } from "@/components/file-chip"
 import { TaskDetail, taskLine } from "@/components/lor-tool-trail"
 import { PlanStepList } from "@/components/plan-ui"
 import { Button } from "@/components/ui/button"
 import { triggerHaptic } from "@/components/ui/haptics"
+import { PressableRow } from "@/components/ui/pressable-row"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { useWorkspace } from "@/context/workspace-context"
 import {
   useAgentSession,
@@ -473,11 +475,12 @@ function AgentTaskCard({ task }: { task: SessionTask<LorToolCall> }) {
   const latest = steps.at(-1)
   return (
     <View className="rounded-lor-sm bg-surface-secondary">
-      <Pressable
+      <PressableRow
+        highlightClassName="rounded-lor-sm"
         accessibilityLabel={taskTitle(call)}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        className="min-h-14 flex-row items-center gap-three px-three py-two active:opacity-60"
+        className="min-h-14 flex-row items-center gap-three px-three py-two"
         onPress={() => setOpen((current) => !current)}
       >
         <HugeiconsIcon
@@ -507,7 +510,7 @@ function AgentTaskCard({ task }: { task: SessionTask<LorToolCall> }) {
           size={13}
           style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}
         />
-      </Pressable>
+      </PressableRow>
       {open ? (
         <View className="border-t border-border px-three py-two">
           <TaskDetail live={live} steps={steps} toolCall={call} />
@@ -533,10 +536,11 @@ function ContextRow({
 }) {
   const muted = useThemeColor("muted")
   return (
-    <Pressable
+    <PressableScale
+      feedback="dim"
       accessibilityHint="Opens the messages the session started from"
       accessibilityRole="link"
-      className="min-h-9 flex-row items-center gap-one self-start rounded-lor-sm active:opacity-60"
+      className="min-h-9 flex-row items-center gap-one self-start rounded-lor-sm"
       onPress={onPress}
     >
       <HugeiconsIcon color={muted} icon={HashtagIcon} size={14} />
@@ -544,7 +548,7 @@ function ContextRow({
       <Text className="text-xs text-muted">
         {count} {count === 1 ? "message" : "messages"}
       </Text>
-    </Pressable>
+    </PressableScale>
   )
 }
 
@@ -560,9 +564,10 @@ function SourceRow({
 }) {
   const muted = useThemeColor("muted")
   return (
-    <Pressable
+    <PressableScale
+      feedback="dim"
       accessibilityRole="link"
-      className="min-h-9 flex-row items-center gap-one self-start rounded-lor-sm active:opacity-60"
+      className="min-h-9 flex-row items-center gap-one self-start rounded-lor-sm"
       onPress={onPress}
     >
       <HugeiconsIcon
@@ -576,7 +581,7 @@ function SourceRow({
       <Text className="shrink text-sm text-foreground" numberOfLines={1}>
         {title}
       </Text>
-    </Pressable>
+    </PressableScale>
   )
 }
 
@@ -593,10 +598,11 @@ function ActionRow({
 }) {
   const foreground = useThemeColor("foreground")
   return (
-    <Pressable
+    <PressableRow
+      highlightClassName="rounded-lor-sm bg-surface-tertiary"
       accessibilityLabel={label}
       accessibilityRole="button"
-      className="min-h-14 flex-row items-center gap-three rounded-lor-sm bg-surface-secondary px-three py-three active:bg-surface-tertiary"
+      className="min-h-14 flex-row items-center gap-three rounded-lor-sm bg-surface-secondary px-three py-three"
       onPress={onPress}
     >
       <View className="size-9 items-center justify-center rounded-lor-sm bg-surface-tertiary">
@@ -610,6 +616,6 @@ function ActionRow({
           {detail}
         </Text>
       </View>
-    </Pressable>
+    </PressableRow>
   )
 }

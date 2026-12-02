@@ -5,9 +5,10 @@ import { HugeiconsIcon } from "@hugeicons/react-native"
 import { useThemeColor } from "heroui-native/hooks"
 import { useToast } from "heroui-native/toast"
 import { useState } from "react"
-import { Pressable, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import { messageDisplayName } from "@/components/message-row"
 import { Avatar } from "@/components/ui/avatar"
+import { PressableScale } from "@/components/ui/pressable-scale"
 import { useSocket } from "@/context/socket-context"
 import { api } from "@/lib/api"
 import type { Message } from "@/lib/api-types"
@@ -207,10 +208,11 @@ function QueueRow({
       {pending === "steer" ? (
         <Text className="text-xs italic text-muted">Stopping Lor…</Text>
       ) : (
-        <Pressable
+        <PressableScale
+          scale={0.95}
           accessibilityHint="Lor stops what it is doing and starts on this"
           accessibilityLabel="Interrupt Lor with this message"
-          className={`min-h-7 flex-row items-center gap-one rounded-lor-sm px-two active:bg-accent-soft ${
+          className={`min-h-7 flex-row items-center gap-one rounded-lor-sm px-two ${
             disabled ? "opacity-40" : ""
           }`}
           disabled={disabled}
@@ -223,12 +225,13 @@ function QueueRow({
             size={12}
           />
           <Text className="text-xs font-medium text-muted">Interrupt</Text>
-        </Pressable>
+        </PressableScale>
       )}
       {isOwn ? (
-        <Pressable
+        <PressableScale
+          scale={0.95}
           accessibilityLabel="Remove from queue"
-          className={`min-h-7 items-center justify-center rounded-lor-sm px-one active:bg-accent-soft ${
+          className={`min-h-7 items-center justify-center rounded-lor-sm px-one ${
             disabled ? "opacity-40" : ""
           }`}
           disabled={disabled}
@@ -236,7 +239,7 @@ function QueueRow({
           onPress={() => void remove()}
         >
           <HugeiconsIcon color={muted} icon={Delete02Icon} size={13} />
-        </Pressable>
+        </PressableScale>
       ) : null}
     </View>
   )
@@ -292,7 +295,8 @@ function QueuedTurn({
           {pending !== "steer" && canSendNow ? (
             <>
               <Text className="text-xs text-muted">·</Text>
-              <Pressable
+              <PressableScale
+                feedback="dim"
                 accessibilityHint="Lor keeps working and reads this at its next step"
                 accessibilityLabel="Send now"
                 accessibilityRole="button"
@@ -301,13 +305,14 @@ function QueuedTurn({
                 onPress={() => void sendNow()}
               >
                 <Text className={action}>Send now</Text>
-              </Pressable>
+              </PressableScale>
             </>
           ) : null}
           {pending === "steer" ? null : (
             <>
               <Text className="text-xs text-muted">·</Text>
-              <Pressable
+              <PressableScale
+                feedback="dim"
                 accessibilityHint="Lor stops what it is doing, with any subagent it started, and starts on this"
                 accessibilityLabel="Interrupt"
                 accessibilityRole="button"
@@ -316,13 +321,14 @@ function QueuedTurn({
                 onPress={() => void steer()}
               >
                 <Text className={action}>Interrupt</Text>
-              </Pressable>
+              </PressableScale>
             </>
           )}
           {isOwn ? (
             <>
               <Text className="text-xs text-muted">·</Text>
-              <Pressable
+              <PressableScale
+                feedback="dim"
                 accessibilityHint={
                   editable
                     ? "Takes it out of the queue and back into your message"
@@ -339,7 +345,7 @@ function QueuedTurn({
                 }
               >
                 <Text className={action}>{editable ? "Edit" : "Remove"}</Text>
-              </Pressable>
+              </PressableScale>
             </>
           ) : null}
         </View>

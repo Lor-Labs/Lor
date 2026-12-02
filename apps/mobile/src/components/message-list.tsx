@@ -24,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { StatePanel } from "@/components/ui/state-panel"
 import { useMessageActionPress } from "@/hooks/use-message-action-press"
 import type { Message } from "@/lib/api-types"
-import { isOptimisticMessage } from "@/lib/messages"
+import { isOptimisticMessage, messageKey } from "@/lib/messages"
 
 export function MessageList({
   avatarColorByUserId,
@@ -100,6 +100,8 @@ export function MessageList({
   const externalFocusRef = useRef<string | null>(null)
   const scrolledJumpTargetRef = useRef<string | null>(null)
   const orderedMessages = useMemo(() => [...messages].reverse(), [messages])
+  const newest = orderedMessages.at(-1)
+  const newestKey = newest ? messageKey(newest) : undefined
   const { handleLongPress, highlightedMessageId } =
     useMessageActionPress(setSelectedMessage)
   const dismissQuestion = useDismissQuestion()
@@ -255,9 +257,9 @@ export function MessageList({
           data={orderedMessages}
           estimatedItemSize={88}
           initialScrollAtEnd
-          keyExtractor={(message) => message.id}
+          keyExtractor={messageKey}
           keyboardProps={keyboardProps}
-          newestItemKey={orderedMessages.at(-1)?.id}
+          newestItemKey={newestKey}
           onFirstVisibleItemChanged={handleFirstVisibleItemChanged}
           onViewableItemsChanged={handleViewableItemsChanged}
           renderItem={({ item, index }) => {

@@ -10,12 +10,15 @@ import type { Message } from "@/lib/api-types"
 import {
   applyReactionUpdate,
   applyThreadSummaryUpdate,
+  carryClientKeys,
   createOptimisticMessage,
   isOptimisticMessage,
   mergeMessages,
   realtimeMessageToMessage,
   removeMessage,
   replaceMessage,
+  replaceOptimisticWith,
+  toggleOwnReaction,
   updateMessageContent,
 } from "@/lib/messages"
 import type { AppSocket } from "@/lib/socket"
@@ -85,8 +88,16 @@ export function useChannelMessages({
   const channelId = source.kind === "channel" ? source.channelId : source.dmId
   useChannelRoom(socket, channelId)
   const queryClient = useQueryClient()
-  const [messages, setMessages] = useState<Message[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  // Seeded from the cached page in the first render, so a chat warmed ahead
+  // (use-prefetch-channels) or visited before opens on its messages. Seeding
+  // in an effect showed the skeleton for a frame at the start of every push.
+  const [messages, setMessages] = useState<Message[]>(
+    () =>
+      (channelId
+        ? queryClient.getQueryData<Message[]>(["messages", channelId])
+        : undefined) ?? []
+  )
+  const [isLoading, setIsLoading] = useState(() => messages.length === 0)
   const [error, setError] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
   const sendingRef = useRef(false)
@@ -141,7 +152,7 @@ export function useChannelMessages({
           // message survives a reconnect reload until its ack resolves.
           setMessages((current) =>
             mergeMessages(
-              payload.data,
+              carryClientKeys(payload.data, current),
               replace ? current.filter(isOptimisticMessage) : current
             )
           )
@@ -210,7 +221,9 @@ export function useChannelMessages({
     ) => {
       if (message.channelId !== channelId || message.threadRootId) return
       const next = realtimeMessageToMessage(message)
-      setMessages((current) => mergeMessages(current, [next]))
+      setMessages((current) =>
+        replaceOptimisticWith(current, message.nonce, next)
+      )
     }
     const updateThreadSummary = (payload: RealtimeMessageThreadUpdated) => {
       if (payload.channelId !== channelId) return
@@ -395,23 +408,37 @@ export function useChannelMessages({
     [socket, currentUser, channelId]
   )
 
+  const myId = currentUser?.id
+  const myName = currentUser?.name
   const toggleReaction = useCallback(
     (messageId: string, emoji: string) => {
       if (!socket?.connected) return
+      // Shown at the tap; the answer sets the true count, a refusal undoes it.
+      const me = myId ? { id: myId, name: myName ?? "" } : undefined
+      const flip = () =>
+        setMessages((current) =>
+          current.map((message) =>
+            toggleOwnReaction(message, messageId, emoji, me)
+          )
+        )
+      flip()
       socket.emit(
         "message:reaction:toggle",
         { channelId, messageId, emoji },
         (result) => {
-          if (!result.ok) return
+          if (!result.ok) {
+            flip()
+            return
+          }
           setMessages((current) =>
             current.map((message) =>
-              applyReactionUpdate(message, result.update, currentUser?.id)
+              applyReactionUpdate(message, result.update, myId)
             )
           )
         }
       )
     },
-    [socket, channelId, currentUser?.id]
+    [socket, channelId, myId, myName]
   )
 
   const editMessage = useCallback(

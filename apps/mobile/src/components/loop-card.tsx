@@ -6,8 +6,9 @@ import { useThemeColor } from "heroui-native/hooks"
 import { Text, View } from "react-native"
 import { Button } from "@/components/ui/button"
 import { PressableScale } from "@/components/ui/pressable-scale"
-import { useActivateLoop, useLoopForCard } from "@/hooks/use-loops"
+import { loopKey, useActivateLoop, useLoopForCard } from "@/hooks/use-loops"
 import type { ChannelLoop, Message } from "@/lib/api-types"
+import { queryClient } from "@/lib/query-client"
 
 // Mirror of web's compact loop pill: icon, name, plain-english schedule,
 // status chip — and drafts activate right from the card in the device
@@ -51,7 +52,13 @@ export function LoopStatusChip({ status }: { status: ChannelLoop["status"] }) {
   )
 }
 
+// The row or card already holds the loop: its page opens on it, with no
+// loading screen, and refreshes behind.
 export function openLoop(loop: ChannelLoop) {
+  queryClient.setQueryData<ChannelLoop | null>(
+    loopKey(loop.id),
+    (current) => current ?? loop
+  )
   router.push({
     pathname: "/loop/[loopId]",
     params: { loopId: loop.id },

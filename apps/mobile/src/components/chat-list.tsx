@@ -747,11 +747,12 @@ function EmptyChatList() {
   )
 }
 
-// The same row heights as the real list, so nothing shifts when chats load.
+// The same offsets and row heights as the real list (its section label,
+// then rows), so nothing shifts when chats load.
 export function ChatListSkeleton() {
   return (
-    <View className="pb-seven pt-two">
-      <View className="min-h-9 justify-center px-three">
+    <View className="pb-seven">
+      <View className="min-h-9 justify-center px-three pt-two">
         <Skeleton className="h-2.5 w-14 rounded-full" />
       </View>
       {[0, 1, 2, 3, 4, 5].map((row) => (
