@@ -271,10 +271,9 @@ export function MessageComposer({
     routing.canSwitch &&
     routing.toLor &&
     hasMessage
-  // A session always shows where the message goes; chat and threads only
-  // once the message mentions @Lor.
-  const showDestination =
-    Boolean(destination) && !isEditing && (isSession || routing.toLor)
+  // Only a session shows where the message goes; in chat a mention speaks
+  // for itself.
+  const showDestination = isSession && !isEditing
   // A command reaches the harness only in a message that goes to Lor.
   const commandMenu =
     !isEditing && isSession && routing.toLor
@@ -821,24 +820,21 @@ export function MessageComposer({
             ) : null}
             {/* Where the message goes replaces the shortcuts, under the
                 text so the field never moves. */}
-            {showDestination && destination ? (
+            {showDestination ? (
               <Animated.View
                 className="min-w-0 flex-1 flex-row items-center gap-one"
                 entering={toolbarSwapIn}
                 exiting={toolbarSwapOut}
                 key="destination"
               >
-                {isSession ? (
-                  <ComposerShortcut
-                    accessibilityLabel="Mention someone"
-                    color={muted}
-                    icon={AtSignIcon}
-                    onPress={startMention}
-                  />
-                ) : null}
+                <ComposerShortcut
+                  accessibilityLabel="Mention someone"
+                  color={muted}
+                  icon={AtSignIcon}
+                  onPress={startMention}
+                />
                 {/* Starts a command: the menu opens on the "/" it types. */}
-                {isSession &&
-                routing.toLor &&
+                {routing.toLor &&
                 !hasMessage &&
                 (harnessCommands?.slash.length ?? 0) > 0 ? (
                   <ComposerShortcut
@@ -849,7 +845,6 @@ export function MessageComposer({
                   />
                 ) : null}
                 <DestinationBar
-                  destination={destination}
                   onSwitch={
                     routing.canSwitch
                       ? () => {
