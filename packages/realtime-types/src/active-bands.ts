@@ -1,6 +1,6 @@
-import type { SidebarSession } from "@repo/realtime-types"
+import type { SidebarSession } from "./events"
 
-// The sidebar's Active view (reference/agents-and-chats.md, "All / Active"):
+// Web and mobile's Active view (reference/agents-and-chats.md, "All / Active"):
 // the person's work queue, as items and not chats, in three bands. An item
 // leaves on its own: a need when it is resolved, a working session to review
 // when its run ends, a reviewed one once it is read and has nothing left

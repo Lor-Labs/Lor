@@ -18,7 +18,13 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { authClient } from "@repo/auth/client"
 import { isTauri } from "@repo/auth/tauri-fetch"
 import { LOR_USER_ID } from "@repo/db/constants"
-import { type AgentNeed, isOwnSession } from "@repo/realtime-types"
+import {
+  ACTIVE_BANDS,
+  type ActiveBand,
+  type AgentNeed,
+  isOwnSession,
+  sessionBand,
+} from "@repo/realtime-types"
 import {
   ContextMenu,
   ContextMenuItem,
@@ -58,11 +64,6 @@ import {
   EditChannelDialog,
   type EditChannelTab,
 } from "@/components/sidebar/channel-panel/edit-channel-dialog"
-import {
-  ACTIVE_BANDS,
-  type ActiveBand,
-  sessionBand,
-} from "@/components/sidebar/chat-panel/active-bands"
 import { ChatAvatar } from "@/components/sidebar/chat-panel/chat-avatar"
 import {
   sidebarRowMarkIn,

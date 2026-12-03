@@ -1,3 +1,4 @@
+import DiscordIcon from "@hugeicons/core-free-icons/DiscordIcon"
 import MessageMultiple01Icon from "@hugeicons/core-free-icons/MessageMultiple01Icon"
 import RepeatIcon from "@hugeicons/core-free-icons/RepeatIcon"
 import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon"
@@ -24,6 +25,7 @@ import {
   agentSessionQueryOptions,
   useUpdateAgentSession,
 } from "@/hooks/use-agent-session"
+import { chatTime } from "@/hooks/use-chats"
 import { LIST_REFLOW, ROW_ENTER, ROW_EXIT } from "@/lib/motion"
 
 // Each channel lists at most this many of your sessions; a "N more" row
@@ -210,8 +212,9 @@ function sessionRowLabel(session: SidebarSession) {
   return `Open session ${session.title}${linesLabel}${stateLabel}`
 }
 
-// Your sessions in a channel, under its row: newest activity first, whatever
-// the state.
+export type SessionWhere = { name: string; discord: boolean }
+
+// Sessions under a chat or in Home's own/Active sections, newest first.
 export function ChannelSessionRows({
   channelId,
   sessions,
@@ -219,6 +222,8 @@ export function ChannelSessionRows({
   hint,
   onOpenSession,
   openedSessionId = null,
+  queue = false,
+  where,
 }: {
   // The Home list's own sessions come from several chats, so it passes each
   // row's channel.
@@ -230,6 +235,9 @@ export function ChannelSessionRows({
   onOpenSession?: (sessionId: string) => void
   // The session open on top of the list (useOpenedRow).
   openedSessionId?: string | null
+  // Active lists every session, with its location and last activity.
+  queue?: boolean
+  where?: (session: SidebarSession) => SessionWhere | undefined
 }) {
   const [expanded, setExpanded] = useState(false)
   const ordered = useMemo(
@@ -243,7 +251,7 @@ export function ChannelSessionRows({
   // Rendered while collapsed too, so the rows animate out.
   const visible = collapsed
     ? []
-    : expanded
+    : queue || expanded
       ? ordered
       : ordered.slice(0, SESSION_CAP)
   const hidden = expanded ? [] : ordered.slice(SESSION_CAP)
@@ -266,10 +274,12 @@ export function ChannelSessionRows({
             onOpen={onOpenSession}
             selected={openedSessionId === session.id}
             session={session}
+            timed={queue}
+            where={where?.(session)}
           />
         </Animated.View>
       ))}
-      {!collapsed && ordered.length > SESSION_CAP ? (
+      {!collapsed && !queue && ordered.length > SESSION_CAP ? (
         <Animated.View
           entering={ROW_ENTER}
           exiting={ROW_EXIT}
@@ -325,11 +335,15 @@ function SessionRow({
   onOpen,
   selected,
   session,
+  timed,
+  where,
 }: {
   channelId: string
   onOpen?: (sessionId: string) => void
   selected: boolean
   session: SidebarSession
+  timed: boolean
+  where?: SessionWhere
 }) {
   const actions = useSessionRowActions({
     channelId,
@@ -337,13 +351,24 @@ function SessionRow({
     onOpen: onOpen ? () => onOpen(session.id) : undefined,
   })
   const emphasized = session.state === "unread" || session.state === "needs_you"
+  const muted = useThemeColor("muted")
+  const detailed = Boolean(where) || timed
+  const contextLabel = [
+    where?.name,
+    where?.discord ? "in Discord" : null,
+    timed ? chatTime(session.lastActivityAt) : null,
+  ]
+    .filter(Boolean)
+    .join(", ")
 
   return (
     <PressableRow
       accessibilityActions={[{ label: "Archive", name: "archive" }]}
-      accessibilityLabel={sessionRowLabel(session)}
+      accessibilityLabel={[sessionRowLabel(session), contextLabel]
+        .filter(Boolean)
+        .join(", ")}
       accessibilityRole="button"
-      className="min-h-10 flex-row items-center gap-two pr-two"
+      className={`flex-row items-center gap-two pr-two ${detailed ? "min-h-14 py-two" : "min-h-10"}`}
       delayLongPress={350}
       onAccessibilityAction={actions.archive}
       onLongPress={actions.promptArchive}
@@ -352,14 +377,39 @@ function SessionRow({
       selected={selected}
     >
       <SessionGutter icon={sessionKindIcon(session)} />
-      <Text
-        className={`min-w-0 flex-1 text-[15px] leading-5 ${
-          emphasized ? "font-medium text-foreground" : "text-muted"
-        }`}
-        numberOfLines={1}
-      >
-        <TypewriterText animate={!session.titleEdited} text={session.title} />
-      </Text>
+      <View className="min-w-0 flex-1 gap-px">
+        <Text
+          className={`text-[15px] leading-5 ${
+            emphasized ? "font-medium text-foreground" : "text-muted"
+          }`}
+          numberOfLines={1}
+        >
+          <TypewriterText animate={!session.titleEdited} text={session.title} />
+        </Text>
+        {detailed ? (
+          <View className="flex-row items-center gap-one">
+            {where?.discord ? (
+              <HugeiconsIcon color={muted} icon={DiscordIcon} size={12} />
+            ) : null}
+            {where ? (
+              <Text className="shrink text-xs text-muted" numberOfLines={1}>
+                {where.name}
+              </Text>
+            ) : null}
+            {where && timed ? (
+              <Text className="text-xs text-muted">·</Text>
+            ) : null}
+            {timed ? (
+              <Text
+                className="text-xs text-muted"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {chatTime(session.lastActivityAt)}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
       {session.uncommitted ? <LineCounts {...session.uncommitted} /> : null}
       <SessionStateIndicator state={session.state} />
     </PressableRow>

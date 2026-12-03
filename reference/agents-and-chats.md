@@ -909,8 +909,13 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   filter for archived chats and Discord channels acts on All only and sits
   at the end of the switch's row; in Active, New session takes its place.
   It is not the "Needs you" group removed on 11-26, which sat on top of
-  the chat list and repeated its rows. Web only, no schema or realtime
-  change. Checked in the app with one chat question and one unread
+  the chat list and repeated its rows. Web and mobile share the band rules
+  in `packages/realtime-types/src/active-bands.ts`. Mobile keeps the view in
+  SecureStore, lists every Active session without the three-row cap, and
+  releases the open row when Home regains focus. Its All view also keeps
+  active sessions from hidden chats with their location, and always shows
+  Your sessions with New session. No schema or realtime change.
+  Web was checked in the app with one chat question and one unread
   session; Working, uncommitted lines and Discord sessions were checked
   with sample rows put in the page's cache, not with live runs.
 - **No Hide** (2026-11-30, changing decisions 36 and 52): a person can no
