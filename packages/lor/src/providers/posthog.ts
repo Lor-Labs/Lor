@@ -686,17 +686,20 @@ export async function createPosthogWebhook(
   return { ok: false, status: res.ok ? 0 : res.status }
 }
 
-// Whether Lor's destination is still there and switched on.
+// Whether Lor's destination is still there and switched on; null means the
+// lookup failed, so callers must preserve the existing webhook binding.
 export async function posthogWebhookActive(
   target: WebhookTarget,
   functionId: string
-): Promise<boolean> {
+): Promise<boolean | null> {
   const res = await posthogRest<{ enabled?: unknown; deleted?: unknown }>(
     target.region,
     target.token,
     `/api/projects/${target.projectId}/hog_functions/${encodeURIComponent(functionId)}/`
   )
-  return res.ok && res.data.enabled === true && res.data.deleted !== true
+  if (!res.ok) return res.status === 404 ? false : null
+  if (res.data.deleted === true) return false
+  return typeof res.data.enabled === "boolean" ? res.data.enabled : null
 }
 
 // PostHog deletes functions softly. Best effort: a leftover destination only

@@ -112,8 +112,11 @@ public HTTPS.
 - `external_id` is `<region>-<projectId>-<lorWorkspaceId>`, so one PostHog
   project can be connected to several Lor workspaces.
 - **Reconnect, same project:** the webhook is kept if PostHog says it is
-  still there and on; otherwise a new one is made and the old one removed.
-  The tool selection is kept.
+  still there and on. An inconclusive lookup keeps the existing binding with
+  a warning. A confirmed missing or disabled destination is replaced, and the
+  old one removed only after the replacement is saved. If replacement fails,
+  the reconnect fails and leaves the previous connection intact. The tool
+  selection is kept.
 - **Another project:** the old project's webhook is removed with the old
   token, read before the swap wipes it.
 - **Disconnect** removes the webhook, best effort. It does not revoke the

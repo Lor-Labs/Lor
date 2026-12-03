@@ -2081,13 +2081,17 @@ export const connectPosthog: AppRouteHandler<ConnectPosthogRoute> = async (
   // A destination this connect made, to take back if the save fails.
   let created: string | null = null
   let warning: string | undefined
-  if (
-    same?.webhookId &&
-    same.webhookSecret &&
-    (await posthogWebhookActive(target, same.webhookId))
-  ) {
-    webhook = { id: same.webhookId, secret: same.webhookSecret }
-  } else {
+  if (same?.webhookId && same.webhookSecret) {
+    const active = await posthogWebhookActive(target, same.webhookId)
+    if (active !== false) {
+      webhook = { id: same.webhookId, secret: same.webhookSecret }
+      if (active === null) {
+        warning =
+          "PostHog connected. Lor kept the existing alert webhook, but couldn't verify its status. Reconnect later to check it."
+      }
+    }
+  }
+  if (!webhook) {
     const base = publicApiBase()
     if (!base) {
       warning =
@@ -2111,6 +2115,18 @@ export const connectPosthog: AppRouteHandler<ConnectPosthogRoute> = async (
             : "PostHog connected, without events: PostHog didn't register Lor's alert webhook. Reconnect to try again."
       }
     }
+  }
+
+  // A failed replacement must not discard the previous webhook or its secret.
+  if (!webhook && same?.webhookId && same.webhookSecret) {
+    return c.json(
+      {
+        success: false,
+        message:
+          "Couldn't restore PostHog's alert webhook. Your previous connection was kept. Reconnect to try again.",
+      },
+      HttpStatusCodes.BAD_REQUEST
+    )
   }
 
   const ok = await replaceActiveConnection({
