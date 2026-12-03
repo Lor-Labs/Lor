@@ -348,6 +348,8 @@ export const AgentCreature = memo(function AgentCreature({
                 cx={shape.cx}
                 cy={shape.cy}
                 fill={shape.fill}
+                stroke={shape.stroke}
+                strokeWidth={shape.strokeWidth}
                 key={shape.key}
                 origin={`${shape.cx}, ${shape.cy}`}
                 rotation={shape.tilt}
@@ -355,7 +357,13 @@ export const AgentCreature = memo(function AgentCreature({
                 ry={shape.ry}
               />
             ) : shape.kind === "limb" ? (
-              <G fill={shape.fill} key={shape.key}>
+              <G
+                fill={shape.fill}
+                key={shape.key}
+                stroke={shape.stroke}
+                strokeWidth={shape.strokeWidth}
+                strokeLinejoin="round"
+              >
                 <Circle cx={shape.ax} cy={shape.ay} r={shape.ar} />
                 <Circle cx={shape.bx} cy={shape.by} r={shape.br} />
                 {shape.quad ? <Polygon points={shape.quad} /> : null}
@@ -365,9 +373,9 @@ export const AgentCreature = memo(function AgentCreature({
                 fill={shape.fill}
                 key={shape.key}
                 points={shape.points}
-                stroke={shape.fill}
+                stroke={shape.stroke ?? shape.fill}
                 strokeLinejoin="round"
-                strokeWidth={shape.soft}
+                strokeWidth={shape.soft + (shape.strokeWidth ?? 0)}
               />
             )
           )}

@@ -15,8 +15,8 @@ import type { CreatureId } from "./bestiary"
 //
 // What makes the built-in set read as one: each creature is one saturated
 // colour, with a second tone only where it is what makes the creature (the
-// owl's face discs); nothing is outlined or shaded; the eyes are small and
-// set high.
+// owl's face discs); only pale bodies need an outline to show on light
+// surfaces; the eyes are small and set high.
 //
 // An agent may wear its creature in another colour (LOR-179): `tintFace`
 // swaps the body colour and `FaceRef` is how that pair travels.
@@ -605,7 +605,12 @@ export function faceOf(ref: FaceRef): FaceSpec {
 }
 
 // One part as it is drawn, flat.
-export type FaceShape = { key: number; fill: string } & (
+export type FaceShape = {
+  key: number
+  fill: string
+  stroke?: string
+  strokeWidth?: number
+} & (
   | {
       kind: "ellipse"
       cx: number
@@ -846,7 +851,21 @@ export function faceFrame(face: FaceSpec, pose: FacePose): FaceFrame {
     })
   })
   return {
-    shapes,
+    // Draw every outline behind every fill, so overlapping parts leave
+    // only a silhouette, without seams across the ghost's hem.
+    shapes:
+      luminance(face.color) > 0.7
+        ? [
+            ...shapes.map((shape) => ({
+              ...shape,
+              key: -shape.key - 1,
+              fill: "#8b849b",
+              stroke: "#8b849b",
+              strokeWidth: 0.8,
+            })),
+            ...shapes,
+          ]
+        : shapes,
     eyes,
     eyeFill: face.eyes.color ?? (face.eyes.dark ? DARK_EYE : LIGHT_EYE),
   }
@@ -877,20 +896,25 @@ export function faceSvg(
   const frame = faceFrame(face, options.pose ?? restPose(face))
   const shapes = frame.shapes
     .map((shape) => {
+      const stroke = attrs({
+        stroke: shape.stroke,
+        "stroke-width": shape.strokeWidth,
+        "stroke-linejoin": shape.stroke ? "round" : undefined,
+      })
       if (shape.kind === "ellipse") {
         const { cx, cy, rx, ry, tilt, fill } = shape
-        return `<ellipse${attrs({ cx, cy, rx, ry, fill, transform: `rotate(${tilt} ${cx} ${cy})` })}/>`
+        return `<ellipse${attrs({ cx, cy, rx, ry, fill, transform: `rotate(${tilt} ${cx} ${cy})` })}${stroke}/>`
       }
       if (shape.kind === "limb") {
         const { ax, ay, ar, bx, by, br, quad, fill } = shape
         return (
-          `<g fill="${fill}"><circle${attrs({ cx: ax, cy: ay, r: ar })}/>` +
+          `<g fill="${fill}"${stroke}><circle${attrs({ cx: ax, cy: ay, r: ar })}/>` +
           `<circle${attrs({ cx: bx, cy: by, r: br })}/>` +
           `${quad ? `<polygon points="${quad}"/>` : ""}</g>`
         )
       }
       const { points, fill, soft } = shape
-      return `<polygon${attrs({ points, fill, stroke: fill, "stroke-width": soft, "stroke-linejoin": "round" })}/>`
+      return `<polygon${attrs({ points, fill, stroke: shape.stroke ?? fill, "stroke-width": soft + (shape.strokeWidth ?? 0), "stroke-linejoin": "round" })}/>`
     })
     .join("")
   const eyes = frame.eyes
