@@ -177,7 +177,8 @@ function ChatListSkeleton() {
   )
 }
 
-// All or Active, at the top of the list.
+// All or Active, at the top of the list. The pressed pill slides between
+// them (layoutId, inside the list's LayoutGroup).
 function ViewChip({
   pressed,
   onClick,
@@ -187,14 +188,26 @@ function ViewChip({
   onClick: () => void
   children: ReactNode
 }) {
+  const reduced = useReducedMotion()
   return (
     <button
       type="button"
       aria-pressed={pressed}
       onClick={onClick}
-      className="relative flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-[12px] text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-y-1.5 after:inset-x-0 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97] aria-pressed:bg-foreground/[0.09] aria-pressed:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100"
+      className="relative flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-[12px] text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-y-1.5 after:inset-x-0 not-aria-pressed:hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97] aria-pressed:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100"
     >
-      {children}
+      {pressed && (
+        <motion.span
+          layoutId="view-chip-pill"
+          transition={
+            reduced
+              ? { duration: 0 }
+              : { type: "spring", bounce: 0, duration: 0.3 }
+          }
+          className="absolute inset-0 rounded-full bg-foreground/[0.09]"
+        />
+      )}
+      <span className="relative flex items-center gap-1.5">{children}</span>
     </button>
   )
 }
