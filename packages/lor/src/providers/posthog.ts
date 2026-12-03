@@ -143,7 +143,8 @@ function pkceVerifier(state: string): string {
 
 // Dynamic client registration (RFC 7591): a public client, so PKCE is its
 // only proof. Each connect registers its own; the id is kept with the
-// connection because refreshes need it.
+// connection because refreshes need it. logo_uri brands PostHog's consent
+// screen; PostHog drops a non-HTTPS one (local dev) without failing.
 export async function registerPosthogClient(
   redirectUri: string
 ): Promise<string | null> {
@@ -153,6 +154,7 @@ export async function registerPosthogClient(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         client_name: "Lor",
+        logo_uri: `${env.APP_BASE_URL}/lor-icon.png`,
         redirect_uris: [redirectUri],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
