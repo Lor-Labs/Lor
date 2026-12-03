@@ -75,6 +75,10 @@ documents, not only its docs pages.
    screen. A grant that covers none or several is refused with a message.
 5. **No app registration and no new env vars:** each connect registers its
    own public OAuth client and keeps the client id with the connection.
+   Branding is the registration's `client_name` and `logo_uri`
+   (`APP_BASE_URL/lor-icon.png`, shown on PostHog's consent screen; dropped
+   unless HTTPS). The "Unverified application" banner stays: only PostHog
+   staff set `is_verified`, and no registered app avoids it.
 6. **Scopes:** every product read scope, the five write scopes the write
    tools need, and `hog_function:write` for the webhook. Never billing, access
    control, members, provider keys, approvals or integrations.
