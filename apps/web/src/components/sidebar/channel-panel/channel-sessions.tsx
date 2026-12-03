@@ -149,6 +149,9 @@ export type SidebarSessionItem = {
   where?: SessionWhere
 }
 
+// The sidebar chat list's glide, shared by its chat and session rows.
+export const LIST_SPRING = { type: "spring", bounce: 0, duration: 0.4 } as const
+
 // Session rows under a chat, or, with `own`, the sidebar's Sessions section:
 // the person's own sessions from every chat, flush with the section label.
 // `queue` is a band of the Active view: flush too, every row listed, each
@@ -221,11 +224,14 @@ export function SessionRows({
         {visible.map((item) => (
           <motion.div
             key={item.session.id}
+            // Glides between the sidebar's All and Active lists, which hold a
+            // session in different sections (LayoutGroup in chat-list.tsx).
+            layoutId={`session-row-${item.session.id}`}
             layout="position"
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2, ease: EASE_OUT }}
+            transition={{ duration: 0.2, ease: EASE_OUT, layout: LIST_SPRING }}
             className="overflow-hidden"
           >
             <SessionRow

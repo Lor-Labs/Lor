@@ -48,7 +48,7 @@ import { Skeleton } from "@repo/ui/components/skeleton"
 import { cn } from "@repo/ui/lib/utils"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useMatch, useNavigate, useParams } from "@tanstack/react-router"
-import { motion, useReducedMotion } from "motion/react"
+import { LayoutGroup, motion, useReducedMotion } from "motion/react"
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
@@ -56,6 +56,7 @@ import {
   useChannelActivity,
 } from "@/components/sidebar/channel-panel/channel-activity"
 import {
+  LIST_SPRING,
   SessionRows,
   type SidebarSessionItem,
 } from "@/components/sidebar/channel-panel/channel-sessions"
@@ -158,7 +159,6 @@ function useChatFilter(workspaceSlug: string | undefined) {
   return [filter, set] as const
 }
 
-const SPRING = { type: "spring", bounce: 0, duration: 0.4 } as const
 type MuteControls = ReturnType<typeof useChannelMutes>
 
 function ChatListSkeleton() {
@@ -506,7 +506,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     <motion.div
       key={`label-${text}`}
       layout={layout}
-      transition={SPRING}
+      transition={LIST_SPRING}
       className={cn(
         sidebarSectionLabel,
         "px-2 pt-3 pb-1 hover:text-muted-foreground"
@@ -518,7 +518,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   // A chat that gets a message moves to the top of Recent; a pinned one
   // keeps its place.
   const row = (chat: Chat) => (
-    <motion.div key={chat.id} layout={layout} transition={SPRING}>
+    <motion.div key={chat.id} layout={layout} transition={LIST_SPRING}>
       <ChatRow
         chat={chat}
         channel={channels.get(chat.id)}
@@ -568,114 +568,116 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   )
 
   return (
-    <nav aria-label="Chats" className="pb-2">
-      <div className="flex items-center gap-0.5 px-2 pt-1">
-        <ViewChip
-          pressed={!filter.active}
-          onClick={() => setFilter("active", false)}
-        >
-          All
-        </ViewChip>
-        <ViewChip
-          pressed={filter.active}
-          onClick={() => setFilter("active", true)}
-        >
-          Active
-          {working && (
-            <span
-              role="img"
-              aria-label="Sessions working"
-              title="Sessions working"
-              className="size-2.5 shrink-0 rounded-full border-[1.5px] border-agent/20 border-t-agent motion-safe:animate-spin"
-            />
-          )}
-          {waitingCount > 0 && (
-            <span className="text-[11px] text-primary tabular-nums">
-              {waitingCount}
-            </span>
-          )}
-        </ViewChip>
-        <span className="flex-1" />
-        {/* The filter adds chats to All; Active has no Sessions label to
+    <LayoutGroup id="chat-list">
+      <nav aria-label="Chats" className="pb-2">
+        <div className="flex items-center gap-0.5 px-2 pt-1">
+          <ViewChip
+            pressed={!filter.active}
+            onClick={() => setFilter("active", false)}
+          >
+            All
+          </ViewChip>
+          <ViewChip
+            pressed={filter.active}
+            onClick={() => setFilter("active", true)}
+          >
+            Active
+            {working && (
+              <span
+                role="img"
+                aria-label="Sessions working"
+                title="Sessions working"
+                className="size-2.5 shrink-0 rounded-full border-[1.5px] border-agent/20 border-t-agent motion-safe:animate-spin"
+              />
+            )}
+            {waitingCount > 0 && (
+              <span className="text-[11px] text-primary tabular-nums">
+                {waitingCount}
+              </span>
+            )}
+          </ViewChip>
+          <span className="flex-1" />
+          {/* The filter adds chats to All; Active has no Sessions label to
             carry New session, so it sits here. */}
-        {filter.active ? newSessionButton : filterMenu}
-      </div>
-      {/* One keyed list for both views, so a chat in both glides to its
+          {filter.active ? newSessionButton : filterMenu}
+        </div>
+        {/* One keyed list for both views, so a chat in both glides to its
           place on All / Active instead of being remounted. */}
-      {filter.active
-        ? [
-            ...ACTIVE_BANDS.flatMap(({ band: name, label: text }) => {
-              const { sessions, chats: rows } = bands[name]
-              if (sessions.length + rows.length === 0) return []
-              return [
-                label(text),
+        {filter.active
+          ? [
+              ...ACTIVE_BANDS.flatMap(({ band: name, label: text }) => {
+                const { sessions, chats: rows } = bands[name]
+                if (sessions.length + rows.length === 0) return []
+                return [
+                  label(text),
+                  <motion.div
+                    key={`sessions-${name}`}
+                    layout={layout}
+                    transition={LIST_SPRING}
+                  >
+                    <SessionRows items={sessions} queue />
+                  </motion.div>,
+                  ...rows.map(row),
+                ]
+              }),
+              activeEmpty && (
                 <motion.div
-                  key={`sessions-${name}`}
+                  key="caught-up"
                   layout={layout}
-                  transition={SPRING}
+                  transition={LIST_SPRING}
+                  className="px-2 py-6 text-center text-[13px] text-muted-foreground"
                 >
-                  <SessionRows items={sessions} queue />
-                </motion.div>,
-                ...rows.map(row),
-              ]
-            }),
-            activeEmpty && (
-              <motion.div
-                key="caught-up"
+                  <p>You're all caught up.</p>
+                  <button
+                    type="button"
+                    onClick={() => setFilter("active", false)}
+                    className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    Show all chats
+                  </button>
+                </motion.div>
+              ),
+            ]
+          : [
+              pinned.length > 0 && label("Pinned"),
+              ...pinned.map(row),
+              <motion.section
+                key="own-sessions"
+                aria-label="Your sessions"
                 layout={layout}
-                transition={SPRING}
-                className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+                transition={LIST_SPRING}
               >
-                <p>You're all caught up.</p>
-                <button
-                  type="button"
-                  onClick={() => setFilter("active", false)}
-                  className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+                <div
+                  className={cn(
+                    sidebarSectionLabel,
+                    "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+                  )}
                 >
-                  Show all chats
-                </button>
-              </motion.div>
-            ),
-          ]
-        : [
-            pinned.length > 0 && label("Pinned"),
-            ...pinned.map(row),
-            <motion.section
-              key="own-sessions"
-              aria-label="Your sessions"
-              layout={layout}
-              transition={SPRING}
-            >
-              <div
-                className={cn(
-                  sidebarSectionLabel,
-                  "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+                  <span>Sessions</span>
+                  <span className="-my-1 flex">{newSessionButton}</span>
+                </div>
+                <SessionRows items={sectionSessions} own />
+                {sectionSessions.length === 0 && (
+                  <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
+                    No sessions yet
+                  </p>
                 )}
-              >
-                <span>Sessions</span>
-                <span className="-my-1 flex">{newSessionButton}</span>
-              </div>
-              <SessionRows items={sectionSessions} own />
-              {sectionSessions.length === 0 && (
-                <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
-                  No sessions yet
-                </p>
-              )}
-            </motion.section>,
-            recent.length > 0 && label("Recent"),
-            ...recent.map(row),
-            pinned.length + recent.length === 0 && (
-              <motion.div
-                key="no-chats"
-                layout={layout}
-                transition={SPRING}
-                className="px-2 py-6 text-center text-[13px] text-muted-foreground"
-              >
-                <p>No chats yet.</p>
-              </motion.div>
-            ),
-          ]}
-    </nav>
+              </motion.section>,
+              recent.length > 0 && label("Recent"),
+              ...recent.map(row),
+              pinned.length + recent.length === 0 && (
+                <motion.div
+                  key="no-chats"
+                  layout={layout}
+                  transition={LIST_SPRING}
+                  className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+                >
+                  <p>No chats yet.</p>
+                </motion.div>
+              ),
+            ]}
+      </nav>
+    </LayoutGroup>
   )
 }
 
