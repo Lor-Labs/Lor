@@ -197,21 +197,14 @@ function MiniMessage({
 }
 
 function MiniComposer({
-  toLor,
   children,
   bar,
 }: {
-  toLor: boolean
   children?: ReactNode
   bar?: ReactNode
 }) {
   return (
-    <div
-      className={cn(
-        "relative mx-3 mb-3 rounded-lg border px-3 py-2 transition-colors duration-200",
-        toLor ? "border-agent/50" : "border-input"
-      )}
-    >
+    <div className="relative mx-3 mb-3 rounded-lg border border-input px-3 py-2">
       <div className="min-h-5 text-foreground/90">{children}</div>
       {bar && <div className="mt-1.5">{bar}</div>}
     </div>
@@ -590,14 +583,7 @@ export function ChatAnswerScene({ workspaceName, you, onDone }: SceneProps) {
         <div className="h-4 px-4 text-[11px] text-muted-foreground">
           {asked && !answered && "Lor is typing…"}
         </div>
-        <MiniComposer
-          toLor={drafting}
-          bar={
-            drafting && (
-              <DestinationBar destination="channel" toLor pinged={[]} />
-            )
-          }
-        >
+        <MiniComposer>
           {drafting ? (
             <>
               <MentionChip />
@@ -662,7 +648,6 @@ export function SharedSessionScene({ workspaceName, you, onDone }: SceneProps) {
           )}
         </div>
         <MiniComposer
-          toLor={false}
           bar={
             drafting && (
               <DestinationBar

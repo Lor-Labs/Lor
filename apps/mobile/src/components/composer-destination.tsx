@@ -94,23 +94,21 @@ export function composerRouting({
 }
 
 // In the toolbar under the text, so the field never moves while someone
-// types "@Lor"; the Lor and people states fade into each other.
+// types. Only a session shows it: its coding agent or its subscribers,
+// switched from the pill. In chat and threads a mention speaks for itself.
 export function DestinationBar({
-  destination,
   toLor,
   pinged,
   subscribers = [],
   onSwitch,
 }: {
-  destination: ComposerDestination
   toLor: boolean
   pinged: PingedPerson[]
-  // Session only: who a message to people reaches, without you.
+  // Who a message to people reaches, without you.
   subscribers?: PingedPerson[]
-  // Session only, when nothing in the message decides the destination.
+  // When nothing in the message decides the destination.
   onSwitch?: () => void
 }) {
-  const isSession = destination === "session"
   // A code session's messages go to its coding agent, Claude or Codex.
   const coder = useSessionCoder()
   // A session message reaches its subscribers, and the people it mentions
@@ -129,64 +127,52 @@ export function DestinationBar({
     <View className="min-w-0 flex-1 flex-row items-center">
       {toLor ? (
         <Animated.View
-          className="min-w-0 flex-1 flex-row items-center gap-two"
+          className="min-w-0 flex-1 flex-row items-center"
           entering={swapIn}
           exiting={swapOut}
           key="lor"
         >
-          {/* Quiet in a session, where Lor is the default; chat and threads
-              tint it, since there it changes what the send does. */}
-          <DestinationPill onSwitch={onSwitch} tinted={!isSession}>
+          <DestinationPill onSwitch={onSwitch}>
             {coder ? (
               <HarnessLogo harness={coder.harness} size={14} />
             ) : (
               <LorMark size={14} />
             )}
             <Text
-              className={`shrink text-xs font-medium ${
-                isSession ? "text-muted" : "text-accent"
-              }`}
+              className="shrink text-xs font-medium text-muted"
               numberOfLines={1}
             >
               To {coder?.name ?? "Lor"}
             </Text>
           </DestinationPill>
-          {pinged.length > 0 ? (
-            <PingedPeople label="Notifies" people={pinged} />
-          ) : null}
         </Animated.View>
       ) : (
         <Animated.View
-          className="min-w-0 flex-1 flex-row items-center gap-two"
+          className="min-w-0 flex-1 flex-row items-center"
           entering={swapIn}
           exiting={swapOut}
           key="people"
         >
-          {isSession ? (
-            <DestinationPill
-              accessibilityLabel={
-                reached.length > 0
-                  ? `To ${reached.map((person) => person.name).join(", ")}`
-                  : undefined
-              }
-              onSwitch={onSwitch}
-            >
+          <DestinationPill
+            accessibilityLabel={
+              reached.length > 0
+                ? `To ${reached.map((person) => person.name).join(", ")}`
+                : undefined
+            }
+            onSwitch={onSwitch}
+          >
+            <Text className="text-xs font-medium text-muted">
+              {reached.length > 0 ? "To" : "To subscribers"}
+            </Text>
+            {reached.length > 0 ? (
+              <Faces people={reached.slice(0, MAX_SUBSCRIBER_FACES)} />
+            ) : null}
+            {extraFaces > 0 ? (
               <Text className="text-xs font-medium text-muted">
-                {reached.length > 0 ? "To" : "To subscribers"}
+                +{extraFaces}
               </Text>
-              {reached.length > 0 ? (
-                <Faces people={reached.slice(0, MAX_SUBSCRIBER_FACES)} />
-              ) : null}
-              {extraFaces > 0 ? (
-                <Text className="text-xs font-medium text-muted">
-                  +{extraFaces}
-                </Text>
-              ) : null}
-            </DestinationPill>
-          ) : null}
-          {!isSession && pinged.length > 0 ? (
-            <PingedPeople label="Notifies" people={pinged} />
-          ) : null}
+            ) : null}
+          </DestinationPill>
         </Animated.View>
       )}
     </View>
@@ -196,18 +182,15 @@ export function DestinationBar({
 function DestinationPill({
   accessibilityLabel,
   onSwitch,
-  tinted = false,
   children,
 }: {
   accessibilityLabel?: string
   onSwitch?: () => void
-  tinted?: boolean
   children: ReactNode
 }) {
   const muted = useThemeColor("muted")
-  const className = `min-h-7 shrink flex-row items-center gap-[6px] rounded-lor-sm px-two ${
-    tinted ? "bg-accent-soft" : ""
-  }`
+  const className =
+    "min-h-7 shrink flex-row items-center gap-[6px] rounded-lor-sm px-two"
   if (!onSwitch) {
     return (
       <View
@@ -225,7 +208,7 @@ function DestinationPill({
       accessibilityHint="Switches who this message goes to"
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
-      className={`${className}`}
+      className={className}
       hitSlop={6}
       onPress={onSwitch}
     >
@@ -236,23 +219,6 @@ function DestinationPill({
         size={12}
       />
     </PressableScale>
-  )
-}
-
-function PingedPeople({
-  people,
-  label,
-}: {
-  people: PingedPerson[]
-  label: string
-}) {
-  return (
-    <View className="min-w-0 shrink flex-row items-center gap-[6px]">
-      <Faces people={people.slice(0, 3)} />
-      <Text className="shrink text-xs text-muted" numberOfLines={1}>
-        {label} {people.map((person) => person.name.split(" ")[0]).join(", ")}
-      </Text>
-    </View>
   )
 }
 

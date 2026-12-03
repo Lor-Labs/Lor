@@ -159,20 +159,14 @@ function MiniMessage({
 }
 
 function MiniComposer({
-  toLor = false,
   bar,
   children,
 }: {
-  toLor?: boolean
   bar?: ReactNode
   children: ReactNode
 }) {
   return (
-    <View
-      className={`mx-three mb-three rounded-lor-sm border px-three py-two ${
-        toLor ? "border-accent" : "border-border"
-      }`}
-    >
+    <View className="mx-three mb-three rounded-lor-sm border border-border px-three py-two">
       <Text className="min-h-4 text-[12px] text-foreground">{children}</Text>
       {/* A row, as in the real composer: the bar stretches across it. The
           pill's own padding is pulled back so "To" lines up with the text. */}
@@ -601,14 +595,7 @@ export function ChatAnswerScene({ you, onDone }: SceneProps) {
           {asked && !answered ? "Lor is typing…" : ""}
         </Text>
       </View>
-      <MiniComposer
-        bar={
-          drafting ? (
-            <DestinationBar destination="channel" pinged={[]} toLor />
-          ) : null
-        }
-        toLor={drafting}
-      >
+      <MiniComposer>
         {drafting ? (
           <>
             <MentionChip />
@@ -670,7 +657,6 @@ export function SharedSessionScene({ you, onDone }: SceneProps) {
         bar={
           drafting ? (
             <DestinationBar
-              destination="session"
               pinged={[]}
               subscribers={[RAFAEL_FACE]}
               toLor={phase < 3}

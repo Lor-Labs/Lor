@@ -20,8 +20,8 @@ export type SubscriberFace = PingedPerson & { avatarColor: string | null }
 
 const MAX_SUBSCRIBER_FACES = 3
 
-// The bar swaps between the Lor and people states in the toolbar row under
-// the editor, so the text field never moves while someone types "@Lor".
+// The pill swaps between the coding agent and people states in the toolbar
+// row under the editor, so the text field never moves while someone types.
 const swap = {
   initial: { opacity: 0, y: 4, filter: "blur(2px)" },
   animate: { opacity: 1, y: 0, filter: "blur(0px)" },
@@ -29,6 +29,9 @@ const swap = {
   transition: { duration: 0.16, ease: EASE_OUT },
 }
 
+// Only a session names who a message goes to: its coding agent or its
+// subscribers, switched from the pill. In chat and threads a mention speaks
+// for itself, so nothing shows.
 export function DestinationBar({
   destination,
   toLor,
@@ -45,17 +48,23 @@ export function DestinationBar({
   subscribers?: SubscriberFace[]
   // Session only, when nothing in the message decides the destination.
   onSwitch?: () => void
-  // Lor state only: New session's controls (Claude Code's mode; its channel
-  // is in the page's headline, so it has no pill), or Chat | Code after the
-  // pill for `@Lor` in chat.
+  // New session's controls (Claude Code's mode; its channel is in the page's
+  // headline, so it has no pill).
   leadingTools?: ReactNode
-  // Anchors the session_reply hint on the Lor pill. Only the Lor state takes
-  // it: the people state's exit would clear the ref after the swap.
+  // Anchors the session_reply hint on the coding agent pill. Only that state
+  // takes it: the people state's exit would clear the ref after the swap.
   lorPillRef?: RefObject<HTMLSpanElement | null>
 }) {
-  const isSession = destination === "session"
   // A code session's messages go to its coding agent, Claude or Codex.
   const sessionAgent = useSessionAgent()
+  if (destination === "new") {
+    return (
+      <div className="flex min-w-0 items-center gap-1.5 text-xs">
+        {leadingTools}
+      </div>
+    )
+  }
+  if (destination !== "session") return null
   // A session message reaches its subscribers, and the people it mentions
   // follow once it sends: mentioned first, so "+N" never hides them.
   const reached: SubscriberFace[] = [
@@ -78,65 +87,46 @@ export function DestinationBar({
           <motion.div
             key="lor"
             {...swap}
-            className="flex min-w-0 items-center gap-1.5 text-xs"
+            className="flex min-w-0 items-center text-xs"
           >
-            {/* Quiet in a session, where Lor is the default; chat and threads
-                tint it, since there it changes what the send does. */}
-            {destination !== "new" && (
-              <span ref={lorPillRef} className="flex shrink-0">
-                <DestinationPill
-                  onSwitch={onSwitch}
-                  className={
-                    isSession
-                      ? "text-muted-foreground hover:text-foreground"
-                      : "bg-agent/10 font-medium text-agent"
-                  }
-                >
-                  {sessionAgent ? (
-                    <HarnessLogo
-                      harness={sessionAgent.harness}
-                      className="size-3.5"
-                    />
-                  ) : (
-                    <img src="/lor-mark.svg" alt="" className="size-3.5" />
-                  )}
-                  To {sessionAgent?.name ?? "Lor"}
-                </DestinationPill>
-              </span>
-            )}
-            {leadingTools}
-            {pinged.length > 0 && (
-              <PingedPeople people={pinged} label="Notifies" />
-            )}
+            <span ref={lorPillRef} className="flex shrink-0">
+              <DestinationPill
+                onSwitch={onSwitch}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                {sessionAgent ? (
+                  <HarnessLogo
+                    harness={sessionAgent.harness}
+                    className="size-3.5"
+                  />
+                ) : (
+                  <img src="/lor-mark.svg" alt="" className="size-3.5" />
+                )}
+                To {sessionAgent?.name ?? "Lor"}
+              </DestinationPill>
+            </span>
           </motion.div>
         ) : (
           <motion.div
             key="people"
             {...swap}
-            className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+            className="flex min-w-0 items-center text-xs text-muted-foreground"
           >
-            {/* Chat and threads already name the destination in the
-                placeholder; only a session needs a pill to switch. */}
-            {isSession && (
-              <DestinationPill onSwitch={onSwitch}>
-                {reached.length > 0 ? (
-                  <>
-                    To
-                    <Faces people={reached.slice(0, MAX_SUBSCRIBER_FACES)} />
-                    {reached.length > MAX_SUBSCRIBER_FACES &&
-                      `+${reached.length - MAX_SUBSCRIBER_FACES}`}
-                    <span className="sr-only">
-                      {reached.map((person) => person.name).join(", ")}
-                    </span>
-                  </>
-                ) : (
-                  "To subscribers"
-                )}
-              </DestinationPill>
-            )}
-            {!isSession && pinged.length > 0 && (
-              <PingedPeople people={pinged} label="Notifies" />
-            )}
+            <DestinationPill onSwitch={onSwitch}>
+              {reached.length > 0 ? (
+                <>
+                  To
+                  <Faces people={reached.slice(0, MAX_SUBSCRIBER_FACES)} />
+                  {reached.length > MAX_SUBSCRIBER_FACES &&
+                    `+${reached.length - MAX_SUBSCRIBER_FACES}`}
+                  <span className="sr-only">
+                    {reached.map((person) => person.name).join(", ")}
+                  </span>
+                </>
+              ) : (
+                "To subscribers"
+              )}
+            </DestinationPill>
           </motion.div>
         )}
       </AnimatePresence>
@@ -172,23 +162,6 @@ function DestinationPill({
     >
       {children}
     </button>
-  )
-}
-
-function PingedPeople({
-  people,
-  label,
-}: {
-  people: PingedPerson[]
-  label: string
-}) {
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
-      <Faces people={people} />
-      <span className="truncate">
-        {label} {people.map((person) => person.name.split(" ")[0]).join(", ")}
-      </span>
-    </span>
   )
 }
 

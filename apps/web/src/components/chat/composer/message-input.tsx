@@ -134,8 +134,7 @@ interface MessageInputProps {
   // Session only: the other subscribers, shown as faces when a message goes
   // to people.
   subscribers?: SubscriberFace[]
-  // Shown while the message goes to Lor, after the destination pill: Claude
-  // Code's mode on New session, Chat | Code for `@Lor` in chat.
+  // New session only: Claude Code's mode, in the toolbar row.
   leadingTools?: ReactNode
   // Floats just above the composer, e.g. the "Started … · Open" note.
   notice?: ReactNode
@@ -311,11 +310,15 @@ function resolveRouting({
 }) {
   const isSession = destination === "session"
   const pinged = new Map<string, PingedPerson>()
+  // In chat, an agent is mentioned like Lor (one by its own id each, past
+  // the first): addressed, not pinged. In a session an agent is addressed
+  // like a person: the message goes only to it, not to the coding agent
+  // (reference/agents-and-chats.md, decision 57).
+  const addressesAgent = (candidate: MentionCandidate | undefined) =>
+    !isSession && Boolean(candidate?.creature)
   for (const id of mentionedIds) {
     const candidate = candidates.find((c) => c.id === id)
-    // A chat's agents are mentioned like Lor (one by its own id each, past
-    // the first): they are addressed, not pinged.
-    if (!candidate || id === LOR_USER_ID || candidate.creature) continue
+    if (!candidate || id === LOR_USER_ID || addressesAgent(candidate)) continue
     pinged.set(id, {
       id,
       name: candidate.name ?? candidate.label,
@@ -339,7 +342,7 @@ function resolveRouting({
     mentionedIds.some(
       (id) =>
         id === LOR_USER_ID ||
-        Boolean(candidates.find((c) => c.id === id)?.creature)
+        addressesAgent(candidates.find((c) => c.id === id))
     ) ||
     (isSession && replyAuthor?.id === LOR_USER_ID)
   const toLor = isSession
@@ -501,7 +504,6 @@ export const MessageInput = memo(function MessageInput({
       uniqueCandidates.set(candidate.id, {
         id: candidate.id,
         label,
-        search: candidate.search,
         name: candidate.name,
         image: candidate.image,
         creature: candidate.creature,
@@ -661,7 +663,10 @@ export const MessageInput = memo(function MessageInput({
       peopleOnly,
     ]
   )
-  const showLorState = Boolean(destination) && routing.toLor
+  // The agent tint marks a send that runs the session's coding agent; a
+  // mention in chat is just a mention.
+  const showLorState =
+    (destination === "session" || destination === "new") && routing.toLor
   const sendBlocked = blockedAlways || (routing.toLor && lorSendBlocked)
   const lorPillRef = useRef<HTMLSpanElement>(null)
   // Taught once the person types in a session, when the pill decides who

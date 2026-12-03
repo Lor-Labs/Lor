@@ -64,9 +64,7 @@ export function MessageList({
   emptyState?: { title: string; detail: string }
   onRetry: () => void
   onOpenThread?: (message: Message) => void
-  // Channel chat: start a session about the message.
-  // A question about the message for the channel's agent (the action menu,
-  // a meeting recording's questions).
+  // A meeting recording's questions, for the channel's agent.
   onAskLor?: (message: Message, prompt?: string) => void
   onReply?: (message: Message) => void
   onLoadAround?: (messageId: string) => Promise<boolean>
@@ -235,15 +233,6 @@ export function MessageList({
         const message = selectedMessage
         setSelectedMessage(null)
         onReply(message)
-      }
-    : undefined
-
-  const askLorAboutSelected = onAskLor
-    ? () => {
-        if (!selectedMessage) return
-        const message = selectedMessage
-        setSelectedMessage(null)
-        onAskLor(message)
       }
     : undefined
 
@@ -447,11 +436,6 @@ export function MessageList({
           if (!isOpen) setSelectedMessage(null)
         }}
         onOpenThread={openSelectedThread}
-        onAskLor={
-          selectedMessage && !isOptimisticMessage(selectedMessage)
-            ? askLorAboutSelected
-            : undefined
-        }
         onReply={replyToSelectedMessage}
         onEdit={
           selectedMessage &&
