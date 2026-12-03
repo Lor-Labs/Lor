@@ -61,7 +61,6 @@ interface MessageListProps {
   onReact?: (messageId: string, emoji: string) => void
   onReply?: (message: Message) => void
   onReplyInThread?: (message: Message) => void
-  onAskLor?: (message: Message) => void
   // Text channels only: the empty state explains sessions and starts one.
   onNewSession?: () => void
   onOpenThread?: (rootMessageId: string) => void
@@ -222,7 +221,6 @@ export function MessageList({
   onReact,
   onReply,
   onReplyInThread,
-  onAskLor,
   onNewSession,
   onOpenThread,
   onDelete,
@@ -646,7 +644,6 @@ export function MessageList({
                     onReact={onReact}
                     onReply={onReply}
                     onReplyInThread={onReplyInThread}
-                    onAskLor={onAskLor}
                     onOpenThread={onOpenThread}
                     isReplyTarget={replyingToId === msg.id}
                     onDelete={onDelete}

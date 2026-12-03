@@ -23,23 +23,22 @@ const BROADCAST_DESCRIPTIONS: Record<string, string> = {
 const WORD_BREAK = /[\s._()-]+/
 
 // 0: the name starts with the query, 1: a later word does, 2: it appears
-// anywhere (search text included).
+// anywhere.
 function matchTier(
-  { label, name, search }: MentionCandidate,
+  { label, name }: MentionCandidate,
   query: string
 ): number | null {
   if (!query) return 0
   const names = [name ?? label, label].map((value) => value.toLowerCase())
   if (names.some((value) => value.startsWith(query))) return 0
-  const texts = search ? [...names, search.toLowerCase()] : names
   if (
-    texts.some((text) =>
+    names.some((text) =>
       text.split(WORD_BREAK).some((word) => word.startsWith(query))
     )
   ) {
     return 1
   }
-  return texts.some((text) => text.includes(query)) ? 2 : null
+  return names.some((text) => text.includes(query)) ? 2 : null
 }
 
 // @ menu order. Lor (the channel agent) leads its tier, so the first letter

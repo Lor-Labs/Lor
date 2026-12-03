@@ -83,8 +83,6 @@ interface MessageItemProps {
   onReact?: (messageId: string, emoji: string) => void
   onReply?: (message: Message) => void
   onReplyInThread?: (message: Message) => void
-  // Channel chat: start a Lor session with this message attached.
-  onAskLor?: (message: Message) => void
   // Session: forward a message into the channel chat.
   onForward?: (message: Message) => void
   // Session: a new session from one of Lor's finished replies.
@@ -365,7 +363,6 @@ export const MessageItem = memo(function MessageItem({
   onReact,
   onReply,
   onReplyInThread,
-  onAskLor,
   onForward,
   onFork,
   isLatestLorReply = false,
@@ -478,10 +475,6 @@ export const MessageItem = memo(function MessageItem({
   const handleReplyInThread = useCallback(() => {
     onReplyInThread?.(message)
   }, [message, onReplyInThread])
-
-  const handleAskLor = useCallback(() => {
-    onAskLor?.(message)
-  }, [message, onAskLor])
 
   const handleForward = useCallback(() => {
     onForward?.(message)
@@ -788,7 +781,6 @@ export const MessageItem = memo(function MessageItem({
             onReact={handleReact}
             onReply={handleReply}
             onReplyInThread={canStartThread ? handleReplyInThread : undefined}
-            onAskLor={onAskLor ? handleAskLor : undefined}
             onForward={canForward ? handleForward : undefined}
             onCopyText={handleCopyText}
             onEdit={isOwnMessage && onEdit ? handleEditRequest : undefined}

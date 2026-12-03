@@ -134,8 +134,7 @@ interface MessageInputProps {
   // Session only: the other subscribers, shown as faces when a message goes
   // to people.
   subscribers?: SubscriberFace[]
-  // Shown while the message goes to Lor, after the destination pill: Claude
-  // Code's mode on New session, Chat | Code for `@Lor` in chat.
+  // New session only: Claude Code's mode, in the toolbar row.
   leadingTools?: ReactNode
   // Floats just above the composer, e.g. the "Started … · Open" note.
   notice?: ReactNode
@@ -505,7 +504,6 @@ export const MessageInput = memo(function MessageInput({
       uniqueCandidates.set(candidate.id, {
         id: candidate.id,
         label,
-        search: candidate.search,
         name: candidate.name,
         image: candidate.image,
         creature: candidate.creature,
@@ -665,7 +663,10 @@ export const MessageInput = memo(function MessageInput({
       peopleOnly,
     ]
   )
-  const showLorState = Boolean(destination) && routing.toLor
+  // The agent tint marks a send that runs the session's coding agent; a
+  // mention in chat is just a mention.
+  const showLorState =
+    (destination === "session" || destination === "new") && routing.toLor
   const sendBlocked = blockedAlways || (routing.toLor && lorSendBlocked)
   const lorPillRef = useRef<HTMLSpanElement>(null)
   // Taught once the person types in a session, when the pill decides who

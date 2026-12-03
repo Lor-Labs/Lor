@@ -91,8 +91,8 @@ type ChannelSearchParams = {
   // Prefills the composer with "@Lor <draft>" without sending (setup's Ask
   // Lor suggestions). Cleared once applied.
   draft?: string
-  // Replies to this message with "@Lor" in the composer ("Ask Lor about
-  // this", a meeting card's questions); `draft` follows the mention.
+  // Replies to this message with "@Lor" in the composer (a meeting card's
+  // questions); `draft` follows the mention.
   // Cleared once applied.
   about?: string
   // Opens the channel's Sessions list in the right panel (the channel menus'
@@ -433,16 +433,6 @@ function ChannelView() {
   const handleReplyInThread = useCallback(
     (msg: Message) => handleOpenThread(msg.id),
     [handleOpenThread]
-  )
-  // A question about a message goes to the channel's agent in the chat
-  // (reference/always-on-agents.md, step 3.4).
-  const handleAskLor = useCallback(
-    (msg: Message) =>
-      void navigate({
-        search: (prev) => ({ ...prev, about: msg.id }),
-        replace: true,
-      }),
-    [navigate]
   )
   const openNewSession = useOpenNewSession()
 
@@ -806,7 +796,6 @@ function ChannelView() {
           highlightScrollTarget={Boolean(msgId)}
           onJumpToMessage={handleJumpToMessage}
           onReplyInThread={handleReplyInThread}
-          onAskLor={data.type === "text" ? handleAskLor : undefined}
           onNewSession={
             data.type === "text" && !data.archivedAt
               ? openNewSession
