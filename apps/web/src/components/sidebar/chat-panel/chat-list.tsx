@@ -600,81 +600,81 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
             carry New session, so it sits here. */}
         {filter.active ? newSessionButton : filterMenu}
       </div>
-      {filter.active ? (
-        <>
-          {ACTIVE_BANDS.flatMap(({ band: name, label: text }) => {
-            const { sessions, chats: rows } = bands[name]
-            if (sessions.length + rows.length === 0) return []
-            return [
-              label(text),
+      {/* One keyed list for both views, so a chat in both glides to its
+          place on All / Active instead of being remounted. */}
+      {filter.active
+        ? [
+            ...ACTIVE_BANDS.flatMap(({ band: name, label: text }) => {
+              const { sessions, chats: rows } = bands[name]
+              if (sessions.length + rows.length === 0) return []
+              return [
+                label(text),
+                <motion.div
+                  key={`sessions-${name}`}
+                  layout={layout}
+                  transition={SPRING}
+                >
+                  <SessionRows items={sessions} queue />
+                </motion.div>,
+                ...rows.map(row),
+              ]
+            }),
+            activeEmpty && (
               <motion.div
-                key={`sessions-${name}`}
+                key="caught-up"
                 layout={layout}
                 transition={SPRING}
+                className="px-2 py-6 text-center text-[13px] text-muted-foreground"
               >
-                <SessionRows items={sessions} queue />
-              </motion.div>,
-              ...rows.map(row),
-            ]
-          })}
-          {activeEmpty && (
-            <motion.div
-              key="caught-up"
+                <p>You're all caught up.</p>
+                <button
+                  type="button"
+                  onClick={() => setFilter("active", false)}
+                  className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  Show all chats
+                </button>
+              </motion.div>
+            ),
+          ]
+        : [
+            pinned.length > 0 && label("Pinned"),
+            ...pinned.map(row),
+            <motion.section
+              key="own-sessions"
+              aria-label="Your sessions"
               layout={layout}
               transition={SPRING}
-              className="px-2 py-6 text-center text-[13px] text-muted-foreground"
             >
-              <p>You're all caught up.</p>
-              <button
-                type="button"
-                onClick={() => setFilter("active", false)}
-                className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+              <div
+                className={cn(
+                  sidebarSectionLabel,
+                  "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+                )}
               >
-                Show all chats
-              </button>
-            </motion.div>
-          )}
-        </>
-      ) : (
-        <>
-          {pinned.length > 0 && label("Pinned")}
-          {pinned.map(row)}
-          <motion.section
-            key="own-sessions"
-            aria-label="Your sessions"
-            layout={layout}
-            transition={SPRING}
-          >
-            <div
-              className={cn(
-                sidebarSectionLabel,
-                "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+                <span>Sessions</span>
+                <span className="-my-1 flex">{newSessionButton}</span>
+              </div>
+              <SessionRows items={sectionSessions} own />
+              {sectionSessions.length === 0 && (
+                <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
+                  No sessions yet
+                </p>
               )}
-            >
-              <span>Sessions</span>
-              <span className="-my-1 flex">{newSessionButton}</span>
-            </div>
-            <SessionRows items={sectionSessions} own />
-            {sectionSessions.length === 0 && (
-              <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
-                No sessions yet
-              </p>
-            )}
-          </motion.section>
-          {recent.length > 0 && label("Recent")}
-          {recent.map(row)}
-          {pinned.length + recent.length === 0 && (
-            <motion.div
-              key="no-chats"
-              layout={layout}
-              transition={SPRING}
-              className="px-2 py-6 text-center text-[13px] text-muted-foreground"
-            >
-              <p>No chats yet.</p>
-            </motion.div>
-          )}
-        </>
-      )}
+            </motion.section>,
+            recent.length > 0 && label("Recent"),
+            ...recent.map(row),
+            pinned.length + recent.length === 0 && (
+              <motion.div
+                key="no-chats"
+                layout={layout}
+                transition={SPRING}
+                className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+              >
+                <p>No chats yet.</p>
+              </motion.div>
+            ),
+          ]}
     </nav>
   )
 }
