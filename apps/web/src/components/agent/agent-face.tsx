@@ -464,9 +464,17 @@ export const AgentFace = memo(function AgentFace({
                 ry={shape.ry}
                 transform={`rotate(${shape.tilt} ${shape.cx} ${shape.cy})`}
                 fill={shape.fill}
+                stroke={shape.stroke}
+                strokeWidth={shape.strokeWidth}
               />
             ) : shape.kind === "limb" ? (
-              <g key={shape.key} fill={shape.fill}>
+              <g
+                key={shape.key}
+                fill={shape.fill}
+                stroke={shape.stroke}
+                strokeWidth={shape.strokeWidth}
+                strokeLinejoin="round"
+              >
                 <circle cx={shape.ax} cy={shape.ay} r={shape.ar} />
                 <circle cx={shape.bx} cy={shape.by} r={shape.br} />
                 {shape.quad && <polygon points={shape.quad} />}
@@ -476,8 +484,8 @@ export const AgentFace = memo(function AgentFace({
                 key={shape.key}
                 points={shape.points}
                 fill={shape.fill}
-                stroke={shape.fill}
-                strokeWidth={shape.soft}
+                stroke={shape.stroke ?? shape.fill}
+                strokeWidth={shape.soft + (shape.strokeWidth ?? 0)}
                 strokeLinejoin="round"
               />
             )

@@ -113,6 +113,17 @@ export const CONNECTORS: Record<IntegrationProvider, ConnectorDescriptor> = {
       "INTEGRATION_ENCRYPTION_KEY",
     ],
   },
+  // Sign in with PostHog (OAuth, self-registered client, one project per
+  // connection); tools come from PostHog's hosted MCP server and alerts
+  // arrive over a webhook destination. reference/posthog-connector.md.
+  posthog: {
+    id: "posthog",
+    label: "PostHog",
+    description:
+      "Query product analytics, errors, flags, experiments, replays and surveys, optionally change flags and insights, and hear when an error or alert fires.",
+    authType: "oauth",
+    envKeys: ["INTEGRATION_ENCRYPTION_KEY"],
+  },
   // BYO inbound webhooks (reference/automation-primitives.md §3): each webhook
   // a user creates in channel settings is one connection row under this
   // provider + a channel-anchored trigger. Never listed on the connect page.
@@ -215,6 +226,12 @@ export const CONNECTOR_EVENTS: Record<
     { key: "deployment_crashed", label: "Deployment crashed" },
     { key: "deployment_failed", label: "Deployment failed" },
     { key: "resource_alert", label: "Resource alert" },
+  ],
+  posthog: [
+    { key: "error_issue_created", label: "New error" },
+    { key: "error_issue_reopened", label: "Error reopened" },
+    { key: "error_issue_spiking", label: "Error spiking" },
+    { key: "insight_alert_fired", label: "Insight alert fired" },
   ],
   webhook: [{ key: "data_received", label: "Data received" }],
 }

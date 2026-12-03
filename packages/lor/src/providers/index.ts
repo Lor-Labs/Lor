@@ -9,6 +9,7 @@ import { fetchGithubSourceItem, githubProvider } from "./github"
 import { fetchGranolaSourceItem, granolaProvider } from "./granola"
 import { fetchLinearSourceItem, linearProvider } from "./linear"
 import { notionProvider } from "./notion"
+import { posthogProvider } from "./posthog"
 import { railwayProvider } from "./railway"
 import type { SourceFetcher, SourceProvider } from "./types"
 import { webhookProvider } from "./webhook"
@@ -26,6 +27,7 @@ const providers: Record<IntegrationProvider, SourceProvider> = {
   granola: granolaProvider,
   circleback: circlebackProvider,
   railway: railwayProvider,
+  posthog: posthogProvider,
   webhook: webhookProvider,
 }
 
@@ -111,6 +113,22 @@ export {
   NOTION_REQUIRED_CAPABILITIES,
   notionCall,
 } from "./notion"
+export {
+  connectPosthog,
+  createPosthogWebhook,
+  decryptPosthogWebhookSecret,
+  deletePosthogWebhook,
+  getPosthogAccessToken,
+  newPosthogWebhookSecret,
+  POSTHOG_WEBHOOK_EVENTS,
+  POSTHOG_WEBHOOK_HEADER,
+  type PosthogConnectError,
+  type PosthogRegion,
+  posthogAuthorizeUrl,
+  posthogProjectUrl,
+  posthogWebhookActive,
+  registerPosthogClient,
+} from "./posthog"
 export {
   connectRailway,
   createRailwayWebhook,

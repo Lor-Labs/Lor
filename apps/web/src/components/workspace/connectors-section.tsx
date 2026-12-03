@@ -84,6 +84,7 @@ import { connectorLogo } from "@/lib/connector-ui"
 import { openGithubConnect } from "@/lib/github-connect"
 import { integrationsQueryOptions } from "@/lib/integrations-query"
 import { openExternal } from "@/lib/open-external"
+import { openPosthogConnect } from "@/lib/posthog-connect"
 
 // How many repositories to list before collapsing the rest into a "+N more".
 const REPO_DISPLAY_LIMIT = 8
@@ -91,10 +92,16 @@ const REPO_DISPLAY_LIMIT = 8
 // The browser callback may still be saving the connection on switch-back.
 const CONNECT_RECHECK_MS = 5000
 
+// PostHog's connect URL is minted on click (openPosthogConnect), so its row
+// carries none.
+const startsOnClick = (p: IntegrationStatus) => p.id === "posthog"
+
 // Why this viewer can't connect the connector right now, or null when they can.
 function connectBlocker(p: IntegrationStatus): string | null {
   if (!p.canManage) return "Admin only"
-  if (p.authType === "api-key") return p.available ? null : "Unavailable"
+  if (p.authType === "api-key" || startsOnClick(p)) {
+    return p.available ? null : "Unavailable"
+  }
   return p.connectUrl ? null : "Unavailable"
 }
 
@@ -166,6 +173,11 @@ export function ConnectorsSection({
   const startConnect = (p: IntegrationStatus) => {
     if (p.authType === "api-key") {
       setKeyConnect(p.id)
+      return
+    }
+    if (startsOnClick(p)) {
+      void openPosthogConnect(workspaceSlug)
+      setPendingConnect(p.id)
       return
     }
     if (!p.connectUrl) return
@@ -253,6 +265,10 @@ export function ConnectorsSection({
           onBack={() => openConnector(null)}
           onConnect={() => startConnect(selected)}
           onReconnect={() => {
+            if (startsOnClick(selected)) {
+              void openPosthogConnect(workspaceSlug)
+              return
+            }
             if (!selected.connectUrl) return
             if (selected.id === "notion") {
               setNotionConnect({ url: selected.connectUrl, replacing: true })
@@ -632,7 +648,8 @@ function ConnectorDetail({
 
   const manageActions = p.canManage ? (
     <>
-      {(p.id === "notion" || p.id === "railway") && p.connectUrl && (
+      {(((p.id === "notion" || p.id === "railway") && p.connectUrl) ||
+        (startsOnClick(p) && p.available)) && (
         <Button
           variant="secondary"
           className={PILL_BUTTON}

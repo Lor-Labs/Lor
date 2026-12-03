@@ -2,7 +2,7 @@ import GithubIcon from "@hugeicons/core-free-icons/GithubIcon"
 import Globe02Icon from "@hugeicons/core-free-icons/Globe02Icon"
 import WebhookIcon from "@hugeicons/core-free-icons/WebhookIcon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
-import { BETTERSTACK_TOOLS } from "@repo/connectors"
+import { BETTERSTACK_TOOLS, POSTHOG_TOOLS } from "@repo/connectors"
 import {
   ATTIO_LOGO_PATHS,
   ATTIO_LOGO_TRANSFORM,
@@ -14,6 +14,10 @@ import {
 } from "@repo/ui/lib/betterstack-logo"
 import { CIRCLEBACK_ICON_DATA_URI } from "@repo/ui/lib/circleback-logo"
 import { GRANOLA_ICON_DATA_URI } from "@repo/ui/lib/granola-logo"
+import {
+  POSTHOG_LOGO_PATH,
+  POSTHOG_LOGO_VIEW_BOX,
+} from "@repo/ui/lib/posthog-logo"
 import {
   RAILWAY_LOGO_PATH,
   RAILWAY_LOGO_VIEW_BOX,
@@ -32,6 +36,7 @@ export type ConnectorKey =
   | "granola"
   | "circleback"
   | "railway"
+  | "posthog"
   | "webhook"
 
 const CONNECTORS: Record<
@@ -130,6 +135,10 @@ const CONNECTORS: Record<
       "rollback_railway_deployment",
     ],
   },
+  posthog: {
+    host: /(^|\.)posthog\.com$/i,
+    tools: POSTHOG_TOOLS.map((tool) => tool.name),
+  },
   // BYO inbound webhooks have no agent tools or URL host.
   webhook: {
     host: /$^/,
@@ -201,6 +210,18 @@ export function ConnectorIcon({
         width={size}
       >
         <Path d={RAILWAY_LOGO_PATH} fill={color} />
+      </Svg>
+    )
+  }
+  if (connector === "posthog") {
+    return (
+      <Svg
+        accessibilityLabel="PostHog"
+        height={size}
+        viewBox={POSTHOG_LOGO_VIEW_BOX}
+        width={size}
+      >
+        <Path d={POSTHOG_LOGO_PATH} fill={color} />
       </Svg>
     )
   }

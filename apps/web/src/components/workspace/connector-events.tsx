@@ -313,7 +313,10 @@ export function ConnectorEvents({
     <SettingsSection
       title="Events"
       count={events.length}
-      description={`When something happens in ${provider.name}, the agents you pick hear about it.`}
+      description={
+        provider.eventsNote ??
+        `When something happens in ${provider.name}, the agents you pick hear about it.`
+      }
       action={
         canManage && suggested.length > 1 && !addAll.isPending ? (
           <SettingsAction onClick={() => addAll.mutate(suggested)}>

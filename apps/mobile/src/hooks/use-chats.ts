@@ -380,10 +380,9 @@ export function useChatPeopleChanges(workspaceSlug: string, channelId: string) {
   return { add, remove }
 }
 
-// What the list adds, per workspace, kept across launches: archived chats
-// and places (the Discord channels agents are in).
-export type ChatFilter = { archived: boolean; places: boolean }
-const NO_FILTER: ChatFilter = { archived: false, places: false }
+// The Home view and what All adds, per workspace, kept across launches.
+export type ChatFilter = { archived: boolean; places: boolean; active: boolean }
+const NO_FILTER: ChatFilter = { archived: false, places: false, active: false }
 const filterKey = (workspaceSlug: string) =>
   `lor.chat-filter.${workspaceSlug.replace(/[^a-zA-Z0-9._-]/g, "_")}`
 

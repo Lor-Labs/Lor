@@ -35,6 +35,10 @@ export type ConnectorEventKey =
   | "deployment_crashed"
   | "deployment_failed"
   | "resource_alert"
+  | "error_issue_created"
+  | "error_issue_reopened"
+  | "error_issue_spiking"
+  | "insight_alert_fired"
   | "data_received"
 
 export type ConnectorEventDescriptor = {

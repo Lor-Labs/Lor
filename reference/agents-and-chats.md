@@ -886,15 +886,41 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   session rows carry `origin` and `creatorId`, and its entry for the
   sessions home is marked `noChat` (`workspace-activity.ts`); mobile is
   unchanged.
-- **All / Unread** (an experiment, 2026-11-30, not decided): a switch at
-  the top of the list, kept per workspace on the device, off by default.
-  Unread keeps what waits on the person: a chat with something unread (a
-  muted one only when it mentions them), with an approval or a question
-  from an agent, or with a session under it that waits, and their own
-  sessions that need them or are unread. The open chat or session stays
-  while it is read. The count beside Unread is how many rows wait. The
-  filter for archived chats and Discord channels sits at the end of that
-  row, not on the first label.
+- **All / Active** (Jacob, 2026-12-03; replaces the All / Unread
+  experiment of 11-30): a switch at the top of the list, kept per workspace
+  on the device, All by default. Active is the person's work queue, as
+  items and not chats, in three bands (`active-bands.ts`): Needs you (a
+  session with an approval or question, a chat whose agent waits on them),
+  Working (sessions they follow with a run in progress) and To review (an
+  unread session, a read code session with uncommitted lines, a chat with
+  something unread, a muted one only when it mentions them). Every session
+  they follow is an item of its own, in a chat, in none, or in a Discord
+  channel, with where it lives and when it last moved on a second line;
+  chats keep their row, without sessions under it. Items leave on their
+  own; the open session or chat stays listed, under To review when nothing
+  else holds it, until something else is opened. The count beside Active
+  is Needs you plus what is unread: a session kept only for uncommitted
+  lines is listed but not counted, so the count clears once everything has
+  been looked at. A spinner beside it says something is working. Hiding a
+  chat never hides its work: in All, a session with something going on
+  whose chat has no row (Discord channels not shown, a chat the person
+  left) is listed in the Sessions section, named by its chat (from the
+  channel list, else the chat list); the places query loads for work in a
+  channel neither knows, while Discord channels are hidden. Mobile's Active
+  shows a placeholder row, or Try again, instead of "all caught up" until
+  that query answers. The
+  filter for archived chats and Discord channels acts on All only and sits
+  at the end of the switch's row; in Active, New session takes its place.
+  It is not the "Needs you" group removed on 11-26, which sat on top of
+  the chat list and repeated its rows. Web and mobile share the band rules
+  in `packages/realtime-types/src/active-bands.ts`. Mobile keeps the view in
+  SecureStore, lists every Active session without the three-row cap, and
+  releases the open row when Home regains focus. Its All view also keeps
+  active sessions from hidden chats with their location, and always shows
+  Your sessions with New session. No schema or realtime change.
+  Web was checked in the app with one chat question and one unread
+  session; Working, uncommitted lines and Discord sessions were checked
+  with sample rows put in the page's cache, not with live runs.
 - **No Hide** (2026-11-30, changing decisions 36 and 52): a person can no
   longer hide a chat, on web or mobile. Hide only ever acted on a quiet
   chat (the next message brought it back), which already sits at the

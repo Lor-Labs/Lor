@@ -411,6 +411,7 @@ const FILE_BROWSERS: Record<IntegrationProvider, ConnectorFileBrowser | null> =
     granola: null,
     circleback: null,
     railway: null,
+    posthog: null,
     webhook: null,
   }
 
@@ -461,6 +462,9 @@ const SEARCHERS: Record<IntegrationProvider, ConnectorSearcher | null> = {
   circleback: null,
   // Live operations data; nothing to attach.
   railway: null,
+  // Insights and dashboards are found with the agent's tools; nothing to
+  // attach yet.
+  posthog: null,
   // Inbound-only; deliveries aren't an attachable corpus.
   webhook: null,
 }

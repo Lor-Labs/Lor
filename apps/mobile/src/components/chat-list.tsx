@@ -8,8 +8,15 @@ import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon"
 import SquareLock02Icon from "@hugeicons/core-free-icons/SquareLock02Icon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { AgentNeed, ChannelActivity } from "@repo/realtime-types"
-import { isOwnSession } from "@repo/realtime-types"
+import {
+  ACTIVE_BANDS,
+  type ActiveBand,
+  type AgentNeed,
+  type ChannelActivity,
+  isOwnSession,
+  type SidebarSession,
+  sessionBand,
+} from "@repo/realtime-types"
 import { router } from "expo-router"
 import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
@@ -31,6 +38,7 @@ import { AgentCreature } from "@/components/agent-creature"
 import {
   ChannelSessionRows,
   SessionStateIndicator,
+  type SessionWhere,
 } from "@/components/channel-sessions"
 import { ChatAvatar } from "@/components/chat-avatar"
 import { useMutePrompt } from "@/components/mute-sheet"
@@ -52,9 +60,11 @@ import {
   type ChatFilter,
   chatActivityAt,
   chatTime,
+  usePlaceChats,
 } from "@/hooks/use-chats"
 import { useOpenedRow } from "@/hooks/use-opened-row"
 import { useWorkspaceActivity } from "@/hooks/use-workspace-activity"
+import type { ChannelList } from "@/lib/api-types"
 import { authClient } from "@/lib/auth-client"
 import {
   CSS_EASE_OUT,
@@ -87,7 +97,16 @@ export function MentionBadge({ count }: { count: number }) {
   )
 }
 
+type SessionItem = {
+  session: SidebarSession
+  channelId: string
+  own: boolean
+  where?: SessionWhere
+}
+
 export type ChatListProps = {
+  channels: ChannelList | undefined
+  onChangeView: (active: boolean) => void
   chats: Chat[] | undefined
   isLoading: boolean
   workspaceSlug: string
@@ -101,6 +120,8 @@ export type ChatListProps = {
 }
 
 export function ChatList({
+  channels,
+  onChangeView,
   chats,
   isLoading,
   workspaceSlug,
@@ -119,12 +140,116 @@ export function ChatList({
   useWorkspaceSessionUpdates(workspaceId)
   const [openedId, setOpenedId] = useOpenedRow()
   const { getMute } = useChannelMutes()
+  const { getUnreadCount, getMentionCount } = useUnread()
   const { promptMute, muteSheet } = useMutePrompt()
   // One row open at a time, as in Mail: starting a swipe closes the last.
   const openRow = useRef<SwipeableMethods | null>(null)
   const activityByChat = useMemo(
     () => new Map((activity ?? []).map((row) => [row.channelId, row])),
     [activity]
+  )
+
+  const channelById = useMemo(
+    () =>
+      new Map(
+        [
+          ...(channels?.uncategorized ?? []),
+          ...(channels?.categories.flatMap((category) => category.channels) ??
+            []),
+        ].map((channel) => [channel.id, channel])
+      ),
+    [channels]
+  )
+  const listedChatIds = new Set((chats ?? []).map((chat) => chat.id))
+  // Work in a channel neither the channel list nor the chats know is in a
+  // Discord channel.
+  const placeWork = (activity ?? []).some(
+    (entry) =>
+      chats !== undefined &&
+      !entry.noChat &&
+      !channelById.has(entry.channelId) &&
+      !listedChatIds.has(entry.channelId) &&
+      entry.sessions.length + entry.agentNeeds.length > 0
+  )
+  const placesQuery = usePlaceChats(workspaceSlug, filter.places || placeWork)
+  const places = placesQuery.data
+  // Until the places answer, Active can't say everything is caught up.
+  const placesUnsettled = placeWork && !places
+  const knownChats = new Map(
+    [...(chats ?? []), ...(places ?? [])].map((chat) => [chat.id, chat])
+  )
+  const sessionItems: SessionItem[] = []
+  for (const entry of activity ?? []) {
+    const channel = channelById.get(entry.channelId)
+    const chat = knownChats.get(entry.channelId)
+    if (channel?.archivedAt || chat?.archivedAt) continue
+    if (!entry.noChat && !channel && !chat) continue
+    for (const session of entry.sessions) {
+      sessionItems.push({
+        session,
+        channelId: entry.channelId,
+        own: entry.noChat || isOwnSession(session, me),
+        where: entry.noChat
+          ? undefined
+          : {
+              name: channel?.name ?? chat?.name ?? "Chat",
+              discord: Boolean(chat?.place),
+            },
+      })
+    }
+  }
+  const sessionById = new Map(
+    sessionItems.map((item) => [item.session.id, item])
+  )
+  const sectionItems = sessionItems.filter(
+    (item) =>
+      item.own ||
+      (!listedChatIds.has(item.channelId) &&
+        (sessionBand(item.session) || item.session.id === openedId))
+  )
+  const chatBand = (chat: Chat): ActiveBand | null => {
+    if (chat.archivedAt) return null
+    if (activityByChat.get(chat.id)?.agentNeeds.length) return "needs"
+    if (chat.place) return null
+    return getMentionCount(chat.id) > 0 ||
+      (getUnreadCount(chat.id) > 0 && !getMute(chat.id))
+      ? "review"
+      : null
+  }
+  // Keep a row while its screen covers Home. useOpenedRow releases it when
+  // the person comes back, after the read marker has caught up.
+  const listedIn = (id: string, band: ActiveBand | null) =>
+    band ?? (id === openedId ? "review" : null)
+  const bands = ACTIVE_BANDS.map(({ band, label }) => ({
+    band,
+    label,
+    sessions: sessionItems.filter(
+      ({ session }) => listedIn(session.id, sessionBand(session)) === band
+    ),
+    chats: [...knownChats.values()]
+      .filter(
+        (chat) => !chat.archivedAt && listedIn(chat.id, chatBand(chat)) === band
+      )
+      .sort((a, b) => chatActivityAt(b).localeCompare(chatActivityAt(a))),
+  }))
+  const waitingCount = bands.reduce(
+    (count, group) =>
+      count +
+      (group.band === "needs"
+        ? group.sessions.length + group.chats.length
+        : group.band === "review"
+          ? group.sessions.filter(
+              ({ session }) =>
+                session.state === "unread" && session.id !== openedId
+            ).length + group.chats.filter((chat) => chat.id !== openedId).length
+          : 0),
+    0
+  )
+  const working = bands.some(
+    (group) => group.band === "working" && group.sessions.length > 0
+  )
+  const activeEmpty = bands.every(
+    (group) => group.sessions.length + group.chats.length === 0
   )
 
   if (isLoading && !chats) {
@@ -138,25 +263,6 @@ export function ChatList({
 
   const pinned = chats.filter((chat) => chat.pinnedAt && !chat.archivedAt)
   const recent = chats.filter((chat) => !(chat.pinnedAt && !chat.archivedAt))
-  const allSessions = (activity ?? []).flatMap((row) => row.sessions)
-  // Between Pinned and Recent, as on web: sessions with no chat that the
-  // person follows and the ones they started in a chat (decision 56,
-  // LOR-177). They are not repeated under their chat.
-  const archivedIds = new Set(
-    chats.filter((chat) => chat.archivedAt).map((chat) => chat.id)
-  )
-  const ownChannel = new Map<string, string>()
-  for (const entry of activity ?? []) {
-    if (archivedIds.has(entry.channelId)) continue
-    for (const session of entry.sessions) {
-      if (entry.noChat || isOwnSession(session, me)) {
-        ownChannel.set(session.id, entry.channelId)
-      }
-    }
-  }
-  const ownSessions = allSessions.filter((session) =>
-    ownChannel.has(session.id)
-  )
   const filtering = filter.archived || filter.places
 
   const row = (chat: Chat) => (
@@ -177,7 +283,10 @@ export function ChatList({
           setOpenedId(opened.id)
           onOpenChat(opened)
         }}
-        onOpenNeed={onOpenNeed}
+        onOpenNeed={(opened, need) => {
+          setOpenedId(opened.id)
+          onOpenNeed(opened, need)
+        }}
         onPin={onPin}
         onPromptMute={promptMute}
         onSwipeStart={(methods) => {
@@ -188,14 +297,16 @@ export function ChatList({
         }}
         selected={openedId === chat.id}
       />
-      <ChatSessions
-        activity={activityByChat.get(chat.id)}
-        archived={Boolean(chat.archivedAt)}
-        chatId={chat.id}
-        me={me}
-        onOpenSession={setOpenedId}
-        openedId={openedId}
-      />
+      {!filter.active ? (
+        <ChatSessions
+          activity={activityByChat.get(chat.id)}
+          archived={Boolean(chat.archivedAt)}
+          chatId={chat.id}
+          me={me}
+          onOpenSession={setOpenedId}
+          openedId={openedId}
+        />
+      ) : null}
     </Animated.View>
   )
 
@@ -222,42 +333,153 @@ export function ChatList({
     <Animated.View entering={SWAP_ENTER}>
       <LayoutAnimationConfig skipEntering>
         <View className="pb-seven">
-          {pinned.length > 0 ? (
-            <SectionLabel action={filterButton} title="Pinned" />
-          ) : null}
-          {pinned.map(row)}
-          {ownSessions.length > 0 ? (
+          <View className="min-h-12 flex-row items-center gap-one px-three">
+            <ViewChip
+              selected={!filter.active}
+              onPress={() => onChangeView(false)}
+            >
+              All
+            </ViewChip>
+            <ViewChip
+              selected={filter.active}
+              onPress={() => onChangeView(true)}
+            >
+              Active
+            </ViewChip>
+            {working ? <SessionStateIndicator state="running" /> : null}
+            {waitingCount > 0 ? (
+              <Text
+                accessibilityLabel={`${waitingCount} items need your attention`}
+                className="text-xs font-semibold text-accent"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {waitingCount}
+              </Text>
+            ) : null}
+            <View className="flex-1" />
+            {filter.active ? <NewSessionButton /> : filterButton}
+          </View>
+          {filter.active ? (
             <>
+              {bands.map((group) =>
+                group.sessions.length + group.chats.length > 0 ? (
+                  <View key={group.band}>
+                    <SectionLabel title={group.label} />
+                    <ChannelSessionRows
+                      channelId={(session) =>
+                        sessionById.get(session.id)?.channelId ?? ""
+                      }
+                      collapsed={false}
+                      onOpenSession={setOpenedId}
+                      openedSessionId={openedId}
+                      queue
+                      sessions={group.sessions.map((item) => item.session)}
+                      where={(session) => sessionById.get(session.id)?.where}
+                    />
+                    {group.chats.map(row)}
+                  </View>
+                ) : null
+              )}
+              {activeEmpty && placesUnsettled ? (
+                placesQuery.isError ? (
+                  <View className="items-center gap-one px-six py-eight">
+                    <Text className="text-sm text-muted">
+                      Couldn't load Discord channels.
+                    </Text>
+                    <PressableScale
+                      accessibilityRole="button"
+                      className="min-h-11 justify-center px-three"
+                      onPress={() => void placesQuery.refetch()}
+                    >
+                      <Text className="text-sm text-accent">Try again</Text>
+                    </PressableScale>
+                  </View>
+                ) : (
+                  <View className="min-h-14 justify-center gap-two px-three py-two">
+                    <Skeleton className="h-3 w-[52%] rounded-full" />
+                    <Skeleton className="h-2.5 w-[34%] rounded-full" />
+                  </View>
+                )
+              ) : activeEmpty ? (
+                <View className="items-center gap-one px-six py-eight">
+                  <Text className="text-base font-semibold text-foreground">
+                    You're all caught up.
+                  </Text>
+                  <PressableScale
+                    accessibilityRole="button"
+                    className="min-h-11 justify-center px-three"
+                    onPress={() => onChangeView(false)}
+                  >
+                    <Text className="text-sm text-accent">Show all chats</Text>
+                  </PressableScale>
+                </View>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {pinned.length > 0 ? <SectionLabel title="Pinned" /> : null}
+              {pinned.map(row)}
               <SectionLabel
                 action={<NewSessionButton />}
                 title="Your sessions"
               />
               <ChannelSessionRows
-                channelId={(session) => ownChannel.get(session.id) ?? ""}
+                channelId={(session) =>
+                  sessionById.get(session.id)?.channelId ?? ""
+                }
                 collapsed={false}
                 onOpenSession={setOpenedId}
                 openedSessionId={openedId}
-                sessions={ownSessions}
+                sessions={sectionItems.map((item) => item.session)}
+                where={(session) => {
+                  const item = sessionById.get(session.id)
+                  return item?.own ? undefined : item?.where
+                }}
               />
+              {sectionItems.length === 0 ? (
+                <Text className="px-three py-two text-sm text-muted">
+                  No sessions yet
+                </Text>
+              ) : null}
+              {recent.length > 0 ? <SectionLabel title="Recent" /> : null}
+              {recent.map(row)}
+              {chats.length === 0 ? <EmptyChatList /> : null}
             </>
-          ) : null}
-          {recent.length > 0 ? (
-            <SectionLabel
-              action={pinned.length === 0 ? filterButton : undefined}
-              title="Recent"
-            />
-          ) : null}
-          {recent.map(row)}
-          {chats.length === 0 ? (
-            <>
-              <SectionLabel action={filterButton} title="" />
-              <EmptyChatList />
-            </>
-          ) : null}
+          )}
         </View>
       </LayoutAnimationConfig>
       {muteSheet}
     </Animated.View>
+  )
+}
+
+function ViewChip({
+  selected,
+  onPress,
+  children,
+}: {
+  selected: boolean
+  onPress: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <PressableScale
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      className={`min-h-11 items-center justify-center rounded-full px-three ${selected ? "bg-surface-secondary" : ""}`}
+      hitSlop={0}
+      feedback="dim"
+      onPress={() => {
+        triggerHaptic("selection")
+        onPress()
+      }}
+    >
+      <Text
+        className={`text-[14px] font-semibold ${selected ? "text-foreground" : "text-muted"}`}
+      >
+        {children}
+      </Text>
+    </PressableScale>
   )
 }
 

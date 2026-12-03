@@ -149,6 +149,293 @@ const BETTERSTACK_CATALOG = [
 export const BETTERSTACK_TOOLS: readonly BetterstackToolDescriptor[] =
   BETTERSTACK_CATALOG
 
+// PostHog's hosted MCP server lists about 1,400 tools. Lor requests only these
+// by name (`session: "tools"`), plus PostHog's single read-only `exec-read`
+// tool (`session: "cli"`), which finds and calls any read-only PostHog tool on
+// demand. Upstream names checked against PostHog's published tool definitions
+// (services/mcp/schema) on 2026-12-03. reference/posthog-connector.md.
+type PosthogToolDescriptor = ConnectorToolDescriptor & {
+  upstreamName: string
+  session: "tools" | "cli"
+}
+
+// Generic over the name so each stays a literal in ConnectorToolName.
+const posthogRead = <N extends string>(
+  name: N,
+  upstreamName: string,
+  label: string,
+  description: string,
+  defaultEnabled = true
+) => ({
+  name,
+  upstreamName,
+  session: "tools" as const,
+  label,
+  description,
+  readOnlyHint: true,
+  defaultEnabled,
+})
+
+// Writes start off: a manager turns each on per connection.
+const posthogWrite = <N extends string>(
+  name: N,
+  upstreamName: string,
+  label: string,
+  description: string
+) => ({
+  name,
+  upstreamName,
+  session: "tools" as const,
+  label,
+  description,
+  readOnlyHint: false,
+  defaultEnabled: false,
+})
+
+const POSTHOG_CATALOG = [
+  {
+    name: "explore_posthog",
+    upstreamName: "exec-read",
+    session: "cli",
+    label: "Read anything",
+    description:
+      "Find and call any read-only PostHog tool, across every product. Turn off to limit agents to the reads below.",
+    readOnlyHint: true,
+    defaultEnabled: true,
+  },
+  posthogRead(
+    "query_posthog",
+    "execute-sql",
+    "Run SQL",
+    "Query events, people, sessions and warehouse tables with SQL."
+  ),
+  posthogRead(
+    "read_posthog_schema",
+    "read-data-schema",
+    "Read data schema",
+    "Look up events, actions and properties before querying."
+  ),
+  posthogRead(
+    "list_posthog_insights",
+    "insights-list",
+    "List insights",
+    "Find saved insights."
+  ),
+  posthogRead(
+    "fetch_posthog_insight",
+    "insight-get",
+    "Read insight",
+    "Read a saved insight's definition."
+  ),
+  posthogRead(
+    "run_posthog_insight",
+    "insight-query",
+    "Run insight",
+    "Get a saved insight's current results."
+  ),
+  posthogRead(
+    "list_posthog_dashboards",
+    "dashboards-get-all",
+    "List dashboards",
+    "Find dashboards."
+  ),
+  posthogRead(
+    "fetch_posthog_dashboard",
+    "dashboard-get",
+    "Read dashboard",
+    "Read a dashboard and its tiles."
+  ),
+  posthogRead(
+    "get_posthog_web_overview",
+    "query-web-overview",
+    "Web analytics overview",
+    "Visitors, views, sessions and bounce rate for a period."
+  ),
+  posthogRead(
+    "list_posthog_errors",
+    "query-error-tracking-issues-list",
+    "List errors",
+    "List error tracking issues with counts and status."
+  ),
+  posthogRead(
+    "fetch_posthog_error",
+    "query-error-tracking-issue",
+    "Read error",
+    "Inspect one error issue and its stack trace."
+  ),
+  posthogRead(
+    "list_posthog_error_events",
+    "query-error-tracking-issue-events",
+    "List error occurrences",
+    "List the exceptions behind an error issue."
+  ),
+  posthogRead(
+    "list_posthog_flags",
+    "feature-flag-get-all",
+    "List feature flags",
+    "List feature flags and whether each is on."
+  ),
+  posthogRead(
+    "fetch_posthog_flag",
+    "feature-flag-get-definition",
+    "Read feature flag",
+    "Read a flag's release conditions and variants."
+  ),
+  posthogRead(
+    "list_posthog_experiments",
+    "experiment-list",
+    "List experiments",
+    "List A/B tests."
+  ),
+  posthogRead(
+    "get_posthog_experiment_results",
+    "experiment-results-get",
+    "Read experiment results",
+    "Get an experiment's metrics and significance."
+  ),
+  posthogRead(
+    "list_posthog_recordings",
+    "query-session-recordings-list",
+    "List session recordings",
+    "Find session replays by person, event or property."
+  ),
+  posthogRead(
+    "fetch_posthog_recording",
+    "session-recording-get",
+    "Read session recording",
+    "Read a session replay's details."
+  ),
+  posthogRead(
+    "list_posthog_persons",
+    "persons-list",
+    "List people",
+    "Find people by email, id or property."
+  ),
+  posthogRead(
+    "fetch_posthog_person",
+    "persons-retrieve",
+    "Read person",
+    "Read one person's properties."
+  ),
+  posthogRead(
+    "list_posthog_surveys",
+    "surveys-get-all",
+    "List surveys",
+    "Find surveys."
+  ),
+  posthogRead(
+    "get_posthog_survey_stats",
+    "survey-stats",
+    "Read survey stats",
+    "Get a survey's response counts and rates."
+  ),
+  posthogRead(
+    "list_posthog_survey_responses",
+    "surveys-responses-list",
+    "List survey responses",
+    "Read individual survey answers."
+  ),
+  // Off by default: each brings a long query reference into every turn, and
+  // SQL, saved insights and Read anything reach the same data.
+  posthogRead(
+    "query_posthog_trends",
+    "query-trends",
+    "Query trends",
+    "Run a typed trends query. Adds a long query reference to every turn.",
+    false
+  ),
+  posthogRead(
+    "query_posthog_funnel",
+    "query-funnel",
+    "Query funnel",
+    "Run a typed funnel query. Adds a long query reference to every turn.",
+    false
+  ),
+  posthogRead(
+    "query_posthog_retention",
+    "query-retention",
+    "Query retention",
+    "Run a typed retention query. Adds a long query reference to every turn.",
+    false
+  ),
+  posthogRead(
+    "query_posthog_logs",
+    "query-logs",
+    "Query logs",
+    "Search logs. Adds a long query reference to every turn.",
+    false
+  ),
+  posthogRead(
+    "list_posthog_llm_traces",
+    "query-llm-traces-list",
+    "List LLM traces",
+    "Find AI traces by cost, latency or error. Adds a long query reference to every turn.",
+    false
+  ),
+  posthogWrite(
+    "create_posthog_insight",
+    "insight-create",
+    "Create insight",
+    "Save a query as an insight."
+  ),
+  posthogWrite(
+    "create_posthog_dashboard",
+    "dashboard-create",
+    "Create dashboard",
+    "Create a dashboard."
+  ),
+  posthogWrite(
+    "create_posthog_annotation",
+    "annotation-create",
+    "Add annotation",
+    "Mark a moment, such as a release, on charts."
+  ),
+  posthogWrite(
+    "update_posthog_error",
+    "error-tracking-issues-partial-update",
+    "Update error",
+    "Resolve, suppress or reopen an error issue."
+  ),
+  posthogWrite(
+    "assign_posthog_error",
+    "error-tracking-issues-assign-partial-update",
+    "Assign error",
+    "Assign an error issue to a person or role."
+  ),
+  posthogWrite(
+    "create_posthog_flag",
+    "create-feature-flag",
+    "Create feature flag",
+    "Create a feature flag."
+  ),
+  posthogWrite(
+    "update_posthog_flag",
+    "update-feature-flag",
+    "Update feature flag",
+    "Change a flag's conditions, variants or name; this can change what users see."
+  ),
+  posthogWrite(
+    "enable_posthog_flag",
+    "feature-flag-enable",
+    "Enable feature flag",
+    "Turn a flag on; this changes what users see."
+  ),
+  posthogWrite(
+    "disable_posthog_flag",
+    "feature-flag-disable",
+    "Disable feature flag",
+    "Turn a flag off; this changes what users see."
+  ),
+  posthogWrite(
+    "set_posthog_flag_rollout",
+    "feature-flag-set-release-condition-rollout",
+    "Set flag rollout",
+    "Change a release condition's rollout percentage; this changes what users see."
+  ),
+] as const satisfies readonly PosthogToolDescriptor[]
+
+export const POSTHOG_TOOLS: readonly PosthogToolDescriptor[] = POSTHOG_CATALOG
+
 // This catalog is reviewed by Lor; custom MCP hints remain provider declarations.
 // Declared `as const` so tool names form a literal union (ConnectorToolName)
 // that other exhaustive maps key on (touch specs, session-memory.md Step 5).
@@ -522,6 +809,7 @@ const CONNECTOR_TOOL_CATALOG = {
       defaultEnabled: false,
     },
   ],
+  posthog: POSTHOG_CATALOG,
   webhook: [],
 } as const satisfies Record<
   IntegrationProvider,

@@ -9,7 +9,11 @@ import {
   useChats,
   usePlaceChats,
 } from "@/hooks/use-chats"
-import { useWorkspaceActivitySettled } from "@/hooks/use-workspace-activity"
+import {
+  useWorkspaceActivity,
+  useWorkspaceActivitySettled,
+} from "@/hooks/use-workspace-activity"
+import { workspaceChannelsQueryOptions } from "@/lib/workspace-channels"
 
 // Everything the Home list draws on its first paint: the chats (with the
 // archived chats and Discord channels its filter adds), the agents whose
@@ -22,7 +26,33 @@ export function useHomeReady(workspace: Workspace | null) {
   const chats = useChats(slug)
   const [filter] = useChatFilter(slug)
   const archived = useArchivedChats(slug, filter.archived)
-  const places = usePlaceChats(slug, filter.places)
+  const { data: activity } = useWorkspaceActivity(workspace?.id)
+  const needsChannels = (activity ?? []).some(
+    (entry) =>
+      !entry.noChat && entry.sessions.length + entry.agentNeeds.length > 0
+  )
+  const channels = useQuery({
+    ...workspaceChannelsQueryOptions(slug),
+    enabled: Boolean(slug) && needsChannels,
+  })
+  const knownIds = new Set(
+    [
+      ...(channels.data?.uncategorized ?? []),
+      ...(channels.data?.categories.flatMap((category) => category.channels) ??
+        []),
+      ...(chats.data ?? []),
+      ...(filter.archived ? (archived.data ?? []) : []),
+    ].map((channel) => channel.id)
+  )
+  // As the list decides it (chat-list.tsx).
+  const placeWork = (activity ?? []).some(
+    (entry) =>
+      chats.data !== undefined &&
+      !entry.noChat &&
+      !knownIds.has(entry.channelId) &&
+      entry.sessions.length + entry.agentNeeds.length > 0
+  )
+  const places = usePlaceChats(slug, filter.places || placeWork)
   const agents = useQuery({
     ...agentsQueryOptions(slug),
     enabled: Boolean(slug),
@@ -38,7 +68,8 @@ export function useHomeReady(workspace: Workspace | null) {
   return (
     !chats.isPending &&
     !(filter.archived && archived.isPending) &&
-    !(filter.places && places.isPending) &&
+    !(needsChannels && channels.isPending) &&
+    !((filter.places || placeWork) && places.isPending) &&
     !agents.isPending &&
     activitySettled &&
     unreadReady &&

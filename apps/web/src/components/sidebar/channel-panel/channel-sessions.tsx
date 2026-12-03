@@ -1,6 +1,7 @@
 import {
   Archive02Icon,
   ArrowDown01Icon,
+  DiscordIcon,
   Link01Icon,
   MessageMultiple01Icon,
   PencilEdit02Icon,
@@ -50,6 +51,7 @@ import {
   useUpdateAgentSession,
 } from "@/hooks/use-agent-session"
 import { sessionTabLink } from "@/hooks/use-session-tabs"
+import { chatTime } from "@/lib/chat-time"
 import { clearLastSessionId } from "@/lib/last-location"
 
 // Each chat, and the Sessions section, lists at most this many of your
@@ -132,6 +134,10 @@ export function SessionCollapseToggle({
   )
 }
 
+// Where a session listed apart from its chat lives: the chat's name, or a
+// Discord channel's.
+export type SessionWhere = { name: string; discord: boolean }
+
 // A session row and the chat it belongs to: the Sessions section lists rows
 // from several chats, and ones that belong to none (`noChat`: the channel is
 // the workspace's sessions home).
@@ -139,16 +145,22 @@ export type SidebarSessionItem = {
   session: SidebarSession
   channelId: string
   noChat?: boolean
+  // Named on a second line, for a row that is not under its chat.
+  where?: SessionWhere
 }
 
 // Session rows under a chat, or, with `own`, the sidebar's Sessions section:
 // the person's own sessions from every chat, flush with the section label.
+// `queue` is a band of the Active view: flush too, every row listed, each
+// with where it lives and when it was last active.
 export function SessionRows({
   items,
   own = false,
+  queue = false,
 }: {
   items: SidebarSessionItem[]
   own?: boolean
+  queue?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
   const workspaceId = useActivityWorkspaceId()
@@ -199,8 +211,9 @@ export function SessionRows({
       ),
     [items]
   )
-  const visible = expanded ? ordered : ordered.slice(0, SESSION_CAP)
-  const hidden = expanded ? [] : ordered.slice(SESSION_CAP)
+  const capped = !queue && ordered.length > SESSION_CAP
+  const visible = capped && !expanded ? ordered.slice(0, SESSION_CAP) : ordered
+  const hidden = capped && !expanded ? ordered.slice(SESSION_CAP) : []
 
   return (
     <>
@@ -219,13 +232,16 @@ export function SessionRows({
               session={item.session}
               channelId={item.channelId}
               own={own}
+              flush={own || queue}
+              where={item.where}
+              timed={queue}
               onRename={(title) => rename(item, title)}
               onArchive={() => archive(item)}
             />
           </motion.div>
         ))}
       </AnimatePresence>
-      {ordered.length > SESSION_CAP && (
+      {capped && (
         <button
           type="button"
           onClick={() => setExpanded(!expanded)}
@@ -259,12 +275,18 @@ function SessionRow({
   session,
   channelId,
   own,
+  flush,
+  where,
+  timed,
   onRename,
   onArchive,
 }: {
   session: SidebarSession
   channelId: string
   own: boolean
+  flush: boolean
+  where?: SessionWhere
+  timed: boolean
   onRename: (title: string) => void
   onArchive: () => void
 }) {
@@ -301,6 +323,8 @@ function SessionRow({
   // The session you're reading is read, before the read marker round trip.
   const state = active && session.state === "unread" ? "idle" : session.state
   const emphasized = state === "unread" || state === "needs_you"
+  // A second line: where the session lives, and in a queue when it moved.
+  const detailed = Boolean(where) || timed
   const rowRef = useRef<HTMLDivElement>(null)
   const { isMobile, open: sidebarOpen, openMobile } = useSidebar()
   // Taught on the first session row a person sees, usually the one their
@@ -330,7 +354,7 @@ function SessionRow({
         ref={rowRef}
         className={cn(
           "group/session relative",
-          own ? "w-full" : SESSION_INDENT
+          flush ? "w-full" : SESSION_INDENT
         )}
       >
         <HintPopover
@@ -341,7 +365,9 @@ function SessionRow({
         >
           {own
             ? "Your sessions are listed here. Ones an agent starts sit under their chat."
-            : "Sessions for longer work, like code, are listed under their chat. Anyone in the chat can open one and join in."}
+            : flush
+              ? "Sessions are where longer work, like code, happens. Open one to see it or join in."
+              : "Sessions for longer work, like code, are listed under their chat. Anyone in the chat can open one and join in."}
         </HintPopover>
         {renaming ? (
           <div
@@ -388,7 +414,7 @@ function SessionRow({
               aria-current={active ? "page" : undefined}
               className={cn(
                 sidebarRow,
-                "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-[5px] text-left text-[13px] group-hover/session:pr-7",
+                "block w-full cursor-pointer rounded-md px-2 py-[5px] text-left text-[13px]",
                 active || emphasized
                   ? "text-foreground"
                   : "text-muted-foreground",
@@ -398,22 +424,43 @@ function SessionRow({
                 active && "font-medium"
               )}
             >
-              {icon}
-              <span className="min-w-0 flex-1 truncate">
-                <TypewriterText
-                  text={session.title}
-                  animate={!session.titleEdited}
-                />
-              </span>
-              <span className="flex items-center gap-2 group-hover/session:hidden">
-                {session.uncommitted && (
-                  <LineCounts
-                    {...session.uncommitted}
-                    className="gap-1 font-normal text-[11px]"
+              <span className="flex items-center gap-2 group-hover/session:pr-5">
+                {icon}
+                <span className="min-w-0 flex-1 truncate">
+                  <TypewriterText
+                    text={session.title}
+                    animate={!session.titleEdited}
                   />
-                )}
-                <SessionStateIndicator state={state} />
+                </span>
+                <span className="flex items-center gap-2 group-hover/session:hidden">
+                  {session.uncommitted && (
+                    <LineCounts
+                      {...session.uncommitted}
+                      className="gap-1 font-normal text-[11px]"
+                    />
+                  )}
+                  <SessionStateIndicator state={state} />
+                </span>
               </span>
+              {detailed && (
+                <span className="mt-px flex items-center gap-1 pl-[22px] font-normal text-[11px] text-muted-foreground">
+                  {where?.discord && (
+                    <HugeiconsIcon
+                      icon={DiscordIcon}
+                      aria-label="In Discord"
+                      className="size-3 shrink-0"
+                      strokeWidth={2}
+                    />
+                  )}
+                  {where && <span className="truncate">{where.name}</span>}
+                  {where && timed && <span aria-hidden>·</span>}
+                  {timed && (
+                    <span className="shrink-0 tabular-nums">
+                      {chatTime(session.lastActivityAt)}
+                    </span>
+                  )}
+                </span>
+              )}
             </button>
             <Tooltip>
               <TooltipTrigger
@@ -422,7 +469,7 @@ function SessionRow({
                     type="button"
                     aria-label="Archive session"
                     onClick={requestArchive}
-                    className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-0 transition-[opacity,background-color] hover:bg-foreground/[0.06] hover:text-foreground focus-visible:opacity-100 active:bg-foreground/[0.1] group-hover/session:opacity-100"
+                    className="absolute top-[4.5px] right-1 flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-0 transition-[opacity,background-color] hover:bg-foreground/[0.06] hover:text-foreground focus-visible:opacity-100 active:bg-foreground/[0.1] group-hover/session:opacity-100"
                   />
                 }
               >

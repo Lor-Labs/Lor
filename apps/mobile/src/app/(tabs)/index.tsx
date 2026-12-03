@@ -331,6 +331,7 @@ export default function WorkspaceScreen() {
                 </View>
               ) : null}
               <ChatList
+                channels={channelsQuery.data}
                 chats={chats}
                 filter={filter}
                 isLoading={chatsQuery.isPending}
@@ -338,6 +339,7 @@ export default function WorkspaceScreen() {
                 key={workspace.id}
                 onLongPressChat={setActionChat}
                 onOpenChat={openChat}
+                onChangeView={(active) => setFilter("active", active)}
                 onOpenFilter={() => setIsFilterOpen(true)}
                 onOpenNeed={openNeed}
                 onPin={pin}
