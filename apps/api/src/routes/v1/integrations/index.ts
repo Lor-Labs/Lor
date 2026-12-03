@@ -5,12 +5,13 @@ import githubRouter from "@/routes/v1/integrations/github/index"
 import granolaRouter from "@/routes/v1/integrations/granola/index"
 import * as handlers from "@/routes/v1/integrations/handlers"
 import linearRouter from "@/routes/v1/integrations/linear/index"
+import posthogRouter from "@/routes/v1/integrations/posthog/index"
 import railwayRouter from "@/routes/v1/integrations/railway/index"
 import * as routes from "@/routes/v1/integrations/routes"
 
 // Webhook receivers live in per-provider subfolders (./github, ./linear,
-// ./attio, ./granola, ./circleback, ./railway). The workspace-scoped management endpoints (list/connect/
-// disconnect) are here.
+// ./attio, ./granola, ./circleback, ./railway, ./posthog). The
+// workspace-scoped management endpoints (list/connect/disconnect) are here.
 const integrationsRouter = createRouter()
   .route("/", githubRouter)
   .route("/", linearRouter)
@@ -18,6 +19,7 @@ const integrationsRouter = createRouter()
   .route("/", granolaRouter)
   .route("/", circlebackRouter)
   .route("/", railwayRouter)
+  .route("/", posthogRouter)
   .openapi(routes.listIntegrations, handlers.listIntegrations)
   .openapi(routes.startGithubConnect, handlers.startGithubConnect)
   .openapi(routes.completeGithubSetup, handlers.completeGithubSetup)
@@ -35,6 +37,8 @@ const integrationsRouter = createRouter()
   .openapi(routes.listRailwayProjects, handlers.listRailwayProjects)
   .openapi(routes.setRailwayProjectWebhook, handlers.setRailwayProjectWebhook)
   .openapi(routes.getRailwayWebhookSecret, handlers.getRailwayWebhookSecret)
+  .openapi(routes.startPosthogConnect, handlers.startPosthogConnect)
+  .openapi(routes.connectPosthog, handlers.connectPosthog)
   .openapi(routes.connectDatadog, handlers.connectDatadog)
   .openapi(routes.connectCloudwatch, handlers.connectCloudwatch)
   .openapi(routes.updateIntegrationTools, handlers.updateIntegrationTools)

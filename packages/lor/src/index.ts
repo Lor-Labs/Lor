@@ -5,6 +5,7 @@ import {
   builtinApprovalTool,
   CONNECTOR_TOOL_NAMES,
   CONNECTOR_TOOLS,
+  POSTHOG_TOOLS,
 } from "@repo/connectors"
 import {
   and,
@@ -228,6 +229,7 @@ import {
   toRunPlanContext,
   updatePlan,
 } from "./plans"
+import { posthogMcpTools, posthogPromptLine } from "./posthog"
 import {
   AGENT_PROPOSALS_PROMPT_LINE,
   PROPOSALS_PROMPT_LINE,
@@ -1839,6 +1841,12 @@ export function toolLabel(toolName: string, input: unknown): string {
     (tool) => tool.name === toolName
   )
   if (betterstackTool) return `${betterstackTool.label} · Better Stack`
+  const posthogTool = POSTHOG_TOOLS.find((tool) => tool.name === toolName)
+  if (posthogTool) {
+    // "Read anything" runs a command: show it, not the catch-all's name.
+    const command = toolName === "explore_posthog" ? field("command") : null
+    return command ? `PostHog · ${command}` : `${posthogTool.label} · PostHog`
+  }
   switch (toolName) {
     case "react_to_message":
       return emoji ? `Reacting ${emoji}` : "Reacting to a message"
@@ -2201,6 +2209,23 @@ export function toolDetail(
             url: asString(fields?.url),
           }
         }),
+      },
+    }
+  }
+  const posthogTool = POSTHOG_TOOLS.find((tool) => tool.name === toolName)
+  if (posthogTool) {
+    // PostHog's MCP results are text, not typed rows: no item list.
+    const parts = Array.isArray(rec?.content) ? rec.content : []
+    const errorText = parts
+      .map((part) => asString(asRecord(part)?.text))
+      .find((text) => text)
+    return {
+      status: rec?.isError === true ? "error" : "ok",
+      detail: {
+        summary:
+          rec?.isError === true
+            ? (errorText?.slice(0, 200) ?? "PostHog request failed")
+            : `${posthogTool.label} completed`,
       },
     }
   }
@@ -3294,6 +3319,7 @@ async function respondImpl(
     granola,
     circleback,
     railway,
+    posthogMcp,
   ] = await Promise.all([
     needsGithub
       ? resolveWorkspaceGithub(ctx.workspaceId).catch(() => null)
@@ -3326,6 +3352,9 @@ async function respondImpl(
       : null,
     needsRailway
       ? resolveWorkspaceRailway(ctx.workspaceId).catch(() => null)
+      : null,
+    needsConnector("posthog")
+      ? posthogMcpTools(ctx.workspaceId, selectedConnectorTools)
       : null,
   ])
 
@@ -3367,6 +3396,7 @@ async function respondImpl(
         railwayTools,
         datadogMcp?.tools ?? {},
         betterstackMcp?.tools ?? {},
+        posthogMcp?.tools ?? {},
       ].flatMap((group) => Object.keys(group)),
     ])
     // Approval policy reads must also fail closed (LOR-81).
@@ -3429,6 +3459,7 @@ async function respondImpl(
       ...(notion ? notionWriteTools : {}),
       ...(datadogMcp ? datadogMcp.tools : {}),
       ...(betterstackMcp ? betterstackMcp.tools : {}),
+      ...(posthogMcp ? posthogMcp.tools : {}),
       ...(cloudwatch ? cloudwatchTools : {}),
       ...(granola ? granolaTools : {}),
       ...(circleback ? circlebackTools : {}),
@@ -3817,6 +3848,9 @@ async function respondImpl(
         : null,
       betterstackMcp && hasToolGroup(betterstackMcp.tools)
         ? BETTERSTACK_PROMPT_LINE
+        : null,
+      posthogMcp && hasToolGroup(posthogMcp.tools)
+        ? posthogPromptLine((name) => Object.hasOwn(builtinTools, name))
         : null,
       customTools ? CUSTOM_TOOLS_PROMPT_LINE : null,
       promptMcpServers.length > 0
@@ -5610,6 +5644,7 @@ async function respondImpl(
     await Promise.allSettled([
       datadogMcp?.close(),
       betterstackMcp?.close(),
+      posthogMcp?.close(),
       mcpServersPromise.then((s) => s?.close()),
     ])
   }

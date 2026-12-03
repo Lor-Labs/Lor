@@ -32,6 +32,8 @@ import {
   connectLinearResponseSchema,
   connectNotionRequestSchema,
   connectNotionResponseSchema,
+  connectPosthogRequestSchema,
+  connectPosthogResponseSchema,
   connectRailwayRequestSchema,
   connectRailwayResponseSchema,
   createListenerRequestSchema,
@@ -52,6 +54,7 @@ import {
   setRailwayProjectWebhookRequestSchema,
   setRailwayProjectWebhookResponseSchema,
   startGithubConnectResponseSchema,
+  startPosthogConnectResponseSchema,
   updateIntegrationToolsRequestSchema,
   updateListenerRequestSchema,
 } from "@/routes/v1/integrations/schema"
@@ -593,6 +596,63 @@ export const connectRailway = createRoute({
   },
 })
 export type ConnectRailwayRoute = typeof connectRailway
+
+export const startPosthogConnect = createRoute({
+  path: "/workspaces/{workspaceSlug}/integrations/posthog/connect-url",
+  method: "post",
+  summary: "Start connecting PostHog",
+  description:
+    "Registers an OAuth client with PostHog and returns its authorize URL with a signed state.",
+  tags: ["Integrations"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: {
+    params: integrationsWorkspaceParamsSchema,
+  },
+  hide: true,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: startPosthogConnectResponseSchema,
+      description: "Authorize URL",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.INTERNAL_SERVER_ERROR]: internalServerErrorSchema,
+  },
+})
+export type StartPosthogConnectRoute = typeof startPosthogConnect
+
+export const connectPosthog = createRoute({
+  path: "/workspaces/{workspaceSlug}/integrations/posthog/connect",
+  method: "post",
+  summary: "Link a PostHog project to a workspace",
+  description:
+    "Exchanges a PostHog authorization code (with PKCE), stores the tokens encrypted and sets up Lor's alert webhook in the project.",
+  tags: ["Integrations"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: {
+    params: integrationsWorkspaceParamsSchema,
+    body: jsonContent({
+      schema: connectPosthogRequestSchema,
+      description: "The PostHog OAuth authorization code and state",
+    }),
+  },
+  hide: true,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: connectPosthogResponseSchema,
+      description: "Connected",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.CONFLICT]: conflictSchema,
+    [HttpStatusCodes.INTERNAL_SERVER_ERROR]: internalServerErrorSchema,
+  },
+})
+export type ConnectPosthogRoute = typeof connectPosthog
 
 export const listRailwayProjects = createRoute({
   path: "/workspaces/{workspaceSlug}/integrations/railway/projects",

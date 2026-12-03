@@ -34,6 +34,17 @@ export const SIDE_EFFECT_TOOLS = new Set([
   "restart_railway_service",
   "redeploy_railway_service",
   "rollback_railway_deployment",
+  // PostHog writes: a retried step must not create or toggle twice.
+  "create_posthog_insight",
+  "create_posthog_dashboard",
+  "create_posthog_annotation",
+  "update_posthog_error",
+  "assign_posthog_error",
+  "create_posthog_flag",
+  "update_posthog_flag",
+  "enable_posthog_flag",
+  "disable_posthog_flag",
+  "set_posthog_flag_rollout",
   "propose_instructions",
   "react_to_message",
   // Adopts the run's thread as a plan; replay must not create a duplicate.

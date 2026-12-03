@@ -19,6 +19,7 @@ export const CONNECTOR_URL_HOSTS: Record<IntegrationProvider, RegExp> = {
   circleback: /(^|\.)circleback\.ai$/i,
   // Not railway.app: *.up.railway.app are the team's own deployed apps.
   railway: /(^|\.)railway\.com$/i,
+  posthog: /(^|\.)posthog\.com$/i,
   webhook: /$^/,
 }
 
@@ -101,6 +102,7 @@ const ITEM_URL_PARSERS: Record<IntegrationProvider, ItemUrlParser | null> = {
         : null
     },
   },
+  posthog: null,
   webhook: null,
 }
 
