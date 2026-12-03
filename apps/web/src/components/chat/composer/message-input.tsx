@@ -311,11 +311,15 @@ function resolveRouting({
 }) {
   const isSession = destination === "session"
   const pinged = new Map<string, PingedPerson>()
+  // In chat, an agent is mentioned like Lor (one by its own id each, past
+  // the first): addressed, not pinged. In a session an agent is addressed
+  // like a person: the message goes only to it, not to the coding agent
+  // (reference/agents-and-chats.md, decision 57).
+  const addressesAgent = (candidate: MentionCandidate | undefined) =>
+    !isSession && Boolean(candidate?.creature)
   for (const id of mentionedIds) {
     const candidate = candidates.find((c) => c.id === id)
-    // A chat's agents are mentioned like Lor (one by its own id each, past
-    // the first): they are addressed, not pinged.
-    if (!candidate || id === LOR_USER_ID || candidate.creature) continue
+    if (!candidate || id === LOR_USER_ID || addressesAgent(candidate)) continue
     pinged.set(id, {
       id,
       name: candidate.name ?? candidate.label,
@@ -339,7 +343,7 @@ function resolveRouting({
     mentionedIds.some(
       (id) =>
         id === LOR_USER_ID ||
-        Boolean(candidates.find((c) => c.id === id)?.creature)
+        addressesAgent(candidates.find((c) => c.id === id))
     ) ||
     (isSession && replyAuthor?.id === LOR_USER_ID)
   const toLor = isSession
