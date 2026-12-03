@@ -18,11 +18,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { authClient } from "@repo/auth/client"
 import { isTauri } from "@repo/auth/tauri-fetch"
 import { LOR_USER_ID } from "@repo/db/constants"
-import {
-  type AgentNeed,
-  isOwnSession,
-  type SidebarSession,
-} from "@repo/realtime-types"
+import { type AgentNeed, isOwnSession } from "@repo/realtime-types"
 import {
   ContextMenu,
   ContextMenuItem,
@@ -47,7 +43,7 @@ import { cn } from "@repo/ui/lib/utils"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useMatch, useNavigate, useParams } from "@tanstack/react-router"
 import { motion, useReducedMotion } from "motion/react"
-import { type ReactNode, useEffect, useMemo, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
   useAllChannelActivity,
@@ -62,6 +58,11 @@ import {
   EditChannelDialog,
   type EditChannelTab,
 } from "@/components/sidebar/channel-panel/edit-channel-dialog"
+import {
+  ACTIVE_BANDS,
+  type ActiveBand,
+  sessionBand,
+} from "@/components/sidebar/chat-panel/active-bands"
 import { ChatAvatar } from "@/components/sidebar/chat-panel/chat-avatar"
 import {
   sidebarRowMarkIn,
@@ -93,6 +94,7 @@ import { useOpenNewSession } from "@/hooks/use-open-new-session"
 import { apiClient } from "@/lib/api-client"
 import type { Channel } from "@/lib/api-types"
 import { chatDisplayName } from "@/lib/chat-name"
+import { chatTime } from "@/lib/chat-time"
 import { canDeleteChannels, canManageChannels } from "@/lib/permissions"
 import { workspaceChannelsQueryOptions } from "@/lib/workspace-channels-query"
 
@@ -106,32 +108,28 @@ import { workspaceChannelsQueryOptions } from "@/lib/workspace-channels-query"
 // section lists the sessions that belong to no chat (decision 56) and the
 // ones the person started in a chat (LOR-177): Recent has no end, so below
 // it they would be out of sight. Its plus is the sidebar's New session, so
-// the section shows with no sessions too. All / Unread at the top is an
-// experiment: Unread keeps only what waits on the person.
+// the section shows with no sessions too, and it also lists a session with
+// something going on whose chat has no row here (a hidden Discord channel,
+// a chat the person left): hiding a chat never hides its work. All / Active
+// at the top switches the list for the person's work queue (active-bands.ts).
 
 // What the list shows is this person's choice per workspace, kept across
 // reloads: archived chats and places (the Discord channels agents are in)
-// added to it, or only what is unread.
-type ChatFilter = { archived: boolean; places: boolean; unread: boolean }
+// added to All, or the Active view.
+type ChatFilter = { archived: boolean; places: boolean; active: boolean }
 const FILTER_KEYS: Record<keyof ChatFilter, string> = {
   archived: "lor:show-archived-chats",
   places: "lor:show-places",
-  unread: "lor:unread-chats-only",
+  active: "lor:sidebar-active-view",
 }
 const filterKey = (workspaceSlug: string, kind: keyof ChatFilter) =>
   `${FILTER_KEYS[kind]}:${workspaceSlug}`
-
-// A session waits on the person: an approval or a question (needs_you), or
-// something unread, which the open one never is.
-const sessionWaits = (session: SidebarSession, openSessionId?: string) =>
-  session.state === "needs_you" ||
-  (session.state === "unread" && session.id !== openSessionId)
 
 function useChatFilter(workspaceSlug: string | undefined) {
   const [filter, setFilter] = useState<ChatFilter>({
     archived: false,
     places: false,
-    unread: false,
+    active: false,
   })
   useEffect(() => {
     if (!workspaceSlug) return
@@ -145,7 +143,7 @@ function useChatFilter(workspaceSlug: string | undefined) {
     setFilter({
       archived: read("archived"),
       places: read("places"),
-      unread: read("unread"),
+      active: read("active"),
     })
   }, [workspaceSlug])
   const set = (kind: keyof ChatFilter, on: boolean) => {
@@ -160,31 +158,6 @@ function useChatFilter(workspaceSlug: string | undefined) {
 }
 
 const SPRING = { type: "spring", bounce: 0, duration: 0.4 } as const
-const DAY_MS = 86_400_000
-
-const TIME = new Intl.DateTimeFormat(undefined, {
-  hour: "numeric",
-  minute: "2-digit",
-})
-const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "long" })
-const DATE = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-})
-
-// When a chat was last active, as a chat list says it: the time today,
-// then Yesterday, the weekday within a week, else the date.
-function chatTime(iso: string) {
-  const at = new Date(iso)
-  const midnight = new Date()
-  midnight.setHours(0, 0, 0, 0)
-  const days = Math.ceil((midnight.getTime() - at.getTime()) / DAY_MS)
-  if (days <= 0) return TIME.format(at)
-  if (days === 1) return "Yesterday"
-  if (days < 7) return WEEKDAY.format(at)
-  return DATE.format(at)
-}
-
 type MuteControls = ReturnType<typeof useChannelMutes>
 
 function ChatListSkeleton() {
@@ -203,7 +176,7 @@ function ChatListSkeleton() {
   )
 }
 
-// All or Unread, at the top of the list.
+// All or Active, at the top of the list.
 function ViewChip({
   pressed,
   onClick,
@@ -244,7 +217,6 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     workspaceSlug,
     filter.archived
   )
-  const { data: placeChats } = usePlaceChats(workspaceSlug, filter.places)
   const { unarchive } = useChatArchive(workspaceSlug ?? "")
   const { data: channelData } = useQuery(
     workspaceChannelsQueryOptions(workspaceSlug ?? "")
@@ -278,6 +250,22 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     if (!workspaceSlug || !channelIds) return
     void queryClient.invalidateQueries({ queryKey: chatsKey(workspaceSlug) })
   }, [channelIds, workspaceSlug, queryClient])
+
+  const activity = useAllChannelActivity()
+  // Work in a channel the channel list leaves out is in a Discord channel:
+  // its name comes with the places, loaded then even while they are hidden.
+  const placeWork = useMemo(() => {
+    if (!channelData) return false
+    for (const [channelId, entry] of activity) {
+      if (entry.noChat || channels.has(channelId)) continue
+      if (entry.sessions.length + entry.agentNeeds.length > 0) return true
+    }
+    return false
+  }, [activity, channels, channelData])
+  const { data: placeChats } = usePlaceChats(
+    workspaceSlug,
+    filter.places || placeWork
+  )
 
   const { data: activeMember } = useQuery({
     queryKey: ["active-workspace-member", workspaceSlug],
@@ -323,22 +311,36 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     shouldThrow: false,
   })
   const { getUnreadCount, getMentionCount } = useUnread()
-  const activity = useAllChannelActivity()
-  const ownSessions = useMemo(() => {
-    const items: SidebarSessionItem[] = []
+  // Every session the person follows, with the chat it lives in. `own`: one
+  // with no chat, or one they started in a chat.
+  const sessionItems = useMemo(() => {
+    const places = new Map((placeChats ?? []).map((chat) => [chat.id, chat]))
+    const items: (SidebarSessionItem & { own: boolean })[] = []
     for (const [channelId, entry] of activity) {
-      // An archived chat's sessions are not listed, as under its row.
-      if (channels.get(channelId)?.archivedAt) continue
+      const channel = channels.get(channelId)
+      const place = places.get(channelId)
+      // An archived chat's sessions are not listed, as under its row; nor
+      // are those of a channel with no name to give.
+      if (channel?.archivedAt) continue
+      if (!entry.noChat && !channel && !place) continue
+      const where = entry.noChat
+        ? undefined
+        : {
+            name: chatDisplayName(channel?.name ?? place?.name, Boolean(place)),
+            discord: Boolean(place),
+          }
       for (const session of entry.sessions) {
-        // Every session with no chat that the person follows, and the ones
-        // they started in a chat.
-        if (entry.noChat || isOwnSession(session, me)) {
-          items.push({ channelId, session, noChat: entry.noChat })
-        }
+        items.push({
+          channelId,
+          session,
+          noChat: entry.noChat,
+          where,
+          own: entry.noChat || isOwnSession(session, me),
+        })
       }
     }
     return items
-  }, [activity, channels, me])
+  }, [activity, channels, placeChats, me])
 
   const { pinned, recent } = useMemo(
     () =>
@@ -350,55 +352,92 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     [chats, archivedChats, placeChats, filter]
   )
 
-  if (isPending || !workspaceSlug) return <ChatListSkeleton />
+  // All's Sessions section: the person's own, and a session with something
+  // going on whose chat has no row in the list, named by its chat.
+  const listedChatIds = new Set([...pinned, ...recent].map((chat) => chat.id))
+  const sectionSessions = sessionItems.flatMap((item) => {
+    if (item.own) return { ...item, where: undefined }
+    if (listedChatIds.has(item.channelId)) return []
+    return sessionBand(item.session) || item.session.id === openSessionId
+      ? item
+      : []
+  })
 
-  // What Unread keeps: a chat with something unread (a muted one only when
-  // it mentions the person), an agent's approval or question waiting on
-  // them, or a session under it that waits.
-  const waits = (chat: Chat) => {
-    if (chat.archivedAt || chat.place) return false
-    const entry = activity.get(chat.id)
-    if (entry?.agentNeeds.length) return true
-    const session = entry?.sessions.some(
-      (item) => !isOwnSession(item, me) && sessionWaits(item, openSessionId)
-    )
-    if (session) return true
-    // The open chat is being read.
-    if (chat.id === activeChannelId) return false
-    return (
-      getMentionCount(chat.id) > 0 ||
+  // The Active view's bands.
+  const chatBand = (chat: Chat): ActiveBand | null => {
+    if (chat.archivedAt) return null
+    if (activity.get(chat.id)?.agentNeeds.length) return "needs"
+    // A Discord channel is read in Discord: nothing in it is unread here.
+    if (chat.place) return null
+    // A muted chat only when it mentions the person.
+    return getMentionCount(chat.id) > 0 ||
       (getUnreadCount(chat.id) > 0 && !muteControls.getMute(chat.id))
-    )
+      ? "review"
+      : null
   }
-  // The open chat stays, so reading it doesn't take it from under the person.
-  const shown = (chat: Chat) =>
-    !filter.unread ||
-    (!chat.archivedAt &&
-      !chat.place &&
-      (chat.id === activeChannelId ||
-        activity
-          .get(chat.id)
-          ?.sessions.some(
-            (session) =>
-              session.id === openSessionId && !isOwnSession(session, me)
-          ) ||
-        waits(chat)))
-  const shownPinned = pinned.filter(shown)
-  const shownRecent = recent.filter(shown)
-  const waitingSessions = ownSessions.filter((item) =>
-    sessionWaits(item.session, openSessionId)
-  )
-  const shownSessions = filter.unread
-    ? ownSessions.filter(
-        (item) =>
-          item.session.id === openSessionId ||
-          sessionWaits(item.session, openSessionId)
-      )
-    : ownSessions
+  const queueChats = [...(chats ?? []), ...(placeChats ?? [])]
+  const queued = new Set<string>()
+  for (const { session } of sessionItems) {
+    if (sessionBand(session)) queued.add(session.id)
+  }
+  for (const chat of queueChats) {
+    if (chatBand(chat)) queued.add(chat.id)
+  }
+  // The open session or chat stays listed once it has been in the queue, so
+  // reading it doesn't take it from under the person: under To review when
+  // nothing else holds it, until they open something else. It no longer
+  // counts. Opening can clear what queued it at once, hence the last render.
+  const openId = openSessionId ?? activeChannelId
+  const lastQueued = useRef(queued)
+  const [opened, setOpened] = useState<{ id?: string; kept: boolean }>({
+    kept: false,
+  })
+  const openQueued = openId !== undefined && queued.has(openId)
+  if (opened.id !== openId) {
+    setOpened({
+      id: openId,
+      kept:
+        openQueued || (openId !== undefined && lastQueued.current.has(openId)),
+    })
+  } else if (openQueued && !opened.kept) {
+    setOpened({ id: openId, kept: true })
+  }
+  useEffect(() => {
+    lastQueued.current = queued
+  })
+  const keptId = opened.id === openId && opened.kept ? openId : undefined
+  const listedIn = (id: string, band: ActiveBand | null) =>
+    band ?? (id === keptId ? "review" : null)
+  const band = (name: ActiveBand) => ({
+    sessions: sessionItems.filter(
+      ({ session }) => listedIn(session.id, sessionBand(session)) === name
+    ),
+    chats: queueChats
+      .filter((chat) => listedIn(chat.id, chatBand(chat)) === name)
+      .sort((a, b) => chatActivityAt(b).localeCompare(chatActivityAt(a))),
+  })
+  const bands = {
+    needs: band("needs"),
+    working: band("working"),
+    review: band("review"),
+  }
+  // The count beside Active: what needs the person and what is new to them.
+  // A read session kept for its uncommitted lines is listed, not counted, so
+  // the count clears once everything has been looked at.
   const waitingCount =
-    pinned.filter(waits).length +
-    recent.filter(waits).length +
-    waitingSessions.length
+    bands.needs.sessions.length +
+    bands.needs.chats.length +
+    bands.review.sessions.filter(
+      ({ session }) => session.state === "unread" && session.id !== openId
+    ).length +
+    bands.review.chats.filter((chat) => chat.id !== openId).length
+  const working = bands.working.sessions.length > 0
+  const activeEmpty = ACTIVE_BANDS.every(
+    ({ band: name }) =>
+      bands[name].sessions.length + bands[name].chats.length === 0
+  )
+
+  if (isPending || !workspaceSlug) return <ChatListSkeleton />
 
   const layout = reduced ? false : ("position" as const)
   const filtering = filter.archived || filter.places
@@ -474,8 +513,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
         agentsById={agentsById}
         me={me}
         active={chat.id === activeChannelId}
-        unreadOnly={filter.unread}
-        openSessionId={openSessionId}
+        bare={filter.active}
         canManage={canManage}
         canDelete={canDelete}
         muteControls={muteControls}
@@ -504,20 +542,41 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     </motion.div>
   )
 
+  const newSessionButton = (
+    <button
+      type="button"
+      onClick={openNewSession}
+      aria-label="New session"
+      aria-current={newSessionOpen ? "page" : undefined}
+      title={isTauri ? "New session ⌘N" : "New session"}
+      className="relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-1.5 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.94] aria-[current=page]:bg-foreground/[0.09] aria-[current=page]:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100"
+    >
+      <HugeiconsIcon icon={PlusSignIcon} className="size-3.5" strokeWidth={2} />
+    </button>
+  )
+
   return (
     <nav aria-label="Chats" className="pb-2">
       <div className="flex items-center gap-0.5 px-2 pt-1">
         <ViewChip
-          pressed={!filter.unread}
-          onClick={() => setFilter("unread", false)}
+          pressed={!filter.active}
+          onClick={() => setFilter("active", false)}
         >
           All
         </ViewChip>
         <ViewChip
-          pressed={filter.unread}
-          onClick={() => setFilter("unread", true)}
+          pressed={filter.active}
+          onClick={() => setFilter("active", true)}
         >
-          Unread
+          Active
+          {working && (
+            <span
+              role="img"
+              aria-label="Sessions working"
+              title="Sessions working"
+              className="size-2.5 shrink-0 rounded-full border-[1.5px] border-agent/20 border-t-agent motion-safe:animate-spin"
+            />
+          )}
           {waitingCount > 0 && (
             <span className="text-[11px] text-primary tabular-nums">
               {waitingCount}
@@ -525,71 +584,85 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
           )}
         </ViewChip>
         <span className="flex-1" />
-        {filterMenu}
+        {/* The filter adds chats to All; Active has no Sessions label to
+            carry New session, so it sits here. */}
+        {filter.active ? newSessionButton : filterMenu}
       </div>
-      {shownPinned.length > 0 && label("Pinned")}
-      {shownPinned.map(row)}
-      <motion.section
-        key="own-sessions"
-        aria-label="Your sessions"
-        layout={layout}
-        transition={SPRING}
-      >
-        <div
-          className={cn(
-            sidebarSectionLabel,
-            "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+      {filter.active ? (
+        <>
+          {ACTIVE_BANDS.flatMap(({ band: name, label: text }) => {
+            const { sessions, chats: rows } = bands[name]
+            if (sessions.length + rows.length === 0) return []
+            return [
+              label(text),
+              <motion.div
+                key={`sessions-${name}`}
+                layout={layout}
+                transition={SPRING}
+              >
+                <SessionRows items={sessions} queue />
+              </motion.div>,
+              ...rows.map(row),
+            ]
+          })}
+          {activeEmpty && (
+            <motion.div
+              key="caught-up"
+              layout={layout}
+              transition={SPRING}
+              className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+            >
+              <p>You're all caught up.</p>
+              <button
+                type="button"
+                onClick={() => setFilter("active", false)}
+                className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                Show all chats
+              </button>
+            </motion.div>
           )}
-        >
-          <span>Sessions</span>
-          <button
-            type="button"
-            onClick={openNewSession}
-            aria-label="New session"
-            aria-current={newSessionOpen ? "page" : undefined}
-            title={isTauri ? "New session ⌘N" : "New session"}
-            className="relative -my-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-1.5 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.94] aria-[current=page]:bg-foreground/[0.09] aria-[current=page]:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100"
-          >
-            <HugeiconsIcon
-              icon={PlusSignIcon}
-              className="size-3.5"
-              strokeWidth={2}
-            />
-          </button>
-        </div>
-        <SessionRows items={shownSessions} own />
-        {ownSessions.length === 0 && !filter.unread && (
-          <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
-            No sessions yet
-          </p>
-        )}
-      </motion.section>
-      {shownRecent.length > 0 && label("Recent")}
-      {shownRecent.map(row)}
-      {shownPinned.length + shownRecent.length === 0 &&
-        (!filter.unread || waitingCount === 0) && (
-          <motion.div
-            key="no-chats"
+        </>
+      ) : (
+        <>
+          {pinned.length > 0 && label("Pinned")}
+          {pinned.map(row)}
+          <motion.section
+            key="own-sessions"
+            aria-label="Your sessions"
             layout={layout}
             transition={SPRING}
-            className="px-2 py-6 text-center text-[13px] text-muted-foreground"
           >
-            {filter.unread ? (
-              <>
-                <p>You're all caught up.</p>
-                <button
-                  type="button"
-                  onClick={() => setFilter("unread", false)}
-                  className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
-                >
-                  Show all chats
-                </button>
-              </>
-            ) : (
-              <p>No chats yet.</p>
+            <div
+              className={cn(
+                sidebarSectionLabel,
+                "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+              )}
+            >
+              <span>Sessions</span>
+              <span className="-my-1 flex">{newSessionButton}</span>
+            </div>
+            <SessionRows items={sectionSessions} own />
+            {sectionSessions.length === 0 && (
+              <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
+                No sessions yet
+              </p>
             )}
-          </motion.div>
-        )}
+          </motion.section>
+          {recent.length > 0 && label("Recent")}
+          {recent.map(row)}
+          {pinned.length + recent.length === 0 && (
+            <motion.div
+              key="no-chats"
+              layout={layout}
+              transition={SPRING}
+              className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+            >
+              <p>No chats yet.</p>
+            </motion.div>
+          )}
+        </>
+      )}
     </nav>
   )
 }
@@ -641,8 +714,7 @@ function Preview({
 }
 
 function ChatRow({
-  unreadOnly,
-  openSessionId,
+  bare,
   chat,
   channel,
   agentsById,
@@ -656,8 +728,8 @@ function ChatRow({
   onPin,
   onUnarchive,
 }: {
-  unreadOnly: boolean
-  openSessionId?: string
+  // In the Active view, where sessions are items of their own.
+  bare: boolean
   chat: Chat
   // The channel row: its settings dialogs need it. Missing for a moment
   // after a chat is made elsewhere.
@@ -702,18 +774,12 @@ function ChatRow({
   // The person's own are in the Sessions section, not under the chat.
   const sessions = useMemo<SidebarSessionItem[]>(
     () =>
-      archived
+      archived || bare
         ? []
         : (activity?.sessions ?? [])
-            .filter(
-              (session) =>
-                !isOwnSession(session, me) &&
-                (!unreadOnly ||
-                  session.id === openSessionId ||
-                  sessionWaits(session, openSessionId))
-            )
+            .filter((session) => !isOwnSession(session, me))
             .map((session) => ({ session, channelId: chat.id })),
-    [archived, activity, me, chat.id, unreadOnly, openSessionId]
+    [archived, bare, activity, me, chat.id]
   )
   // An approval waiting on this person: once the chat is read nothing else
   // in the list says an agent is still blocked, so the row keeps a mark
