@@ -44,6 +44,7 @@ export function useHomeReady(workspace: Workspace | null) {
   )
   const placeWork = (activity ?? []).some(
     (entry) =>
+      channels.data !== undefined &&
       !entry.noChat &&
       !channelIds.has(entry.channelId) &&
       entry.sessions.length + entry.agentNeeds.length > 0

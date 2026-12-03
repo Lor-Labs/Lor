@@ -160,8 +160,10 @@ export function ChatList({
       ),
     [channels]
   )
+  // Work in a channel the channel list leaves out is in a Discord channel.
   const placeWork = (activity ?? []).some(
     (entry) =>
+      channels !== undefined &&
       !entry.noChat &&
       !channelById.has(entry.channelId) &&
       entry.sessions.length + entry.agentNeeds.length > 0
