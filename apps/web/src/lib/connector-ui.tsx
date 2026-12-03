@@ -1,6 +1,10 @@
 import { Globe02Icon, WebhookIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { BETTERSTACK_TOOLS, CONNECTOR_URL_HOSTS } from "@repo/connectors"
+import {
+  BETTERSTACK_TOOLS,
+  CONNECTOR_URL_HOSTS,
+  POSTHOG_TOOLS,
+} from "@repo/connectors"
 import { AttioLogo } from "@repo/ui/components/logos/attio"
 import { AWSCloudWatchLogo } from "@repo/ui/components/logos/aws-cloudwatch"
 import { BetterStackLogo } from "@repo/ui/components/logos/betterstack"
@@ -10,6 +14,7 @@ import { GitHubLogo } from "@repo/ui/components/logos/github"
 import { GranolaLogo } from "@repo/ui/components/logos/granola"
 import { LinearLogo } from "@repo/ui/components/logos/linear"
 import { NotionLogo } from "@repo/ui/components/logos/notion"
+import { PosthogLogo } from "@repo/ui/components/logos/posthog"
 import { RailwayLogo } from "@repo/ui/components/logos/railway"
 import { cn } from "@repo/ui/lib/utils"
 import type { ComponentType } from "react"
@@ -243,6 +248,12 @@ const CONNECTOR_UI: Record<ConnectorKey, ConnectorUI> = {
       "rollback_railway_deployment",
     ],
     linkLabel: () => "Railway",
+  },
+  posthog: {
+    logo: PosthogLogo,
+    urlHost: CONNECTOR_URL_HOSTS.posthog,
+    tools: POSTHOG_TOOLS.map((tool) => tool.name),
+    linkLabel: () => "PostHog",
   },
   // BYO inbound webhooks have no agent tools or URL host.
   webhook: {

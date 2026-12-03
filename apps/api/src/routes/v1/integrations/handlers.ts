@@ -22,25 +22,35 @@ import { env } from "@repo/env/server"
 import { suggestListeners } from "@repo/lor/listener-suggest"
 import {
   connectGranola as connectGranolaKey,
+  createPosthogWebhook,
   createRailwayWebhook,
   decryptRailwayWebhookSecret,
   deleteAttioWebhook,
   deleteGranolaWebhook,
+  deletePosthogWebhook,
   deleteRailwayWebhooksWithToken,
   connectAttio as exchangeAttioCode,
   connectLinear as exchangeLinearCode,
   connectNotion as exchangeNotionCode,
+  connectPosthog as exchangePosthogCode,
   connectRailway as exchangeRailwayCode,
   listRailwayProjects as fetchRailwayProjects,
   type GranolaConnectError,
   getAttioAccessToken,
   getGranolaApiKey,
   getInstallationOverview,
+  getPosthogAccessToken,
   getRailwayAccessToken,
   listRailwayProjectsWithToken,
+  newPosthogWebhookSecret,
+  type PosthogConnectError,
+  type PosthogRegion,
+  posthogAuthorizeUrl,
+  posthogWebhookActive,
   RAILWAY_WEBHOOK_HEADER,
   RailwayApiError,
   railwayAuthorizeUrl,
+  registerPosthogClient,
   updateRailwayWebhook,
   connectBetterstack as verifyBetterstackToken,
   connectCircleback as verifyCirclebackKey,
@@ -70,6 +80,10 @@ import {
   hasWorkspaceAuthority,
   resolveWorkspaceAuthority,
 } from "@/lib/permissions"
+import {
+  recordPosthogOAuthClient,
+  takePosthogOAuthClient,
+} from "@/lib/posthog-connect"
 import { userCanAccessChannel } from "@/lib/queries/channel-access"
 import type { AppRouteHandler } from "@/lib/types/app-types"
 import { ATTIO_WEBHOOK_EVENTS } from "@/routes/v1/integrations/attio/index"
@@ -83,6 +97,7 @@ import type {
   ConnectGranolaRoute,
   ConnectLinearRoute,
   ConnectNotionRoute,
+  ConnectPosthogRoute,
   ConnectRailwayRoute,
   CreateListenerRoute,
   DeleteListenerRoute,
@@ -95,6 +110,7 @@ import type {
   SetCirclebackWebhookSecretRoute,
   SetRailwayProjectWebhookRoute,
   StartGithubConnectRoute,
+  StartPosthogConnectRoute,
   UpdateIntegrationToolsRoute,
   UpdateListenerRoute,
 } from "@/routes/v1/integrations/routes"
@@ -147,6 +163,24 @@ const railwayRedirectUri = () =>
 // Railway project webhooks deliver here; the custom header authenticates.
 const railwayWebhookUrl = (connectionId: string, base = apiBase()) =>
   `${base}/v1/integrations/railway/webhook/${connectionId}`
+
+const posthogRedirectUri = () =>
+  `${env.APP_BASE_URL}/integrations/posthog/callback`
+
+// Lor's webhook destination in PostHog delivers here; a secret header
+// authenticates. The path names the connection by its external id.
+const posthogWebhookUrl = (externalId: string, base: string) =>
+  `${base}/v1/integrations/posthog/webhook/${externalId}`
+
+const POSTHOG_CONNECT_ERRORS: Record<PosthogConnectError, string> = {
+  exchange_failed: "Couldn't connect PostHog. Try again.",
+  pick_one_project:
+    "Lor connects one PostHog project. Connect again and, under Organization & project access on PostHog's screen, choose Projects and select one.",
+}
+
+// Shown on the connector page while a PostHog connection has no webhook.
+const POSTHOG_NO_EVENTS_NOTE =
+  "Lor's alert webhook isn't set up in this PostHog project, so these events won't arrive. Reconnect PostHog to set it up."
 
 // Pasted into a Circleback automation's "Send webhook request" step.
 const circlebackWebhookUrl = (connectionId: string) =>
@@ -270,6 +304,7 @@ export const listIntegrations: AppRouteHandler<ListIntegrationsRoute> = async (
       accountLogin: integrationConnection.accountLogin,
       enabledTools: integrationConnection.enabledTools,
       externalId: integrationConnection.externalId,
+      webhookId: integrationConnection.webhookId,
       webhookSecret: integrationConnection.webhookSecret,
       webhookReceivedAt: integrationConnection.webhookReceivedAt,
     })
@@ -387,8 +422,10 @@ export const listIntegrations: AppRouteHandler<ListIntegrationsRoute> = async (
         // Whether the connector is configured server-side — independent of the
         // caller's permission. api-key connectors have no connect URL; they only
         // need the encryption key configured to accept pasted credentials.
+        // PostHog's URL is minted on click (startPosthogConnect), so it has
+        // none here either.
         available:
-          descriptor.authType === "api-key"
+          descriptor.authType === "api-key" || descriptor.id === "posthog"
             ? Boolean(env.INTEGRATION_ENCRYPTION_KEY)
             : configuredUrl !== null,
         connectUrl: canManage ? configuredUrl : null,
@@ -402,6 +439,10 @@ export const listIntegrations: AppRouteHandler<ListIntegrationsRoute> = async (
                 secretSet: conn.webhookSecret !== null,
                 receivedAt: conn.webhookReceivedAt?.toISOString() ?? null,
               }
+            : null,
+        eventsNote:
+          descriptor.id === "posthog" && conn && !conn.webhookId
+            ? POSTHOG_NO_EVENTS_NOTE
             : null,
         events: CONNECTOR_EVENTS[descriptor.id].map((e) => ({
           key: e.key,
@@ -1594,6 +1635,8 @@ export const disconnectIntegration: AppRouteHandler<
       provider: integrationConnection.provider,
       externalId: integrationConnection.externalId,
       webhookId: integrationConnection.webhookId,
+      site: integrationConnection.site,
+      providerWorkspaceId: integrationConnection.providerWorkspaceId,
     })
     .from(integrationConnection)
     .where(
@@ -1621,6 +1664,10 @@ export const disconnectIntegration: AppRouteHandler<
   const granolaKey =
     connection.provider === "granola" && connection.webhookId
       ? await getGranolaApiKey(connection.externalId).catch(() => null)
+      : null
+  const posthogWebhook =
+    connection.provider === "posthog" && connection.webhookId
+      ? await posthogWebhookTarget(connection)
       : null
   // Railway's rules are removed while the token still exists, and the
   // connection is deleted under the same webhook lock.
@@ -1683,6 +1730,11 @@ export const disconnectIntegration: AppRouteHandler<
   if (deleted.provider === "granola" && granolaKey && connection.webhookId) {
     // Best effort — Granola disables an endpoint that keeps failing.
     void deleteGranolaWebhook(granolaKey, connection.webhookId)
+  }
+  if (deleted.provider === "posthog" && posthogWebhook) {
+    // Best effort — a leftover destination only reaches a receiver that
+    // answers 404 once the connection is gone.
+    void deletePosthogWebhook(posthogWebhook.target, posthogWebhook.id)
   }
   return c.json(
     {
@@ -1878,6 +1930,232 @@ export const connectGranola: AppRouteHandler<ConnectGranolaRoute> = async (
       success: true as const,
       accountLogin: result.accountLabel,
       events: result.webhookId !== null,
+    },
+    HttpStatusCodes.OK
+  )
+}
+
+const isPosthogRegion = (value: string | null): value is PosthogRegion =>
+  value === "us" || value === "eu"
+
+// What deleting a connection's PostHog webhook destination needs. Read while
+// the connection still has its tokens.
+async function posthogWebhookTarget(connection: {
+  externalId: string
+  webhookId: string | null
+  site: string | null
+  providerWorkspaceId: string | null
+}) {
+  if (
+    !(
+      connection.webhookId &&
+      connection.providerWorkspaceId &&
+      isPosthogRegion(connection.site)
+    )
+  ) {
+    return null
+  }
+  const token = await getPosthogAccessToken(connection.externalId).catch(
+    () => null
+  )
+  if (!token) return null
+  return {
+    id: connection.webhookId,
+    target: {
+      region: connection.site,
+      projectId: connection.providerWorkspaceId,
+      token,
+    },
+  }
+}
+
+// PostHog's authorize URL is minted on click: Lor registers its OAuth client
+// with PostHog first (dynamic registration), which is a network call.
+export const startPosthogConnect: AppRouteHandler<
+  StartPosthogConnectRoute
+> = async (c) => {
+  assertWorkspaceAuthority(c.var.authority, { connector: ["manage"] })
+  const workspace = c.var.workspace
+  await assertWorkspaceActive(workspace.id)
+  if (!env.INTEGRATION_ENCRYPTION_KEY) {
+    return c.json(
+      { success: false, message: "PostHog isn't available on this server" },
+      HttpStatusCodes.BAD_REQUEST
+    )
+  }
+  const redirectUri = posthogRedirectUri()
+  const clientId = await registerPosthogClient(redirectUri)
+  if (!clientId) {
+    return c.json(
+      {
+        success: false,
+        message: "PostHog didn't answer. Try again in a minute.",
+      },
+      HttpStatusCodes.INTERNAL_SERVER_ERROR
+    )
+  }
+  const state = signOAuthState(workspace.slug, c.var.user.id)
+  try {
+    await recordPosthogOAuthClient(state, clientId)
+  } catch (err) {
+    logger.error({ err }, "PostHog connect could not be started")
+    return c.json(
+      { success: false, message: "Couldn't start connecting PostHog" },
+      HttpStatusCodes.INTERNAL_SERVER_ERROR
+    )
+  }
+  return c.json(
+    { url: posthogAuthorizeUrl({ clientId, state, redirectUri }) },
+    HttpStatusCodes.OK
+  )
+}
+
+export const connectPosthog: AppRouteHandler<ConnectPosthogRoute> = async (
+  c
+) => {
+  assertWorkspaceAuthority(c.var.authority, { connector: ["manage"] })
+  const workspace = c.var.workspace
+  const { code, state } = c.req.valid("json")
+
+  const expired = () =>
+    c.json(
+      { success: false, message: "Invalid or expired connection request" },
+      HttpStatusCodes.BAD_REQUEST
+    )
+  if (verifyOAuthState(state, c.var.user.id) !== workspace.slug) {
+    return expired()
+  }
+  const clientId = await takePosthogOAuthClient(state).catch((err) => {
+    logger.error({ err }, "PostHog connect state unreadable")
+    return null
+  })
+  if (!clientId) return expired()
+
+  const result = await exchangePosthogCode({
+    code,
+    state,
+    clientId,
+    redirectUri: posthogRedirectUri(),
+    workspaceId: workspace.id,
+  }).catch((err) => {
+    logger.error({ err }, "PostHog connection failed")
+    return "exchange_failed" as const
+  })
+  if (typeof result === "string") {
+    return c.json(
+      { success: false, message: POSTHOG_CONNECT_ERRORS[result] },
+      HttpStatusCodes.BAD_REQUEST
+    )
+  }
+
+  // This workspace's current connection: its webhook is kept on a reconnect
+  // to the same project, and removed when the project changes.
+  const prior = await db
+    .select({
+      externalId: integrationConnection.externalId,
+      webhookId: integrationConnection.webhookId,
+      webhookSecret: integrationConnection.webhookSecret,
+      site: integrationConnection.site,
+      providerWorkspaceId: integrationConnection.providerWorkspaceId,
+    })
+    .from(integrationConnection)
+    .where(
+      and(
+        eq(integrationConnection.workspaceId, workspace.id),
+        eq(integrationConnection.provider, "posthog"),
+        eq(integrationConnection.status, "active")
+      )
+    )
+    .limit(1)
+    .then((rows) => rows[0])
+  const same = prior?.externalId === result.externalId ? prior : null
+  // Read before the swap wipes the outgoing connection's tokens.
+  const outgoing = prior && !same ? await posthogWebhookTarget(prior) : null
+
+  const target = {
+    region: result.region,
+    projectId: result.projectId,
+    token: result.plainAccessToken,
+  }
+  let webhook: { id: string; secret: string } | null = null
+  // A destination this connect made, to take back if the save fails.
+  let created: string | null = null
+  let warning: string | undefined
+  if (
+    same?.webhookId &&
+    same.webhookSecret &&
+    (await posthogWebhookActive(target, same.webhookId))
+  ) {
+    webhook = { id: same.webhookId, secret: same.webhookSecret }
+  } else {
+    const base = publicApiBase()
+    if (!base) {
+      warning =
+        "PostHog connected, without events: PostHog can't reach this server."
+    } else if (!result.canRegisterWebhook) {
+      warning =
+        "PostHog connected read-only, so Lor couldn't set up its alert webhook. Reconnect with write access to hear events."
+    } else {
+      const secret = newPosthogWebhookSecret()
+      const made = await createPosthogWebhook(target, {
+        url: posthogWebhookUrl(result.externalId, base),
+        secret: secret.plain,
+      })
+      if (made.ok) {
+        webhook = { id: made.id, secret: secret.encrypted }
+        created = made.id
+      } else {
+        warning =
+          made.status === 402 || made.status === 403
+            ? "PostHog connected, without events: PostHog didn't let Lor add a webhook destination to this project. Check that the project's plan includes destinations and that you can create them."
+            : "PostHog connected, without events: PostHog didn't register Lor's alert webhook. Reconnect to try again."
+      }
+    }
+  }
+
+  const ok = await replaceActiveConnection({
+    workspaceId: workspace.id,
+    provider: "posthog",
+    connectedById: c.var.user.id,
+    externalId: result.externalId,
+    reclaimRevoked: true,
+    clearOnRevoke: { ...OAUTH_TOKEN_WIPE, appKey: null },
+    values: {
+      accountLogin: result.accountLabel,
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      tokenExpiresAt: result.tokenExpiresAt,
+      scope: result.scope,
+      // The registered OAuth client id; token refreshes send it.
+      appKey: result.clientId,
+      site: result.region,
+      providerWorkspaceId: String(result.projectId),
+      webhookId: webhook?.id ?? null,
+      webhookSecret: webhook?.secret ?? null,
+    },
+  }).catch((err) => {
+    logger.error({ err }, "PostHog connection not saved")
+    return false
+  })
+  if (!ok) {
+    if (created) void deletePosthogWebhook(target, created)
+    return c.json(
+      { success: false, message: "Couldn't connect PostHog. Try again." },
+      HttpStatusCodes.INTERNAL_SERVER_ERROR
+    )
+  }
+  // The same project's earlier destination, when it had to be replaced.
+  if (created && same?.webhookId) {
+    void deletePosthogWebhook(target, same.webhookId)
+  }
+  if (outgoing) void deletePosthogWebhook(outgoing.target, outgoing.id)
+
+  return c.json(
+    {
+      success: true as const,
+      accountLogin: result.accountLabel,
+      events: webhook !== null,
+      ...(warning ? { warning } : {}),
     },
     HttpStatusCodes.OK
   )

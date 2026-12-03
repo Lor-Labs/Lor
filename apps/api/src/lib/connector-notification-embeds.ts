@@ -169,3 +169,27 @@ export function railwayNotificationEmbed(input: {
     color: RAILWAY_BRAND,
   }
 }
+
+const POSTHOG_BRAND = "#f54e00"
+
+export function posthogNotificationEmbed(input: {
+  event: string
+  title: string
+  url?: string | null
+  body?: string | null
+  fields?: Embed["fields"]
+  timestamp?: string | null
+}): Embed {
+  const description = clipBody(input.body)
+  return {
+    type: "rich",
+    ...(input.url ? { url: input.url } : {}),
+    eventLabel: input.event,
+    title: input.title,
+    ...(description ? { description } : {}),
+    ...(input.fields?.length ? { fields: input.fields } : {}),
+    ...(input.timestamp ? { timestamp: input.timestamp } : {}),
+    siteName: "PostHog",
+    color: POSTHOG_BRAND,
+  }
+}

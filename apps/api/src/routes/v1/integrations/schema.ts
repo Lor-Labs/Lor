@@ -113,6 +113,9 @@ export const integrationStatusSchema = z.object({
       receivedAt: z.string().nullable(),
     })
     .nullable(),
+  // Why this connection hears no events (PostHog without its alert webhook),
+  // or null. Listeners can still be set up; they stay quiet until it is fixed.
+  eventsNote: z.string().nullable(),
 })
 
 export const listIntegrationsResponseSchema = z.object({
@@ -353,6 +356,23 @@ export const connectRailwayResponseSchema = z.object({
   success: z.literal(true),
   accountLogin: z.string().nullable(),
   // Project webhooks Railway didn't confirm removing.
+  warning: z.string().optional(),
+})
+
+export const startPosthogConnectResponseSchema = z.object({
+  url: z.string(),
+})
+
+export const connectPosthogRequestSchema = z.object({
+  code: z.string().min(1),
+  state: z.string().min(1),
+})
+
+export const connectPosthogResponseSchema = z.object({
+  success: z.literal(true),
+  accountLogin: z.string().nullable(),
+  // False when Lor's alert webhook isn't set up in PostHog; `warning` says why.
+  events: z.boolean(),
   warning: z.string().optional(),
 })
 
