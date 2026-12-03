@@ -35,18 +35,21 @@ export function useHomeReady(workspace: Workspace | null) {
     ...workspaceChannelsQueryOptions(slug),
     enabled: Boolean(slug) && needsChannels,
   })
-  const channelIds = new Set(
+  const knownIds = new Set(
     [
       ...(channels.data?.uncategorized ?? []),
       ...(channels.data?.categories.flatMap((category) => category.channels) ??
         []),
+      ...(chats.data ?? []),
+      ...(filter.archived ? (archived.data ?? []) : []),
     ].map((channel) => channel.id)
   )
+  // As the list decides it (chat-list.tsx).
   const placeWork = (activity ?? []).some(
     (entry) =>
-      channels.data !== undefined &&
+      chats.data !== undefined &&
       !entry.noChat &&
-      !channelIds.has(entry.channelId) &&
+      !knownIds.has(entry.channelId) &&
       entry.sessions.length + entry.agentNeeds.length > 0
   )
   const places = usePlaceChats(slug, filter.places || placeWork)

@@ -119,6 +119,11 @@ public HTTPS.
   selection is kept.
 - **Another project:** the old project's webhook is removed with the old
   token, read before the swap wipes it.
+- **Overlapping connects:** the save takes the workspace's connect lock and
+  checks that the active binding (project and webhook id) is still the one
+  read at the start. If another connect or a disconnect changed it, the
+  callback drops the destination it made and answers 409, so it never
+  writes back a webhook the other one deleted.
 - **Disconnect** removes the webhook, best effort. It does not revoke the
   grant at PostHog.
 
@@ -210,8 +215,12 @@ public HTTPS.
    and dropped. No listener means the event is off.
 5. Claims the event's `uuid` in Redis for a day, so a retried delivery isn't
    heard twice. If Redis is down it delivers anyway.
-6. Dispatches to listeners. A dispatch that throws releases the claim and
-   answers 503 so PostHog retries.
+6. Dispatches to listeners with the dispatcher's `retry` input, as the
+   Railway route does: card, delivery and inbox note ids derive from the
+   event, and the listeners that have it and the cards posted are kept in
+   Redis for a day. A dispatch that throws, or leaves any listener without
+   the event, releases the claim and answers 503 so PostHog retries; the
+   retry reaches only the listeners still missing it.
 
 | Lor event | PostHog event | Card title | Link |
 |---|---|---|---|

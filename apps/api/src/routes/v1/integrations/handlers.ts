@@ -2129,36 +2129,78 @@ export const connectPosthog: AppRouteHandler<ConnectPosthogRoute> = async (
     )
   }
 
-  const ok = await replaceActiveConnection({
-    workspaceId: workspace.id,
-    provider: "posthog",
-    connectedById: c.var.user.id,
-    externalId: result.externalId,
-    reclaimRevoked: true,
-    clearOnRevoke: { ...OAUTH_TOKEN_WIPE, appKey: null },
-    values: {
-      accountLogin: result.accountLabel,
-      accessToken: result.accessToken,
-      refreshToken: result.refreshToken,
-      tokenExpiresAt: result.tokenExpiresAt,
-      scope: result.scope,
-      // The registered OAuth client id; token refreshes send it.
-      appKey: result.clientId,
-      site: result.region,
-      providerWorkspaceId: String(result.projectId),
-      webhookId: webhook?.id ?? null,
-      webhookSecret: webhook?.secret ?? null,
-    },
-  }).catch((err) => {
-    logger.error({ err }, "PostHog connection not saved")
-    return false
-  })
-  if (!ok) {
+  // Saved only while the workspace's binding is still the one read above,
+  // under the connect lock: an overlapping reconnect that switched project
+  // (and deleted this webhook) must not have it written back.
+  const saved = await db
+    .transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${workspace.id}:posthog`}, 0))`
+      )
+      const current = await tx
+        .select({
+          externalId: integrationConnection.externalId,
+          webhookId: integrationConnection.webhookId,
+        })
+        .from(integrationConnection)
+        .where(
+          and(
+            eq(integrationConnection.workspaceId, workspace.id),
+            eq(integrationConnection.provider, "posthog"),
+            eq(integrationConnection.status, "active")
+          )
+        )
+        .limit(1)
+        .then((rows) => rows[0])
+      if (
+        current?.externalId !== prior?.externalId ||
+        current?.webhookId !== prior?.webhookId
+      ) {
+        return "changed" as const
+      }
+      const ok = await replaceActiveConnection({
+        workspaceId: workspace.id,
+        provider: "posthog",
+        connectedById: c.var.user.id,
+        externalId: result.externalId,
+        reclaimRevoked: true,
+        clearOnRevoke: { ...OAUTH_TOKEN_WIPE, appKey: null },
+        values: {
+          accountLogin: result.accountLabel,
+          accessToken: result.accessToken,
+          refreshToken: result.refreshToken,
+          tokenExpiresAt: result.tokenExpiresAt,
+          scope: result.scope,
+          // The registered OAuth client id; token refreshes send it.
+          appKey: result.clientId,
+          site: result.region,
+          providerWorkspaceId: String(result.projectId),
+          webhookId: webhook?.id ?? null,
+          webhookSecret: webhook?.secret ?? null,
+        },
+        tx,
+      })
+      return ok ? ("saved" as const) : ("failed" as const)
+    })
+    .catch((err) => {
+      logger.error({ err }, "PostHog connection not saved")
+      return "failed" as const
+    })
+  if (saved !== "saved") {
     if (created) void deletePosthogWebhook(target, created)
-    return c.json(
-      { success: false, message: "Couldn't connect PostHog. Try again." },
-      HttpStatusCodes.INTERNAL_SERVER_ERROR
-    )
+    return saved === "changed"
+      ? c.json(
+          {
+            success: false,
+            message:
+              "PostHog was connected again while this was in progress. Reconnect to try again.",
+          },
+          HttpStatusCodes.CONFLICT
+        )
+      : c.json(
+          { success: false, message: "Couldn't connect PostHog. Try again." },
+          HttpStatusCodes.INTERNAL_SERVER_ERROR
+        )
   }
   // The same project's earlier destination, when it had to be replaced.
   if (created && same?.webhookId) {

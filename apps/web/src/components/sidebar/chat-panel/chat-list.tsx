@@ -253,16 +253,22 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   }, [channelIds, workspaceSlug, queryClient])
 
   const activity = useAllChannelActivity()
-  // Work in a channel the channel list leaves out is in a Discord channel:
-  // its name comes with the places, loaded then even while they are hidden.
+  const chatsById = useMemo(
+    () => new Map((chats ?? []).map((chat) => [chat.id, chat])),
+    [chats]
+  )
+  // Work in a channel neither the channel list nor the chats know is in a
+  // Discord channel: its name comes with the places, loaded then even while
+  // they are hidden.
   const placeWork = useMemo(() => {
-    if (!channelData) return false
+    if (!chats) return false
     for (const [channelId, entry] of activity) {
-      if (entry.noChat || channels.has(channelId)) continue
+      if (entry.noChat || channels.has(channelId) || chatsById.has(channelId))
+        continue
       if (entry.sessions.length + entry.agentNeeds.length > 0) return true
     }
     return false
-  }, [activity, channels, channelData])
+  }, [activity, channels, chats, chatsById])
   const { data: placeChats } = usePlaceChats(
     workspaceSlug,
     filter.places || placeWork
@@ -320,14 +326,19 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     for (const [channelId, entry] of activity) {
       const channel = channels.get(channelId)
       const place = places.get(channelId)
+      // The chat list names a chat while the channel list is missing.
+      const chat = chatsById.get(channelId)
       // An archived chat's sessions are not listed, as under its row; nor
       // are those of a channel with no name to give.
-      if (channel?.archivedAt) continue
-      if (!entry.noChat && !channel && !place) continue
+      if (channel?.archivedAt || chat?.archivedAt) continue
+      if (!entry.noChat && !channel && !place && !chat) continue
       const where = entry.noChat
         ? undefined
         : {
-            name: chatDisplayName(channel?.name ?? place?.name, Boolean(place)),
+            name: chatDisplayName(
+              channel?.name ?? place?.name ?? chat?.name,
+              Boolean(place)
+            ),
             discord: Boolean(place),
           }
       for (const session of entry.sessions) {
@@ -341,7 +352,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
       }
     }
     return items
-  }, [activity, channels, placeChats, me])
+  }, [activity, channels, placeChats, chatsById, me])
 
   const { pinned, recent } = useMemo(
     () =>

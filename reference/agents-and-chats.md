@@ -904,8 +904,11 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   been looked at. A spinner beside it says something is working. Hiding a
   chat never hides its work: in All, a session with something going on
   whose chat has no row (Discord channels not shown, a chat the person
-  left) is listed in the Sessions section, named by its chat; the places
-  query loads for those names while Discord channels are hidden. The
+  left) is listed in the Sessions section, named by its chat (from the
+  channel list, else the chat list); the places query loads for work in a
+  channel neither knows, while Discord channels are hidden. Mobile's Active
+  shows a placeholder row, or Try again, instead of "all caught up" until
+  that query answers. The
   filter for archived chats and Discord channels acts on All only and sits
   at the end of the switch's row; in Active, New session takes its place.
   It is not the "Needs you" group removed on 11-26, which sat on top of

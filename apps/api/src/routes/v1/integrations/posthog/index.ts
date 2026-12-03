@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto"
 import type { ConnectorEventKey } from "@repo/connectors"
 import { and, db, eq, schema } from "@repo/db"
+import type { TriggerSourceMessage } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import {
   decryptPosthogWebhookSecret,
@@ -12,6 +13,7 @@ import {
 import { z } from "zod"
 import { posthogNotificationEmbed } from "@/lib/connector-notification-embeds"
 import {
+  type DispatchOutcome,
   dispatchConnectorEvent,
   type EventItem,
 } from "@/lib/connector-triggers"
@@ -121,6 +123,60 @@ async function release(key: string): Promise<void> {
     await redis.del(key)
   } catch (err) {
     logger.warn({ err, key }, "Failed to release PostHog claim")
+  }
+}
+
+// What earlier attempts of one event delivered, so a retry only reaches the
+// listeners that failed (as the Railway route does). Redis trouble → start
+// over: stable card and delivery ids still keep effects from repeating.
+async function readProgress(key: string) {
+  const delivered = new Set<string>()
+  const cards = new Map<string, TriggerSourceMessage>()
+  try {
+    const redis = await getRedisClient()
+    const [heard, saved] = await Promise.all([
+      redis.sMembers(`${key}:heard`),
+      redis.hGetAll(`${key}:cards`),
+    ])
+    for (const id of heard) delivered.add(id)
+    for (const [chatId, json] of Object.entries(saved)) {
+      try {
+        cards.set(chatId, JSON.parse(json) as TriggerSourceMessage)
+      } catch {
+        // A card that can't be read is posted again under its stable id.
+      }
+    }
+  } catch (err) {
+    logger.warn({ err, key }, "PostHog delivery progress unreadable")
+  }
+  return { delivered, cards }
+}
+
+async function saveProgress(key: string, outcome: DispatchOutcome) {
+  try {
+    const redis = await getRedisClient()
+    const save = redis.multi()
+    if (outcome.delivered.length > 0) {
+      save
+        .sAdd(`${key}:heard`, outcome.delivered)
+        .expire(`${key}:heard`, DELIVERY_DEDUP_TTL_SECONDS)
+    }
+    if (outcome.cards.size > 0) {
+      save
+        .hSet(
+          `${key}:cards`,
+          Object.fromEntries(
+            [...outcome.cards].map(([chatId, card]) => [
+              chatId,
+              JSON.stringify(card),
+            ])
+          )
+        )
+        .expire(`${key}:cards`, DELIVERY_DEDUP_TTL_SECONDS)
+    }
+    await save.exec()
+  } catch (err) {
+    logger.warn({ err, key }, "PostHog delivery progress not saved")
   }
 }
 
@@ -302,8 +358,10 @@ posthogRouter.post("/integrations/posthog/webhook/:externalId", async (c) => {
     kind.event === "insight_alert_fired"
       ? describeAlert(event, projectUrl)
       : describeError(event, projectUrl)
+  const progress = await readProgress(deliveryKey)
+  let outcome: DispatchOutcome | null
   try {
-    await dispatchConnectorEvent({
+    outcome = await dispatchConnectorEvent({
       provider: "posthog",
       externalId: connection.externalId,
       event: kind.event,
@@ -326,9 +384,20 @@ posthogRouter.post("/integrations/posthog/webhook/:externalId", async (c) => {
         content: info.content,
       } satisfies EventItem,
       subject: info.subject,
+      // The same card, delivery and inbox note ids on every attempt.
+      retry: { ...progress, eventId: deliveryKey },
     })
   } catch (err) {
     logger.error({ err }, "PostHog webhook dispatch failed")
+    await release(deliveryKey)
+    return c.json({ ok: false, retry: true }, 503)
+  }
+  if (outcome) await saveProgress(deliveryKey, outcome)
+  if (outcome?.failed.length) {
+    logger.warn(
+      { deliveryKey, failed: outcome.failed.length },
+      "PostHog event not delivered to every listener; asking PostHog to retry"
+    )
     await release(deliveryKey)
     return c.json({ ok: false, retry: true }, 503)
   }

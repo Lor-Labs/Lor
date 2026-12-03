@@ -160,18 +160,21 @@ export function ChatList({
       ),
     [channels]
   )
-  // Work in a channel the channel list leaves out is in a Discord channel.
+  const listedChatIds = new Set((chats ?? []).map((chat) => chat.id))
+  // Work in a channel neither the channel list nor the chats know is in a
+  // Discord channel.
   const placeWork = (activity ?? []).some(
     (entry) =>
-      channels !== undefined &&
+      chats !== undefined &&
       !entry.noChat &&
       !channelById.has(entry.channelId) &&
+      !listedChatIds.has(entry.channelId) &&
       entry.sessions.length + entry.agentNeeds.length > 0
   )
-  const { data: places } = usePlaceChats(
-    workspaceSlug,
-    filter.places || placeWork
-  )
+  const placesQuery = usePlaceChats(workspaceSlug, filter.places || placeWork)
+  const places = placesQuery.data
+  // Until the places answer, Active can't say everything is caught up.
+  const placesUnsettled = placeWork && !places
   const knownChats = new Map(
     [...(chats ?? []), ...(places ?? [])].map((chat) => [chat.id, chat])
   )
@@ -198,7 +201,6 @@ export function ChatList({
   const sessionById = new Map(
     sessionItems.map((item) => [item.session.id, item])
   )
-  const listedChatIds = new Set((chats ?? []).map((chat) => chat.id))
   const sectionItems = sessionItems.filter(
     (item) =>
       item.own ||
@@ -378,7 +380,27 @@ export function ChatList({
                   </View>
                 ) : null
               )}
-              {activeEmpty ? (
+              {activeEmpty && placesUnsettled ? (
+                placesQuery.isError ? (
+                  <View className="items-center gap-one px-six py-eight">
+                    <Text className="text-sm text-muted">
+                      Couldn't load Discord channels.
+                    </Text>
+                    <PressableScale
+                      accessibilityRole="button"
+                      className="min-h-11 justify-center px-three"
+                      onPress={() => void placesQuery.refetch()}
+                    >
+                      <Text className="text-sm text-accent">Try again</Text>
+                    </PressableScale>
+                  </View>
+                ) : (
+                  <View className="min-h-14 justify-center gap-two px-three py-two">
+                    <Skeleton className="h-3 w-[52%] rounded-full" />
+                    <Skeleton className="h-2.5 w-[34%] rounded-full" />
+                  </View>
+                )
+              ) : activeEmpty ? (
                 <View className="items-center gap-one px-six py-eight">
                   <Text className="text-base font-semibold text-foreground">
                     You're all caught up.
