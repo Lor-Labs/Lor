@@ -47,7 +47,7 @@ export function useWorkspaceMentionCandidates({
   )
   const candidates = useMemo<MentionCandidate[]>(
     () => [
-      ...agents.map((agent, index) => ({
+      ...agents.map((agent) => ({
         id: agent.id,
         userId: agent.id,
         name: agent.name,
@@ -55,9 +55,7 @@ export function useWorkspaceMentionCandidates({
         isBot: true,
         status: "online" as const,
         label: agent.name,
-        // "@lor" still finds the agent that answers by default.
-        search:
-          `${agent.name}${index === 0 && !allAgents ? " lor" : ""}`.toLocaleLowerCase(),
+        search: agent.name.toLocaleLowerCase(),
         creature: agent.creature,
       })),
       ...membersState.members
@@ -73,14 +71,7 @@ export function useWorkspaceMentionCandidates({
         .map(workspaceMemberToMentionCandidate),
       ...(broadcasts ? broadcastMentionCandidates() : []),
     ],
-    [
-      membersState.members,
-      currentUserId,
-      broadcasts,
-      agents,
-      noAgent,
-      allAgents,
-    ]
+    [membersState.members, currentUserId, broadcasts, agents, noAgent]
   )
 
   return { ...membersState, candidates }

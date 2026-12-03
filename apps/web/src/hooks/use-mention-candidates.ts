@@ -90,12 +90,10 @@ export function useMentionCandidates(
         : audienceIds.has(member.userId)
     )
     return [
-      ...here.map((item, index) => ({
+      ...here.map((item) => ({
         id: item.id,
         label: item.name,
         name: item.name,
-        // "@lor" still finds the agent that answers by default.
-        ...(index === 0 && !allAgents ? { search: "lor" } : {}),
         image: null,
         creature: agentCreature(item),
       })),

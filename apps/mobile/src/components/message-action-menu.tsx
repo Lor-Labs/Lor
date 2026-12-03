@@ -13,13 +13,12 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import * as Clipboard from "expo-clipboard"
 import { useThemeColor } from "heroui-native/hooks"
 import { Menu } from "heroui-native/menu"
-import { type ReactNode, useState } from "react"
+import { useState } from "react"
 import { ScrollView, Text, View } from "react-native"
 import { KeyboardController } from "react-native-keyboard-controller"
 import { triggerHaptic, triggerToggleHaptic } from "@/components/ui/haptics"
 import { PressableRow } from "@/components/ui/pressable-row"
 import { PressableScale } from "@/components/ui/pressable-scale"
-import { LorMark } from "@/components/voice/lor-window"
 import type { Message } from "@/lib/api-types"
 
 const QUICK_REACTIONS = ["👍", "😂", "❤️", "🎉", "👀", "🔥"] as const
@@ -30,8 +29,6 @@ type MessageActionMenuProps = {
   // Unset where nothing can be sent (an archived session).
   onReply?: () => void
   onOpenThread?: () => void
-  // Channel chat: start a session about this message.
-  onAskLor?: () => void
   // Session: post this message into the channel chat.
   onForward?: () => void
   onEdit?: (message: Message) => void
@@ -69,7 +66,6 @@ function MessageActionMenuView({
   onOpenChange,
   onReply,
   onOpenThread,
-  onAskLor,
   onForward,
   onEdit,
   onDelete,
@@ -154,7 +150,7 @@ function MessageActionMenuView({
             </ScrollView>
           ) : null}
 
-          {onReply || onOpenThread || onAskLor || onForward ? (
+          {onReply || onOpenThread || onForward ? (
             <View className="flex-row gap-three">
               {onReply ? (
                 <ActionTile
@@ -170,15 +166,6 @@ function MessageActionMenuView({
                   label={threadActionLabel}
                   onPress={onOpenThread}
                   tint={accent}
-                />
-              ) : null}
-              {onAskLor ? (
-                <ActionTile
-                  accessibilityLabel="Ask Lor about this"
-                  // The mark is wide; 28 wide sits level with 25px icons.
-                  glyph={<LorMark size={28} />}
-                  label="Ask Lor"
-                  onPress={onAskLor}
                 />
               ) : null}
               {onForward ? (
@@ -348,33 +335,25 @@ function ActionRow({
 }
 
 function ActionTile({
-  accessibilityLabel,
-  glyph,
   icon,
   label,
   onPress,
   tint,
 }: {
-  accessibilityLabel?: string
-  // Drawn instead of an icon (the Lor mark).
-  glyph?: ReactNode
-  icon?: IconSvgElement
+  icon: IconSvgElement
   label: string
   onPress: () => void
   tint?: string
 }) {
   return (
     <PressableScale
-      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityLabel={label}
       accessibilityRole="button"
       className="min-h-24 flex-1 items-center justify-center gap-two rounded-lor-lg bg-surface-secondary px-three py-four"
       hitSlop={0}
       onPress={onPress}
     >
-      {glyph ??
-        (icon ? (
-          <HugeiconsIcon color={tint} icon={icon} size={25} strokeWidth={1.8} />
-        ) : null)}
+      <HugeiconsIcon color={tint} icon={icon} size={25} strokeWidth={1.8} />
       <Text className="text-sm font-semibold text-foreground">{label}</Text>
     </PressableScale>
   )
