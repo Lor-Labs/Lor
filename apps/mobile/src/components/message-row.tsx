@@ -298,7 +298,7 @@ function MessageRowBody({
           {isStreaming && !message.content && !hasTimeline ? (
             <ThinkingIndicator />
           ) : null}
-          {isLor && message.lorTriggerMessageId ? (
+          {isLor && (message.lorTriggerMessageId || message.agentId) ? (
             <MessageApprovalCard
               channelId={message.channelId}
               messageId={message.id}

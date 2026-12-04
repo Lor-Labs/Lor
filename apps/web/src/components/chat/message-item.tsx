@@ -1030,8 +1030,9 @@ export const MessageItem = memo(function MessageItem({
             <ForwardedMessageCard forwarded={message.forwarded} />
           )}
           {/* Policy-gated approval parked on this run's reply (LOR-81).
-              lorTriggerMessageId marks run replies live and on reload. */}
-          {message.lorTriggerMessageId && !isEditing && (
+              lorTriggerMessageId marks run replies live and on reload; an
+              agent turn woken by a note (a session's report) has none. */}
+          {(message.lorTriggerMessageId || message.agentId) && !isEditing && (
             <MessageApprovalCard
               channelId={message.channelId}
               messageId={message.id}

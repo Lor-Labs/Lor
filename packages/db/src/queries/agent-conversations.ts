@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, type SQL } from "drizzle-orm"
+import { and, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm"
 import { db } from "../index"
 import {
   type AgentConversation,
@@ -7,6 +7,8 @@ import {
 } from "../schemas/agent-conversations"
 import { agentSession } from "../schemas/agent-sessions"
 import { channelAgent } from "../schemas/agents"
+import { discordThread } from "../schemas/discord"
+import { message } from "../schemas/messages"
 
 // An agent's conversations (reference/agents-and-chats.md, decision 28):
 // finding or making the one a piece of work belongs to.
@@ -174,6 +176,62 @@ export async function conversationForMessage(
       )
     : null
   return continued ?? start(message.id)
+}
+
+// Where a request is being answered: the thread of the agent's latest post
+// for it, or null for the chat. A turn woken only by a note (a session's
+// report, a wake-up) has no message to place it, so it answers here instead
+// of out of the thread in the main chat (LOR-200).
+export async function requestAnswerThread(
+  conversation: Pick<
+    AgentConversation,
+    "id" | "kind" | "agentId" | "channelId" | "rootMessageId"
+  >
+): Promise<string | null> {
+  if (conversation.kind !== "request" || !conversation.channelId) return null
+  const posts = (
+    await db
+      .select({ id: agentConversationPost.messageId })
+      .from(agentConversationPost)
+      .where(eq(agentConversationPost.conversationId, conversation.id))
+  ).map((row) => row.id)
+  const roots = [
+    ...(conversation.rootMessageId ? [conversation.rootMessageId] : []),
+    ...posts,
+  ]
+  if (roots.length === 0) return null
+  const [[latest], [discord]] = await Promise.all([
+    db
+      .select({ threadRootId: message.threadRootId, at: message.createdAt })
+      .from(message)
+      .where(
+        and(
+          eq(message.authorId, conversation.agentId),
+          eq(message.channelId, conversation.channelId),
+          or(
+            inArray(message.threadRootId, roots),
+            posts.length > 0 ? inArray(message.id, posts) : undefined
+          )
+        )
+      )
+      .orderBy(desc(message.createdAt))
+      .limit(1),
+    // A Discord session card moves the request into a thread before the
+    // agent has posted there.
+    db
+      .select({
+        threadRootId: discordThread.threadRootId,
+        at: discordThread.createdAt,
+      })
+      .from(discordThread)
+      .where(inArray(discordThread.threadRootId, roots))
+      .orderBy(desc(discordThread.createdAt))
+      .limit(1),
+  ])
+  if (discord && (!latest || discord.at > latest.at)) {
+    return discord.threadRootId
+  }
+  return latest?.threadRootId ?? null
 }
 
 // Remembers which request a post in the channel's chat came from.
