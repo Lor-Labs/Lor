@@ -1,8 +1,9 @@
 // Creates or updates the Postgres roles the DBHub MCP server connects as
 // (reference/dbhub.md): lor_mcp_read (SELECT, read-only transactions) and
-// lor_mcp_write (adds INSERT, UPDATE, DELETE; no schema changes). Neither can
-// read the tables holding tokens, credentials or ciphertext. Idempotent:
-// re-run after a db:push that adds tables. Run as the database owner:
+// lor_mcp_write (adds INSERT, UPDATE, DELETE; no schema changes). Secret
+// columns are never readable and login, credential and control tables never
+// writable. Idempotent: re-run after a db:push that adds tables or columns.
+// Run as the database owner:
 //   pnpm db:mcp-roles [--url <owner url>] [--write-tables a,b] [--host h:port] [--rotate]
 import { randomBytes } from "node:crypto"
 import { parseArgs } from "node:util"
@@ -11,30 +12,180 @@ import postgres from "postgres"
 const READ_ROLE = "lor_mcp_read"
 const WRITE_ROLE = "lor_mcp_write"
 
-// Tables holding tokens, credentials, ciphertext or join codes: never granted.
-const SECRET_TABLES = new Set([
-  "account",
-  "session",
-  "verification",
-  "two_factor",
-  "integration_connection",
-  "personal_account",
-  "mcp_server",
-  "mcp_server_oauth_attempt",
-  "custom_tool",
-  "workspace_inference_key",
-  "environment_variable",
-  "push_token",
-  "session_preview_link",
-  "workspace_invite",
-  "channel_discord_link",
-  "discord_agent_webhook",
+// Nothing worth reading once the secrets are hidden. verification: better-auth
+// keeps password reset tokens in identifier as well as value.
+const BLOCKED_TABLES = new Set(["verification", "mcp_server_oauth_attempt"])
+
+// Tables holding tokens, credentials, ciphertext or join codes: only these
+// columns are readable, so a column added later stays hidden until listed here.
+// SELECT * on them fails; queries name their columns.
+const VISIBLE_COLUMNS: Record<string, string[]> = {
+  account: [
+    "id",
+    "account_id",
+    "provider_id",
+    "user_id",
+    "access_token_expires_at",
+    "refresh_token_expires_at",
+    "scope",
+    "created_at",
+    "updated_at",
+  ],
+  session: [
+    "id",
+    "expires_at",
+    "created_at",
+    "updated_at",
+    "ip_address",
+    "user_agent",
+    "user_id",
+    "active_workspace_id",
+    "impersonated_by",
+  ],
+  two_factor: ["id", "user_id"],
+  integration_connection: [
+    "id",
+    "created_at",
+    "updated_at",
+    "workspace_id",
+    "provider",
+    "external_id",
+    "provider_workspace_id",
+    "account_login",
+    "enabled_tools",
+    "token_expires_at",
+    "scope",
+    "site",
+    "webhook_id",
+    "webhook_received_at",
+    "avatar_url",
+    "created_by",
+    "status",
+  ],
+  personal_account: [
+    "id",
+    "created_at",
+    "updated_at",
+    "user_id",
+    "workspace_id",
+    "label",
+    "unavailable_until",
+    "provider",
+    "external_id",
+    "login",
+    "name",
+    "email",
+    "avatar_url",
+    "access_token_expires_at",
+    "refresh_token_expires_at",
+    "models",
+  ],
+  // headers can hold a pasted token instead of a {{secrets.*}} reference.
+  mcp_server: [
+    "id",
+    "created_at",
+    "updated_at",
+    "workspace_id",
+    "created_by",
+    "name",
+    "description",
+    "url",
+    "auth_mode",
+    "oauth_status",
+    "oauth_authorized_by",
+    "oauth_authorized_at",
+    "enabled_tools",
+    "tool_metadata",
+  ],
+  custom_tool: [
+    "id",
+    "created_at",
+    "updated_at",
+    "workspace_id",
+    "created_by",
+    "name",
+    "description",
+    "args_schema",
+    "method",
+    "url_template",
+    "body_template",
+  ],
+  workspace_inference_key: [
+    "workspace_id",
+    "provider",
+    "key_id",
+    "last_four",
+    "config",
+    "created_by_id",
+    "created_at",
+  ],
+  environment_variable: [
+    "id",
+    "environment_file_id",
+    "key",
+    "delivery",
+    "hosts",
+  ],
+  push_token: ["id", "user_id", "platform", "created_at", "updated_at"],
+  session_preview_link: [
+    "id",
+    "created_at",
+    "updated_at",
+    "session_id",
+    "access",
+    "expires_at",
+    "created_by_id",
+  ],
+  workspace_invite: [
+    "id",
+    "workspace_id",
+    "inviter_id",
+    "channel_id",
+    "max_uses",
+    "uses",
+    "expires_at",
+    "created_at",
+  ],
+  channel_discord_link: [
+    "channel_id",
+    "workspace_id",
+    "guild_id",
+    "guild_name",
+    "discord_channel_id",
+    "discord_channel_name",
+    "webhook_id",
+    "webhook_creature",
+    "agent_role_id",
+    "agent_role_name",
+    "linked_by_id",
+    "created_at",
+  ],
+  discord_agent_webhook: [
+    "channel_id",
+    "agent_id",
+    "webhook_id",
+    "webhook_creature",
+    "created_at",
+  ],
+}
+
+// The write role reads these but never changes them: a session row is a login,
+// and approval, profile or role rows would let the write tool lift its own
+// approval gate, widen agents' tools or promote someone.
+const WRITE_PROTECTED = new Set([
+  ...BLOCKED_TABLES,
+  ...Object.keys(VISIBLE_COLUMNS),
+  "approval_policy",
+  "approval",
+  "agent_profile",
+  "workspace_member",
+  "workspace_role",
 ])
 
-// A column named like a secret in a table missing from SECRET_TABLES stops the
-// script, so a new secret table is never granted by a routine re-run.
+// Any readable column named like a secret stops the script, so a new secret
+// column or table is never granted by a routine re-run.
 const SECRET_COLUMN =
-  /(^|_)(token|secrets?|password|passwd|api_?key|private_key|credentials?|ciphertext|backup_codes|encrypted)(_|$)/
+  /(^|_)(token|secrets?|password|passwd|(api|app)_?key|private_key|credentials?|ciphertext|backup_codes|encrypted)(_|$)/
 
 const { values } = parseArgs({
   options: {
@@ -53,7 +204,7 @@ if (!ownerUrl) {
   process.exit(1)
 }
 
-const ident = (name: string) => `public."${name.replaceAll('"', '""')}"`
+const quote = (name: string) => `"${name.replaceAll('"', '""')}"`
 
 // One connection, so a plain BEGIN/COMMIT is safe (sql.begin's handle is not
 // callable in postgres.js's types).
@@ -61,44 +212,55 @@ const tx = postgres(ownerUrl, { max: 1, onnotice: () => {} })
 
 async function apply() {
   const [{ name: database } = { name: "" }] = await tx<{ name: string }[]>`
-      select current_database() as name
-    `
+    select current_database() as name
+  `
   const relations = await tx<{ name: string; kind: string }[]>`
-      select c.relname as name, c.relkind::text as kind
-      from pg_class c
-      join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
-      order by c.relname
-    `
-  const columns = await tx<{ table: string; column: string }[]>`
-      select table_name as table, column_name as column
-      from information_schema.columns
-      where table_schema = 'public'
-    `
-  const unlisted = columns.filter(
-    ({ table, column }) =>
-      !SECRET_TABLES.has(table) &&
-      !column.endsWith("_expires_at") &&
-      SECRET_COLUMN.test(column)
-  )
-  if (unlisted.length > 0) {
-    throw new Error(
-      `These columns look like secrets but their tables are not withheld:\n${unlisted
-        .map(({ table, column }) => `  ${table}.${column}`)
-        .join(
-          "\n"
-        )}\nAdd each table to SECRET_TABLES in packages/db/src/scripts/mcp-roles.ts, or narrow SECRET_COLUMN if it is not a secret.`
+    select c.relname as name, c.relkind::text as kind
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+    order by c.relname
+  `
+  const columnRows = await tx<{ table: string; column: string }[]>`
+    select table_name as table, column_name as column
+    from information_schema.columns
+    where table_schema = 'public'
+    order by table_name, ordinal_position
+  `
+  const columnsOf = new Map<string, string[]>()
+  for (const { table, column } of columnRows) {
+    columnsOf.set(table, [...(columnsOf.get(table) ?? []), column])
+  }
+
+  // What each relation exposes: every column, or only its listed ones.
+  const readable = new Map<string, string[] | "all">()
+  for (const { name } of relations) {
+    if (BLOCKED_TABLES.has(name)) continue
+    const listed = VISIBLE_COLUMNS[name]
+    readable.set(
+      name,
+      listed
+        ? (columnsOf.get(name) ?? []).filter((c) => listed.includes(c))
+        : "all"
     )
   }
 
-  const readable = relations
-    .filter(({ name }) => !SECRET_TABLES.has(name))
-    .map(({ name }) => name)
-  const baseTables = new Set(
+  const secretLooking = [...readable].flatMap(([table, cols]) =>
+    (cols === "all" ? (columnsOf.get(table) ?? []) : cols)
+      .filter((c) => !c.endsWith("_expires_at") && SECRET_COLUMN.test(c))
+      .map((c) => `  ${table}.${c}`)
+  )
+  if (secretLooking.length > 0) {
+    throw new Error(
+      `These columns would be readable but look like secrets:\n${secretLooking.join("\n")}\nIn packages/db/src/scripts/mcp-roles.ts, list the table's safe columns in VISIBLE_COLUMNS or add it to BLOCKED_TABLES, or narrow SECRET_COLUMN if it is not a secret.`
+    )
+  }
+
+  const changeable = new Set(
     relations
       .filter(
         ({ name, kind }) =>
-          !SECRET_TABLES.has(name) && (kind === "r" || kind === "p")
+          !WRITE_PROTECTED.has(name) && (kind === "r" || kind === "p")
       )
       .map(({ name }) => name)
   )
@@ -106,13 +268,13 @@ async function apply() {
     ?.split(",")
     .map((name) => name.trim())
     .filter(Boolean)
-  const notWritable = requested?.filter((name) => !baseTables.has(name)) ?? []
-  if (notWritable.length > 0) {
+  const refused = requested?.filter((name) => !changeable.has(name)) ?? []
+  if (refused.length > 0) {
     throw new Error(
-      `Not a table this script can grant writes on: ${notWritable.join(", ")}`
+      `Not a table the write role may change: ${refused.join(", ")}`
     )
   }
-  const writable = requested ?? [...baseTables]
+  const writable = requested ?? [...changeable]
 
   const passwords: Record<string, string> = {}
   for (const role of [READ_ROLE, WRITE_ROLE]) {
@@ -138,10 +300,10 @@ async function apply() {
   // Attributes are checked rather than set: changing them needs a superuser,
   // which managed Postgres (RDS, Supabase, Neon) does not hand out.
   const elevated = await tx<{ name: string }[]>`
-      select rolname as name from pg_roles
-      where rolname in (${READ_ROLE}, ${WRITE_ROLE})
-        and (rolsuper or rolcreaterole or rolcreatedb or rolreplication or rolbypassrls)
-    `
+    select rolname as name from pg_roles
+    where rolname in (${READ_ROLE}, ${WRITE_ROLE})
+      and (rolsuper or rolcreaterole or rolcreatedb or rolreplication or rolbypassrls)
+  `
   if (elevated.length > 0) {
     throw new Error(
       `${elevated.map(({ name }) => name).join(", ")} has superuser, createrole, createdb, replication or bypassrls; drop the role and run this again.`
@@ -149,18 +311,23 @@ async function apply() {
   }
 
   const roles = `${READ_ROLE}, ${WRITE_ROLE}`
-  await tx.unsafe(
-    `grant connect on database "${database.replaceAll('"', '""')}" to ${roles}`
-  )
+  await tx.unsafe(`grant connect on database ${quote(database)} to ${roles}`)
   await tx.unsafe(`grant usage on schema public to ${roles}`)
+  // Revoking on a table also revokes its column grants.
   await tx.unsafe(`revoke all on all tables in schema public from ${roles}`)
   await tx.unsafe(`revoke all on all sequences in schema public from ${roles}`)
-  for (const name of readable) {
-    await tx.unsafe(`grant select on ${ident(name)} to ${roles}`)
+  for (const [table, cols] of readable) {
+    if (cols === "all") {
+      await tx.unsafe(`grant select on public.${quote(table)} to ${roles}`)
+    } else if (cols.length > 0) {
+      await tx.unsafe(
+        `grant select (${cols.map(quote).join(", ")}) on public.${quote(table)} to ${roles}`
+      )
+    }
   }
-  for (const name of writable) {
+  for (const table of writable) {
     await tx.unsafe(
-      `grant insert, update, delete on ${ident(name)} to ${WRITE_ROLE}`
+      `grant insert, update, delete on public.${quote(table)} to ${WRITE_ROLE}`
     )
   }
   if (writable.length > 0) {
@@ -171,17 +338,18 @@ async function apply() {
 
   // Postgres 14 and older let every role create tables in public.
   const canCreate = await tx<{ name: string }[]>`
-      select rolname as name from pg_roles
-      where rolname in (${READ_ROLE}, ${WRITE_ROLE})
-        and has_schema_privilege(rolname, 'public', 'CREATE')
-    `
+    select rolname as name from pg_roles
+    where rolname in (${READ_ROLE}, ${WRITE_ROLE})
+      and has_schema_privilege(rolname, 'public', 'CREATE')
+  `
 
+  const existing = new Set(relations.map(({ name }) => name))
   return {
-    readable: readable.length,
+    whole: [...readable.values()].filter((cols) => cols === "all").length,
+    partial: Object.keys(VISIBLE_COLUMNS).filter((t) => existing.has(t)),
+    blocked: [...BLOCKED_TABLES].filter((t) => existing.has(t)),
     writable: writable.length,
-    withheld: relations
-      .filter(({ name }) => SECRET_TABLES.has(name))
-      .map(({ name }) => name),
+    protected: [...WRITE_PROTECTED].filter((t) => existing.has(t)),
     passwords,
     canCreate: canCreate.map(({ name }) => name),
   }
@@ -196,7 +364,11 @@ try {
   await tx`commit`
 
   console.log(
-    `${READ_ROLE}: read on ${result.readable} tables and views.\n${WRITE_ROLE}: read on the same, write on ${result.writable} tables.\nWithheld from both: ${result.withheld.join(", ") || "none"}.`
+    [
+      `Both roles read ${result.whole} tables and views in full, and only the listed columns of ${result.partial.length}: ${result.partial.join(", ")}.`,
+      `Not readable at all: ${result.blocked.join(", ") || "none"}.`,
+      `${WRITE_ROLE} also writes ${result.writable} tables; it never changes ${result.protected.length} login, credential and control tables.`,
+    ].join("\n")
   )
   if (result.canCreate.length > 0) {
     console.warn(

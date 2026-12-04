@@ -1,6 +1,6 @@
 # DBHub: MCP access to Lor's own database
 
-Status 2026-12-04: written (`deploy/dbhub/`, `pnpm db:mcp-roles`, the
+Status 2026-12-05: written (`deploy/dbhub/`, `pnpm db:mcp-roles`, the
 `dbhub` Compose profile), not deployed or run.
 
 Lor's agents read, and with approval write, Lor's own Postgres through
@@ -18,26 +18,43 @@ connections.
   `execute_sql_lor`, `search_objects_lor`, `explain_sql_lor` (role
   `lor_mcp_read`, DBHub read-only mode) and `execute_sql_lor_write` (role
   `lor_mcp_write`). 200 rows per result, 30 s per statement.
-- Guards, strongest first: the roles (no secret tables, no schema changes, the
-  read role in read-only transactions), Lor's approval gate on
-  `execute_sql_lor_write`, DBHub's read-only mode, the timeout and row cap.
+- Guards, strongest first: the roles (no secret columns, no writes to login,
+  credential or control tables, no schema changes, the read role in read-only
+  transactions), Lor's approval gate on `execute_sql_lor_write`, DBHub's
+  read-only mode, the timeout and row cap.
 
 ## 1. Roles: `pnpm db:mcp-roles`
 
 `packages/db/src/scripts/mcp-roles.ts`, run with the database owner's URL
 (`--url`, else `DATABASE_URL`). Idempotent; re-run after a `db:push` that adds
-tables (no default privileges, so a new table is unreadable until then).
+tables or columns (no default privileges, so new ones are unreadable until then).
 
-- `lor_mcp_read`: SELECT on every table and view in `public` except
-  `SECRET_TABLES` (tokens, credentials, ciphertext, join codes), read-only
-  transactions.
-- `lor_mcp_write`: the same reads plus INSERT, UPDATE and DELETE on every
-  non-secret table, or only those in `--write-tables a,b`. No CREATE, ALTER,
-  DROP or TRUNCATE: schema changes stay with `db:push`.
+- Reads, both roles (decided 2026-12-04: hide secret columns, not whole tables):
+  - every table and view in `public` in full, except:
+  - `VISIBLE_COLUMNS`: 14 tables holding tokens, credentials, ciphertext or join
+    codes (`account`, `session`, `two_factor`, `integration_connection`,
+    `personal_account`, `mcp_server`, `custom_tool`, `workspace_inference_key`,
+    `environment_variable`, `push_token`, `session_preview_link`,
+    `workspace_invite`, `channel_discord_link`, `discord_agent_webhook`) grant
+    only their listed columns. A column added later stays hidden until listed.
+    `SELECT *` on them fails with "permission denied"; queries name columns.
+    `mcp_server.headers` and `custom_tool.headers` are hidden too: a header can
+    hold a pasted token instead of a `{{secrets.*}}` reference.
+  - `BLOCKED_TABLES`: `verification` (better-auth keeps password reset tokens in
+    `identifier` as well as `value`) and `mcp_server_oauth_attempt`, not
+    readable at all.
+- `lor_mcp_read` runs in read-only transactions.
+- `lor_mcp_write` also gets INSERT, UPDATE and DELETE on every table outside
+  `WRITE_PROTECTED`, or only those in `--write-tables a,b`. `WRITE_PROTECTED`
+  is the 16 tables above plus `approval_policy`, `approval`, `agent_profile`,
+  `workspace_member` and `workspace_role`: a `session` row is a login, and
+  approval, profile or role rows would let the write tool lift its own gate,
+  approve its own requests, widen agents' tools or promote someone. No CREATE,
+  ALTER, DROP or TRUNCATE: schema changes stay with `db:push`.
 - Both: 30 s `statement_timeout`, 5 connections. The script stops if a role has
-  superuser-like attributes, and if any column is named like a secret
-  (`token`, `secret`, `password`, `api_key`, `encrypted`, …) in a table missing
-  from `SECRET_TABLES`, so a re-run never grants a new secret table.
+  superuser-like attributes, and if any column it would make readable is named
+  like a secret (`token`, `secret`, `password`, `api_key`, `app_key`,
+  `encrypted`, …), so a re-run never grants a new secret column or table.
 - A role it creates gets a random hex password, printed once as
   `DBHUB_READ_URL` / `DBHUB_WRITE_URL` (`--host h:port` swaps in the address
   DBHub reaches the database at). Later runs keep passwords; `--rotate` sets new
@@ -86,11 +103,16 @@ return 502, so Serverless would drop the tools from the first turn after idle.
 
 1. Add an MCP server through a workspace change: URL `https://<host>/mcp`,
    header `Authorization: Bearer {{secrets.DBHUB_AUTH_TOKEN}}` (the approver
-   types the token on the card).
-2. After it connects, enable the four tools and grant them only to the agent
-   profiles that need them; `execute_sql_lor_write` can stay ungranted until
-   wanted.
-3. Settings → approvals: gate `execute_sql_lor_write`
+   types the token on the card), and a description that goes into Lor's
+   prompt, e.g. "Lor's own Postgres. Secret columns are hidden: on account,
+   session, integration_connection, mcp_server, custom_tool and the other
+   credential tables, name the columns instead of SELECT *; verification is
+   not readable. Writes go through execute_sql_lor_write and need approval;
+   login, credential, approval, profile and role tables cannot be changed."
+2. After it connects (Workspace settings → Tools → MCP servers → Review
+   tools), enable the four tools and grant them only to the agent profiles
+   that need them; `execute_sql_lor_write` can stay ungranted until wanted.
+3. Workspace settings → Approvals: gate `execute_sql_lor_write`
    (`mcp_tool:<server_id>:execute_sql_lor_write`) and pick the approvers. New
    tools never inherit a rule, so it must be checked explicitly. The approver
    reads raw SQL; for recurring writes, add DBHub custom tools (a fixed
