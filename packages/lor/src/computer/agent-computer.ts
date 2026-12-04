@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import { and, asc, db, eq, isNull, lt, ne, schema, sql } from "@repo/db"
 import type { Computer, ComputerScreen } from "@repo/db/schema"
@@ -21,13 +20,15 @@ import {
 import {
   BOOT_DISPLAY,
   CHROME_COMMAND,
-  CHROME_DEVTOOLS_PORT,
+  CHROME_READY_COMMAND,
   COMPUTER_SETUP_COMMAND,
   COMPUTER_SETUP_VERSION,
   COMPUTER_TRIM_COMMAND,
   COMPUTER_UP_COMMAND,
+  closeTabGroupCommand,
   cuaCallCommand,
   newTabCommand,
+  tabMarker,
 } from "./setup"
 
 // An agent's own computer (reference/agent-computer.md, LOR-175): one Orgo
@@ -35,8 +36,8 @@ import {
 // never a turn; it stops LOR_AGENT_COMPUTER_IDLE_MINUTES after its last use
 // with its disk kept (files, installed apps, browser logins), and the next
 // call boots it again in 30 to 60 seconds. Several of the agent's
-// conversations use it at once: each gets a tab in the one Chrome, and a
-// screen of its own for desktop apps.
+// conversations use it at once: each gets tabs in the one Chrome, in a tab
+// group of its own, and a screen of its own for desktop apps.
 
 export function agentComputerAvailable(): boolean {
   return orgoConfigured()
@@ -171,20 +172,35 @@ async function runOrThrow(
 
 type Opened = { computer: Computer; machineId: string; started: ComputerStart }
 
+// One statement, so two conversations noting their use at the same moment
+// both stay.
+const browserUsedNow = (conversationId: string) =>
+  sql<
+    Record<string, string>
+  >`${schema.computer.browserUsedAt} || jsonb_build_object(${conversationId}::text, ${new Date().toISOString()}::text)`
+
 // The agent's computer, running: created on the agent's first use, booted
 // when it had stopped. `verify`: a call just found the machine not running
 // although its row says so (stopped from Orgo's side, or by the idle sweep
 // at that moment), so Orgo is asked.
 async function openAgentComputer(
   owner: AgentComputerOwner,
-  options: { verify?: boolean; abortSignal?: AbortSignal } = {}
+  options: {
+    verify?: boolean
+    // The conversation, when the call uses the browser.
+    browser?: string
+    abortSignal?: AbortSignal
+  } = {}
 ): Promise<Opened> {
   if (!agentComputerAvailable()) throw new AgentComputerUnavailableError()
-  const { abortSignal } = options
+  const { abortSignal, browser } = options
   if (!options.verify) {
     const [row] = await db
       .update(schema.computer)
-      .set({ lastUsedAt: new Date() })
+      .set({
+        lastUsedAt: new Date(),
+        ...(browser ? { browserUsedAt: browserUsedNow(browser) } : {}),
+      })
       .where(
         and(
           eq(schema.computer.agentId, owner.agentId),
@@ -278,15 +294,23 @@ async function openAgentComputer(
         ? {
             startedAt: now,
             stoppedAt: null,
-            // A boot closed every app, so no conversation holds a screen.
+            // A boot closed every app, so no conversation holds a screen
+            // or a tab.
             screens: row.screens.map((screen) => ({
               ...screen,
               conversationId: null,
               usedAt: null,
             })),
+            browserUsedAt: {},
           }
         : {}),
     })
+    if (browser) {
+      await db
+        .update(schema.computer)
+        .set({ browserUsedAt: browserUsedNow(browser) })
+        .where(eq(schema.computer.id, row.id))
+    }
     if (started) {
       logger.info(
         { agentId: owner.agentId, computerId: row.id, started },
@@ -302,19 +326,20 @@ async function openAgentComputer(
 async function onComputer<T>(
   owner: AgentComputerOwner,
   abortSignal: AbortSignal | undefined,
-  fn: (opened: Opened) => Promise<T>
+  fn: (opened: Opened) => Promise<T>,
+  // The conversation, when the call uses the browser.
+  browser?: string
 ): Promise<T> {
-  const first = await openAgentComputer(owner, {
+  const use = {
     ...(abortSignal ? { abortSignal } : {}),
-  })
+    ...(browser ? { browser } : {}),
+  }
+  const first = await openAgentComputer(owner, use)
   try {
     return await fn(first)
   } catch (err) {
     if (!(isNotRunning(err) || isGone(err)) || abortSignal?.aborted) throw err
-    const again = await openAgentComputer(owner, {
-      verify: true,
-      ...(abortSignal ? { abortSignal } : {}),
-    })
+    const again = await openAgentComputer(owner, { verify: true, ...use })
     return fn({ ...again, started: again.started ?? first.started })
   }
 }
@@ -555,7 +580,7 @@ export async function callComputerDriver(
     )
   }
   const on = input.on ?? (isBrowserTool(input.tool) ? "browser" : "desktop")
-  return onComputer(owner, input.abortSignal, async (opened) => {
+  const use = async (opened: Opened) => {
     const claimed =
       on === "desktop"
         ? await claimScreen(opened, owner, input.conversationId)
@@ -579,7 +604,13 @@ export async function callComputerDriver(
       started: opened.started,
       inheritedScreen: claimed?.inherited ?? false,
     }
-  })
+  }
+  return onComputer(
+    owner,
+    input.abortSignal,
+    use,
+    on === "browser" ? input.conversationId : undefined
+  )
 }
 
 type BrowserBinding = {
@@ -599,19 +630,47 @@ export type ComputerBrowserTab = {
 }
 
 const TAB_WAIT_MS = 30_000
-// What a new tab opens at before it goes to its page: an address no other tab
-// has, served by Chrome itself. The driver gives a tab a new id every time
-// it lists them, so "the tab that was not there before" can't be told by id.
-const TAB_MARKER = `http://127.0.0.1:${CHROME_DEVTOOLS_PORT}/json/version?lor-tab=`
+const TAB_GROUP_TITLE_MAX = 16
 
-// A new tab at `url` in the one Chrome (started when it is not running), with
-// the driver's browser tools attached for this conversation: the five or six
-// driver calls every conversation would otherwise spend first.
+// What a conversation's tab group is called: its chat, or the agent's name
+// for its own work and anything outside a chat. Kept short: the title takes
+// room from the tabs, and the colour already tells two conversations apart.
+async function tabGroupTitle(conversationId: string): Promise<string> {
+  const [row] = await db
+    .select({
+      chat: schema.channel.name,
+      kind: schema.channel.kind,
+      agent: schema.agent.name,
+    })
+    .from(schema.agentConversation)
+    .innerJoin(
+      schema.agent,
+      eq(schema.agent.id, schema.agentConversation.agentId)
+    )
+    .leftJoin(
+      schema.channel,
+      eq(schema.channel.id, schema.agentConversation.channelId)
+    )
+    .where(eq(schema.agentConversation.id, conversationId))
+    .limit(1)
+  // The hidden sessions home has no name a person would know.
+  const chat = row?.kind === "sessions" ? null : row?.chat
+  const title = chat || row?.agent || "Agent"
+  return title.length > TAB_GROUP_TITLE_MAX
+    ? `${title.slice(0, TAB_GROUP_TITLE_MAX - 1)}…`
+    : title
+}
+
+// A new tab at `url` in the one Chrome (started when it is not running), in
+// the conversation's tab group, with the driver's browser tools attached for
+// this conversation: the five or six driver calls every conversation would
+// otherwise spend first.
 export async function openComputerBrowserTab(
   owner: AgentComputerOwner,
   input: { url: string; conversationId: string; abortSignal?: AbortSignal }
 ): Promise<ComputerBrowserTab> {
-  return onComputer(owner, input.abortSignal, async (opened) => {
+  const title = await tabGroupTitle(input.conversationId)
+  const open = async (opened: Opened): Promise<ComputerBrowserTab> => {
     const signal = input.abortSignal ? { abortSignal: input.abortSignal } : {}
     const call = async (tool: string, args: Record<string, unknown>) => {
       const answer = await driverCall(opened.machineId, {
@@ -624,7 +683,7 @@ export async function openComputerBrowserTab(
       if ("text" in answer) throw new Error(answer.text.slice(0, 400))
       return answer.json
     }
-    const marker = `${TAB_MARKER}${randomUUID()}`
+    const marker = tabMarker(input.conversationId, title)
     // Chrome's window with the new tab, attached for this conversation. A
     // window is only approved again (browser_prepare) when none is attached:
     // approving cancels the tab handles the conversation already holds.
@@ -678,6 +737,11 @@ export async function openComputerBrowserTab(
           launch_path: CHROME_COMMAND,
           additional_arguments: [marker],
         })
+        await runOrgoCommand(opened.machineId, {
+          command: CHROME_READY_COMMAND,
+          timeoutSec: 30,
+          ...signal,
+        })
       } else if (opening.exitCode !== 0) {
         throw new Error(
           `Chrome did not open a tab: ${opening.output.slice(-300)}`
@@ -720,7 +784,8 @@ export async function openComputerBrowserTab(
       ),
       started: opened.started,
     }
-  })
+  }
+  return onComputer(owner, input.abortSignal, open, input.conversationId)
 }
 
 // The driver's own catalog and per-tool help, as plain text.
@@ -799,10 +864,60 @@ async function deleteOrphan(row: Computer): Promise<void> {
   logger.info({ computerId: row.id }, "Agent computer: deleted with its agent")
 }
 
+// Closes the tab groups of conversations that have not used the browser for
+// the idle limit, on computers other conversations keep running.
+async function closeIdleTabGroups(): Promise<void> {
+  const rows = await db
+    .select({
+      id: schema.computer.id,
+      machineId: schema.computer.providerComputerId,
+      browserUsedAt: schema.computer.browserUsedAt,
+    })
+    .from(schema.computer)
+    .where(
+      and(
+        eq(schema.computer.status, "running"),
+        sql`${schema.computer.browserUsedAt} <> '{}'::jsonb`
+      )
+    )
+  const idleBefore = new Date(Date.now() - idleMs()).toISOString()
+  for (const row of rows) {
+    for (const [conversationId, usedAt] of Object.entries(row.browserUsedAt)) {
+      if (usedAt >= idleBefore || !row.machineId) continue
+      // Forgotten first, and only when it has not used the browser since: a
+      // conversation that just came back keeps its tabs.
+      const [forgotten] = await db
+        .update(schema.computer)
+        .set({
+          browserUsedAt: sql`${schema.computer.browserUsedAt} - ${conversationId}::text`,
+        })
+        .where(
+          and(
+            eq(schema.computer.id, row.id),
+            eq(schema.computer.status, "running"),
+            sql`${schema.computer.browserUsedAt} ->> ${conversationId}::text = ${usedAt}`
+          )
+        )
+        .returning({ id: schema.computer.id })
+      if (!forgotten) continue
+      await runOrgoCommand(row.machineId, {
+        command: closeTabGroupCommand(conversationId),
+        timeoutSec: 30,
+      }).catch((err: unknown) =>
+        logger.warn(
+          { err, computerId: row.id },
+          "Agent computer: closing a tab group failed"
+        )
+      )
+    }
+  }
+}
+
 let sweeping = false
 
-// The worker's minute sweep: stops computers idle past the limit, and deletes
-// the machine of a deleted agent with the logins on it. A stop takes 30 to
+// The worker's minute sweep: stops computers idle past the limit, closes the
+// tabs of conversations idle that long on the others, and deletes the
+// machine of a deleted agent with the logins on it. A stop takes 30 to
 // 110 seconds, so they run one after another in the background: the caller's
 // queue is not held up, and one connection at a time holds a lock.
 export async function sweepAgentComputers(): Promise<void> {
@@ -824,7 +939,6 @@ export async function sweepAgentComputers(): Promise<void> {
       .orderBy(asc(schema.computer.lastUsedAt)),
     db.select().from(schema.computer).where(isNull(schema.computer.agentId)),
   ])
-  if (idle.length === 0 && orphans.length === 0) return
   sweeping = true
   void (async () => {
     for (const row of orphans) {
@@ -840,6 +954,9 @@ export async function sweepAgentComputers(): Promise<void> {
         logger.error({ err, computerId: row.id }, "Agent computer: stop failed")
       )
     }
+    await closeIdleTabGroups().catch((err: unknown) =>
+      logger.error({ err }, "Agent computer: closing tab groups failed")
+    )
   })().finally(() => {
     sweeping = false
   })

@@ -61,6 +61,12 @@ export const computer = pgTable(
     setupVersion: integer("setup_version").notNull().default(0),
     memoryGb: integer("memory_gb").notNull(),
     screens: jsonb("screens").$type<ComputerScreen[]>().notNull().default([]),
+    // When each conversation last used the browser (ISO time by conversation
+    // id): a conversation idle past the limit has its tab group closed.
+    browserUsedAt: jsonb("browser_used_at")
+      .$type<Record<string, string>>()
+      .notNull()
+      .default({}),
     // The idle stop counts from here.
     lastUsedAt: timestamp("last_used_at").defaultNow().notNull(),
     startedAt: timestamp("started_at"),

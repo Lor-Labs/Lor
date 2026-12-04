@@ -371,9 +371,11 @@ never a turn. It stops 15 minutes after its last use with its disk kept
 group is turned on in the agent's tool profile (the one opt-in group) and
 runs through two tools (`packages/lor/src/agent-computer-tool.ts`):
 `use_computer` for shell commands and `computer_action` for websites and
-desktop apps through the Cua driver on the machine. The worker's minute
-sweep stops idle computers and deletes a deleted agent's. It needs
-`db:push`. Not built yet: the live view under the agent in the right sidebar
+desktop apps through the Cua driver on the machine. Each conversation's
+tabs sit in a Chrome tab group of its own, made by a small extension Lor
+puts on the computer (2026-12-04). The worker's minute sweep stops idle
+computers, closes idle conversations' tab groups and deletes a deleted
+agent's computer. It needs `db:push` (again for `computer.browser_used_at`). Not built yet: the live view under the agent in the right sidebar
 (people sign in from Orgo's dashboard until then), metering, and backups.
 
 ### Conventions

@@ -2,7 +2,8 @@
 
 > Status: the agent's computer is being built on Orgo (LOR-175). Slice 1,
 > the computer as a tool, was built on 2026-12-03 and run end to end against a
-> local database; it is not deployed and needs `db:push`. The rest of this
+> local database, and tab groups for conversations on 2026-12-04; it is not
+> deployed and needs `db:push`. The rest of this
 > doc is the 2026-11-24 provider research and is still planned: vendor facts
 > were checked on the vendors' own pages on 2026-11-23 and 2026-11-24 unless a
 > line says otherwise. It is the design behind "Next" item 1 in
@@ -59,8 +60,9 @@ or Boat), which was never built.
   a computer can be handed to another agent later. Two agents never share
   one: they would share every login. A new computer starts empty.
 - **Several conversations at once.** The agent's conversations share the one
-  Chrome (one login profile is one Chrome window) with a tab each, and each
-  gets a screen of its own for desktop apps. Orgo allows four screens, so a
+  Chrome (one login profile is one Chrome window), each with its tabs in a
+  named, coloured tab group of its own (2026-12-04), and each gets a screen
+  of its own for desktop apps. Orgo allows four screens, so a
   fifth conversation using desktop apps is told the computer is busy.
 - **Off by default.** The Computer group in the agent's tool profile turns
   it on; it is the one opt-in group (`OPT_IN_BUILTIN_TOOL_GROUPS`).
@@ -118,6 +120,49 @@ files and installs; two chats asked at the same moment each got a tab of
 their own and one used a text editor on its screen; and a computer whose
 agent was removed was deleted on Orgo within a minute.
 
+### Tab groups, as built (2026-12-04)
+
+Decided with Jacob: each conversation's tabs sit in a Chrome tab group named
+after its chat ("general"), or after the agent for its own conversation, so
+people watching the computer see whose tabs are whose. The title is cut at
+16 characters: with the person's name added it took too much of the tab
+strip (Jacob, 2026-12-04), and the colour already tells apart two
+conversations in one chat. It is done by code, never by the model or Chrome's menus.
+
+- **An extension does the grouping.** Chrome's DevTools protocol has no
+  tab-group commands (checked on 158). `setup.ts` puts a small extension on
+  the computer (`tabs`, `tabGroups`, `storage`). `open_tab` already opens a
+  tab at a unique local address before sending it to its page; that address
+  now also carries the conversation, its group's colour and its title
+  (`tabMarker`), and the extension groups the tab when it appears. Groups are
+  kept by conversation id, so two conversations with the same title stay
+  apart. Opening a tab takes the same 0.3 to 0.4 seconds as before.
+- **Loading it.** Chrome ignores `--load-extension`, and forgets an extension
+  loaded through DevTools when it exits, so `lor-chrome` loads it after every
+  start (`lor-load-extension`, `Extensions.loadUnpacked`, standard-library
+  Python). A cold `open_tab` waits for that before it sends the first tab on.
+  Chrome keeps running an extension's old code when the same folder is loaded
+  again: a changed extension needs a new folder (`TAB_GROUPS_DIR`).
+- **Closing.** `computer.browser_used_at` records when each conversation last
+  used the browser. The sweep closes the tab group of a conversation idle
+  past the limit on a computer others keep running, by opening a "close"
+  address the extension acts on. The conversation's old tab handles then
+  answer `browser_tab_not_found`, and its prompt tells it to open the page
+  again. A stop closes every tab.
+- **Setup version 2:** a computer set up before this is set up again on its
+  next use.
+
+Checked on a local stack with real Orgo: two chats asked seconds apart and
+their tabs landed in their chats' groups; a
+conversation whose record was aged in the test database had its group closed
+by the next sweep while the other's stayed; asked again, it met
+`browser_tab_not_found` and opened the page again in a new group. On a trial
+computer: Chrome's first tab is grouped, the extension wakes from sleep for a
+new tab, and two conversations with the same title get two groups.
+
+Chrome's own menu ("Add tab to new group") also works through the Cua driver
+but needs the window in front and depends on Chrome's wording; ruled out.
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |
@@ -154,8 +199,11 @@ agent was removed was deleted on Orgo within a minute.
   workspace's credits before a computer starts.
 - A start, a stop or a first setup holds one database connection for as
   long as it takes (30 seconds to two minutes).
-- Tabs are never closed by Lor: they go when the computer stops. A person
-  opening a second Chrome window can leave new tabs out of the tools' reach.
+- A conversation's tabs are closed only after it has been idle for the
+  limit, or when the computer stops. A person opening a second Chrome window
+  can leave new tabs out of the tools' reach.
+- When the tab-group extension fails to load, tabs still work, ungrouped, and
+  a "close" leaves one stray tab.
 - A machine made by a create that crashed before its id was saved is only
   found again by its next use or its idle stop.
 - A computer on a pay-as-you-go Orgo account is deleted 7 days after the
