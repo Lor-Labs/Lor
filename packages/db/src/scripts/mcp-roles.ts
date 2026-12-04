@@ -80,7 +80,8 @@ const VISIBLE_COLUMNS: Record<string, string[]> = {
     "refresh_token_expires_at",
     "models",
   ],
-  // headers can hold a pasted token instead of a {{secrets.*}} reference.
+  // headers can hold a pasted token instead of a {{secrets.*}} reference, and
+  // a custom tool's URL and body templates can too.
   mcp_server: [
     "id",
     "created_at",
@@ -107,8 +108,6 @@ const VISIBLE_COLUMNS: Record<string, string[]> = {
     "description",
     "args_schema",
     "method",
-    "url_template",
-    "body_template",
   ],
   workspace_inference_key: [
     "workspace_id",
@@ -295,7 +294,9 @@ async function apply() {
 
   // ON DELETE CASCADE runs with the table owner's rights, so deleting a row
   // whose cascades reach a protected table (environment_file into
-  // environment_variable, user into account) would change it after all.
+  // environment_variable, user into account), or one --write-tables left out,
+  // would change it after all.
+  const writableSet = new Set(writable)
   const cascades = await tx<{ parent: string; child: string }[]>`
     select p.relname as parent, c.relname as child
     from pg_constraint k
@@ -313,7 +314,10 @@ async function apply() {
     if (seen.has(table)) return false
     seen.add(table)
     return (cascadesTo.get(table) ?? []).some(
-      (child) => WRITE_PROTECTED.has(child) || reachesProtected(child)
+      (child) =>
+        WRITE_PROTECTED.has(child) ||
+        !writableSet.has(child) ||
+        reachesProtected(child)
     )
   }
   const noDelete = writable.filter((table) => {
@@ -432,8 +436,14 @@ try {
   if (entries.length === 0) {
     console.log("\nPasswords unchanged (--rotate sets new ones).")
   } else {
+    console.log("\nNew passwords, shown once (Docker Compose reads these):")
+    for (const [role, password] of entries) {
+      const name =
+        role === READ_ROLE ? "DBHUB_READ_PASSWORD" : "DBHUB_WRITE_PASSWORD"
+      console.log(`  ${name}=${password}`)
+    }
     console.log(
-      "\nNew passwords, shown once. The URLs reuse the owner URL's host; use the address DBHub reaches the database at (--host)."
+      "\nOutside Compose (Railway), set the URLs instead. They reuse the owner URL's host; use the address DBHub reaches the database at (--host)."
     )
     for (const [role, password] of entries) {
       const url = new URL(ownerUrl)
@@ -441,7 +451,7 @@ try {
       url.password = password
       if (values.host) url.host = values.host
       const name = role === READ_ROLE ? "DBHUB_READ_URL" : "DBHUB_WRITE_URL"
-      console.log(`  ${name}=${url.toString()}`)
+      console.log(`  ${name}: ${url.toString()}`)
     }
   }
 } catch (err) {

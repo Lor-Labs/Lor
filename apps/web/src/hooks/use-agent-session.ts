@@ -31,6 +31,7 @@ import {
 } from "@/hooks/use-workspace-activity"
 import {
   dropWorkspaceSessions,
+  settleWorkspaceSessions,
   workspaceSessionsKey,
 } from "@/hooks/use-workspace-sessions"
 import { apiClient } from "@/lib/api-client"
@@ -396,7 +397,7 @@ export function useUpdateAgentSession() {
       void queryClient.invalidateQueries({
         queryKey: channelSessionsKey(channelId),
       })
-      void queryClient.invalidateQueries({ queryKey: workspaceSessionsKey })
+      settleWorkspaceSessions(queryClient)
     },
   })
   return mutation

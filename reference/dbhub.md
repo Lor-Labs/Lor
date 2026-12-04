@@ -42,8 +42,9 @@ covers materialized views.
     `workspace_invite`, `channel_discord_link`, `discord_agent_webhook`) grant
     only their listed columns. A column added later stays hidden until listed.
     `SELECT *` on them fails with "permission denied"; queries name columns.
-    `mcp_server.headers` and `custom_tool.headers` are hidden too: a header can
-    hold a pasted token instead of a `{{secrets.*}}` reference.
+    `mcp_server.headers` and `custom_tool.headers`, `url_template` and
+    `body_template` are hidden too: they can hold a pasted token instead of a
+    `{{secrets.*}}` reference.
   - `BLOCKED_TABLES`: `verification` (better-auth keeps password reset tokens in
     `identifier` as well as `value`) and `mcp_server_oauth_attempt`, not
     readable at all.
@@ -69,8 +70,9 @@ covers materialized views.
   like a secret (`token`, `secret`, `password`, `api_key`, `app_key`,
   `encrypted`, …), so a re-run never grants a new secret column or table.
 - A role it creates gets a random hex password, printed once as
-  `DBHUB_READ_URL` / `DBHUB_WRITE_URL` (`--host h:port` swaps in the address
-  DBHub reaches the database at). Later runs keep passwords; `--rotate` sets new
+  `DBHUB_READ_PASSWORD` / `DBHUB_WRITE_PASSWORD` (Compose), with the matching
+  `DBHUB_READ_URL` / `DBHUB_WRITE_URL` for other hosts (`--host h:port` swaps
+  in the address DBHub reaches the database at). Later runs keep passwords; `--rotate` sets new
   ones. Works without superuser (CREATEROLE and table ownership suffice), so
   managed Postgres works too.
 

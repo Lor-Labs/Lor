@@ -31,6 +31,8 @@ type OffWireSessionColumns =
   | "uncommittedPaths"
   // The agent's conversation that started it: the worker's routing only.
   | "conversationId"
+  // Stale GitHub read guard (session-reviews.ts) only.
+  | "openPullRequestVersion"
 const _realtimeAgentSessionMirrorsDbRow: Exact<
   Omit<SerializedDates<AgentSession>, OffWireSessionColumns>,
   RealtimeAgentSession

@@ -174,6 +174,29 @@ export function dropWorkspaceSessions(
   }
 }
 
+const deferredRefresh = new WeakMap<QueryClient, () => void>()
+
+// An archive's list refetch waits while any other session change is in
+// flight (its rows would come back with their old state). Whichever change
+// settles last, subscribers included, then refetches the lists.
+export function settleWorkspaceSessions(queryClient: QueryClient) {
+  const pending = () =>
+    queryClient.isMutating({ mutationKey: sidebarSessionMutationKey })
+  // The settling mutation still counts itself.
+  if (pending() <= 1) {
+    void queryClient.invalidateQueries({ queryKey: workspaceSessionsKey })
+    return
+  }
+  if (deferredRefresh.has(queryClient)) return
+  const unsubscribe = queryClient.getMutationCache().subscribe(() => {
+    if (pending() > 0) return
+    unsubscribe()
+    deferredRefresh.delete(queryClient)
+    void queryClient.invalidateQueries({ queryKey: workspaceSessionsKey })
+  })
+  deferredRefresh.set(queryClient, unsubscribe)
+}
+
 // Enough at once to clear a long list quickly without a burst of run stops.
 const BULK_CONCURRENCY = 4
 
@@ -255,7 +278,7 @@ export function useBulkArchiveSessions(workspaceId: string | undefined) {
     },
     onSettled: (_data, _err, { sessions }) => {
       if (workspaceId) settleSidebarSessions(queryClient, workspaceId)
-      void queryClient.invalidateQueries({ queryKey: workspaceSessionsKey })
+      settleWorkspaceSessions(queryClient)
       for (const channelId of new Set(sessions.map((s) => s.channelId))) {
         void queryClient.invalidateQueries({
           queryKey: channelSessionsKey(channelId),

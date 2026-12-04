@@ -428,9 +428,18 @@ export function AllSessionsView({
           </div>
           {isPending && <ListSkeleton />}
           {isError && (
-            <p className="py-20 text-center text-muted-foreground text-sm">
-              Couldn't load sessions.
-            </p>
+            <div className="py-20 text-center text-muted-foreground text-sm">
+              <p>Couldn't load sessions.</p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+              >
+                Retry
+              </Button>
+            </div>
           )}
           {empty && (
             <div className="py-20 text-center text-muted-foreground text-sm">

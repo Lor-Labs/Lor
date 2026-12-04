@@ -375,8 +375,9 @@ export const getSessionReview: AppRouteHandler<GetSessionReviewRoute> = async (
     const open =
       review?.pullRequest.state === "open" ? review.pullRequest.number : null
     if (review && open !== row.session.openPullRequestNumber) {
-      void setSessionOpenPullRequest(row.session, open).catch((err) =>
-        logger.warn({ err, sessionId }, "Open pull request sync failed")
+      void setSessionOpenPullRequest(row.session, open, row.session).catch(
+        (err) =>
+          logger.warn({ err, sessionId }, "Open pull request sync failed")
       )
     }
     return c.json({ review }, HttpStatusCodes.OK)
