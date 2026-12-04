@@ -325,12 +325,21 @@ function cachedSafeSchema<T extends object>(schema: T): T {
 
 // Anthropic compiles strict tools into one grammar and rejects requests past
 // limits it does not fully document ("Too many strict tools", "too many
-// optional parameters", "The compiled grammar is too large"). We send no
-// strict field to Anthropic at all: @ai-sdk/anthropic forwards any set value,
-// so the key is removed rather than set to false. The AI SDK still validates
-// tool input against its schema.
+// optional parameters", "The compiled grammar is too large"). OpenAI and Azure
+// OpenAI strict mode rejects any schema with an optional property ("'required'
+// is required to be supplied and to be an array including every key in
+// properties"), which most of our tools and MCP/custom tool schemas have. So
+// neither gets a strict field: @ai-sdk/anthropic forwards any set value, and
+// @ai-sdk/openai Responses sends `strict: tool.strict ?? false`. The AI SDK
+// still validates tool input against its schema.
 const servesAnthropic = (provider: string, modelId: string) =>
   provider.includes("anthropic") || /anthropic|claude/i.test(modelId)
+const servesOpenAI = (provider: string, modelId: string) =>
+  provider.startsWith("openai") ||
+  provider.startsWith("azure") ||
+  /^(openai|azure)\//.test(modelId)
+const rejectsStrict = (provider: string, modelId: string) =>
+  servesAnthropic(provider, modelId) || servesOpenAI(provider, modelId)
 
 type CallOptions = Parameters<
   NonNullable<LanguageModelV4Middleware["transformParams"]>
@@ -345,20 +354,30 @@ function withoutStrict(tools: CallTool[]): CallTool[] {
   })
 }
 
+// Gateway fallback models (providerOptions.gateway.models) can serve the
+// same request, so each must accept the tools too.
+function gatewayFallbacks(params: CallOptions): string[] {
+  const models = params.providerOptions?.gateway?.models
+  return Array.isArray(models)
+    ? models.filter((m): m is string => typeof m === "string")
+    : []
+}
+
 // Per-provider tool fixes: Gemini's $ref loop rule (Vertex BYOK and Gateway
-// google/* models) and no strict tools for Anthropic.
+// google/* models) and no strict tools for Anthropic or OpenAI/Azure.
 export const providerToolLimitsMiddleware: LanguageModelV4Middleware = {
   specificationVersion: "v4",
   async transformParams({ params, model }) {
     let tools = params.tools
     if (!tools?.length) return params
-    if (servesGemini(model.provider, model.modelId))
+    const served = [model.modelId, ...gatewayFallbacks(params)]
+    if (served.some((id) => servesGemini(model.provider, id)))
       tools = tools.map((tool) =>
         tool.type === "function"
           ? { ...tool, inputSchema: cachedSafeSchema(tool.inputSchema) }
           : tool
       )
-    if (servesAnthropic(model.provider, model.modelId))
+    if (served.some((id) => rejectsStrict(model.provider, id)))
       tools = withoutStrict(tools)
     return tools === params.tools ? params : { ...params, tools }
   },
