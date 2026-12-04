@@ -5,7 +5,8 @@ import { logger } from "./logger"
 // to decide what to remember. A turn over the budget is sent as one shortened
 // plain-text transcript instead: tool results clipped, the middle cut, so the
 // request and the answer survive. Tokens are UTF-8 bytes over 3, a
-// deliberately high estimate.
+// deliberately high estimate. Either way the turn is first made portable
+// across providers (portableTurn).
 const BYTES_PER_TOKEN = 3
 const ATTACHMENT_TOKENS = 1_500
 const TOOL_RESULT_CHARS = 4_000
@@ -37,25 +38,76 @@ function estimateTokens(messages: ModelMessage[]): number {
 const clip = (text: string, cap: number) =>
   text.length > cap ? `${text.slice(0, cap)}…[clipped]` : text
 
+function renderPart(part: Part): string {
+  if (part.type === "text" && typeof part.text === "string") return part.text
+  if (part.type === "image" || part.type === "file") return "[attachment]"
+  if (part.type === "tool-call") {
+    return `→ ${String(part.toolName)}(${JSON.stringify(part.input ?? {})})`
+  }
+  if (part.type === "tool-result") {
+    const output = JSON.stringify(part.output ?? null) ?? ""
+    return `← ${String(part.toolName)}: ${clip(output, TOOL_RESULT_CHARS)}`
+  }
+  return ""
+}
+
 function render(message: ModelMessage): string {
-  const body = partsOf(message)
-    .map((part) => {
-      if (part.type === "text" && typeof part.text === "string") {
-        return part.text
-      }
-      if (part.type === "image" || part.type === "file") return "[attachment]"
-      if (part.type === "tool-call") {
-        return `→ ${String(part.toolName)}(${JSON.stringify(part.input ?? {})})`
-      }
-      if (part.type === "tool-result") {
-        const output = JSON.stringify(part.output ?? null) ?? ""
-        return `← ${String(part.toolName)}: ${clip(output, TOOL_RESULT_CHARS)}`
-      }
-      return ""
-    })
-    .filter(Boolean)
-    .join("\n")
+  const body = partsOf(message).map(renderPart).filter(Boolean).join("\n")
   return body ? `[${message.role}]\n${body}` : ""
+}
+
+// Write-back may run on another provider than the turn (an Anthropic or
+// harness turn re-read by an Azure/OpenAI Responses model). Harness tools are
+// provider-executed: their results sit in the assistant message, and the
+// OpenAI Responses converter sends those as `item_reference` to the tool call
+// id ("Item with id 'toolu_…' not found"). Provider-executed calls and results
+// become text, provider item ids and reasoning are dropped, and only host tool
+// calls with their results stay structured.
+function portableTurn(messages: ModelMessage[]): ModelMessage[] {
+  const keptCallIds = new Set<string>()
+  const out: ModelMessage[] = []
+  for (const message of messages) {
+    if (message.role === "assistant" && typeof message.content !== "string") {
+      const parts: Part[] = []
+      const rendered: string[] = []
+      for (const part of message.content as Part[]) {
+        if (part.type === "text" && typeof part.text === "string") {
+          if (part.text) parts.push({ type: "text", text: part.text })
+        } else if (part.type === "tool-call" && !part.providerExecuted) {
+          keptCallIds.add(String(part.toolCallId))
+          parts.push({
+            type: "tool-call",
+            toolCallId: part.toolCallId,
+            toolName: part.toolName,
+            input: part.input ?? {},
+          })
+        } else if (part.type === "tool-call" || part.type === "tool-result") {
+          rendered.push(renderPart(part))
+        }
+      }
+      if (rendered.length)
+        parts.push({ type: "text", text: rendered.join("\n") })
+      if (parts.length) {
+        out.push({ role: "assistant", content: parts } as ModelMessage)
+      }
+      continue
+    }
+    if (message.role === "tool") {
+      const results = (message.content as Part[])
+        .filter(
+          (part) =>
+            part.type === "tool-result" &&
+            keptCallIds.has(String(part.toolCallId))
+        )
+        .map(({ providerOptions: _, ...part }) => part)
+      if (results.length) {
+        out.push({ role: "tool", content: results } as ModelMessage)
+      }
+      continue
+    }
+    out.push(message)
+  }
+  return out
 }
 
 // Keeps both ends of `text` within `cap` characters.
@@ -69,6 +121,7 @@ export function fitTurnForWriteBack(
   messages: ModelMessage[],
   maxTokens: number
 ): ModelMessage[] {
+  messages = portableTurn(messages)
   const before = estimateTokens(messages)
   if (before <= maxTokens) return messages
   const transcript = messages.map(render).filter(Boolean).join("\n\n")
