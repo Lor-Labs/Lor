@@ -70,6 +70,7 @@ import {
   sidebarRowMarkIn,
   sidebarSectionLabel,
 } from "@/components/sidebar/sidebar-menu-styles"
+import { workspaceDiscordQueryOptions } from "@/components/workspace/discord-connector"
 import { useMobileSidebar } from "@/context/mobile-sidebar-context"
 import { useUnread } from "@/context/unread-context"
 import {
@@ -232,6 +233,12 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     filter.archived
   )
   const { unarchive } = useChatArchive(workspaceSlug ?? "")
+  const { data: discord } = useQuery({
+    ...workspaceDiscordQueryOptions(workspaceSlug ?? ""),
+    enabled: Boolean(workspaceSlug),
+  })
+  // No Discord server linked: nothing to filter in, so the switch is hidden.
+  const hasDiscord = (discord?.servers.length ?? 0) > 0
   const { data: channelData } = useQuery(
     workspaceChannelsQueryOptions(workspaceSlug ?? "")
   )
@@ -465,7 +472,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   if (isPending || !workspaceSlug) return <ChatListSkeleton />
 
   const layout = reduced ? false : ("position" as const)
-  const filtering = filter.archived || filter.places
+  const filtering = filter.archived || (hasDiscord && filter.places)
   const filterMenu = (
     <Menu>
       <MenuTrigger
@@ -497,20 +504,22 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
               Archived chats
             </span>
           </MenuCheckboxItem>
-          <MenuCheckboxItem
-            variant="switch"
-            checked={filter.places}
-            onCheckedChange={(on) => setFilter("places", on)}
-          >
-            <span className="flex items-center gap-2">
-              <HugeiconsIcon
-                icon={DiscordIcon}
-                className="size-4 text-muted-foreground"
-                strokeWidth={2}
-              />
-              Discord channels
-            </span>
-          </MenuCheckboxItem>
+          {hasDiscord ? (
+            <MenuCheckboxItem
+              variant="switch"
+              checked={filter.places}
+              onCheckedChange={(on) => setFilter("places", on)}
+            >
+              <span className="flex items-center gap-2">
+                <HugeiconsIcon
+                  icon={DiscordIcon}
+                  className="size-4 text-muted-foreground"
+                  strokeWidth={2}
+                />
+                Discord channels
+              </span>
+            </MenuCheckboxItem>
+          ) : null}
         </MenuGroup>
       </MenuPopup>
     </Menu>
