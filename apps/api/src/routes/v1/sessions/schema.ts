@@ -116,6 +116,59 @@ export const listChannelSessionsResponseSchema = z.object({
   sessions: z.array(channelSessionSchema),
 })
 
+export const workspaceSessionsParamsSchema = z.object({
+  workspaceSlug: z.string().openapi({
+    param: { name: "workspaceSlug", in: "path", required: true },
+  }),
+})
+
+export const workspaceSessionsQuerySchema = z.object({
+  // "mine": sessions the caller started or follows.
+  scope: z
+    .enum(["mine", "all"])
+    .optional()
+    .openapi({ param: { name: "scope", in: "query" } }),
+  status: z
+    .enum(["open", "archived", "all"])
+    .optional()
+    .openapi({ param: { name: "status", in: "query" } }),
+  // Matches the title or the name of who started it.
+  q: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .openapi({ param: { name: "q", in: "query" } }),
+  offset: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .openapi({ param: { name: "offset", in: "query" } }),
+})
+
+export const workspaceSessionSchema = channelSessionSchema.extend({
+  channelId: z.string().uuid(),
+  threadRootId: z.string().uuid(),
+  code: z.boolean(),
+  // The chat it lives in. Null: it belongs to no chat (the sessions home).
+  chat: z
+    .object({
+      id: z.string().uuid(),
+      name: z.string().nullable(),
+      // A Discord channel agents are in.
+      place: z.boolean(),
+    })
+    .nullable(),
+  archivedByName: z.string().nullable(),
+})
+
+export const listWorkspaceSessionsResponseSchema = z.object({
+  sessions: z.array(workspaceSessionSchema),
+  total: z.number().int(),
+  nextOffset: z.number().int().nullable(),
+})
+
 export const updateAgentSessionRequestSchema = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),

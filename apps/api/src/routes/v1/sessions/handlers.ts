@@ -3,9 +3,11 @@ import { itemFromUrl } from "@repo/connectors"
 import {
   and,
   asc,
+  count,
   db,
   desc,
   eq,
+  ilike,
   inArray,
   isNotNull,
   isNull,
@@ -14,7 +16,10 @@ import {
   schema,
   sql,
 } from "@repo/db"
-import { resolveChannelAccess } from "@repo/db/queries/channel-access"
+import {
+  listAccessibleChannelIds,
+  resolveChannelAccess,
+} from "@repo/db/queries/channel-access"
 import type { AgentSession } from "@repo/db/schema"
 import {
   countActWaiting,
@@ -138,6 +143,7 @@ import type {
   ListSessionPortsRoute,
   ListSessionTerminalsRoute,
   ListSessionTouchesRoute,
+  ListWorkspaceSessionsRoute,
   MarkSessionBrowserSeenRoute,
   OpenSessionBrowserPageRoute,
   OpenSessionBrowserRoute,
@@ -463,6 +469,145 @@ export const listChannelSessions: AppRouteHandler<
         running: row.running,
         subscribed: row.subscribed,
       })),
+    },
+    HttpStatusCodes.OK
+  )
+}
+
+const WORKSPACE_SESSION_PAGE = 50
+
+// The All sessions page (LOR-205): every session in the chats the caller can
+// see plus the ones with no chat, open or archived, so a past session is
+// findable and stale ones can be archived (which deletes their sandbox).
+export const listWorkspaceSessions: AppRouteHandler<
+  ListWorkspaceSessionsRoute
+> = async (c) => {
+  const me = c.var.user.id
+  const workspace = c.var.workspace
+  const query = c.req.valid("query")
+  const status = query.status ?? "open"
+  const offset = query.offset ?? 0
+
+  const channelIds = [...(await listAccessibleChannelIds(me, workspace.id))]
+  if (channelIds.length === 0) {
+    return c.json(
+      { sessions: [], total: 0, nextOffset: null },
+      HttpStatusCodes.OK
+    )
+  }
+
+  const session = schema.agentSession
+  const subscribed = sql<boolean>`exists (select 1 from thread_subscription s where s.thread_root_id = ${session.threadRootId} and s.user_id = ${me}::uuid)`
+  const pattern = query.q
+    ? `%${query.q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`
+    : null
+  const where = and(
+    eq(session.workspaceId, workspace.id),
+    inArray(session.channelId, channelIds),
+    status === "archived"
+      ? isNotNull(session.archivedAt)
+      : status === "open"
+        ? isNull(session.archivedAt)
+        : undefined,
+    query.scope === "mine"
+      ? or(eq(session.creatorId, me), subscribed)
+      : undefined,
+    pattern
+      ? or(ilike(session.title, pattern), ilike(schema.user.name, pattern))
+      : undefined
+  )
+  const lastActivityAt =
+    sql<Date>`greatest(${session.createdAt}, (select max(m.created_at) from message m where m.thread_root_id = ${session.threadRootId}))`.mapWith(
+      session.createdAt
+    )
+
+  const [rows, [counted]] = await Promise.all([
+    db
+      .select({
+        id: session.id,
+        channelId: session.channelId,
+        threadRootId: session.threadRootId,
+        title: session.title,
+        titleEditedAt: session.titleEditedAt,
+        loopId: session.loopId,
+        mode: session.mode,
+        repoFullName: session.repoFullName,
+        archivedAt: session.archivedAt,
+        archivedByName: sql<
+          string | null
+        >`(select u.name from "user" u where u.id = ${session.archivedById})`,
+        lastActivityAt,
+        channelName: schema.channel.name,
+        channelKind: schema.channel.kind,
+        creatorId: schema.user.id,
+        creatorName: schema.user.name,
+        creatorImage: schema.user.image,
+        creatorAvatarColor: schema.workspaceMember.avatarColor,
+        running: sql<boolean>`exists (select 1 from agent_run r where r.thread_root_id = ${session.threadRootId} and r.state in ('queued', 'working', 'finalizing'))`,
+        subscribed,
+      })
+      .from(session)
+      .innerJoin(schema.channel, eq(schema.channel.id, session.channelId))
+      .leftJoin(schema.user, eq(schema.user.id, session.creatorId))
+      .leftJoin(
+        schema.workspaceMember,
+        and(
+          eq(schema.workspaceMember.userId, session.creatorId),
+          eq(schema.workspaceMember.workspaceId, session.workspaceId)
+        )
+      )
+      .where(where)
+      .orderBy(
+        status === "archived" ? desc(session.archivedAt) : desc(lastActivityAt),
+        desc(session.id)
+      )
+      .limit(WORKSPACE_SESSION_PAGE)
+      .offset(offset),
+    db
+      .select({ total: count() })
+      .from(session)
+      .leftJoin(schema.user, eq(schema.user.id, session.creatorId))
+      .where(where),
+  ])
+  const total = counted?.total ?? 0
+  const end = offset + rows.length
+
+  return c.json(
+    {
+      sessions: rows.map((row) => ({
+        id: row.id,
+        channelId: row.channelId,
+        threadRootId: row.threadRootId,
+        title: row.title,
+        titleEdited: row.titleEditedAt !== null,
+        loop: row.loopId !== null,
+        code: row.mode === "code",
+        repoFullName: row.repoFullName,
+        chat:
+          row.channelKind === "sessions"
+            ? null
+            : {
+                id: row.channelId,
+                name: row.channelName,
+                place: row.channelKind === "place",
+              },
+        creator:
+          row.creatorId && row.creatorName
+            ? {
+                id: row.creatorId,
+                name: row.creatorName,
+                image: row.creatorImage,
+                avatarColor: row.creatorAvatarColor,
+              }
+            : null,
+        archivedAt: row.archivedAt?.toISOString() ?? null,
+        archivedByName: row.archivedByName,
+        lastActivityAt: row.lastActivityAt.toISOString(),
+        running: row.running,
+        subscribed: row.subscribed,
+      })),
+      total,
+      nextOffset: end < total ? end : null,
     },
     HttpStatusCodes.OK
   )
