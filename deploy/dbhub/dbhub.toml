@@ -1,0 +1,43 @@
+# Two sources over Lor's database (reference/dbhub.md). With two sources DBHub
+# appends the source id to every tool: execute_sql_lor, search_objects_lor,
+# explain_sql_lor and execute_sql_lor_write; gate the last behind an approval
+# in Lor. The roles come from `pnpm db:mcp-roles` and are the real guard;
+# readonly and the limits below are a second layer.
+[[sources]]
+id = "lor"
+description = "Lor's database as lor_mcp_read: SELECT only, read-only transactions"
+dsn = "${DBHUB_READ_URL}"
+lazy = true
+connection_timeout = 10
+query_timeout = 30
+pool_max_connections = 3
+
+[[sources]]
+id = "lor_write"
+description = "Lor's database as lor_mcp_write: SELECT, INSERT, UPDATE and DELETE, no schema changes"
+dsn = "${DBHUB_WRITE_URL}"
+lazy = true
+connection_timeout = 10
+query_timeout = 30
+pool_max_connections = 2
+
+# max_rows keeps results under Lor's 256K-char cap on MCP tool results.
+[[tools]]
+name = "execute_sql"
+source = "lor"
+readonly = true
+max_rows = 200
+
+[[tools]]
+name = "search_objects"
+source = "lor"
+
+[[tools]]
+name = "explain_sql"
+source = "lor"
+
+[[tools]]
+name = "execute_sql"
+source = "lor_write"
+readonly = false
+max_rows = 200
