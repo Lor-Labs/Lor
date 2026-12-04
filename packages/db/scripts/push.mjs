@@ -53,7 +53,8 @@ function run(command, args) {
 // column drop the push would otherwise ask a question about, then the bot
 // users the push's foreign key from `agent.id` needs, then each Loop's agent
 // (loop-agents.ts adds and fills `loop.agent_id` once), then the column a
-// hidden chat was kept in (chat-hide-removed.ts).
+// hidden chat was kept in (chat-hide-removed.ts), then each code session's
+// open pull request (session-open-pull-requests.ts adds and fills it once).
 const BEFORE_PUSH = [
   "src/scripts/ensure-extensions.ts",
   "src/scripts/agents-from-channels.ts",
@@ -63,6 +64,7 @@ const BEFORE_PUSH = [
   "src/scripts/chat-member-table.ts",
   "src/scripts/loop-agents.ts",
   "src/scripts/chat-hide-removed.ts",
+  "src/scripts/session-open-pull-requests.ts",
 ]
 
 // After the push, which creates their tables and columns: one-time fills.

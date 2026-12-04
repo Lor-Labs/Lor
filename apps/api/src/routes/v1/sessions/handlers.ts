@@ -110,7 +110,10 @@ import {
   storeAnnotations,
   storedAnnotations,
 } from "@/lib/session-previews"
-import { recordSessionPullRequest } from "@/lib/session-reviews"
+import {
+  recordSessionPullRequest,
+  setSessionOpenPullRequest,
+} from "@/lib/session-reviews"
 import { enqueueSessionSandboxDelete } from "@/lib/session-sandbox-queue"
 import type { AppRouteHandler } from "@/lib/types/app-types"
 import {
@@ -366,6 +369,15 @@ export const getSessionReview: AppRouteHandler<GetSessionReviewRoute> = async (
   }
   try {
     const review = await sessionPullRequestReview(row.session)
+    // GitHub's live state corrects the Active view's open pull request when
+    // a webhook was missed, and fills it for sessions from before LOR-204.
+    const open =
+      review?.pullRequest.state === "open" ? review.pullRequest.number : null
+    if (open !== row.session.openPullRequestNumber) {
+      void setSessionOpenPullRequest(row.session, open).catch((err) =>
+        logger.warn({ err, sessionId }, "Open pull request sync failed")
+      )
+    }
     return c.json({ review }, HttpStatusCodes.OK)
   } catch (err) {
     // Error level so Better Stack Errors gets the cause, not only the 500
@@ -1404,6 +1416,11 @@ export const pushSessionChanges: AppRouteHandler<
   if (openPullRequest?.kind === "github_pr") {
     void recordSessionPullRequest(session, openPullRequest.value).catch((err) =>
       logger.warn({ err, sessionId }, "Pull request touch failed")
+    )
+  }
+  if (pullRequest?.open) {
+    void setSessionOpenPullRequest(session, pullRequest.number).catch((err) =>
+      logger.warn({ err, sessionId }, "Open pull request mark failed")
     )
   }
   broadcastChangesUpdated(session, user.id)

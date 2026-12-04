@@ -2,6 +2,7 @@ import {
   Archive02Icon,
   ArrowDown01Icon,
   DiscordIcon,
+  GitPullRequestIcon,
   Link01Icon,
   MessageMultiple01Icon,
   PencilEdit02Icon,
@@ -444,6 +445,20 @@ function SessionRow({
                       {...session.uncommitted}
                       className="gap-1 font-normal text-[11px]"
                     />
+                  )}
+                  {session.openPullRequest !== null && (
+                    <span
+                      role="img"
+                      aria-label={`Pull request #${session.openPullRequest} open`}
+                      title={`Pull request #${session.openPullRequest} open`}
+                      className="flex shrink-0 text-muted-foreground"
+                    >
+                      <HugeiconsIcon
+                        icon={GitPullRequestIcon}
+                        className="size-3.5"
+                        strokeWidth={2}
+                      />
+                    </span>
                   )}
                   <SessionStateIndicator state={state} />
                 </span>

@@ -889,7 +889,7 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
 - **All / Active** (Jacob, 2026-12-03; replaces the All / Unread
   experiment of 11-30): a switch at the top of the list, kept per workspace
   on the device, All by default. Active is the person's work queue, as
-  items and not chats, in three bands (`active-bands.ts`): Needs you (a
+  items and not chats, in bands (`active-bands.ts`; Open PRs below): Needs you (a
   session with an approval or question, a chat whose agent waits on them),
   Working (sessions they follow with a run in progress) and To review (an
   unread session, a read code session with uncommitted lines, a chat with
@@ -921,6 +921,17 @@ The chat list (decisions 33, 35 and 36; sidebar built 2026-11-25):
   Web was checked in the app with one chat question and one unread
   session; Working, uncommitted lines and Discord sessions were checked
   with sample rows put in the page's cache, not with live runs.
+- **Open PRs** (LOR-204, 2026-12-04): a fourth band after To review. A
+  code session with an open pull request from its branch stays in Active
+  until the pull request merges or closes, or the session is archived;
+  wherever its row shows, a pull request mark sits beside its line counts.
+  Listed, not counted. `agent_session.open_pull_request_number` is set by
+  the `pull_request.opened` / `reopened` webhooks and by Push when a pull
+  request is already open, cleared by `pull_request.closed` for every
+  session on that branch (forks share it), and corrected from GitHub's live
+  state whenever the session's review is read (`getSessionReview`). Needs
+  `db:push`, which first runs `session-open-pull-requests.ts` (fills it
+  once from each session's pull request lines). Not checked live yet.
 - **No Hide** (2026-11-30, changing decisions 36 and 52): a person can no
   longer hide a chat, on web or mobile. Hide only ever acted on a quiet
   chat (the next message brought it back), which already sits at the

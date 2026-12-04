@@ -57,6 +57,7 @@ export function toRealtimeAgentSession(
     sandboxMemoryMb: row.sandboxMemoryMb,
     uncommittedAdditions: row.uncommittedAdditions,
     uncommittedDeletions: row.uncommittedDeletions,
+    openPullRequestNumber: row.openPullRequestNumber,
     sourceSessionId: row.sourceSessionId,
     forkedFromMessageId: row.forkedFromMessageId,
     title: row.title,

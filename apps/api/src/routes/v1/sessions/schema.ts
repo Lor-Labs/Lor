@@ -45,6 +45,7 @@ export const agentSessionSchema = z
     sandboxMemoryMb: z.number().int().nullable(),
     uncommittedAdditions: z.number().int().nullable(),
     uncommittedDeletions: z.number().int().nullable(),
+    openPullRequestNumber: z.number().int().nullable(),
     sourceSessionId: z.string().uuid().nullable(),
     forkedFromMessageId: z.string().uuid().nullable(),
     title: z.string(),
