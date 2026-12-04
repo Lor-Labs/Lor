@@ -23,7 +23,7 @@ import { githubTools, resolveWorkspaceGithub } from "./github"
 import { chatTools, searchTools, toolDetail, toolLabel } from "./index"
 import { linearTools, resolveWorkspaceLinear } from "./linear"
 import { logger } from "./logger"
-import { lorModel, mainGatewayOptions } from "./models"
+import { lorModel, mainGatewayOptions, withInferenceGuard } from "./models"
 import { notionTools, resolveWorkspaceNotion } from "./notion"
 import { sourceTools } from "./sources"
 import type { OnUsage } from "./usage"
@@ -351,7 +351,7 @@ export async function synthesizeProjectArchive(
       .join("\n")
 
     const result = streamText({
-      model: lorModel,
+      model: withInferenceGuard(lorModel),
       reasoning: "high",
       instructions: `${SYNTHESIS_INSTRUCTIONS}${connectorLine}`,
       messages: [
