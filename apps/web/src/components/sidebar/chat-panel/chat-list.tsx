@@ -94,6 +94,7 @@ import {
   useUpdateChat,
 } from "@/hooks/use-chats"
 import { useOpenNewSession } from "@/hooks/use-open-new-session"
+import { prefetchWorkspaceSessions } from "@/hooks/use-workspace-sessions"
 import { apiClient } from "@/lib/api-client"
 import type { Channel } from "@/lib/api-types"
 import { chatDisplayName } from "@/lib/chat-name"
@@ -680,6 +681,9 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
                   <button
                     type="button"
                     onClick={openAllSessions}
+                    onPointerEnter={() =>
+                      prefetchWorkspaceSessions(queryClient, workspaceSlug)
+                    }
                     aria-current={allSessionsOpen ? "page" : undefined}
                     title="All sessions"
                     className="group/all -ml-1 flex cursor-pointer items-center gap-0.5 rounded px-1 outline-none transition-colors duration-150 ease-out hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:text-foreground"

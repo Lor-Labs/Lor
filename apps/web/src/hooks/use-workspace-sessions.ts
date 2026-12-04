@@ -2,7 +2,7 @@ import type { InferResponseType } from "@repo/api-client"
 import { toast } from "@repo/ui/components/toast"
 import {
   type InfiniteData,
-  keepPreviousData,
+  infiniteQueryOptions,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -36,6 +36,52 @@ export type WorkspaceSessionsFilter = {
 // anywhere in the app refreshes them all.
 export const workspaceSessionsKey = ["workspace-sessions"] as const
 
+function workspaceSessionsQueryOptions(
+  workspaceSlug: string,
+  { scope, status, q }: WorkspaceSessionsFilter
+) {
+  return infiniteQueryOptions({
+    queryKey: [...workspaceSessionsKey, workspaceSlug, status, scope, q],
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => {
+      const res = await apiClient.v1.workspaces[":workspaceSlug"].sessions.$get(
+        {
+          param: { workspaceSlug },
+          query: {
+            scope,
+            status,
+            ...(q ? { q } : {}),
+            offset: String(pageParam),
+          },
+        }
+      )
+      if (!res.ok) throw new Error("Failed to load sessions")
+      return res.json()
+    },
+    getNextPageParam: (page) => page.nextOffset ?? undefined,
+  })
+}
+
+const PREFETCH_FRESH_MS = 15_000
+
+// Warms lists before they are asked for, so opening the page and switching
+// its filters show rows at once: the default list on hovering the sidebar's
+// Sessions title, every filter once the page is up.
+export function prefetchWorkspaceSessions(
+  queryClient: QueryClient,
+  workspaceSlug: string,
+  filters: Omit<WorkspaceSessionsFilter, "q">[] = [
+    { scope: "mine", status: "open" },
+  ]
+) {
+  for (const filter of filters) {
+    void queryClient.prefetchInfiniteQuery({
+      ...workspaceSessionsQueryOptions(workspaceSlug, { ...filter, q: "" }),
+      staleTime: PREFETCH_FRESH_MS,
+    })
+  }
+}
+
 // The All sessions page's list (LOR-205): sessions in every chat the person
 // can see and the ones with no chat. Runs, titles and archives push
 // workspace activity, which refreshes it.
@@ -63,26 +109,16 @@ export function useWorkspaceSessions(
   }, [socket, queryClient])
 
   return useInfiniteQuery({
-    queryKey: [...workspaceSessionsKey, workspaceSlug, status, scope, q],
-    initialPageParam: 0,
-    queryFn: async ({ pageParam }) => {
-      const res = await apiClient.v1.workspaces[":workspaceSlug"].sessions.$get(
-        {
-          param: { workspaceSlug },
-          query: {
-            scope,
-            status,
-            ...(q ? { q } : {}),
-            offset: String(pageParam),
-          },
-        }
-      )
-      if (!res.ok) throw new Error("Failed to load sessions")
-      return res.json()
+    ...workspaceSessionsQueryOptions(workspaceSlug, { scope, status, q }),
+    // Typing in the search keeps the last results up (the page narrows them
+    // itself) until the new ones land. A filter switch never does: it shows
+    // its own cached rows or the loader at once.
+    placeholderData: (previous, previousQuery) => {
+      const key = previousQuery?.queryKey
+      return key?.[1] === workspaceSlug && key[2] === status && key[3] === scope
+        ? previous
+        : undefined
     },
-    getNextPageParam: (page) => page.nextOffset ?? undefined,
-    // Typing in the search keeps the last results up until the new ones land.
-    placeholderData: keepPreviousData,
   })
 }
 

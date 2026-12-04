@@ -30,13 +30,7 @@ import { cn } from "@repo/ui/lib/utils"
 import { useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { motion, useReducedMotion } from "motion/react"
-import {
-  type ReactNode,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useState,
-} from "react"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
 import { HeaderNavControls } from "@/components/desktop-titlebar"
 import { ArchiveSessionDialog } from "@/components/session/archive-session-dialog"
 import {
@@ -45,6 +39,7 @@ import {
 } from "@/hooks/use-agent-session"
 import { useOpenNewSession } from "@/hooks/use-open-new-session"
 import {
+  prefetchWorkspaceSessions,
   useBulkArchiveSessions,
   useWorkspaceSessions,
   type WorkspaceSession,
@@ -68,6 +63,8 @@ const STATUSES: { value: Status; label: string }[] = [
   { value: "archived", label: "Archived" },
   { value: "all", label: "All" },
 ]
+
+const SEARCH_DEBOUNCE_MS = 150
 
 const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`
 
@@ -168,16 +165,46 @@ export function AllSessionsView({
   onFilter: (next: { scope: Scope; status: Status }) => void
 }) {
   const openNewSession = useOpenNewSession()
+  const queryClient = useQueryClient()
   const [search, setSearch] = useState("")
-  const q = useDeferredValue(search.trim())
+  // The server is asked once typing pauses; meanwhile the rows on screen are
+  // narrowed here, so every keystroke shows.
+  const [q, setQ] = useState("")
+  useEffect(() => {
+    const next = search.trim()
+    if (!next) {
+      setQ("")
+      return
+    }
+    const timer = setTimeout(() => setQ(next), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [search])
   const { data, isPending, isError, hasNextPage, fetchNextPage, isFetching } =
     useWorkspaceSessions(workspaceSlug, { scope, status, q })
+  // Every filter's first page, so switching shows rows at once.
+  useEffect(() => {
+    prefetchWorkspaceSessions(
+      queryClient,
+      workspaceSlug,
+      SCOPES.flatMap((s) =>
+        STATUSES.map((t) => ({ scope: s.value, status: t.value }))
+      )
+    )
+  }, [queryClient, workspaceSlug])
+  const settled = q === search.trim()
   const archivedView = status === "archived"
   const total = data?.pages.at(-1)?.total ?? 0
-  const sessions = useMemo(
-    () => data?.pages.flatMap((page) => page.sessions) ?? [],
-    [data]
-  )
+  const sessions = useMemo(() => {
+    const rows = data?.pages.flatMap((page) => page.sessions) ?? []
+    const needle = search.trim().toLowerCase()
+    return needle
+      ? rows.filter(
+          (row) =>
+            row.title.toLowerCase().includes(needle) ||
+            row.creator?.name.toLowerCase().includes(needle)
+        )
+      : rows
+  }, [data, search])
   // The list arrives newest first, so each date group is one run of rows.
   const groups = useMemo(() => {
     const runs: {
@@ -233,7 +260,7 @@ export function AllSessionsView({
   }
 
   let empty: ReactNode = null
-  if (!isPending && !isError && sessions.length === 0) {
+  if (!isPending && !isError && settled && sessions.length === 0) {
     empty = q ? (
       <p>
         No {status === "all" ? "" : `${status} `}sessions match “{q}”.
@@ -317,20 +344,14 @@ export function AllSessionsView({
               onChange={(next) => onFilter({ scope, status: next })}
             />
             <span className="flex-1" />
-            {!isPending && sessions.length > 0 && (
+            {!isPending && settled && sessions.length > 0 && (
               <span className="hidden pr-2 text-[12px] text-muted-foreground tabular-nums sm:block">
                 {plural(total)}
               </span>
             )}
           </div>
 
-          <div
-            className={cn(
-              "transition-opacity duration-150",
-              // The last results, greyed while a new search loads.
-              isFetching && !isPending && q !== search.trim() && "opacity-60"
-            )}
-          >
+          <div>
             {groups.map((group) => (
               <section key={group.label} aria-label={group.label}>
                 <h2 className="px-2.5 pt-6 pb-1.5 font-medium text-[12px] text-muted-foreground">
@@ -363,7 +384,7 @@ export function AllSessionsView({
               {empty}
             </div>
           )}
-          {hasNextPage && (
+          {hasNextPage && settled && (
             <div className="flex justify-center pt-4">
               <Button
                 variant="ghost"
