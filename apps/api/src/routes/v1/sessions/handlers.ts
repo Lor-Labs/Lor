@@ -371,9 +371,10 @@ export const getSessionReview: AppRouteHandler<GetSessionReviewRoute> = async (
     const review = await sessionPullRequestReview(row.session)
     // GitHub's live state corrects the Active view's open pull request when
     // a webhook was missed, and fills it for sessions from before LOR-204.
+    // No review (GitHub not connected, no branch) keeps what is stored.
     const open =
       review?.pullRequest.state === "open" ? review.pullRequest.number : null
-    if (open !== row.session.openPullRequestNumber) {
+    if (review && open !== row.session.openPullRequestNumber) {
       void setSessionOpenPullRequest(row.session, open).catch((err) =>
         logger.warn({ err, sessionId }, "Open pull request sync failed")
       )
@@ -1418,7 +1419,8 @@ export const pushSessionChanges: AppRouteHandler<
       logger.warn({ err, sessionId }, "Pull request touch failed")
     )
   }
-  if (pullRequest?.open) {
+  // Only the session's own branch: the closed webhook clears by newBranch.
+  if (pullRequest?.open && result.pushed.branch === session.newBranch) {
     void setSessionOpenPullRequest(session, pullRequest.number).catch((err) =>
       logger.warn({ err, sessionId }, "Open pull request mark failed")
     )
