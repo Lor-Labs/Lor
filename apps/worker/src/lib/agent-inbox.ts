@@ -23,6 +23,7 @@ import {
   recordConversationPost,
   requestAnswerThread,
 } from "@repo/db/queries/agent-conversations"
+import { findAgentSessionByThreadRoot } from "@repo/db/queries/agent-sessions"
 import { workspaceBetaAccess } from "@repo/db/queries/beta-access"
 import { resolveChannelAccess } from "@repo/db/queries/channel-access"
 import {
@@ -1692,10 +1693,13 @@ export async function runAgentTurnJob(
     })
     const agent = result.agent
 
-    // A turn paused on approvals: the set is filed under a message in the
-    // chat that shows the cards, and a decision resumes it.
+    // A turn paused on approvals: the set is filed under a message that shows
+    // the cards, and a decision resumes it.
     let parkedApprovalId: string | null = null
     let parkedMessageId: string | null = null
+    // Where the turn answers, not the main chat (LOR-200). A code session's
+    // thread lists only its own runs' approvals, so there it stays in the chat.
+    let approvalThreadRootId: string | null = null
     // A turn about no chat never parks on approvals: the runtime refuses a
     // gated tool there, since there is nowhere to ask.
     if (agent && agent.approvals.length > 0 && channelId) {
@@ -1709,11 +1713,17 @@ export async function runAgentTurnJob(
           )
         )
         .limit(1)
+      approvalThreadRootId =
+        turnPlace.threadRootId &&
+        !(await findAgentSessionByThreadRoot(turnPlace.threadRootId))
+          ? turnPlace.threadRootId
+          : null
       const posted = await postLorMessage(deps, {
         channelId,
         content: inbox ? APPROVAL_MESSAGE : ANOTHER_APPROVAL_MESSAGE,
         type: "agent_post",
         agentId: channel.agentId,
+        ...(approvalThreadRootId ? { threadRootId: approvalThreadRootId } : {}),
         ...(run?.triggerMessageId
           ? { lorTriggerMessageId: run.triggerMessageId }
           : {}),
@@ -1780,7 +1790,7 @@ export async function runAgentTurnJob(
       deps.emitter.to(channelRoom(channelId)).emit("approval:created", {
         approvalId: parkedApprovalId,
         channelId,
-        threadRootId: null,
+        threadRootId: approvalThreadRootId,
         messageId: parkedMessageId,
         planId: null,
       })
