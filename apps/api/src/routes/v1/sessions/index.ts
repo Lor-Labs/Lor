@@ -22,6 +22,7 @@ const sessionsRouter = createRouter()
     handlers.generateSessionCommitMessage
   )
   .openapi(routes.listChannelSessions, handlers.listChannelSessions)
+  .openapi(routes.listWorkspaceSessions, handlers.listWorkspaceSessions)
   .openapi(routes.updateAgentSession, handlers.updateAgentSession)
   .openapi(routes.forkAgentSession, handlers.forkAgentSession)
   .openapi(routes.rewindAgentSession, handlers.rewindAgentSession)

@@ -303,7 +303,10 @@ workspace's hidden sessions home (`channel.kind = "sessions"`,
 picked in New session (`agent_session.agent_profile_id`) and borrows no
 agent's memory, on web and mobile; it needs `db:push`. Between Pinned and Recent the sidebar
 lists those and the sessions a person started in a chat (`isOwnSession`,
-LOR-177); the rest stay under their chat. An agent joins a session
+LOR-177); the rest stay under their chat. All sessions
+(`/$workspaceSlug/sessions`, LOR-205, web only) lists every session a person
+can see, open or archived, with bulk archive
+(`apps/web/src/components/session/all-sessions-view.tsx`). An agent joins a session
 by mention or from its subscribers and answers there as itself (decision
 57, `addSessionMessageToAgentInbox`, `wakeSessionAgents`). Listeners are built (decisions 40
 to 42): an incoming connector event or webhook is heard by one or several

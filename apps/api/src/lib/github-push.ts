@@ -199,7 +199,11 @@ export async function pullRequestLink(input: {
   branch: string
   // The branch this one was made from; null or the branch itself: default.
   baseBranch: string | null
-}): Promise<{ url: string; open: boolean } | null> {
+}): Promise<
+  | { url: string; open: true; number: number }
+  | { url: string; open: false }
+  | null
+> {
   const repo = `/repos/${input.repoFullName}`
   const owner = input.repoFullName.split("/")[0]
   try {
@@ -210,12 +214,14 @@ export async function pullRequestLink(input: {
     )
     if (info.default_branch === input.branch) return null
     const head = encodeURIComponent(`${owner}:${input.branch}`)
-    const [existing] = await github<{ html_url: string }[]>(
+    const [existing] = await github<{ html_url: string; number: number }[]>(
       input.token,
       "GET",
       `${repo}/pulls?state=open&head=${head}&per_page=1`
     )
-    if (existing) return { url: existing.html_url, open: true }
+    if (existing) {
+      return { url: existing.html_url, open: true, number: existing.number }
+    }
     const base =
       input.baseBranch && input.baseBranch !== input.branch
         ? input.baseBranch

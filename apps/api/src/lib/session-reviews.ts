@@ -4,8 +4,11 @@ import {
   db,
   desc,
   eq,
+  isNotNull,
   isNull,
   LOR_USER_ID,
+  ne,
+  or,
   schema,
   sql,
 } from "@repo/db"
@@ -21,6 +24,7 @@ import { threadRoom } from "@repo/realtime-types/rooms"
 import { getEmitter } from "@/lib/bot-messages"
 import { logger } from "@/lib/logger"
 import { postSessionEvent } from "@/lib/session-events"
+import { notifyWorkspaceActivity } from "@/lib/workspace-activity"
 
 // GitHub reviews of a code session's pull request: the webhook finds the
 // session by its own branch, posts a card for each review and tells open
@@ -289,6 +293,75 @@ export async function recordSessionPullRequest(
     .catch((err) =>
       logger.warn({ err, sessionId: session.id }, "Touches broadcast failed")
     )
+}
+
+// The sidebar's Active view lists a code session while a pull request from
+// its branch is open (LOR-204). Null: none open. `observed` is the session row
+// a GitHub read started from: the write is skipped when a webhook or push
+// changed the marker since, so a read from before a close never undoes it.
+export async function setSessionOpenPullRequest(
+  session: Pick<AgentSession, "id" | "workspaceId">,
+  pullRequestNumber: number | null,
+  observed?: Pick<
+    AgentSession,
+    "openPullRequestNumber" | "openPullRequestVersion"
+  >
+): Promise<void> {
+  const column = schema.agentSession.openPullRequestNumber
+  const version = schema.agentSession.openPullRequestVersion
+  // A clear removes only the number the read saw.
+  const clears =
+    observed?.openPullRequestNumber == null
+      ? isNotNull(column)
+      : eq(column, observed.openPullRequestNumber)
+  const changed = await db
+    .update(schema.agentSession)
+    .set({
+      openPullRequestNumber: pullRequestNumber,
+      openPullRequestVersion: sql`${version} + 1`,
+    })
+    .where(
+      and(
+        eq(schema.agentSession.id, session.id),
+        observed ? eq(version, observed.openPullRequestVersion) : undefined,
+        pullRequestNumber === null
+          ? clears
+          : or(isNull(column), ne(column, pullRequestNumber))
+      )
+    )
+    .returning({ id: schema.agentSession.id })
+  if (changed.length > 0) notifyWorkspaceActivity(session.workspaceId)
+}
+
+// A pull request merged or closed: every session that lists it leaves the
+// Active view, forks on the same branch included. Every session on the branch
+// has its version bumped, so GitHub reads in flight are not written.
+export async function clearClosedPullRequest(pr: {
+  repoFullName: string
+  headRef: string
+  number: number
+}): Promise<void> {
+  const column = schema.agentSession.openPullRequestNumber
+  const version = schema.agentSession.openPullRequestVersion
+  const onBranch = and(
+    sql`lower(${schema.agentSession.repoFullName}) = ${pr.repoFullName.toLowerCase()}`,
+    eq(schema.agentSession.newBranch, pr.headRef)
+  )
+  const cleared = await db
+    .update(schema.agentSession)
+    .set({
+      openPullRequestNumber: null,
+      openPullRequestVersion: sql`${version} + 1`,
+    })
+    .where(and(onBranch, eq(column, pr.number)))
+    .returning({ workspaceId: schema.agentSession.workspaceId })
+  await db
+    .update(schema.agentSession)
+    .set({ openPullRequestVersion: sql`${version} + 1` })
+    .where(and(onBranch, or(isNull(column), ne(column, pr.number))))
+  for (const workspaceId of new Set(cleared.map((row) => row.workspaceId))) {
+    notifyWorkspaceActivity(workspaceId)
+  }
 }
 
 // The workspace member whose linked GitHub account this is; null when nobody

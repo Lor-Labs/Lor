@@ -176,6 +176,7 @@ export async function getWorkspaceActivity(
         creatorId: schema.agentSession.creatorId,
         uncommittedAdditions: schema.agentSession.uncommittedAdditions,
         uncommittedDeletions: schema.agentSession.uncommittedDeletions,
+        openPullRequestNumber: schema.agentSession.openPullRequestNumber,
         lastActivityAt,
         unread: sql<boolean>`(exists (select 1 from message m where m.thread_root_id = ${schema.agentSession.threadRootId} and m.author_id <> ${userId}::uuid and m.created_at > ${readCursor}) or exists (select 1 from agent_run r where r.thread_root_id = ${schema.agentSession.threadRootId} and r.finished_at > ${readCursor}))`,
       })
@@ -354,6 +355,7 @@ export async function getWorkspaceActivity(
       origin: session.origin,
       creatorId: session.creatorId,
       uncommitted: uncommittedLinesOf(session),
+      openPullRequest: session.openPullRequestNumber,
       lastActivityAt: session.lastActivityAt.toISOString(),
     })
   }

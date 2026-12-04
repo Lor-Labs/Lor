@@ -45,6 +45,12 @@ places.
    - Find: sessions are listed under their channel in the sidebar with a
      state. Archived sessions leave that list and stay in search and in the
      channel's full session list.
+     All sessions (`/<workspace>/sessions`, LOR-205, built 2026-12-04; web
+     only) lists every session a person can see in the workspace, with or
+     without a chat: Mine (started or followed) or Everyone, Open or
+     Archived, searched by title or person, with archive and unarchive per
+     row or for a selection. Opened from the sidebar's Sessions label (a
+     chevron shows on hover) and from ⌘K.
 4. **A channel is a shared project plus a team chat.** The project holds
    instructions, connectors, files, memory and sessions. The chat is people.
 5. **Anyone who can see a session can type in it.** People can also talk to

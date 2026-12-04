@@ -1,6 +1,7 @@
 import {
   Archive02Icon,
   ArchiveRestoreIcon,
+  ArrowRight01Icon,
   Delete02Icon,
   DiscordIcon,
   FilterHorizontalIcon,
@@ -48,7 +49,7 @@ import { Skeleton } from "@repo/ui/components/skeleton"
 import { cn } from "@repo/ui/lib/utils"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useMatch, useNavigate, useParams } from "@tanstack/react-router"
-import { motion, useReducedMotion } from "motion/react"
+import { LayoutGroup, motion, useReducedMotion } from "motion/react"
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
@@ -56,6 +57,7 @@ import {
   useChannelActivity,
 } from "@/components/sidebar/channel-panel/channel-activity"
 import {
+  LIST_SPRING,
   SessionRows,
   type SidebarSessionItem,
 } from "@/components/sidebar/channel-panel/channel-sessions"
@@ -69,6 +71,7 @@ import {
   sidebarRowMarkIn,
   sidebarSectionLabel,
 } from "@/components/sidebar/sidebar-menu-styles"
+import { workspaceDiscordQueryOptions } from "@/components/workspace/discord-connector"
 import { useMobileSidebar } from "@/context/mobile-sidebar-context"
 import { useUnread } from "@/context/unread-context"
 import {
@@ -92,6 +95,7 @@ import {
   useUpdateChat,
 } from "@/hooks/use-chats"
 import { useOpenNewSession } from "@/hooks/use-open-new-session"
+import { prefetchWorkspaceSessions } from "@/hooks/use-workspace-sessions"
 import { apiClient } from "@/lib/api-client"
 import type { Channel } from "@/lib/api-types"
 import { chatDisplayName } from "@/lib/chat-name"
@@ -158,7 +162,6 @@ function useChatFilter(workspaceSlug: string | undefined) {
   return [filter, set] as const
 }
 
-const SPRING = { type: "spring", bounce: 0, duration: 0.4 } as const
 type MuteControls = ReturnType<typeof useChannelMutes>
 
 function ChatListSkeleton() {
@@ -177,7 +180,8 @@ function ChatListSkeleton() {
   )
 }
 
-// All or Active, at the top of the list.
+// All or Active, at the top of the list. The pressed pill slides between
+// them (layoutId, inside the list's LayoutGroup).
 function ViewChip({
   pressed,
   onClick,
@@ -187,14 +191,26 @@ function ViewChip({
   onClick: () => void
   children: ReactNode
 }) {
+  const reduced = useReducedMotion()
   return (
     <button
       type="button"
       aria-pressed={pressed}
       onClick={onClick}
-      className="relative flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-[12px] text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-y-1.5 after:inset-x-0 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97] aria-pressed:bg-foreground/[0.09] aria-pressed:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100"
+      className="relative flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-[12px] text-muted-foreground outline-none transition-[transform,background-color,color] duration-150 ease-out after:absolute after:-inset-y-1.5 after:inset-x-0 not-aria-pressed:hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97] aria-pressed:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100"
     >
-      {children}
+      {pressed && (
+        <motion.span
+          layoutId="view-chip-pill"
+          transition={
+            reduced
+              ? { duration: 0 }
+              : { type: "spring", bounce: 0, duration: 0.3 }
+          }
+          className="absolute inset-0 rounded-full bg-foreground/[0.09]"
+        />
+      )}
+      <span className="relative flex items-center gap-1.5">{children}</span>
     </button>
   )
 }
@@ -219,6 +235,12 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     filter.archived
   )
   const { unarchive } = useChatArchive(workspaceSlug ?? "")
+  const { data: discord } = useQuery({
+    ...workspaceDiscordQueryOptions(workspaceSlug ?? ""),
+    enabled: Boolean(workspaceSlug),
+  })
+  // No Discord server linked: nothing to filter in, so the switch is hidden.
+  const hasDiscord = (discord?.servers.length ?? 0) > 0
   const { data: channelData } = useQuery(
     workspaceChannelsQueryOptions(workspaceSlug ?? "")
   )
@@ -315,6 +337,10 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   const openNewSession = useOpenNewSession()
   const newSessionOpen = useMatch({
     from: "/_authenticated/$workspaceSlug/session/new",
+    shouldThrow: false,
+  })
+  const allSessionsOpen = useMatch({
+    from: "/_authenticated/$workspaceSlug/sessions",
     shouldThrow: false,
   })
   const { getUnreadCount, getMentionCount } = useUnread()
@@ -432,10 +458,12 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     needs: band("needs"),
     working: band("working"),
     review: band("review"),
+    pr: band("pr"),
   }
   // The count beside Active: what needs the person and what is new to them.
-  // A read session kept for its uncommitted lines is listed, not counted, so
-  // the count clears once everything has been looked at.
+  // A read session kept for its uncommitted lines or an open pull request is
+  // listed, not counted, so the count clears once everything has been looked
+  // at.
   const waitingCount =
     bands.needs.sessions.length +
     bands.needs.chats.length +
@@ -452,7 +480,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   if (isPending || !workspaceSlug) return <ChatListSkeleton />
 
   const layout = reduced ? false : ("position" as const)
-  const filtering = filter.archived || filter.places
+  const filtering = filter.archived || (hasDiscord && filter.places)
   const filterMenu = (
     <Menu>
       <MenuTrigger
@@ -484,20 +512,22 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
               Archived chats
             </span>
           </MenuCheckboxItem>
-          <MenuCheckboxItem
-            variant="switch"
-            checked={filter.places}
-            onCheckedChange={(on) => setFilter("places", on)}
-          >
-            <span className="flex items-center gap-2">
-              <HugeiconsIcon
-                icon={DiscordIcon}
-                className="size-4 text-muted-foreground"
-                strokeWidth={2}
-              />
-              Discord channels
-            </span>
-          </MenuCheckboxItem>
+          {hasDiscord ? (
+            <MenuCheckboxItem
+              variant="switch"
+              checked={filter.places}
+              onCheckedChange={(on) => setFilter("places", on)}
+            >
+              <span className="flex items-center gap-2">
+                <HugeiconsIcon
+                  icon={DiscordIcon}
+                  className="size-4 text-muted-foreground"
+                  strokeWidth={2}
+                />
+                Discord channels
+              </span>
+            </MenuCheckboxItem>
+          ) : null}
         </MenuGroup>
       </MenuPopup>
     </Menu>
@@ -506,7 +536,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     <motion.div
       key={`label-${text}`}
       layout={layout}
-      transition={SPRING}
+      transition={LIST_SPRING}
       className={cn(
         sidebarSectionLabel,
         "px-2 pt-3 pb-1 hover:text-muted-foreground"
@@ -518,7 +548,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   // A chat that gets a message moves to the top of Recent; a pinned one
   // keeps its place.
   const row = (chat: Chat) => (
-    <motion.div key={chat.id} layout={layout} transition={SPRING}>
+    <motion.div key={chat.id} layout={layout} transition={LIST_SPRING}>
       <ChatRow
         chat={chat}
         channel={channels.get(chat.id)}
@@ -566,116 +596,140 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
       <HugeiconsIcon icon={PlusSignIcon} className="size-3.5" strokeWidth={2} />
     </button>
   )
+  // The Sessions label opens the All sessions page (LOR-205): everyone's,
+  // open and archived. The sidebar only lists the open ones a person follows.
+  const openAllSessions = () => {
+    void navigate({ to: "/$workspaceSlug/sessions", params: { workspaceSlug } })
+    closeMobileSidebar(false)
+  }
 
   return (
-    <nav aria-label="Chats" className="pb-2">
-      <div className="flex items-center gap-0.5 px-2 pt-1">
-        <ViewChip
-          pressed={!filter.active}
-          onClick={() => setFilter("active", false)}
-        >
-          All
-        </ViewChip>
-        <ViewChip
-          pressed={filter.active}
-          onClick={() => setFilter("active", true)}
-        >
-          Active
-          {working && (
-            <span
-              role="img"
-              aria-label="Sessions working"
-              title="Sessions working"
-              className="size-2.5 shrink-0 rounded-full border-[1.5px] border-agent/20 border-t-agent motion-safe:animate-spin"
-            />
-          )}
-          {waitingCount > 0 && (
-            <span className="text-[11px] text-primary tabular-nums">
-              {waitingCount}
-            </span>
-          )}
-        </ViewChip>
-        <span className="flex-1" />
-        {/* The filter adds chats to All; Active has no Sessions label to
-            carry New session, so it sits here. */}
-        {filter.active ? newSessionButton : filterMenu}
-      </div>
-      {filter.active ? (
-        <>
-          {ACTIVE_BANDS.flatMap(({ band: name, label: text }) => {
-            const { sessions, chats: rows } = bands[name]
-            if (sessions.length + rows.length === 0) return []
-            return [
-              label(text),
-              <motion.div
-                key={`sessions-${name}`}
-                layout={layout}
-                transition={SPRING}
-              >
-                <SessionRows items={sessions} queue />
-              </motion.div>,
-              ...rows.map(row),
-            ]
-          })}
-          {activeEmpty && (
-            <motion.div
-              key="caught-up"
-              layout={layout}
-              transition={SPRING}
-              className="px-2 py-6 text-center text-[13px] text-muted-foreground"
-            >
-              <p>You're all caught up.</p>
-              <button
-                type="button"
-                onClick={() => setFilter("active", false)}
-                className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                Show all chats
-              </button>
-            </motion.div>
-          )}
-        </>
-      ) : (
-        <>
-          {pinned.length > 0 && label("Pinned")}
-          {pinned.map(row)}
-          <motion.section
-            key="own-sessions"
-            aria-label="Your sessions"
-            layout={layout}
-            transition={SPRING}
+    <LayoutGroup id="chat-list">
+      <nav aria-label="Chats" className="pb-2">
+        <div className="flex items-center gap-0.5 px-2 pt-1">
+          <ViewChip
+            pressed={!filter.active}
+            onClick={() => setFilter("active", false)}
           >
-            <div
-              className={cn(
-                sidebarSectionLabel,
-                "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
-              )}
-            >
-              <span>Sessions</span>
-              <span className="-my-1 flex">{newSessionButton}</span>
-            </div>
-            <SessionRows items={sectionSessions} own />
-            {sectionSessions.length === 0 && (
-              <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
-                No sessions yet
-              </p>
+            All
+          </ViewChip>
+          <ViewChip
+            pressed={filter.active}
+            onClick={() => setFilter("active", true)}
+          >
+            Active
+            {working && (
+              <span
+                role="img"
+                aria-label="Sessions working"
+                title="Sessions working"
+                className="size-2.5 shrink-0 rounded-full border-[1.5px] border-agent/20 border-t-agent motion-safe:animate-spin"
+              />
             )}
-          </motion.section>
-          {recent.length > 0 && label("Recent")}
-          {recent.map(row)}
-          {pinned.length + recent.length === 0 && (
-            <motion.div
-              key="no-chats"
-              layout={layout}
-              transition={SPRING}
-              className="px-2 py-6 text-center text-[13px] text-muted-foreground"
-            >
-              <p>No chats yet.</p>
-            </motion.div>
-          )}
-        </>
-      )}
-    </nav>
+            {waitingCount > 0 && (
+              <span className="text-[11px] text-primary tabular-nums">
+                {waitingCount}
+              </span>
+            )}
+          </ViewChip>
+          <span className="flex-1" />
+          {/* The filter adds chats to All; Active has no Sessions label to
+            carry New session, so it sits here. */}
+          {filter.active ? newSessionButton : filterMenu}
+        </div>
+        {/* One keyed list for both views, so a chat in both glides to its
+          place on All / Active instead of being remounted. */}
+        {filter.active
+          ? [
+              ...ACTIVE_BANDS.flatMap(({ band: name, label: text }) => {
+                const { sessions, chats: rows } = bands[name]
+                if (sessions.length + rows.length === 0) return []
+                return [
+                  label(text),
+                  <motion.div
+                    key={`sessions-${name}`}
+                    layout={layout}
+                    transition={LIST_SPRING}
+                  >
+                    <SessionRows items={sessions} queue />
+                  </motion.div>,
+                  ...rows.map(row),
+                ]
+              }),
+              activeEmpty && (
+                <motion.div
+                  key="caught-up"
+                  layout={layout}
+                  transition={LIST_SPRING}
+                  className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+                >
+                  <p>You're all caught up.</p>
+                  <button
+                    type="button"
+                    onClick={() => setFilter("active", false)}
+                    className="mt-1 cursor-pointer rounded text-foreground/80 underline decoration-foreground/25 underline-offset-2 outline-none transition-colors duration-150 ease-out hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    Show all chats
+                  </button>
+                </motion.div>
+              ),
+            ]
+          : [
+              pinned.length > 0 && label("Pinned"),
+              ...pinned.map(row),
+              <motion.section
+                key="own-sessions"
+                aria-label="Your sessions"
+                layout={layout}
+                transition={LIST_SPRING}
+              >
+                <div
+                  className={cn(
+                    sidebarSectionLabel,
+                    "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={openAllSessions}
+                    onPointerEnter={() =>
+                      prefetchWorkspaceSessions(queryClient, workspaceSlug)
+                    }
+                    aria-current={allSessionsOpen ? "page" : undefined}
+                    title="All sessions"
+                    className="group/all -ml-1 flex cursor-pointer items-center gap-0.5 rounded px-1 outline-none transition-colors duration-150 ease-out hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:text-foreground"
+                  >
+                    Sessions
+                    <HugeiconsIcon
+                      icon={ArrowRight01Icon}
+                      className="size-3 -translate-x-0.5 opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover/all:translate-x-0 group-hover/all:opacity-100 group-focus-visible/all:translate-x-0 group-focus-visible/all:opacity-100 motion-reduce:transition-none"
+                      strokeWidth={2}
+                    />
+                  </button>
+                  <span className="-my-1 flex">{newSessionButton}</span>
+                </div>
+                <SessionRows items={sectionSessions} own />
+                {sectionSessions.length === 0 && (
+                  <p className="px-2 py-[5px] text-[13px] text-muted-foreground/70">
+                    No sessions yet
+                  </p>
+                )}
+              </motion.section>,
+              recent.length > 0 && label("Recent"),
+              ...recent.map(row),
+              pinned.length + recent.length === 0 && (
+                <motion.div
+                  key="no-chats"
+                  layout={layout}
+                  transition={LIST_SPRING}
+                  className="px-2 py-6 text-center text-[13px] text-muted-foreground"
+                >
+                  <p>No chats yet.</p>
+                </motion.div>
+              ),
+            ]}
+      </nav>
+    </LayoutGroup>
   )
 }
 

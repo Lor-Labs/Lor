@@ -11,6 +11,7 @@ import {
   unauthorizedSchema,
 } from "@/lib/helpers/openapi/schemas"
 import { sessionAuthMiddleware } from "@/middleware/session-auth"
+import { workspaceAuthMiddleware } from "@/middleware/workspace-auth"
 import {
   actWaitingResponseSchema,
   applyEnvironmentResponseSchema,
@@ -33,6 +34,7 @@ import {
   forkAgentSessionResponseSchema,
   getAgentSessionResponseSchema,
   listChannelSessionsResponseSchema,
+  listWorkspaceSessionsResponseSchema,
   openBrowserPageRequestSchema,
   openBrowserPageResponseSchema,
   openBrowserResponseSchema,
@@ -67,6 +69,8 @@ import {
   updateAgentSessionResponseSchema,
   updateSessionSetupRequestSchema,
   updateSessionSetupResponseSchema,
+  workspaceSessionsParamsSchema,
+  workspaceSessionsQuerySchema,
 } from "@/routes/v1/sessions/schema"
 
 export const getAgentSession = createRoute({
@@ -545,6 +549,33 @@ export const listChannelSessions = createRoute({
 })
 
 export type ListChannelSessionsRoute = typeof listChannelSessions
+
+export const listWorkspaceSessions = createRoute({
+  path: "/workspaces/{workspaceSlug}/sessions",
+  method: "get",
+  summary: "List the workspace's Lor sessions",
+  description:
+    "Sessions in every chat the caller can see and the ones that belong to no chat, open or all (most recent activity first) or archived (most recently archived first), for the All sessions page. scope=mine keeps the ones the caller started or follows.",
+  tags: ["Sessions"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: {
+    params: workspaceSessionsParamsSchema,
+    query: workspaceSessionsQuerySchema,
+  },
+  hide: true,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: listWorkspaceSessionsResponseSchema,
+      description: "A page of sessions",
+    }),
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.INTERNAL_SERVER_ERROR]: internalServerErrorSchema,
+  },
+})
+
+export type ListWorkspaceSessionsRoute = typeof listWorkspaceSessions
 
 export const updateAgentSession = createRoute({
   path: "/sessions/{sessionId}",

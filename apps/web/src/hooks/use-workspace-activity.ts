@@ -143,6 +143,7 @@ export function sidebarRowFor(session: RealtimeAgentSession): SidebarSession {
     origin: session.origin,
     creatorId: session.creatorId,
     uncommitted: uncommittedLinesOf(session),
+    openPullRequest: session.openPullRequestNumber,
     lastActivityAt: session.lastActivityAt,
   }
 }
