@@ -19,9 +19,11 @@ import {
   announceReview,
   announceStatusChecks,
   broadcastReviewUpdated,
+  clearClosedPullRequest,
   type PullRequestRef,
   recordSessionPullRequest,
   sessionForPullRequest,
+  setSessionOpenPullRequest,
 } from "@/lib/session-reviews"
 import {
   enqueueSourceIngest,
@@ -85,6 +87,19 @@ async function dispatchForInstallation(
     item,
     ingested,
   })
+}
+
+// Best-effort: a failed mark must not fail the webhook delivery.
+async function markOpenPullRequest(
+  session: { id: string; workspaceId: string },
+  pullRequestNumber: number
+) {
+  await setSessionOpenPullRequest(session, pullRequestNumber).catch((err) =>
+    logger.warn(
+      { err, sessionId: session.id, pullRequestNumber },
+      "Marking a code session's open pull request failed"
+    )
+  )
 }
 
 // Register the salient events. Payloads are fully typed by @octokit/webhooks.
@@ -306,11 +321,13 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
   })
 
   // A pull request from a code session's branch joins its touched items and
-  // posts a line in the session; so does its merge.
+  // posts a line in the session; so does its merge. While it is open the
+  // session stays in the sidebar's Active view (LOR-204).
   webhooks.on("pull_request.opened", async ({ payload }) => {
     const session = await sessionForPullRequest(pullRequestRef(payload))
     if (!session) return
     const pr = payload.pull_request
+    await markOpenPullRequest(session, pr.number)
     const key = githubItemKey(payload.repository.full_name, pr.number)
     // Best-effort: a failed touch must not fail the webhook delivery.
     await recordSessionPullRequest(session, key).catch((err) =>
@@ -338,8 +355,23 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
     })
   })
 
+  webhooks.on("pull_request.reopened", async ({ payload }) => {
+    const session = await sessionForPullRequest(pullRequestRef(payload))
+    if (session) await markOpenPullRequest(session, payload.pull_request.number)
+  })
+
   webhooks.on("pull_request.closed", async ({ payload }) => {
     const pr = payload.pull_request
+    await clearClosedPullRequest({
+      repoFullName: payload.repository.full_name,
+      headRef: pr.head.ref,
+      number: pr.number,
+    }).catch((err) =>
+      logger.warn(
+        { err, repo: payload.repository.full_name, number: pr.number },
+        "Clearing a closed pull request from its sessions failed"
+      )
+    )
     if (!pr.merged) return
     const session = await sessionForPullRequest(pullRequestRef(payload))
     if (!session) return

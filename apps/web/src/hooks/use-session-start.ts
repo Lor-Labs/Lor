@@ -121,6 +121,7 @@ export function useSessionStart({
       sandboxMemoryMb: null,
       uncommittedAdditions: null,
       uncommittedDeletions: null,
+      openPullRequestNumber: null,
       sourceSessionId: start.source?.id ?? null,
       forkedFromMessageId: null,
       title: start.title,

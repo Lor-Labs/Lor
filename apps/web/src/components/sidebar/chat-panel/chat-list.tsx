@@ -458,10 +458,12 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     needs: band("needs"),
     working: band("working"),
     review: band("review"),
+    pr: band("pr"),
   }
   // The count beside Active: what needs the person and what is new to them.
-  // A read session kept for its uncommitted lines is listed, not counted, so
-  // the count clears once everything has been looked at.
+  // A read session kept for its uncommitted lines or an open pull request is
+  // listed, not counted, so the count clears once everything has been looked
+  // at.
   const waitingCount =
     bands.needs.sessions.length +
     bands.needs.chats.length +

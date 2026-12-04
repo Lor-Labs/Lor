@@ -1,4 +1,5 @@
 import DiscordIcon from "@hugeicons/core-free-icons/DiscordIcon"
+import GitPullRequestIcon from "@hugeicons/core-free-icons/GitPullRequestIcon"
 import MessageMultiple01Icon from "@hugeicons/core-free-icons/MessageMultiple01Icon"
 import RepeatIcon from "@hugeicons/core-free-icons/RepeatIcon"
 import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon"
@@ -209,7 +210,11 @@ function sessionRowLabel(session: SidebarSession) {
     session.uncommitted?.additions || session.uncommitted?.deletions
       ? `, ${session.uncommitted.additions} lines added, ${session.uncommitted.deletions} removed`
       : ""
-  return `Open session ${session.title}${linesLabel}${stateLabel}`
+  const pullRequestLabel =
+    session.openPullRequest !== null
+      ? `, pull request #${session.openPullRequest} open`
+      : ""
+  return `Open session ${session.title}${linesLabel}${pullRequestLabel}${stateLabel}`
 }
 
 export type SessionWhere = { name: string; discord: boolean }
@@ -411,6 +416,9 @@ function SessionRow({
         ) : null}
       </View>
       {session.uncommitted ? <LineCounts {...session.uncommitted} /> : null}
+      {session.openPullRequest !== null ? (
+        <HugeiconsIcon color={muted} icon={GitPullRequestIcon} size={14} />
+      ) : null}
       <SessionStateIndicator state={session.state} />
     </PressableRow>
   )
