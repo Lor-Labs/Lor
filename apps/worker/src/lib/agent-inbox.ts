@@ -21,6 +21,7 @@ import {
 import {
   loadConversation,
   recordConversationPost,
+  requestAnswerThread,
 } from "@repo/db/queries/agent-conversations"
 import { workspaceBetaAccess } from "@repo/db/queries/beta-access"
 import { resolveChannelAccess } from "@repo/db/queries/channel-access"
@@ -1516,14 +1517,21 @@ export async function runAgentTurnJob(
   const requestUserId = execution.handle.harnessAccount?.userId ?? directUserId
   // A turn woken in a human thread answers there (loadInboxBatch keeps a
   // turn to one place, and its trigger is the first message that woke it).
-  // send_message's startThread moves it into a new thread.
+  // One woken only by notes (a session's report) answers where the request
+  // is being answered. send_message's startThread moves it into a new thread.
   const turnPlace = {
     askerId: userId ?? null,
     planUserId: userId ?? null,
     requestUserId,
-    threadRootId:
-      run?.triggerThreadRootId ??
-      (run?.triggerHasAgentThread ? run.triggerMessageId : null),
+    threadRootId: run?.triggerMessageId
+      ? (run.triggerThreadRootId ??
+        (run.triggerHasAgentThread ? run.triggerMessageId : null))
+      : await requestAnswerThread(channel.conversation).catch(
+          (err: unknown) => {
+            execution.stop()
+            throw err
+          }
+        ),
     triggerMessageId: run?.triggerMessageId ?? null,
   }
   let sent = false

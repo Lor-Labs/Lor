@@ -13,6 +13,7 @@ import {
   conversationForMessage,
   loadConversation,
   ownConversation,
+  requestAnswerThread,
 } from "@repo/db/queries/agent-conversations"
 import { channelAgentId } from "@repo/db/queries/agents"
 import type { AgentInboxLane } from "@repo/db/schema"
@@ -953,14 +954,21 @@ export async function loadInboxBatch(
     }
   }
   if (!wake) return null
-  const place = wake.threadRootId ?? null
+  // A note has no message to place it: in a request it goes where the agent
+  // is answering it (runAgentTurnJob places the turn the same way).
+  const notePlace = pending.some((row) => !row.messageId)
+    ? await requestAnswerThread(conversation)
+    : null
+  const placeOf = (row: (typeof pending)[number]) =>
+    row.messageId ? (row.threadRootId ?? null) : notePlace
+  const place = placeOf(wake)
   // The own conversation holds wakes from every chat: only the chosen
   // wake's chat joins its turn (it posts there). Unread items from any chat
   // ride along.
   const wakeChat = wake.channelId ?? null
   const here = pending.filter(
     (row) =>
-      (row.threadRootId ?? null) === place &&
+      placeOf(row) === place &&
       (row.lane !== "wake" || (row.channelId ?? null) === wakeChat)
   )
   // A Discord person with no linked account posts as the App user.
