@@ -1,6 +1,7 @@
 import {
   Archive02Icon,
   ArchiveRestoreIcon,
+  ArrowRight01Icon,
   Delete02Icon,
   DiscordIcon,
   FilterHorizontalIcon,
@@ -330,6 +331,10 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
     from: "/_authenticated/$workspaceSlug/session/new",
     shouldThrow: false,
   })
+  const allSessionsOpen = useMatch({
+    from: "/_authenticated/$workspaceSlug/sessions",
+    shouldThrow: false,
+  })
   const { getUnreadCount, getMentionCount } = useUnread()
   // Every session the person follows, with the chat it lives in. `own`: one
   // with no chat, or one they started in a chat.
@@ -579,6 +584,12 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
       <HugeiconsIcon icon={PlusSignIcon} className="size-3.5" strokeWidth={2} />
     </button>
   )
+  // The Sessions label opens the All sessions page (LOR-205): everyone's,
+  // open and archived. The sidebar only lists the open ones a person follows.
+  const openAllSessions = () => {
+    void navigate({ to: "/$workspaceSlug/sessions", params: { workspaceSlug } })
+    closeMobileSidebar(false)
+  }
 
   return (
     <LayoutGroup id="chat-list">
@@ -666,7 +677,20 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
                     "flex items-center justify-between px-2 pt-3 pb-1 hover:text-muted-foreground"
                   )}
                 >
-                  <span>Sessions</span>
+                  <button
+                    type="button"
+                    onClick={openAllSessions}
+                    aria-current={allSessionsOpen ? "page" : undefined}
+                    title="All sessions"
+                    className="group/all -ml-1 flex cursor-pointer items-center gap-0.5 rounded px-1 outline-none transition-colors duration-150 ease-out hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:text-foreground"
+                  >
+                    Sessions
+                    <HugeiconsIcon
+                      icon={ArrowRight01Icon}
+                      className="size-3 -translate-x-0.5 opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover/all:translate-x-0 group-hover/all:opacity-100 group-focus-visible/all:translate-x-0 group-focus-visible/all:opacity-100 motion-reduce:transition-none"
+                      strokeWidth={2}
+                    />
+                  </button>
                   <span className="-my-1 flex">{newSessionButton}</span>
                 </div>
                 <SessionRows items={sectionSessions} own />

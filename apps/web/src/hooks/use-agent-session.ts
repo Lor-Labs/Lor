@@ -29,6 +29,10 @@ import {
   sidebarRowFor,
   sidebarSessionMutationKey,
 } from "@/hooks/use-workspace-activity"
+import {
+  dropWorkspaceSessions,
+  workspaceSessionsKey,
+} from "@/hooks/use-workspace-sessions"
 import { apiClient } from "@/lib/api-client"
 
 // Repeated hovers within this window reuse the prefetched pages.
@@ -296,7 +300,7 @@ type SessionChange = {
 }
 
 // Rename, archive and unarchive show at once on the session page, in the
-// sidebar and in the channel's Sessions list. A failure rolls the page back;
+// sidebar, in the channel's Sessions list and on the All sessions page. A failure rolls the page back;
 // the lists refetch. Archiving offers Undo, since the session leaves view.
 export function useUpdateAgentSession() {
   const queryClient = useQueryClient()
@@ -321,8 +325,12 @@ export function useUpdateAgentSession() {
       await Promise.all([
         queryClient.cancelQueries({ queryKey }),
         queryClient.cancelQueries({ queryKey: listKey }),
+        queryClient.cancelQueries({ queryKey: workspaceSessionsKey }),
         cancelSidebarFetch(queryClient, workspaceId),
       ])
+      if (archived !== undefined) {
+        dropWorkspaceSessions(queryClient, [sessionId])
+      }
       const previous = queryClient.getQueryData<AgentSessionDetail>(queryKey)
       // Archive and unarchive move the row to the other filter's list.
       queryClient.setQueriesData<ChannelSession[]>(
@@ -388,6 +396,7 @@ export function useUpdateAgentSession() {
       void queryClient.invalidateQueries({
         queryKey: channelSessionsKey(channelId),
       })
+      void queryClient.invalidateQueries({ queryKey: workspaceSessionsKey })
     },
   })
   return mutation
