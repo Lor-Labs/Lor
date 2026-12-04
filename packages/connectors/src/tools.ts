@@ -916,6 +916,24 @@ export const STANDALONE_TOOLS = [
     description: "Publish a sandbox file to the session's Files panel.",
     readOnlyHint: false,
   },
+  // An agent's own computer (reference/agent-computer.md). Unlike the
+  // session sandbox's tools they are workspace approval targets.
+  {
+    name: "use_computer",
+    group: "computer",
+    label: "Run commands on its computer",
+    description:
+      "Run shell commands on the agent's own computer: install things, run scripts, make files.",
+    readOnlyHint: false,
+  },
+  {
+    name: "computer_action",
+    group: "computer",
+    label: "Use its computer's screen",
+    description:
+      "Use websites and desktop apps on the agent's own computer, with the logins people gave it.",
+    readOnlyHint: false,
+  },
 ] as const satisfies readonly {
   name: string
   group: BuiltinToolGroup
@@ -941,6 +959,11 @@ export const BUILTIN_GROUPS: Record<
     label: "Sandbox",
     description:
       "A private computer for each session: run code, work with files and share them.",
+  },
+  computer: {
+    label: "Computer",
+    description:
+      "A computer of the agent's own: it installs what it needs and uses websites and apps with its own logins. Off until you turn it on.",
   },
 }
 

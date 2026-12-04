@@ -15,7 +15,8 @@ import { env } from "@repo/env/server"
 type Reader = Pick<typeof db, "select">
 
 // Every tool source a profile can choose from, with the tools the workspace
-// currently allows. Web needs the deployment's Exa key.
+// currently allows. Web needs the deployment's Exa key, and an agent's
+// computer needs Orgo.
 export async function workspaceProfileToolGroups(
   workspaceId: string,
   reader: Reader = db
@@ -56,6 +57,7 @@ export async function workspaceProfileToolGroups(
   const builtins: ProfileToolGroup[] = BUILTIN_TOOL_GROUPS.filter(
     (group) =>
       (group !== "web" || Boolean(env.EXA_API_KEY)) &&
+      (group !== "computer" || Boolean(env.ORGO_API_KEY)) &&
       STANDALONE_TOOLS.some((tool) => tool.group === group)
   ).map((group) => ({
     kind: "builtin",

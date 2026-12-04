@@ -22,7 +22,9 @@ once on its $20 plan, so it takes the overflow (Jacob, 2026-11-05).
 
 ## Direction: Boat becomes the default (Jacob, 2026-11-24)
 
-Not switched yet. Blaxel is still tried first, as built below.
+Not switched yet. Blaxel is still tried first, as built below. Shelved on
+2026-12-03: Blaxel stays first until Boat's known gaps are fixed and it
+passes a two-week trial on Lor's own workspace (LOR-199).
 
 - **Why:** an 8 GB box is about $0.33 an hour on Blaxel and $0.036 on Boat,
   and Lor charges $0.10 (`beta-pricing-runbook.md`, Cost basis). Blaxel
@@ -32,7 +34,7 @@ Not switched yet. Blaxel is still tried first, as built below.
   are on Boat.
 - **Scope:** coding sessions, whose boxes are disposable (the work folder
   is checkpointed). The agent's computer is decided by its own spike
-  (`planned/agent-computer.md`).
+  (`agent-computer.md`).
 - **Before the switch:**
   - [ ] The pricing runbook's conditions: start and resume quotas at Lor's
     volume, resume time and file persistence, and restarting dev servers

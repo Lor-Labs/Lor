@@ -1,0 +1,846 @@
+import { randomUUID } from "node:crypto"
+import { setTimeout as sleep } from "node:timers/promises"
+import { and, asc, db, eq, isNull, lt, ne, schema, sql } from "@repo/db"
+import type { Computer, ComputerScreen } from "@repo/db/schema"
+import { env } from "@repo/env/server"
+import { logger } from "../logger"
+import {
+  addOrgoScreen,
+  createOrgoComputer,
+  deleteOrgoComputer,
+  findOrgoComputer,
+  getOrgoComputer,
+  isGone,
+  isNotRunning,
+  ORGO_COMMAND_MAX_SEC,
+  orgoConfigured,
+  runOrgoCommand,
+  startOrgoComputer,
+  stopOrgoComputer,
+} from "./orgo"
+import {
+  BOOT_DISPLAY,
+  CHROME_COMMAND,
+  CHROME_DEVTOOLS_PORT,
+  COMPUTER_SETUP_COMMAND,
+  COMPUTER_SETUP_VERSION,
+  COMPUTER_TRIM_COMMAND,
+  COMPUTER_UP_COMMAND,
+  cuaCallCommand,
+  newTabCommand,
+} from "./setup"
+
+// An agent's own computer (reference/agent-computer.md, LOR-175): one Orgo
+// machine per agent, kept in the `computer` table. A tool call starts it,
+// never a turn; it stops LOR_AGENT_COMPUTER_IDLE_MINUTES after its last use
+// with its disk kept (files, installed apps, browser logins), and the next
+// call boots it again in 30 to 60 seconds. Several of the agent's
+// conversations use it at once: each gets a tab in the one Chrome, and a
+// screen of its own for desktop apps.
+
+export function agentComputerAvailable(): boolean {
+  return orgoConfigured()
+}
+
+// What the agent is told when a call can't reach a computer.
+export class AgentComputerUnavailableError extends Error {
+  constructor() {
+    super("No computer provider is configured (ORGO_API_KEY)")
+    this.name = "AgentComputerUnavailableError"
+  }
+}
+
+// Every screen is taken by another of the agent's conversations.
+export class AgentComputerBusyError extends Error {
+  constructor() {
+    super("Every screen of the computer is in use")
+    this.name = "AgentComputerBusyError"
+  }
+}
+
+export type AgentComputerOwner = { agentId: string; workspaceId: string }
+
+// "first": just created, nothing on it. "restarted": booted from its disk,
+// so files, installs and logins are there and open apps are not.
+export type ComputerStart = "first" | "restarted" | null
+
+const BOOT_SCREEN: ComputerScreen = {
+  id: "default",
+  display: BOOT_DISPLAY,
+  conversationId: null,
+  usedAt: null,
+}
+// Orgo's limit for a Linux computer, the boot screen included.
+const MAX_SCREENS = 4
+
+const idleMs = () => env.LOR_AGENT_COMPUTER_IDLE_MINUTES * 60_000
+
+// Starting, stopping and screen claims for one computer happen one at a time.
+// The transaction only holds the lock (and one connection, for as long as a
+// start takes): row writes go through `db` and commit at once, so a failed
+// start never forgets a machine Orgo already made.
+function withComputerLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`computer:${key}`}, 0))`
+    )
+    return fn()
+  })
+}
+
+async function computerOf(agentId: string): Promise<Computer | null> {
+  const [row] = await db
+    .select()
+    .from(schema.computer)
+    .where(eq(schema.computer.agentId, agentId))
+    .limit(1)
+  return row ?? null
+}
+
+async function insertRow(owner: AgentComputerOwner): Promise<Computer> {
+  const [row] = await db
+    .insert(schema.computer)
+    .values({
+      agentId: owner.agentId,
+      workspaceId: owner.workspaceId,
+      memoryGb: env.LOR_AGENT_COMPUTER_MEMORY_GB,
+      screens: [BOOT_SCREEN],
+    })
+    .returning()
+  if (!row) throw new Error("The computer's row was not saved")
+  return row
+}
+
+// Named after the row, so asking Orgo again returns the same machine.
+const machineName = (row: Computer) => `lor-${row.id}`
+
+async function update(
+  id: string,
+  values: Partial<typeof schema.computer.$inferInsert>
+): Promise<Computer> {
+  const [row] = await db
+    .update(schema.computer)
+    .set(values)
+    .where(eq(schema.computer.id, id))
+    .returning()
+  if (!row) throw new Error("The computer's row is gone")
+  return row
+}
+
+const ANSWER_WAIT_MS = 3 * 60_000
+
+// A machine Orgo reports as running is usable once a command answers.
+async function untilAnswers(
+  machineId: string,
+  abortSignal?: AbortSignal
+): Promise<void> {
+  const deadline = Date.now() + ANSWER_WAIT_MS
+  for (;;) {
+    try {
+      const result = await runOrgoCommand(machineId, {
+        command: "true",
+        timeoutSec: 10,
+        ...(abortSignal ? { abortSignal } : {}),
+      })
+      if (result.exitCode === 0) return
+    } catch (err) {
+      if (!isNotRunning(err) || Date.now() > deadline) throw err
+    }
+    if (Date.now() > deadline) {
+      throw new Error("The computer did not answer after its start")
+    }
+    await sleep(2_000, undefined, { signal: abortSignal })
+  }
+}
+
+async function runOrThrow(
+  machineId: string,
+  command: string,
+  what: string,
+  abortSignal?: AbortSignal
+): Promise<void> {
+  const result = await runOrgoCommand(machineId, {
+    command,
+    timeoutSec: ORGO_COMMAND_MAX_SEC,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  if (result.exitCode !== 0) {
+    throw new Error(`${what} failed: ${result.output.slice(-600)}`)
+  }
+}
+
+type Opened = { computer: Computer; machineId: string; started: ComputerStart }
+
+// The agent's computer, running: created on the agent's first use, booted
+// when it had stopped. `verify`: a call just found the machine not running
+// although its row says so (stopped from Orgo's side, or by the idle sweep
+// at that moment), so Orgo is asked.
+async function openAgentComputer(
+  owner: AgentComputerOwner,
+  options: { verify?: boolean; abortSignal?: AbortSignal } = {}
+): Promise<Opened> {
+  if (!agentComputerAvailable()) throw new AgentComputerUnavailableError()
+  const { abortSignal } = options
+  if (!options.verify) {
+    const [row] = await db
+      .update(schema.computer)
+      .set({ lastUsedAt: new Date() })
+      .where(
+        and(
+          eq(schema.computer.agentId, owner.agentId),
+          eq(schema.computer.status, "running"),
+          eq(schema.computer.setupVersion, COMPUTER_SETUP_VERSION)
+        )
+      )
+      .returning()
+    if (row?.providerComputerId) {
+      return {
+        computer: row,
+        machineId: row.providerComputerId,
+        started: null,
+      }
+    }
+  }
+  return withComputerLock(owner.agentId, async () => {
+    let row = (await computerOf(owner.agentId)) ?? (await insertRow(owner))
+    let started: ComputerStart = null
+    let machineId = row.providerComputerId
+    if (machineId) {
+      // A lost race is already running; anything else asks Orgo, whose
+      // answer also covers a start or stop that a crash cut short.
+      const actual =
+        row.status === "running" &&
+        row.setupVersion === COMPUTER_SETUP_VERSION &&
+        !options.verify
+          ? "running"
+          : await getOrgoComputer(machineId).then(
+              (machine) => machine.status,
+              (err: unknown) => {
+                if (isGone(err)) return "gone"
+                throw err
+              }
+            )
+      if (actual === "gone") {
+        // Deleted on Orgo's side (by hand, or after its credit ran out).
+        // Orgo never gives a deleted computer's name out again, so the new
+        // machine gets a new row.
+        logger.warn(
+          { agentId: owner.agentId, computerId: row.id },
+          "Agent computer: its machine is gone, making a new one"
+        )
+        await db.delete(schema.computer).where(eq(schema.computer.id, row.id))
+        row = await insertRow(owner)
+        machineId = null
+      } else if (actual !== "running") {
+        // Marked first: when the rest fails, the sweep still stops a machine
+        // this started.
+        row = await update(row.id, {
+          status: "starting",
+          lastUsedAt: new Date(),
+        })
+        await startOrgoComputer(machineId, abortSignal)
+        started = "restarted"
+      }
+    }
+    if (!machineId) {
+      const machine = await createOrgoComputer({
+        name: machineName(row),
+        memoryGb: row.memoryGb,
+      })
+      machineId = machine.id
+      row = await update(row.id, { providerComputerId: machineId })
+      started = "first"
+    }
+    // Its setup never finished: still new to the agent.
+    if (row.setupVersion === 0) started = "first"
+    await untilAnswers(machineId, abortSignal)
+    if (row.setupVersion !== COMPUTER_SETUP_VERSION) {
+      await runOrThrow(
+        machineId,
+        COMPUTER_SETUP_COMMAND,
+        "Setting up the computer",
+        abortSignal
+      )
+    }
+    // Nothing starts by itself after a boot; a no-op when all of it is up.
+    await runOrThrow(
+      machineId,
+      COMPUTER_UP_COMMAND,
+      "Starting the computer's drivers",
+      abortSignal
+    )
+    const now = new Date()
+    row = await update(row.id, {
+      status: "running",
+      setupVersion: COMPUTER_SETUP_VERSION,
+      lastUsedAt: now,
+      ...(started
+        ? {
+            startedAt: now,
+            stoppedAt: null,
+            // A boot closed every app, so no conversation holds a screen.
+            screens: row.screens.map((screen) => ({
+              ...screen,
+              conversationId: null,
+              usedAt: null,
+            })),
+          }
+        : {}),
+    })
+    if (started) {
+      logger.info(
+        { agentId: owner.agentId, computerId: row.id, started },
+        "Agent computer: started"
+      )
+    }
+    return { computer: row, machineId, started }
+  })
+}
+
+// Runs `fn` on the running computer, once more after a boot when the machine
+// turned out not to be running.
+async function onComputer<T>(
+  owner: AgentComputerOwner,
+  abortSignal: AbortSignal | undefined,
+  fn: (opened: Opened) => Promise<T>
+): Promise<T> {
+  const first = await openAgentComputer(owner, {
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  try {
+    return await fn(first)
+  } catch (err) {
+    if (!(isNotRunning(err) || isGone(err)) || abortSignal?.aborted) throw err
+    const again = await openAgentComputer(owner, {
+      verify: true,
+      ...(abortSignal ? { abortSignal } : {}),
+    })
+    return fn({ ...again, started: again.started ?? first.started })
+  }
+}
+
+// The screen a conversation's desktop apps are on: the one it already has,
+// else a free one, a new one, or one another conversation left idle. Chrome
+// needs none (see callComputerDriver).
+async function claimScreen(
+  opened: Opened,
+  owner: AgentComputerOwner,
+  conversationId: string
+): Promise<{ screen: ComputerScreen; inherited: boolean }> {
+  // Its own screen, used a moment ago: no lock and no write for each click.
+  const held = opened.computer.screens.find(
+    (s) => s.conversationId === conversationId
+  )
+  if (held?.usedAt && Date.parse(held.usedAt) > Date.now() - 60_000) {
+    return { screen: held, inherited: false }
+  }
+  return withComputerLock(owner.agentId, async () => {
+    const row = (await computerOf(owner.agentId)) ?? opened.computer
+    const usedAt = new Date().toISOString()
+    const save = async (screens: ComputerScreen[]) => {
+      await update(row.id, { screens })
+    }
+    const claim = async (target: ComputerScreen) => {
+      const screen = { ...target, conversationId, usedAt }
+      await save(row.screens.map((s) => (s.id === target.id ? screen : s)))
+      return screen
+    }
+    const mine = row.screens.find((s) => s.conversationId === conversationId)
+    if (mine) return { screen: await claim(mine), inherited: false }
+    const free = row.screens.find((s) => s.conversationId === null)
+    if (free) return { screen: await claim(free), inherited: false }
+    if (row.screens.length < MAX_SCREENS) {
+      const added = await addOrgoScreen(opened.machineId)
+      const screen = { ...added, conversationId, usedAt }
+      await save([...row.screens, screen])
+      // Its driver.
+      await runOrThrow(
+        opened.machineId,
+        COMPUTER_UP_COMMAND,
+        "Starting the new screen's driver"
+      )
+      return { screen, inherited: false }
+    }
+    const idleBefore = new Date(Date.now() - idleMs()).toISOString()
+    const idle = row.screens
+      .filter((s) => (s.usedAt ?? "") < idleBefore)
+      .sort((a, b) => (a.usedAt ?? "").localeCompare(b.usedAt ?? ""))[0]
+    if (!idle) throw new AgentComputerBusyError()
+    return { screen: await claim(idle), inherited: true }
+  })
+}
+
+// The end of a long output is what says how a command went.
+const OUTPUT_MAX_CHARS = 30_000
+
+function clip(text: string): string {
+  return text.length <= OUTPUT_MAX_CHARS
+    ? text
+    : `[the first ${text.length - OUTPUT_MAX_CHARS} characters are cut]\n${text.slice(-OUTPUT_MAX_CHARS)}`
+}
+
+export const AGENT_COMPUTER_DEFAULT_TIMEOUT_SEC = 120
+export const AGENT_COMPUTER_MAX_TIMEOUT_SEC = ORGO_COMMAND_MAX_SEC
+
+export type ComputerCommandResult = {
+  exitCode: number
+  output: string
+  timedOut: boolean
+  started: ComputerStart
+}
+
+// One shell command, as root in /root, for use_computer.
+export async function runOnAgentComputer(
+  owner: AgentComputerOwner,
+  input: {
+    command: string
+    timeoutSec: number
+    conversationId: string
+    abortSignal?: AbortSignal
+  }
+): Promise<ComputerCommandResult> {
+  return onComputer(owner, input.abortSignal, async (opened) => {
+    // On the conversation's own screen when it has one, so a program it
+    // starts from the shell shows up where its other apps are.
+    const screen = opened.computer.screens.find(
+      (s) => s.conversationId === input.conversationId
+    )
+    const result = await runOrgoCommand(opened.machineId, {
+      command: `cd /root\n${input.command}`,
+      timeoutSec: input.timeoutSec,
+      ...(screen ? { screen: screen.id } : {}),
+      ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
+    })
+    return {
+      exitCode: result.exitCode,
+      output: clip(result.output),
+      // Orgo reports a killed command as -1 and nothing else.
+      timedOut: result.exitCode === -1,
+      started: opened.started,
+    }
+  })
+}
+
+// Management tools of the driver an agent has no use for.
+const DRIVER_TOOLS_REFUSED = new Set([
+  "check_for_update",
+  "set_config",
+  "install_extension",
+  "install_ffmpeg",
+  "start_recording",
+  "stop_recording",
+  "replay_trajectory",
+  "end_session",
+])
+const DRIVER_TOOL_NAME = /^[a-z][a-z0-9_]{1,63}$/
+const DRIVER_CALL_TIMEOUT_SEC = 120
+
+// Chrome is one window on the boot screen whichever conversation uses it, so
+// its tools go to that screen's driver.
+const isBrowserTool = (tool: string) =>
+  tool.startsWith("browser_") || tool === "get_browser_state" || tool === "page"
+
+// A second launch of Chrome opens a second window, which the driver's
+// browser tools can't attach to, and one on a conversation's own screen
+// would be out of the other conversations' reach: tabs come from open_tab.
+const launchesChrome = (tool: string, args: Record<string, unknown>) =>
+  tool === "launch_app" && /chrom(e|ium)/i.test(JSON.stringify(args))
+
+// newTabCommand's exit code.
+const CHROME_NOT_RUNNING = 7
+
+export type ComputerDriverResult = {
+  // The driver's answer without its images, or its text when it gave none.
+  result: unknown
+  images: { bytes: Buffer; mediaType: string }[]
+  started: ComputerStart
+  // The conversation's screen was another conversation's until it went idle.
+  inheritedScreen: boolean
+}
+
+const IMAGE_KEY = /(_b64|base64|image|screenshot)$/i
+
+// Screenshots come inline as base64, megabytes of it: they are taken out of
+// the answer the model reads as text.
+function takeImages(value: unknown, images: ComputerDriverResult["images"]) {
+  if (typeof value !== "object" || value === null) return value
+  if (Array.isArray(value)) {
+    return value.map((item): unknown => takeImages(item, images))
+  }
+  const record = value as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(record)) {
+    if (
+      typeof item === "string" &&
+      item.length > 1_000 &&
+      IMAGE_KEY.test(key)
+    ) {
+      const mediaType = record.screenshot_mime_type
+      images.push({
+        bytes: Buffer.from(item, "base64"),
+        mediaType: typeof mediaType === "string" ? mediaType : "image/png",
+      })
+      out[key] = "(shown as an image)"
+    } else out[key] = takeImages(item, images)
+  }
+  return out
+}
+
+const sessionOf = (conversationId: string) => `c-${conversationId.slice(0, 8)}`
+
+// One call to the driver of one screen. Its answer is JSON; plain text is a
+// failure to reach it.
+async function driverCall(
+  machineId: string,
+  call: {
+    display: number
+    tool: string
+    args: Record<string, unknown>
+    conversationId: string
+    abortSignal?: AbortSignal
+  }
+): Promise<{ json: unknown } | { text: string }> {
+  const command = cuaCallCommand(call.display, call.tool, {
+    ...call.args,
+    // The driver session is the conversation: its snapshots, element refs
+    // and browser tab ids are its own.
+    session: sessionOf(call.conversationId),
+  })
+  const run = () =>
+    runOrgoCommand(machineId, {
+      command,
+      timeoutSec: DRIVER_CALL_TIMEOUT_SEC,
+      ...(call.abortSignal ? { abortSignal: call.abortSignal } : {}),
+    })
+  let answer = await run()
+  if (answer.exitCode !== 0 && /daemon is not running/i.test(answer.output)) {
+    // A driver that died since the start.
+    await runOrThrow(
+      machineId,
+      COMPUTER_UP_COMMAND,
+      "Starting the computer's drivers",
+      call.abortSignal
+    )
+    answer = await run()
+  }
+  try {
+    return { json: JSON.parse(answer.output) }
+  } catch {
+    return { text: clip(answer.output.trim()) }
+  }
+}
+
+// One Cua driver call (cua-driver's tools, as its MCP server gives them).
+// `on`: "browser" for the shared Chrome's screen, "desktop" for the
+// conversation's own.
+export async function callComputerDriver(
+  owner: AgentComputerOwner,
+  input: {
+    tool: string
+    args: Record<string, unknown>
+    on: "browser" | "desktop" | undefined
+    conversationId: string
+    abortSignal?: AbortSignal
+  }
+): Promise<ComputerDriverResult> {
+  if (
+    !DRIVER_TOOL_NAME.test(input.tool) ||
+    DRIVER_TOOLS_REFUSED.has(input.tool)
+  ) {
+    throw new Error(`"${input.tool}" is not a tool you can call here`)
+  }
+  if (launchesChrome(input.tool, input.args)) {
+    throw new Error(
+      'Chrome is opened with tool "open_tab" and args {"url": "https://…"}, not launch_app: your conversations share its one window'
+    )
+  }
+  const on = input.on ?? (isBrowserTool(input.tool) ? "browser" : "desktop")
+  return onComputer(owner, input.abortSignal, async (opened) => {
+    const claimed =
+      on === "desktop"
+        ? await claimScreen(opened, owner, input.conversationId)
+        : null
+    const answer = await driverCall(opened.machineId, {
+      display: claimed?.screen.display ?? BOOT_DISPLAY,
+      tool: input.tool,
+      // The driver adds a picture to every window read; the text tree is
+      // what an agent reads first, and a picture costs it far more.
+      args:
+        input.tool === "get_window_state"
+          ? { include_screenshot: false, ...input.args }
+          : input.args,
+      conversationId: input.conversationId,
+      ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
+    })
+    const images: ComputerDriverResult["images"] = []
+    return {
+      result: "json" in answer ? takeImages(answer.json, images) : answer.text,
+      images,
+      started: opened.started,
+      inheritedScreen: claimed?.inherited ?? false,
+    }
+  })
+}
+
+type BrowserBinding = {
+  status?: string
+  target_id?: string
+  tabs?: { tab_id: string; title?: string; url?: string }[]
+  next_call?: { tool?: string; arguments?: Record<string, unknown> }
+}
+
+export type ComputerBrowserTab = {
+  targetId: string
+  tabId: string
+  pid: number
+  windowId: number
+  tabs: { tabId: string; title: string; url: string; yours: boolean }[]
+  started: ComputerStart
+}
+
+const TAB_WAIT_MS = 30_000
+// What a new tab opens at before it goes to its page: an address no other tab
+// has, served by Chrome itself. The driver gives a tab a new id every time
+// it lists them, so "the tab that was not there before" can't be told by id.
+const TAB_MARKER = `http://127.0.0.1:${CHROME_DEVTOOLS_PORT}/json/version?lor-tab=`
+
+// A new tab at `url` in the one Chrome (started when it is not running), with
+// the driver's browser tools attached for this conversation: the five or six
+// driver calls every conversation would otherwise spend first.
+export async function openComputerBrowserTab(
+  owner: AgentComputerOwner,
+  input: { url: string; conversationId: string; abortSignal?: AbortSignal }
+): Promise<ComputerBrowserTab> {
+  return onComputer(owner, input.abortSignal, async (opened) => {
+    const signal = input.abortSignal ? { abortSignal: input.abortSignal } : {}
+    const call = async (tool: string, args: Record<string, unknown>) => {
+      const answer = await driverCall(opened.machineId, {
+        display: BOOT_DISPLAY,
+        tool,
+        args,
+        conversationId: input.conversationId,
+        ...signal,
+      })
+      if ("text" in answer) throw new Error(answer.text.slice(0, 400))
+      return answer.json
+    }
+    const marker = `${TAB_MARKER}${randomUUID()}`
+    // Chrome's window with the new tab, attached for this conversation. A
+    // window is only approved again (browser_prepare) when none is attached:
+    // approving cancels the tab handles the conversation already holds.
+    const find = async () => {
+      const listed = (await call("list_windows", {})) as {
+        windows?: { app_name?: string; pid: number; window_id: number }[]
+      }
+      const windows = (listed.windows ?? []).filter((w) =>
+        /chrome/i.test(w.app_name ?? "")
+      )
+      const bind = async (window: { pid: number; window_id: number }) =>
+        (await call("get_browser_state", {
+          pid: window.pid,
+          window_id: window.window_id,
+        })) as BrowserBinding
+      let bindings = await Promise.all(windows.map(bind))
+      const [main] = windows
+      if (main && bindings.every((b) => b.status !== "ok")) {
+        const suggested = bindings.find(
+          (b) => b.next_call?.tool === "browser_prepare"
+        )?.next_call?.arguments
+        await call(
+          "browser_prepare",
+          suggested ?? {
+            pid: main.pid,
+            window_id: main.window_id,
+            strategy: { kind: "existing_profile" },
+          }
+        )
+        bindings = await Promise.all(windows.map(bind))
+      }
+      for (const [index, bound] of bindings.entries()) {
+        const window = windows[index]
+        const tab = bound.tabs?.find((t) => t.url === marker)
+        if (window && bound.status === "ok" && bound.target_id && tab) {
+          return { window, bound, targetId: bound.target_id, tab }
+        }
+      }
+      return null
+    }
+    // One at a time: two conversations starting Chrome at the same moment
+    // would open two windows.
+    const found = await withComputerLock(owner.agentId, async () => {
+      const opening = await runOrgoCommand(opened.machineId, {
+        command: newTabCommand(marker),
+        timeoutSec: 30,
+        ...signal,
+      })
+      if (opening.exitCode === CHROME_NOT_RUNNING) {
+        await call("launch_app", {
+          launch_path: CHROME_COMMAND,
+          additional_arguments: [marker],
+        })
+      } else if (opening.exitCode !== 0) {
+        throw new Error(
+          `Chrome did not open a tab: ${opening.output.slice(-300)}`
+        )
+      }
+      const deadline = Date.now() + TAB_WAIT_MS
+      for (;;) {
+        const tab = await find()
+        if (tab) return tab
+        if (Date.now() > deadline) {
+          throw new Error("Chrome did not open the tab in time")
+        }
+        await sleep(1_000, undefined, { signal: input.abortSignal })
+      }
+    })
+    const navigated = (await call("browser_navigate", {
+      target_id: found.targetId,
+      tab_id: found.tab.tab_id,
+      url: input.url,
+    })) as { status?: string }
+    if (navigated.status !== "ok") {
+      throw new Error(
+        `The tab could not go to the page: ${JSON.stringify(navigated).slice(0, 300)}`
+      )
+    }
+    return {
+      targetId: found.targetId,
+      tabId: found.tab.tab_id,
+      pid: found.window.pid,
+      windowId: found.window.window_id,
+      tabs: (found.bound.tabs ?? []).map((tab) =>
+        tab.tab_id === found.tab.tab_id
+          ? { tabId: tab.tab_id, title: "", url: input.url, yours: true }
+          : {
+              tabId: tab.tab_id,
+              title: tab.title ?? "",
+              url: tab.url ?? "",
+              yours: false,
+            }
+      ),
+      started: opened.started,
+    }
+  })
+}
+
+// The driver's own catalog and per-tool help, as plain text.
+export async function describeComputerDriver(
+  owner: AgentComputerOwner,
+  tool: string | undefined,
+  abortSignal?: AbortSignal
+): Promise<string> {
+  if (tool !== undefined && !DRIVER_TOOL_NAME.test(tool)) {
+    throw new Error(`"${tool}" is not a tool name`)
+  }
+  return onComputer(owner, abortSignal, async (opened) => {
+    const result = await runOrgoCommand(opened.machineId, {
+      command: tool ? `cua-driver describe ${tool}` : "cua-driver list-tools",
+      timeoutSec: 30,
+      ...(abortSignal ? { abortSignal } : {}),
+    })
+    return clip(result.output.trim())
+  })
+}
+
+async function stopIfIdle(id: string, key: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    // A use holds the lock while it starts the machine: skip, not wait.
+    const locked = await tx.execute<{ locked: boolean }>(
+      sql`select pg_try_advisory_xact_lock(hashtextextended(${`computer:${key}`}, 0)) as locked`
+    )
+    if (!locked[0]?.locked) return
+    // Claimed in one statement: a use that came in since the sweep's read
+    // keeps its computer, and one that comes in now waits on the lock, then
+    // starts it again. A crash from here on leaves the row "stopping", which
+    // the next sweep picks up, so no billed machine goes untracked.
+    const [row] = await db
+      .update(schema.computer)
+      .set({ status: "stopping" })
+      .where(
+        and(
+          eq(schema.computer.id, id),
+          ne(schema.computer.status, "stopped"),
+          lt(schema.computer.lastUsedAt, new Date(Date.now() - idleMs()))
+        )
+      )
+      .returning()
+    if (!row) return
+    // A create that never saved its machine's id.
+    const machineId =
+      row.providerComputerId ?? (await findOrgoComputer(machineName(row)))?.id
+    if (machineId) {
+      await runOrgoCommand(machineId, {
+        command: COMPUTER_TRIM_COMMAND,
+        timeoutSec: 60,
+      }).catch((err: unknown) => {
+        // Not running after all, or a slow trim: stop it anyway.
+        logger.warn({ err, computerId: id }, "Agent computer: trim failed")
+      })
+      await stopOrgoComputer(machineId)
+    }
+    await update(id, {
+      status: "stopped",
+      stoppedAt: new Date(),
+      ...(machineId ? { providerComputerId: machineId } : {}),
+    })
+    logger.info({ computerId: id }, "Agent computer: stopped after idle")
+  })
+}
+
+async function deleteOrphan(row: Computer): Promise<void> {
+  if (row.providerComputerId) {
+    try {
+      await deleteOrgoComputer(row.providerComputerId)
+    } catch (err) {
+      if (!isGone(err)) throw err
+    }
+  }
+  await db.delete(schema.computer).where(eq(schema.computer.id, row.id))
+  logger.info({ computerId: row.id }, "Agent computer: deleted with its agent")
+}
+
+let sweeping = false
+
+// The worker's minute sweep: stops computers idle past the limit, and deletes
+// the machine of a deleted agent with the logins on it. A stop takes 30 to
+// 110 seconds, so they run one after another in the background: the caller's
+// queue is not held up, and one connection at a time holds a lock.
+export async function sweepAgentComputers(): Promise<void> {
+  if (!agentComputerAvailable() || sweeping) return
+  const [idle, orphans] = await Promise.all([
+    db
+      .select({
+        id: schema.computer.id,
+        agentId: schema.computer.agentId,
+      })
+      .from(schema.computer)
+      .where(
+        and(
+          // Also a start or a stop that failed halfway.
+          ne(schema.computer.status, "stopped"),
+          lt(schema.computer.lastUsedAt, new Date(Date.now() - idleMs()))
+        )
+      )
+      .orderBy(asc(schema.computer.lastUsedAt)),
+    db.select().from(schema.computer).where(isNull(schema.computer.agentId)),
+  ])
+  if (idle.length === 0 && orphans.length === 0) return
+  sweeping = true
+  void (async () => {
+    for (const row of orphans) {
+      await deleteOrphan(row).catch((err: unknown) =>
+        logger.error(
+          { err, computerId: row.id },
+          "Agent computer: delete failed"
+        )
+      )
+    }
+    for (const row of idle) {
+      await stopIfIdle(row.id, row.agentId ?? row.id).catch((err: unknown) =>
+        logger.error({ err, computerId: row.id }, "Agent computer: stop failed")
+      )
+    }
+  })().finally(() => {
+    sweeping = false
+  })
+}

@@ -1,19 +1,20 @@
 # The agent's computer, and which provider runs what
 
-> Status: planned, not started. Decided with Jacob on 2026-11-24 after two
-> days of provider research. Vendor facts were checked on the vendors' own
-> pages on 2026-11-23 and 2026-11-24 unless a line says otherwise; check them
-> again at the spike, because this market moves fast. Nothing here was tested
-> live. It is the design behind "Next" item 1 in `always-on-agents.md` §13
-> (decisions 25, 29, 36 and 43). Updated 2026-11-27 with "A Mac for code
-> sessions" (Mac vendor facts checked 2026-11-26 and 2026-11-27).
+> Status: the agent's computer is being built on Orgo (LOR-175). Slice 1,
+> the computer as a tool, was built on 2026-12-03 and run end to end against a
+> local database; it is not deployed and needs `db:push`. The rest of this
+> doc is the 2026-11-24 provider research and is still planned: vendor facts
+> were checked on the vendors' own pages on 2026-11-23 and 2026-11-24 unless a
+> line says otherwise. It is the design behind "Next" item 1 in
+> `always-on-agents.md` §13 (decisions 25, 29, 36 and 43). "A Mac for code
+> sessions" was added 2026-11-27.
 
 ## What was decided (Jacob, 2026-11-24)
 
 | What | Default | Fallback | Status |
 |---|---|---|---|
-| Coding sessions (Claude Code, Codex) | Boat | Blaxel | Blaxel is still first today. The move is in `boat-fallback.md`, "Direction" |
-| The agent's computer | Picked by a spike on both | The other one | To build |
+| Coding sessions (Claude Code, Codex) | Blaxel | Boat, for overflow | Boat as the default was shelved on 2026-12-03 until it passes a two-week trial (LOR-199) |
+| The agent's computer | Orgo, by the hour | None: one provider | Decided 2026-12-03 after a trial. Slice 1 built. See below |
 | iOS and Android testing | Expo Simulators, on the team's own Expo account | – | Nothing to build |
 | A Mac for code sessions | NoMac, a Mac attached to the session | Namespace | Asked for 2026-11-27. Provider recommended, not confirmed; nothing built. See below |
 | A shared channel drive | Blaxel Agent Drive | – | Wait: private preview, one region |
@@ -33,49 +34,148 @@ size and funding were not verified.
 
 ## The agent's computer
 
-What exists today is a browser on a screen, not a desktop
-(`packages/lor/sandbox-image/browser/lor-browser-start`): Xvfb and openbox,
-one Chromium stretched to fill the screen, the Selkies live view with its
-watcher and controller roles, and `lor-browser`, which drives Chromium over
-CDP and sees nothing else on the screen.
+Decided with Jacob between 2026-12-01 and 2026-12-03, after trials on Blaxel
+and Orgo. It replaces the 2026-11-24 design (its own desktop image on Blaxel
+or Boat), which was never built.
 
-Design:
+### Decisions
 
-- **One computer per channel agent.** A tool starts it, never a turn
-  (decision 29). The agent's loop stays in the worker; the computer is only
-  its hands. Code still goes to sessions.
-- **Its own image,** not the coding image, which came out at 3,549 MiB
-  against the 3,000 MiB Blaxel says is known to boot. It needs a light
-  desktop shell (a launcher, a file manager, a terminal), Chromium as a
-  normal window beside other windows, and control of the whole screen for
-  the agent (screenshots, mouse, keyboard). It reuses the display, the live
-  view and take-over. Built for both providers, like the coding image
-  (Dockerfile and `boat/setup.sh`).
-- **Designed for files-only persistence.** The home folder and the browser
-  profile live on durable storage that outlives the machine (a Blaxel
-  volume; on Boat the kept disk plus a saved snapshot). Standby that keeps
-  memory is a speed-up, never the only copy. This is what lets Boat, or a
-  person's own computer, run it later with no redesign.
-- **An install log** the agent appends to, so system packages can be
-  replayed onto a new machine. Blaxel's named snapshots would do this
-  better, but its docs call them a private preview, "not recommended for
-  production use".
-- **A spend cap per channel.** These agents wake themselves.
+- **The computer is a tool call.** A tool starts it, never a turn (decision
+  29). It is off until the agent needs it, stops 15 minutes after its last
+  use (`LOR_AGENT_COMPUTER_IDLE_MINUTES`) and boots again on the next call.
+  Losing memory on a stop is accepted: files, installed apps and browser
+  logins are on its disk; open apps and running commands are not.
+- **Orgo (orgo.ai), billed by the hour, in the US.** An 8 GB computer costs
+  $0.055 an hour running and about $2 a month stopped, with no plan fee and
+  no charge per start. E2B and Daytona stop at 8 GB, Blaxel keeps installed
+  apps in memory, Boat runs only in Europe.
+- **One provider, no fallback in the code.** What keeps it movable is the
+  Cua driver (the same on any Linux, macOS or Windows machine, so a person's
+  own computer can be added behind the same tools) and, later, a nightly
+  backup of the home folder.
+- **The Cua driver drives everything on screen,** websites included; there
+  is no `lor-browser` on the computer.
+- **A computer is its own row** (`computer`), which one agent points to, so
+  a computer can be handed to another agent later. Two agents never share
+  one: they would share every login. A new computer starts empty.
+- **Several conversations at once.** The agent's conversations share the one
+  Chrome (one login profile is one Chrome window) with a tab each, and each
+  gets a screen of its own for desktop apps. Orgo allows four screens, so a
+  fifth conversation using desktop apps is told the computer is busy.
+- **Off by default.** The Computer group in the agent's tool profile turns
+  it on; it is the one opt-in group (`OPT_IN_BUILTIN_TOOL_GROUPS`).
+- **Metering:** 10 credits an hour for 8 GB, like a chat sandbox. Not built.
 
-The spike, on Blaxel and on Boat, before any build:
+### Slice 1, as built (2026-12-03)
 
-1. Create one computer and sign in to a site.
-2. Delete the machine, bring it back on the same storage, and check it is
-   still signed in.
-3. Measure a wake, and a month's cost at about 2 active hours a day.
+- **The record:** `computer` (`packages/db/src/schemas/computers.ts`): the
+  agent, Orgo's id for the machine, `status`, `setup_version`, the screens
+  and which conversation holds each, and `last_used_at`. Its foreign keys
+  set null instead of cascading, so the row outlives a deleted agent until
+  the machine it names is deleted too.
+- **Orgo client:** `packages/lor/src/computer/orgo.ts`, plain REST with
+  `ORGO_API_KEY`. Computers live in the Orgo workspace named by
+  `LOR_ORGO_WORKSPACE`, made on first use.
+- **Lifecycle:** `packages/lor/src/computer/agent-computer.ts`. A use
+  creates the machine on the agent's first call (named `lor-<row id>`, so a
+  retry returns the same one), starts it when stopped, and runs the setup
+  when `setup_version` is behind. Starts, stops, screen claims and tab
+  opening hold a Postgres advisory lock per agent. A call that finds the
+  machine not running asks Orgo and starts it once. A machine deleted on
+  Orgo's side gets a new row: Orgo refuses a deleted computer's name for
+  good (410 `HOURLY_COMPUTER_DELETED`).
+- **What is put on it:** `packages/lor/src/computer/setup.ts`: the Cua
+  driver (pinned), `at-spi2-core`, and three scripts. `lor-computer-up`
+  starts the accessibility bus and one driver per screen after every boot,
+  since Orgo's image has no systemd. `lor-chrome` is the one Chrome, with
+  the flags that keep background tabs at full speed; while it runs, another
+  launch only adds a tab, and its tabs are not restored after a stop. A
+  prebuilt Orgo image would save this setup (15 to 20 seconds) but needs
+  Orgo's $399 plan.
+- **Tools:** `packages/lor/src/agent-computer-tool.ts`. `use_computer` runs
+  a shell command (as root, up to 300 seconds, Orgo's limit).
+  `computer_action` passes one call to the Cua driver with the conversation
+  as the driver session. `open_tab` opens a tab for the conversation and
+  attaches the driver's browser tools in one call: the tab is created at a
+  unique local address, found by it, then sent to the page, because the
+  driver gives tabs new ids on every listing. Launching Chrome through the
+  driver is refused: a second window is one its browser tools can't attach
+  to. Screenshots reach the
+  model as JPEGs in the step after the call and are saved as a note
+  (`agent-history.ts`).
+- **The sweep:** `sweepAgentComputers`, every minute in the worker's
+  maintenance queue. It trims the disk and stops computers idle past the
+  limit, and deletes the machine of a deleted agent. A row is marked
+  `starting` before a start and `stopping` before a stop, and the sweep
+  reads every row that is not `stopped`, so a start or stop that failed
+  halfway is stopped at the next idle limit instead of running unseen.
 
-If neither holds, try Daytona before building the desktop image: it has a
-desktop and a screen-control API built in, the same compute price as Blaxel
-and no plan fee. How it keeps state across sleep was not confirmed.
+Checked on a local stack (Postgres and Redis in Docker, real Orgo): an agent
+with the Computer group on ran a shell command (its computer was created and
+set up in 13 and 17 seconds on two runs); the idle sweep stopped the
+computer and the next call started it again in about 35 seconds with its
+files and installs; two chats asked at the same moment each got a tab of
+their own and one used a text editor on its screen; and a computer whose
+agent was removed was deleted on Orgo within a minute.
 
-Open: location. Boat runs only in Germany, Finland and France, so a browser
-acting for a US team gets pages in the wrong language and sign-ins flagged
-as unfamiliar. If Boat adds a US region it wins both rows above.
+### Measured on Orgo (2026-12-03, 8 GB, US)
+
+| Disk in use | Stop | Start until a command answers |
+|---|---|---|
+| New computer | n/a | about 5 s |
+| 2.7 GB | 30 to 32 s | 32 to 34 s (the same after 0, 6, 15 and 52 minutes stopped) |
+| 13 GB of ordinary program files | 105 s | 50 to 52 s |
+| 13 GB with 10 GB of random data | 79 s | 66 s |
+
+- Every stop saves the whole used disk and every start fetches it. Deleted
+  files still count until the disk is trimmed, which the sweep does before
+  each stop.
+- A stop keeps files, apt installs, Chrome's cookies and added screens.
+- Two callers typing at once on two screens each got exactly their own
+  text; two driver sessions each worked a tab of the same Chrome, one of
+  them hidden.
+- Asking Orgo to create a computer with a name already taken returns the
+  existing one. A command sent to a stopped computer is refused with 400
+  "Desktop instance not available".
+- A GTK4 dialog exposed no accessibility tree, so some apps need a picture
+  and pixel clicks.
+- The Cua driver's browser tools: tab ids are new on every listing (earlier
+  ones stay valid), approving a browser again (`browser_prepare`) cancels a
+  session's earlier handles, and a second Chrome window is refused.
+
+### Limits today
+
+- Everything on an Orgo computer runs as root, and Chrome runs with
+  `--no-sandbox` because of that.
+- There is no way yet for a person to sign in to a site on the agent's
+  computer from Lor: that is the live view in step 2. Until then a person
+  signs in from Orgo's own dashboard.
+- Running time is not metered or charged yet, and nothing checks a
+  workspace's credits before a computer starts.
+- A start, a stop or a first setup holds one database connection for as
+  long as it takes (30 seconds to two minutes).
+- Tabs are never closed by Lor: they go when the computer stops. A person
+  opening a second Chrome window can leave new tabs out of the tools' reach.
+- A machine made by a create that crashed before its id was saved is only
+  found again by its next use or its idle stop.
+- A computer on a pay-as-you-go Orgo account is deleted 7 days after the
+  account's credit runs out, and such an account may make 10 starts and
+  stops a minute. Production needs its own Orgo account with a low-credit
+  alert.
+
+### What is left
+
+1. **The Computer view**, under the agent in the chat's right sidebar (not
+   in its settings): watch it live, take control to sign in, start and stop
+   it. The live view is a VNC connection whose password gives full control,
+   so it has to go through Lor's server. Jacob is sending screenshots.
+2. **Metering and a spend guard:** running time into credits, and the
+   credit check before a start.
+3. **Nightly backup and rebuild:** the home folder and the list of installed
+   apps to Lor's own storage, so a lost computer can be rebuilt.
+4. **Later:** a person's own machine through the Cua driver, a residential
+   IP (Orgo sells the data), a Git repository of the agent's own, sizes
+   above 8 GB (they need an Orgo plan).
 
 ## A Mac for code sessions (2026-11-27)
 

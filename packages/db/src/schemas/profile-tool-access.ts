@@ -13,11 +13,23 @@ export const profileToolSelectionSchema = z.discriminatedUnion("mode", [
 ])
 
 // Lor's own tools that need no connection, grouped like a service.
-export const BUILTIN_TOOL_GROUPS = ["web", "artifacts", "sandbox"] as const
+export const BUILTIN_TOOL_GROUPS = [
+  "web",
+  "artifacts",
+  "sandbox",
+  "computer",
+] as const
 export type BuiltinToolGroup = (typeof BUILTIN_TOOL_GROUPS)[number]
 
+// Off until a profile turns it on, unlike every other source (a missing
+// entry there means all tools): an agent's own computer acts on real sites
+// with the team's logins, and its running time is billed (LOR-175).
+export const OPT_IN_BUILTIN_TOOL_GROUPS: ReadonlySet<BuiltinToolGroup> =
+  new Set(["computer"])
+
 // Every tool source uses the same selection: a missing entry follows the
-// workspace (all available tools, including ones added later).
+// workspace (all available tools, including ones added later), except the
+// opt-in groups above.
 export const profileToolAccessSchema = z
   .object({
     connectors: z

@@ -64,6 +64,7 @@ import {
   type UserModelMessage,
 } from "ai"
 import { z } from "zod"
+import { agentComputerTools } from "./agent-computer-tool"
 import { agentHarnessModel } from "./agent-harness-model"
 import {
   type AgentTurnResult,
@@ -164,6 +165,7 @@ import {
   prepareCodeWorkFolder,
   type RunCodeContext,
 } from "./code-session"
+import { agentComputerAvailable } from "./computer/agent-computer"
 import { CUSTOM_TOOLS_PROMPT_LINE, workspaceCustomTools } from "./custom-tools"
 import { datadogMcpTools, resolveWorkspaceDatadog } from "./datadog"
 import {
@@ -3379,6 +3381,19 @@ async function respondImpl(
         !ctx.code &&
         sandboxBuiltins.some((name) => name === "read" || name === "bash")
     )
+    // The agent's own computer (LOR-175): the Computer group in its tool
+    // profile, off unless a person turned it on.
+    const computerShell = Boolean(
+      ctx.agent &&
+        agentComputerAvailable() &&
+        selectedBuiltinTools.has("use_computer")
+    )
+    const computerScreen = Boolean(
+      ctx.agent &&
+        agentComputerAvailable() &&
+        selectedBuiltinTools.has("computer_action")
+    )
+    const computerEnabled = computerShell || computerScreen
     const reservedConnectorNames = new Set([
       ...CONNECTOR_TOOL_NAMES,
       ...[
@@ -3439,6 +3454,12 @@ async function respondImpl(
             ...(ctx.agent.completeLoop ? agentLoopTools : {}),
             ...(ctx.agent.loops ? agentOwnLoopTools : {}),
             ...(ctx.agent.wakeUps ? agentWakeUpTools : {}),
+            ...(computerShell
+              ? { use_computer: agentComputerTools.use_computer }
+              : {}),
+            ...(computerScreen
+              ? { computer_action: agentComputerTools.computer_action }
+              : {}),
           }
         : {}),
       ...(ctx.loop?.completeLoop ? completeLoopTool : {}),
@@ -3684,6 +3705,24 @@ async function respondImpl(
               ? {
                   wake_up: { wakeUps: ctx.agent.wakeUps },
                   cancel_wake_up: { wakeUps: ctx.agent.wakeUps },
+                }
+              : {}),
+            ...(computerShell
+              ? {
+                  use_computer: {
+                    agentId: ctx.agent.agentId,
+                    workspaceId: ctx.workspaceId,
+                    conversationId: ctx.agent.conversation.id,
+                  },
+                }
+              : {}),
+            ...(computerScreen
+              ? {
+                  computer_action: {
+                    agentId: ctx.agent.agentId,
+                    workspaceId: ctx.workspaceId,
+                    conversationId: ctx.agent.conversation.id,
+                  },
                 }
               : {}),
           }
@@ -4035,7 +4074,7 @@ async function respondImpl(
           model: agentModel,
           languageModel,
           byok: funding?.source === "byok",
-          instructions: `${buildSystemPrompt(connectorPromptLines, ANSWERING)}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceInstructions ? `\n\n${formatInstructionsBlock(workspaceInstructions)}` : ""}\n\n${channelAgentPromptSection(ctx.agent)}\n\n${agentProfileSection(profile)}${journal ? `\n\n${journal}` : ""}${agentLog ? `\n\n${agentLog}` : ""}${rosterText}`,
+          instructions: `${buildSystemPrompt(connectorPromptLines, ANSWERING)}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceInstructions ? `\n\n${formatInstructionsBlock(workspaceInstructions)}` : ""}\n\n${channelAgentPromptSection(ctx.agent, computerEnabled)}\n\n${agentProfileSection(profile)}${journal ? `\n\n${journal}` : ""}${agentLog ? `\n\n${agentLog}` : ""}${rosterText}`,
           tools: agentTools,
           toolsContext,
           approval: agentApproval,
@@ -4082,7 +4121,7 @@ async function respondImpl(
       : null
     const instructions = agentHarness
       ? `${[agentHarness === "claude_code" ? CLAUDE_CODE_PROMPT_HEAD : CODEX_PROMPT_HEAD, ...connectorPromptLines].join("\n")}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceSection}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, agentHarness, codeLinear)}` : ""}`
-      : `${buildSystemPrompt(connectorPromptLines)}\n\n${ANSWER_WRITE_GUIDANCE}${ctx.voice ? "" : `\n\n${MENTION_GUIDANCE}`}${workspaceSection}${(ctx.plan || ctx.threadRootId) && !ctx.agent ? `\n\n${planRulesSection(!!ctx.plan)}` : ""}${ctx.agent ? `\n\n${channelAgentPromptSection(ctx.agent)}` : ""}${ctx.trigger ? `\n\n${triggerSessionPromptSection(ctx.trigger)}` : ""}${ctx.loop ? `\n\n${loopSessionPromptSection(ctx.loop)}` : ""}${ctx.voice ? `\n\n${voicePromptSection()}` : ""}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, "pi", codeLinear)}` : ""}`
+      : `${buildSystemPrompt(connectorPromptLines)}\n\n${ANSWER_WRITE_GUIDANCE}${ctx.voice ? "" : `\n\n${MENTION_GUIDANCE}`}${workspaceSection}${(ctx.plan || ctx.threadRootId) && !ctx.agent ? `\n\n${planRulesSection(!!ctx.plan)}` : ""}${ctx.agent ? `\n\n${channelAgentPromptSection(ctx.agent, computerEnabled)}` : ""}${ctx.trigger ? `\n\n${triggerSessionPromptSection(ctx.trigger)}` : ""}${ctx.loop ? `\n\n${loopSessionPromptSection(ctx.loop)}` : ""}${ctx.voice ? `\n\n${voicePromptSection()}` : ""}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, "pi", codeLinear)}` : ""}`
 
     // The turn's request. A retried attempt sends the saved one again. A run
     // that only finishes a paused turn sends none; its empty request still

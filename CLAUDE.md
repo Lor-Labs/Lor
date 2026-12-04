@@ -359,6 +359,23 @@ Step 3 is built; what is left is
 "What is left" in that doc's §9. The mock of the chat list is
 `/prototype/chats`; `/prototype/agents` is the earlier design.
 
+### An agent's own computer
+
+LOR-175, slice 1 built 2026-12-03, not deployed; decisions, what is built,
+measurements and what is left are in `reference/agent-computer.md`. An agent
+can have one computer of its own: an Orgo machine (orgo.ai, `ORGO_API_KEY`)
+with a desktop, kept in the `computer` table and started by a tool call,
+never a turn. It stops 15 minutes after its last use with its disk kept
+(files, installed apps, browser logins) and boots again on the next call in
+30 to 60 seconds (`packages/lor/src/computer/`). It is off until the Computer
+group is turned on in the agent's tool profile (the one opt-in group) and
+runs through two tools (`packages/lor/src/agent-computer-tool.ts`):
+`use_computer` for shell commands and `computer_action` for websites and
+desktop apps through the Cua driver on the machine. The worker's minute
+sweep stops idle computers and deletes a deleted agent's. It needs
+`db:push`. Not built yet: the live view under the agent in the right sidebar
+(people sign in from Orgo's dashboard until then), metering, and backups.
+
 ### Conventions
 
 - DO NOT make extremely verbose comments for every tiny detail or every line of code changed. this bloats the codebase and makes it harder to read and maintain. THIS IS VERY IMPORTANT.

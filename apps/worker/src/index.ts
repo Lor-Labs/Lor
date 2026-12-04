@@ -3,6 +3,7 @@ import { sweepBetaBilling } from "@repo/billing"
 import { env } from "@repo/env/server"
 import { flushErrorReports } from "@repo/logger"
 import { claimOverdueActWindows } from "@repo/lor/act-runs"
+import { sweepAgentComputers } from "@repo/lor/agent-computer"
 import { shutdownAiObservability } from "@repo/lor/ai-observability"
 import { sweepCheckpointStorage } from "@repo/lor/code-checkpoints"
 import { setRepoCacheStore } from "@repo/lor/github"
@@ -502,6 +503,8 @@ async function bootstrap() {
         await deleteArchivedSessionSandbox(
           job.data as DeleteSessionSandboxJobData
         )
+      } else if (job.name === "sweep-agent-computers") {
+        await sweepAgentComputers()
       } else if (job.name === RELEASE_PARKED_BRIDGE_JOB) {
         await releaseParkedBridge(job.data as ReleaseParkedBridgeJobData)
       } else if (job.name === "audit-voice-sessions") await auditVoiceSessions()
@@ -571,6 +574,11 @@ async function bootstrap() {
     every: LOOP_SWEEP_EVERY_MS,
   })
   await maintenanceQueue.upsertJobScheduler("sweep-agent-inbox", {
+    every: 60_000,
+  })
+  // Stops agents' computers left idle and deletes a deleted agent's
+  // (reference/agent-computer.md).
+  await maintenanceQueue.upsertJobScheduler("sweep-agent-computers", {
     every: 60_000,
   })
   await maintenanceQueue.upsertJobScheduler("sweep-voice-sessions", {
