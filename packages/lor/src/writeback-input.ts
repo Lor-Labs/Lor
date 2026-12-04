@@ -69,7 +69,6 @@ function portableTurn(messages: ModelMessage[]): ModelMessage[] {
   for (const message of messages) {
     if (message.role === "assistant" && typeof message.content !== "string") {
       const parts: Part[] = []
-      const rendered: string[] = []
       for (const part of message.content as Part[]) {
         if (part.type === "text" && typeof part.text === "string") {
           if (part.text) parts.push({ type: "text", text: part.text })
@@ -82,11 +81,9 @@ function portableTurn(messages: ModelMessage[]): ModelMessage[] {
             input: part.input ?? {},
           })
         } else if (part.type === "tool-call" || part.type === "tool-result") {
-          rendered.push(renderPart(part))
+          parts.push({ type: "text", text: renderPart(part) })
         }
       }
-      if (rendered.length)
-        parts.push({ type: "text", text: rendered.join("\n") })
       if (parts.length) {
         out.push({ role: "assistant", content: parts } as ModelMessage)
       }
