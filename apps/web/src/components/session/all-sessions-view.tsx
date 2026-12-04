@@ -26,13 +26,15 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@repo/ui/components/tooltip"
+import { EASE_OUT } from "@repo/ui/lib/motion"
 import { cn } from "@repo/ui/lib/utils"
 import { useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { motion, useReducedMotion } from "motion/react"
+import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { type ReactNode, useEffect, useMemo, useState } from "react"
 import { HeaderNavControls } from "@/components/desktop-titlebar"
 import { ArchiveSessionDialog } from "@/components/session/archive-session-dialog"
+import { LIST_SPRING } from "@/components/sidebar/channel-panel/channel-sessions"
 import {
   prefetchSession,
   useUpdateAgentSession,
@@ -65,6 +67,15 @@ const STATUSES: { value: Status; label: string }[] = [
 ]
 
 const SEARCH_DEBOUNCE_MS = 150
+
+// The sidebar session rows' motion (channel-sessions.tsx).
+const ROW_MOTION = {
+  layout: "position",
+  initial: { height: 0, opacity: 0 },
+  animate: { height: "auto", opacity: 1 },
+  exit: { height: 0, opacity: 0 },
+  transition: { duration: 0.2, ease: EASE_OUT, layout: LIST_SPRING },
+} as const
 
 const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`
 
@@ -351,27 +362,41 @@ export function AllSessionsView({
             )}
           </div>
 
-          <div>
-            {groups.map((group) => (
-              <section key={group.label} aria-label={group.label}>
-                <h2 className="px-2.5 pt-6 pb-1.5 font-medium text-[12px] text-muted-foreground">
-                  {group.label}
-                </h2>
-                {group.rows.map(({ session, time }) => (
-                  <SessionRow
+          {/* Rows that stay glide to their new place while the others fold
+            away, as in the sidebar's lists: a search narrowing, an archive.
+            A filter switch is another list, swapped with no motion. */}
+          <div key={`${scope}:${status}`}>
+            <AnimatePresence initial={false}>
+              {groups.flatMap((group) => [
+                <motion.div
+                  key={`label-${group.label}`}
+                  {...ROW_MOTION}
+                  className="overflow-hidden"
+                >
+                  <h2 className="px-2.5 pt-6 pb-1.5 font-medium text-[12px] text-muted-foreground">
+                    {group.label}
+                  </h2>
+                </motion.div>,
+                ...group.rows.map(({ session, time }) => (
+                  <motion.div
                     key={session.id}
-                    session={session}
-                    time={time}
-                    workspaceSlug={workspaceSlug}
-                    workspaceId={workspaceId}
-                    selected={picked.has(session.id)}
-                    selecting={selecting}
-                    showArchived={status === "all"}
-                    onSelect={() => toggle(session.id)}
-                  />
-                ))}
-              </section>
-            ))}
+                    {...ROW_MOTION}
+                    className="overflow-hidden"
+                  >
+                    <SessionRow
+                      session={session}
+                      time={time}
+                      workspaceSlug={workspaceSlug}
+                      workspaceId={workspaceId}
+                      selected={picked.has(session.id)}
+                      selecting={selecting}
+                      showArchived={status === "all"}
+                      onSelect={() => toggle(session.id)}
+                    />
+                  </motion.div>
+                )),
+              ])}
+            </AnimatePresence>
           </div>
           {isPending && <ListSkeleton />}
           {isError && (
@@ -582,7 +607,7 @@ function SessionRow({
         params={{ workspaceSlug, sessionId: session.id }}
         onPointerEnter={prefetch}
         onFocus={prefetch}
-        className="flex min-w-0 flex-1 items-center gap-3 self-stretch outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring/50"
+        className="flex min-w-0 flex-1 items-center gap-3 self-stretch outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
       >
         <span
           className={cn(
