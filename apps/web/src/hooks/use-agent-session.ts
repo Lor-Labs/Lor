@@ -329,7 +329,7 @@ export function useUpdateAgentSession() {
         cancelSidebarFetch(queryClient, workspaceId),
       ])
       if (archived !== undefined) {
-        dropWorkspaceSessions(queryClient, [sessionId])
+        dropWorkspaceSessions(queryClient, [sessionId], archived)
       }
       const previous = queryClient.getQueryData<AgentSessionDetail>(queryKey)
       // Archive and unarchive move the row to the other filter's list.

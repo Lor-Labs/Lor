@@ -99,9 +99,13 @@ const MONTH_YEAR = new Intl.DateTimeFormat(undefined, {
 // else the date.
 function dated(iso: string) {
   const at = new Date(iso)
-  const midnight = new Date()
-  midnight.setHours(0, 0, 0, 0)
-  const days = Math.ceil((midnight.getTime() - at.getTime()) / DAY_MS)
+  const today = new Date()
+  // Calendar days apart, not elapsed hours: a DST day is 23 or 25 hours.
+  const days = Math.round(
+    (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) -
+      Date.UTC(at.getFullYear(), at.getMonth(), at.getDate())) /
+      DAY_MS
+  )
   if (days <= 0) return { group: "Today", time: TIME.format(at) }
   if (days === 1) return { group: "Yesterday", time: TIME.format(at) }
   const time = DATE.format(at)
@@ -109,7 +113,7 @@ function dated(iso: string) {
   if (days < 30) return { group: "Previous 30 days", time }
   return {
     group:
-      at.getFullYear() === midnight.getFullYear()
+      at.getFullYear() === today.getFullYear()
         ? MONTH.format(at)
         : MONTH_YEAR.format(at),
     time,
@@ -190,8 +194,15 @@ export function AllSessionsView({
     const timer = setTimeout(() => setQ(next), SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [search])
-  const { data, isPending, isError, hasNextPage, fetchNextPage, isFetching } =
-    useWorkspaceSessions(workspaceSlug, { scope, status, q })
+  const {
+    data,
+    isPending,
+    isError,
+    hasNextPage,
+    fetchNextPage,
+    isFetching,
+    refetch,
+  } = useWorkspaceSessions(workspaceSlug, { scope, status, q })
   // Every filter's first page, so switching shows rows at once.
   useEffect(() => {
     prefetchWorkspaceSessions(
@@ -205,8 +216,25 @@ export function AllSessionsView({
   const settled = q === search.trim()
   const archivedView = status === "archived"
   const total = data?.pages.at(-1)?.total ?? 0
+  // Pages are cut by offset from an order that moves with activity: a
+  // session that slid down between two requests comes twice. It is listed
+  // once, and the pages are fetched again so none is skipped either.
+  const { rows: loaded, shifted } = useMemo(() => {
+    const seen = new Set<string>()
+    const rows: WorkspaceSession[] = []
+    for (const row of data?.pages.flatMap((page) => page.sessions) ?? []) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      rows.push(row)
+    }
+    const fetched = data?.pages.reduce((n, p) => n + p.sessions.length, 0) ?? 0
+    return { rows, shifted: rows.length < fetched }
+  }, [data])
+  useEffect(() => {
+    if (shifted && !isFetching) void refetch()
+  }, [shifted, isFetching, refetch])
   const sessions = useMemo(() => {
-    const rows = data?.pages.flatMap((page) => page.sessions) ?? []
+    const rows = loaded
     const needle = search.trim().toLowerCase()
     return needle
       ? rows.filter(
@@ -215,7 +243,7 @@ export function AllSessionsView({
             row.creator?.name.toLowerCase().includes(needle)
         )
       : rows
-  }, [data, search])
+  }, [loaded, search])
   // The list arrives newest first, so each date group is one run of rows.
   const groups = useMemo(() => {
     const runs: {

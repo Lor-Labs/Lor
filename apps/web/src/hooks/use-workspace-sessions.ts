@@ -123,33 +123,55 @@ export function useWorkspaceSessions(
 }
 
 // Archive and unarchive move a session to the other status's list: it leaves
-// every loaded page at once and the refetch brings the true pages.
+// every loaded Open or Archived page at once, and in a status All list, which
+// holds both, it stays and changes state. The refetch brings the true pages.
 export function dropWorkspaceSessions(
   queryClient: QueryClient,
-  sessionIds: string[]
+  sessionIds: string[],
+  archived: boolean
 ) {
-  const gone = new Set(sessionIds)
-  queryClient.setQueriesData<InfiniteData<WorkspaceSessionsPage>>(
-    { queryKey: workspaceSessionsKey },
-    (data) => {
-      if (!data) return data
-      let dropped = 0
-      const pages = data.pages.map((page) => {
-        const sessions = page.sessions.filter((row) => !gone.has(row.id))
-        dropped += page.sessions.length - sessions.length
-        return { ...page, sessions }
-      })
-      return dropped === 0
-        ? data
-        : {
+  const moved = new Set(sessionIds)
+  const archivedAt = archived ? new Date().toISOString() : null
+  const lists = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: workspaceSessionsKey })
+  for (const { queryKey } of lists) {
+    const mixed = queryKey[2] === "all"
+    queryClient.setQueryData<InfiniteData<WorkspaceSessionsPage>>(
+      queryKey,
+      (data) => {
+        if (!data) return data
+        if (mixed) {
+          return {
             ...data,
-            pages: pages.map((page) => ({
+            pages: data.pages.map((page) => ({
               ...page,
-              total: Math.max(0, page.total - dropped),
+              sessions: page.sessions.map((row) =>
+                moved.has(row.id)
+                  ? { ...row, archivedAt, archivedByName: null }
+                  : row
+              ),
             })),
           }
-    }
-  )
+        }
+        let dropped = 0
+        const pages = data.pages.map((page) => {
+          const sessions = page.sessions.filter((row) => !moved.has(row.id))
+          dropped += page.sessions.length - sessions.length
+          return { ...page, sessions }
+        })
+        return dropped === 0
+          ? data
+          : {
+              ...data,
+              pages: pages.map((page) => ({
+                ...page,
+                total: Math.max(0, page.total - dropped),
+              })),
+            }
+      }
+    )
+  }
 }
 
 // Enough at once to clear a long list quickly without a burst of run stops.
@@ -192,7 +214,8 @@ export function useBulkArchiveSessions(workspaceId: string | undefined) {
       await queryClient.cancelQueries({ queryKey: workspaceSessionsKey })
       dropWorkspaceSessions(
         queryClient,
-        sessions.map((session) => session.id)
+        sessions.map((session) => session.id),
+        archived
       )
       if (archived && workspaceId) {
         await cancelSidebarFetch(queryClient, workspaceId)
