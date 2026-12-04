@@ -13,7 +13,8 @@ connections.
 - Image `bytebase/dbhub:2.1.0` plus `deploy/dbhub/dbhub.toml`, run as `node`.
   Streamable HTTP at `POST /mcp`; a bearer token on every request except
   `GET /healthz` (its web workbench at `/` needs it too). The image refuses to
-  start without `DBHUB_AUTH_TOKEN`, because DBHub turns auth off when it is unset.
+  start unless `DBHUB_AUTH_TOKEN` holds at least one token (commas separate
+  tokens, so `,` alone counts as none), because DBHub turns auth off otherwise.
 - Two sources, so DBHub suffixes every tool with its source id:
   `execute_sql_lor`, `search_objects_lor`, `explain_sql_lor` (role
   `lor_mcp_read`, DBHub read-only mode) and `execute_sql_lor_write` (role
@@ -27,7 +28,10 @@ connections.
 
 `packages/db/src/scripts/mcp-roles.ts`, run with the database owner's URL
 (`--url`, else `DATABASE_URL`). Idempotent; re-run after a `db:push` that adds
-tables or columns (no default privileges, so new ones are unreadable until then).
+tables or columns. Every grant is column by column, never table-wide, so a new
+table or column stays unreadable (and `SELECT *` on a table that gained one
+fails) until the script has checked it. Columns come from `pg_attribute`, which
+covers materialized views.
 
 - Reads, both roles (decided 2026-12-04: hide secret columns, not whole tables):
   - every table and view in `public` in full, except:
@@ -45,12 +49,21 @@ tables or columns (no default privileges, so new ones are unreadable until then)
     readable at all.
 - `lor_mcp_read` runs in read-only transactions.
 - `lor_mcp_write` also gets INSERT, UPDATE and DELETE on every table outside
-  `WRITE_PROTECTED`, or only those in `--write-tables a,b`. `WRITE_PROTECTED`
-  is the 16 tables above plus `approval_policy`, `approval`, `agent_profile`,
-  `workspace_member` and `workspace_role`: a `session` row is a login, and
-  approval, profile or role rows would let the write tool lift its own gate,
-  approve its own requests, widen agents' tools or promote someone. No CREATE,
-  ALTER, DROP or TRUNCATE: schema changes stay with `db:push`.
+  `WRITE_PROTECTED`, or only those in `--write-tables a,b`:
+  - `WRITE_PROTECTED` is the 16 tables above plus `approval_policy`,
+    `approval`, `agent_profile`, `workspace_member`, `workspace_role`, `user`,
+    `invitation` and `channel_member`: a `session` row is a login, a changed
+    `user.email` takes the account by password reset, and approval, profile,
+    role or membership rows would let the write tool lift its own gate, approve
+    its own requests, widen agents' tools or promote someone.
+  - `WRITE_PROTECTED_COLUMNS` are never inserted or updated: `workspace`
+    `owner_id`, `join_domain`, `promo_granted_at`; `channel` `owner_id`,
+    `audience`; `agent_profile_id` on `agent` and `agent_session`.
+  - No DELETE on tables whose `ON DELETE CASCADE` chains reach a protected
+    table (cascades run with the owner's rights): today `agent`,
+    `agent_session`, `channel`, `environment`, `environment_file`,
+    `environment_repo`, `message`, `plan` and `workspace`.
+  - No CREATE, ALTER, DROP or TRUNCATE: schema changes stay with `db:push`.
 - Both: 30 s `statement_timeout`, 5 connections. The script stops if a role has
   superuser-like attributes, and if any column it would make readable is named
   like a secret (`token`, `secret`, `password`, `api_key`, `app_key`,
@@ -62,7 +75,8 @@ tables or columns (no default privileges, so new ones are unreadable until then)
   managed Postgres works too.
 
 Customer chat content (`message`, `agent_step`, `harness_log`, …) stays
-readable and writable; what Lor reads lands in sessions and memory.
+readable and writable (messages without DELETE); what Lor reads lands in
+sessions and memory.
 
 ## 2a. Railway (Lor's own deployment)
 

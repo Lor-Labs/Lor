@@ -170,8 +170,9 @@ const VISIBLE_COLUMNS: Record<string, string[]> = {
 }
 
 // The write role reads these but never changes them: a session row is a login,
-// and approval, profile or role rows would let the write tool lift its own
-// approval gate, widen agents' tools or promote someone.
+// and approval, profile, role or membership rows would let the write tool lift
+// its own approval gate, widen agents' tools or promote someone. user holds
+// role, is_bot and email (a changed email takes the account by password reset).
 const WRITE_PROTECTED = new Set([
   ...BLOCKED_TABLES,
   ...Object.keys(VISIBLE_COLUMNS),
@@ -180,7 +181,19 @@ const WRITE_PROTECTED = new Set([
   "agent_profile",
   "workspace_member",
   "workspace_role",
+  "user",
+  "invitation",
+  "channel_member",
 ])
+
+// Authorization columns in tables the write role may otherwise change:
+// ownership, who may join or see, and which tool profile an agent runs with.
+const WRITE_PROTECTED_COLUMNS: Record<string, string[]> = {
+  workspace: ["owner_id", "join_domain", "promo_granted_at"],
+  channel: ["owner_id", "audience"],
+  agent: ["agent_profile_id"],
+  agent_session: ["agent_profile_id"],
+}
 
 // Any readable column named like a secret stops the script, so a new secret
 // column or table is never granted by a routine re-run.
@@ -221,32 +234,36 @@ async function apply() {
     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
     order by c.relname
   `
+  // pg_attribute, not information_schema.columns, which leaves out
+  // materialized views.
   const columnRows = await tx<{ table: string; column: string }[]>`
-    select table_name as table, column_name as column
-    from information_schema.columns
-    where table_schema = 'public'
-    order by table_name, ordinal_position
+    select c.relname as table, a.attname as column
+    from pg_attribute a
+    join pg_class c on c.oid = a.attrelid
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public'
+      and c.relkind in ('r', 'p', 'v', 'm', 'f')
+      and a.attnum > 0
+      and not a.attisdropped
+    order by c.relname, a.attnum
   `
   const columnsOf = new Map<string, string[]>()
   for (const { table, column } of columnRows) {
     columnsOf.set(table, [...(columnsOf.get(table) ?? []), column])
   }
 
-  // What each relation exposes: every column, or only its listed ones.
-  const readable = new Map<string, string[] | "all">()
+  // Granted column by column, never table-wide, so a column a later db:push
+  // adds stays unreadable until this script has checked it.
+  const readable = new Map<string, string[]>()
   for (const { name } of relations) {
     if (BLOCKED_TABLES.has(name)) continue
+    const cols = columnsOf.get(name) ?? []
     const listed = VISIBLE_COLUMNS[name]
-    readable.set(
-      name,
-      listed
-        ? (columnsOf.get(name) ?? []).filter((c) => listed.includes(c))
-        : "all"
-    )
+    readable.set(name, listed ? cols.filter((c) => listed.includes(c)) : cols)
   }
 
   const secretLooking = [...readable].flatMap(([table, cols]) =>
-    (cols === "all" ? (columnsOf.get(table) ?? []) : cols)
+    cols
       .filter((c) => !c.endsWith("_expires_at") && SECRET_COLUMN.test(c))
       .map((c) => `  ${table}.${c}`)
   )
@@ -275,6 +292,34 @@ async function apply() {
     )
   }
   const writable = requested ?? [...changeable]
+
+  // ON DELETE CASCADE runs with the table owner's rights, so deleting a row
+  // whose cascades reach a protected table (environment_file into
+  // environment_variable, user into account) would change it after all.
+  const cascades = await tx<{ parent: string; child: string }[]>`
+    select p.relname as parent, c.relname as child
+    from pg_constraint k
+    join pg_class p on p.oid = k.confrelid
+    join pg_class c on c.oid = k.conrelid
+    join pg_namespace n on n.oid = c.relnamespace
+    where k.contype = 'f' and k.confdeltype = 'c' and n.nspname = 'public'
+  `
+  const cascadesTo = new Map<string, string[]>()
+  for (const { parent, child } of cascades) {
+    cascadesTo.set(parent, [...(cascadesTo.get(parent) ?? []), child])
+  }
+  const seen = new Set<string>()
+  const reachesProtected = (table: string): boolean => {
+    if (seen.has(table)) return false
+    seen.add(table)
+    return (cascadesTo.get(table) ?? []).some(
+      (child) => WRITE_PROTECTED.has(child) || reachesProtected(child)
+    )
+  }
+  const noDelete = writable.filter((table) => {
+    seen.clear()
+    return reachesProtected(table)
+  })
 
   const passwords: Record<string, string> = {}
   for (const role of [READ_ROLE, WRITE_ROLE]) {
@@ -317,18 +362,25 @@ async function apply() {
   await tx.unsafe(`revoke all on all tables in schema public from ${roles}`)
   await tx.unsafe(`revoke all on all sequences in schema public from ${roles}`)
   for (const [table, cols] of readable) {
-    if (cols === "all") {
-      await tx.unsafe(`grant select on public.${quote(table)} to ${roles}`)
-    } else if (cols.length > 0) {
-      await tx.unsafe(
-        `grant select (${cols.map(quote).join(", ")}) on public.${quote(table)} to ${roles}`
-      )
-    }
+    if (cols.length === 0) continue
+    await tx.unsafe(
+      `grant select (${cols.map(quote).join(", ")}) on public.${quote(table)} to ${roles}`
+    )
   }
   for (const table of writable) {
-    await tx.unsafe(
-      `grant insert, update, delete on public.${quote(table)} to ${WRITE_ROLE}`
-    )
+    const fixed = WRITE_PROTECTED_COLUMNS[table] ?? []
+    const cols = (columnsOf.get(table) ?? [])
+      .filter((c) => !fixed.includes(c))
+      .map(quote)
+      .join(", ")
+    if (cols) {
+      await tx.unsafe(
+        `grant insert (${cols}), update (${cols}) on public.${quote(table)} to ${WRITE_ROLE}`
+      )
+    }
+    if (!noDelete.includes(table)) {
+      await tx.unsafe(`grant delete on public.${quote(table)} to ${WRITE_ROLE}`)
+    }
   }
   if (writable.length > 0) {
     await tx.unsafe(
@@ -345,10 +397,11 @@ async function apply() {
 
   const existing = new Set(relations.map(({ name }) => name))
   return {
-    whole: [...readable.values()].filter((cols) => cols === "all").length,
+    whole: [...readable.keys()].filter((t) => !VISIBLE_COLUMNS[t]).length,
     partial: Object.keys(VISIBLE_COLUMNS).filter((t) => existing.has(t)),
     blocked: [...BLOCKED_TABLES].filter((t) => existing.has(t)),
     writable: writable.length,
+    noDelete: noDelete.length,
     protected: [...WRITE_PROTECTED].filter((t) => existing.has(t)),
     passwords,
     canCreate: canCreate.map(({ name }) => name),
@@ -367,7 +420,7 @@ try {
     [
       `Both roles read ${result.whole} tables and views in full, and only the listed columns of ${result.partial.length}: ${result.partial.join(", ")}.`,
       `Not readable at all: ${result.blocked.join(", ") || "none"}.`,
-      `${WRITE_ROLE} also writes ${result.writable} tables; it never changes ${result.protected.length} login, credential and control tables.`,
+      `${WRITE_ROLE} also writes ${result.writable} tables (no DELETE on ${result.noDelete} whose deletes cascade into protected ones, and never their authorization columns); it never changes ${result.protected.length} login, credential and control tables.`,
     ].join("\n")
   )
   if (result.canCreate.length > 0) {
