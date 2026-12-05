@@ -94,8 +94,9 @@ sessions and memory.
    - `DBHUB_WRITE_URL` = the same with `lor_mcp_write` and its password
    - `DBHUB_AUTH_TOKEN` = `openssl rand -hex 32` (comma-separate two tokens to
      rotate without downtime)
-   - `DBHUB_ALLOWED_HOSTS` = `${{RAILWAY_PUBLIC_DOMAIN}}` (otherwise requests
-     through the public domain get 403)
+   - `DBHUB_ALLOWED_HOSTS` = `${{RAILWAY_PUBLIC_DOMAIN}},healthcheck.railway.app`
+     (DBHub answers 403 to any other hostname; Railway's healthcheck uses
+     `healthcheck.railway.app`)
    - `PORT` = `8080`
 4. Generate a public domain on port 8080.
 

@@ -656,7 +656,11 @@ export async function claimAgentRun(
         const updated = await tx
           .update(schema.agentRun)
           .set({
-            ...usageIncrements(0, turn.extraUsage, credits),
+            ...usageIncrements(
+              0,
+              turn.extraUsage ?? turn.unbilledUsage ?? null,
+              credits
+            ),
             toolCalls: sql`${schema.agentRun.toolCalls} + ${turn.toolCalls}`,
             toolOutputBytes: sql`${schema.agentRun.toolOutputBytes} + ${turn.toolOutputBytes}`,
             ...(context ? { context } : {}),
