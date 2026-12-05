@@ -52,8 +52,8 @@ or Boat), which was never built.
   apps in memory, Boat runs only in Europe.
 - **One provider, no fallback in the code.** What keeps it movable is the
   Cua driver (the same on any Linux, macOS or Windows machine, so a person's
-  own computer can be added behind the same tools) and, later, a nightly
-  backup of the home folder.
+  own computer can be added behind the same tools) and the nightly backup,
+  which a machine anywhere can be rebuilt from.
 - **The Cua driver drives everything on screen,** websites included; there
   is no `lor-browser` on the computer.
 - **A computer is its own row** (`computer`), which one agent points to, so
@@ -195,6 +195,70 @@ at 207 seconds; a later use opened a second row, and the idle stop closed
 it. Not exercised: the charge to Autumn itself (no Autumn key locally) and
 the refusal inside a turn (a team out of credits gets no turn to begin with).
 
+### Backup and rebuild, as built (2026-12-05)
+
+Jacob chose a true nightly run over a backup before each idle stop, 7
+backups kept, and an automatic rebuild.
+
+- **What is backed up** (`packages/lor/src/computer/backup.ts`): one
+  `tar.gz` of the home folder `/root` (files, the Chrome profile with its
+  logins, command-line logins), `/usr/local` and `/opt` (apps installed
+  outside the package manager), the package sources and keys an agent added
+  under `/etc/apt`, and the list of packages installed by hand. Left out:
+  caches, what Chrome downloads again, Orgo's own files and Lor's setup
+  (`NOT_BACKED_UP`, a list written against Orgo's image of 2026-12-05).
+  Chrome on these machines encrypts cookies with its fixed key (`v10`, no
+  keyring), which is why logins survive a move to another machine.
+- **Where:** `LOR_COMPUTER_BACKUP_BUCKET`, a private bucket reached with the
+  `S3_*` credentials. Unset, or set to the public attachments bucket: no
+  backups. The computer uploads and downloads with a link that works for an
+  hour, so no storage key is on it. Rows are in `computer_backup`; a
+  computer's newest 7 are kept, and all are deleted with a deleted agent's
+  computer.
+- **The nightly run:** `backup-agent-computers`, 09:00 UTC (1 am Pacific),
+  in the background like the sweep, three computers at a time. It takes
+  every computer used since its last backup (`computer.backed_up_at`). A
+  running one is backed up as it is. A stopped one is started, backed up and
+  stopped again with no `computer_usage` row, so the team is not charged;
+  it costs Lor about 3 minutes of Orgo time, under half a cent. The
+  computer's lock is held throughout: the idle sweep leaves it alone, and a
+  use that comes in waits, then starts it as usual.
+- **The scripts run apart from the command that sends them** (`runJob`):
+  Orgo ends a command at 5 minutes, a large home folder takes longer. They
+  are sent with each run, not installed by the setup, so the setup version
+  did not change.
+- **The rebuild:** a use that finds the machine gone at Orgo makes a new
+  row and machine as before, moves the backups to the new row and notes the
+  newest in `computer.restore_backup_id`, so a start that fails halfway
+  still restores. The archive is unpacked over `/` before Lor's setup, then
+  the packages the old machine had and the new one lacks are installed
+  with apt, one by one when the lot is refused. The agent is told its
+  computer was rebuilt, from which backup, and which packages could not be
+  installed again. With no backup, or one that can't be put back, it gets
+  an empty computer and is told that it was lost (`ComputerStart`).
+
+Checked on a local stack with real Orgo and real storage (the bucket guard
+and the schedule changed for the run only): a running computer was backed up in
+12 seconds; a stopped one was started, backed up and stopped again in 75
+seconds with no usage row added and its last use untouched, and a run with
+nothing used since skipped it. The archive was 5.4 MB for a computer with
+Chrome used, an apt package and a tool in `/usr/local/bin`. With the machine
+deleted at Orgo, the agent's next command came back after 21 seconds on a
+new machine with its file, the apt package and the tool, Chrome's stored
+cookies with their original dates, Chrome opening without a "profile in
+use" prompt, and the agent telling the person its computer had been
+rebuilt. Taking the computer from its agent deleted the machine, the rows
+and the stored archives. Not exercised: a real signed-in account after a
+rebuild (a site may still ask to sign in again on a new machine), the
+keep-7 pruning, a restore that fails, and an archive of several GB.
+
+Limits: an archive over 4.5 GB fails (one upload request holds 5 GB), with
+an error in the worker's log each night. Apps installed by snap or built
+from source outside the three folders are not carried. A use during a
+stopped computer's backup waits for it, up to a few minutes. After a
+restore that failed, the nightly backups of the empty computer push the
+old ones out within 7 nights.
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |
@@ -251,8 +315,8 @@ the refusal inside a turn (a team out of credits gets no turn to begin with).
    in its settings): watch it live, take control to sign in, start and stop
    it. The live view is a VNC connection whose password gives full control,
    so it has to go through Lor's server. Jacob is sending screenshots.
-2. **Nightly backup and rebuild:** the home folder and the list of installed
-   apps to Lor's own storage, so a lost computer can be rebuilt.
+2. **A restore a person starts** (pick one of the 7 backups), with the
+   Computer view.
 3. **Later:** usage limits, a person's own machine through the Cua driver, a residential
    IP (Orgo sells the data), a Git repository of the agent's own, sizes
    above 8 GB (they need an Orgo plan).

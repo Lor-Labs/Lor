@@ -4,10 +4,13 @@ import {
   asc,
   db,
   eq,
+  gt,
   inArray,
+  isNotNull,
   isNull,
   lt,
   ne,
+  or,
   schema,
   sql,
 } from "@repo/db"
@@ -18,6 +21,15 @@ import {
 import type { Computer, ComputerScreen } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { logger } from "../logger"
+import {
+  backupComputer,
+  type ComputerRestore,
+  computerBackupsConfigured,
+  deleteComputerBackups,
+  latestComputerBackup,
+  moveComputerBackups,
+  restoreComputerBackup,
+} from "./backup"
 import {
   addOrgoScreen,
   createOrgoComputer,
@@ -79,8 +91,15 @@ export class AgentComputerBusyError extends Error {
 export type AgentComputerOwner = { agentId: string; workspaceId: string }
 
 // "first": just created, nothing on it. "restarted": booted from its disk,
-// so files, installs and logins are there and open apps are not.
-export type ComputerStart = "first" | "restarted" | null
+// so files, installs and logins are there and open apps are not. "lost": its
+// machine was gone and nothing could be put back, so it is empty again. A
+// ComputerRestore: its machine was gone and this new one has that backup.
+export type ComputerStart =
+  | "first"
+  | "restarted"
+  | "lost"
+  | { rebuilt: ComputerRestore }
+  | null
 
 const BOOT_SCREEN: ComputerScreen = {
   id: "default",
@@ -252,6 +271,7 @@ async function openAgentComputer(
   return withComputerLock(owner.agentId, async () => {
     let row = (await computerOf(owner.agentId)) ?? (await insertRow(owner))
     let started: ComputerStart = null
+    let lost = false
     let machineId = row.providerComputerId
     if (machineId) {
       // A lost race is already running; anything else asks Orgo, whose
@@ -277,8 +297,16 @@ async function openAgentComputer(
           "Agent computer: its machine is gone, making a new one"
         )
         await closeComputerUsage(row.id, row.lastUsedAt)
-        await db.delete(schema.computer).where(eq(schema.computer.id, row.id))
+        const lostId = row.id
+        const backup = computerBackupsConfigured()
+          ? await latestComputerBackup(lostId)
+          : null
+        await db.delete(schema.computer).where(eq(schema.computer.id, lostId))
         row = await insertRow(owner)
+        // Kept on the row: a start that fails from here on still restores.
+        await moveComputerBackups(lostId, row.id)
+        if (backup) row = await update(row.id, { restoreBackupId: backup.id })
+        else lost = true
         machineId = null
       } else if (actual !== "running") {
         // Stopped from Orgo's side with its time still counting: it is
@@ -304,8 +332,27 @@ async function openAgentComputer(
       started = "first"
     }
     // Its setup never finished: still new to the agent.
-    if (row.setupVersion === 0) started = "first"
+    if (row.setupVersion === 0) started = lost ? "lost" : "first"
     await untilAnswers(machineId, abortSignal)
+    if (row.restoreBackupId) {
+      // Before the setup, which then has the last word on Lor's own files.
+      // A backup that can't be put back leaves an empty computer the agent
+      // is told about, not one that fails on every use.
+      const restored = await restoreComputerBackup(
+        machineId,
+        row.restoreBackupId,
+        abortSignal
+      ).catch((err: unknown) => {
+        if (abortSignal?.aborted) throw err
+        logger.error(
+          { err, agentId: owner.agentId, computerId: row.id },
+          "Agent computer: restoring its backup failed"
+        )
+        return null
+      })
+      row = await update(row.id, { restoreBackupId: null })
+      started = restored ? { rebuilt: restored } : "lost"
+    }
     if (row.setupVersion !== COMPUTER_SETUP_VERSION) {
       await runOrThrow(
         machineId,
@@ -941,6 +988,7 @@ async function deleteOrphan(row: Computer): Promise<void> {
       if (!isGone(err)) throw err
     }
   }
+  await deleteComputerBackups(row.id)
   await db.delete(schema.computer).where(eq(schema.computer.id, row.id))
   await closeComputerUsage(row.id, new Date())
   logger.info({ computerId: row.id }, "Agent computer: deleted with its agent")
@@ -1046,4 +1094,92 @@ export async function sweepAgentComputers(): Promise<void> {
   })().finally(() => {
     sweeping = false
   })
+}
+
+// How many computers are backed up at once: each holds a connection for its
+// lock, and a stopped one takes about 3 minutes (start, archive, stop).
+const BACKUPS_AT_ONCE = 3
+
+// One computer's nightly backup. A stopped one is started for it and stopped
+// again, with no usage opened: the team is not charged for it. The lock is
+// held throughout, so the idle sweep leaves the machine alone and a use that
+// comes in waits, then starts it as usual.
+async function backupOne(id: string, key: string): Promise<void> {
+  await withComputerLock(key, async () => {
+    const [row] = await db
+      .select()
+      .from(schema.computer)
+      .where(eq(schema.computer.id, id))
+      .limit(1)
+    const machineId = row?.providerComputerId
+    if (!row || !machineId || row.restoreBackupId) return
+    if (row.status === "running") {
+      await backupComputer(id, machineId)
+      return
+    }
+    // "starting" or "stopping": a start or stop cut short, the sweep's to
+    // finish.
+    if (row.status !== "stopped") return
+    // Marked first, with its last use left as it was: if this dies here,
+    // the idle sweep stops the machine.
+    await update(id, { status: "starting" })
+    try {
+      await startOrgoComputer(machineId)
+      await untilAnswers(machineId)
+      await backupComputer(id, machineId)
+    } finally {
+      await runOrgoCommand(machineId, {
+        command: COMPUTER_TRIM_COMMAND,
+        timeoutSec: 60,
+      }).catch(() => {})
+      await stopOrgoComputer(machineId)
+      await update(id, { status: "stopped", stoppedAt: new Date() })
+    }
+  })
+}
+
+let backingUp = false
+
+// The worker's nightly run: backs up every computer used since its last
+// backup. In the background, like the sweep: it can take hours.
+export async function backupAgentComputers(): Promise<void> {
+  if (!agentComputerAvailable() || !computerBackupsConfigured()) return
+  if (backingUp) return
+  const due = await db
+    .select({ id: schema.computer.id, agentId: schema.computer.agentId })
+    .from(schema.computer)
+    .where(
+      and(
+        isNotNull(schema.computer.agentId),
+        isNotNull(schema.computer.providerComputerId),
+        gt(schema.computer.setupVersion, 0),
+        or(
+          isNull(schema.computer.backedUpAt),
+          gt(schema.computer.lastUsedAt, schema.computer.backedUpAt)
+        )
+      )
+    )
+    .orderBy(asc(schema.computer.lastUsedAt))
+  backingUp = true
+  let failed = 0
+  const next = async (): Promise<void> => {
+    for (let row = due.shift(); row; row = due.shift()) {
+      const { id, agentId } = row
+      await backupOne(id, agentId ?? id).catch((err: unknown) => {
+        failed += 1
+        // A machine gone from Orgo is rebuilt on its next use.
+        logger.error(
+          { err, computerId: id },
+          "Agent computer: backup failed; tomorrow's run tries again"
+        )
+      })
+    }
+  }
+  const count = due.length
+  void Promise.all(Array.from({ length: BACKUPS_AT_ONCE }, next)).finally(
+    () => {
+      backingUp = false
+      logger.info({ computers: count, failed }, "Agent computer: backups done")
+    }
+  )
 }

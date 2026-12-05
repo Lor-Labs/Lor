@@ -103,6 +103,7 @@
     "@aws-sdk/client-cloudwatch-logs": "^3.1004.0",
     "@aws-sdk/client-s3": "^3.1004.0",
     "@aws-sdk/client-sts": "^3.1004.0",
+    "@aws-sdk/s3-request-presigner": "^3.1004.0",
     "@blaxel/core": "^0.3.11",
     "@boatdev/sdk": "1.13.0",
     "@earendil-works/pi-ai": "1.7.0",

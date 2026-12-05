@@ -33,11 +33,27 @@ const computerContext = z.object({
 const IDLE_NOTE = `It turns off ${env.LOR_AGENT_COMPUTER_IDLE_MINUTES} minutes after your last use and starts again on your next one.`
 
 function startNote(started: ComputerStart): string | null {
-  return started === "first"
-    ? "Your computer was just made: it has no logins and nothing installed by you yet."
-    : started === "restarted"
-      ? "Your computer had turned off and was started again: your files, installed apps and browser logins are there; the apps and commands that were open are not."
-      : null
+  if (started === null) return null
+  if (started === "first") {
+    return "Your computer was just made: it has no logins and nothing installed by you yet."
+  }
+  if (started === "restarted") {
+    return "Your computer had turned off and was started again: your files, installed apps and browser logins are there; the apps and commands that were open are not."
+  }
+  if (started === "lost") {
+    return "Your computer was lost and could not be brought back from a backup. This is a new, empty one: no files, no logins and nothing installed by you. Tell the people you work with, since they have to sign in again."
+  }
+  const { from, notReinstalled } = started.rebuilt
+  return [
+    `Your computer was lost and has been rebuilt on a new machine from its backup of ${from.toISOString().slice(0, 16).replace("T", " ")} UTC: your files and logins are as they were then, and anything since is gone.`,
+    "Apps installed with apt were installed again; check the others before you rely on them.",
+    notReinstalled.length > 0
+      ? `These could not be installed again: ${notReinstalled.join(", ")}.`
+      : null,
+    "If a website asks you to sign in again, ask a person to do it.",
+  ]
+    .filter(Boolean)
+    .join(" ")
 }
 
 function failure(err: unknown, agentId: string, what: string) {

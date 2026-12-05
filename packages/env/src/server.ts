@@ -129,6 +129,14 @@ const serverSchema = z.object({
   // A computer stops this long after its last use. Above the longest single
   // command (5 minutes), so a running command never counts as idle.
   LOR_AGENT_COMPUTER_IDLE_MINUTES: z.coerce.number().int().min(6).default(15),
+  // A private bucket for the nightly backups of agents' computers, reached
+  // with the S3_* credentials. They hold browser logins, so never the public
+  // attachments bucket (S3_BUCKET_NAME). Unset: no backups, and a lost
+  // computer comes back empty.
+  LOR_COMPUTER_BACKUP_BUCKET: z.preprocess(
+    blankToUndefined,
+    z.string().min(1).optional()
+  ),
   // Custom sandbox image (pushed via `bl push` from packages/lor/sandbox-image).
   LOR_WORKBENCH_IMAGE: defaultedString("sandbox/workbench:latest"),
   LOR_WORKBENCH_MEMORY_MB: z.coerce.number().int().positive().default(4096),

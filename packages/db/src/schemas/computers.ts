@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm"
 import {
+  bigint,
   index,
   integer,
   jsonb,
@@ -71,6 +72,12 @@ export const computer = pgTable(
     lastUsedAt: timestamp("last_used_at").defaultNow().notNull(),
     startedAt: timestamp("started_at"),
     stoppedAt: timestamp("stopped_at"),
+    // When its last backup was taken: the nightly run skips a computer not
+    // used since.
+    backedUpAt: timestamp("backed_up_at"),
+    // A new machine that replaces a lost one: the backup (computer_backup.id)
+    // still to be put on it before its first use.
+    restoreBackupId: uuid("restore_backup_id"),
   },
   (table) => [
     uniqueIndex("computer_agentId_unique").on(table.agentId),
@@ -109,3 +116,27 @@ export const computerUsage = pgTable(
     index("computer_usage_startedAt_idx").on(table.startedAt),
   ]
 )
+
+// One nightly backup of a computer: an archive of its home folder and what
+// was installed on it, in the private backup bucket. No foreign key: a lost
+// machine's backups move to the row of the machine that replaces it, and the
+// stored archive has to be deleted before the row is.
+export const computerBackup = pgTable(
+  "computer_backup",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    computerId: uuid("computer_id").notNull(),
+    // The archive's key in LOR_COMPUTER_BACKUP_BUCKET.
+    key: text("key").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("computer_backup_computerId_idx").on(
+      table.computerId,
+      table.createdAt
+    ),
+  ]
+)
+
+export type ComputerBackup = typeof computerBackup.$inferSelect

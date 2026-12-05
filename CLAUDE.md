@@ -381,9 +381,15 @@ computers, closes idle conversations' tab groups and deletes a deleted
 agent's computer. Its running time is charged like sandbox time (10 credits
 an hour at 8 GB, from `computer_usage`, by the sandbox charging jobs), and
 in hosted beta a team out of credits has it refused and stopped
-(2026-12-04). It needs `db:push` (again for `computer.browser_used_at` and
-`computer_usage`). Not built yet: the live view under the agent in the right
-sidebar (people sign in from Orgo's dashboard until then), and backups.
+(2026-12-04). Every night the worker backs up each computer used since its
+last backup (home folder, apps, the list of packages) to a private bucket,
+`LOR_COMPUTER_BACKUP_BUCKET`, keeping 7, and a computer whose machine is
+gone is rebuilt from the newest on its next use (2026-12-05,
+`packages/lor/src/computer/backup.ts`); with the bucket unset there are no
+backups. It needs `db:push` (again for `computer.browser_used_at`,
+`computer_usage`, `computer_backup` and two `computer` columns). Not built
+yet: the live view under the agent in the right sidebar (people sign in
+from Orgo's dashboard until then).
 
 ### Conventions
 

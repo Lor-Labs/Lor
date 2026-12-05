@@ -1096,6 +1096,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: ^3.1004.0
         version: 3.1004.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: ^3.1004.0
+        version: 3.1004.0
       '@aws-sdk/client-sts':
         specifier: ^3.1004.0
         version: 3.1110.0
