@@ -12,6 +12,17 @@ const REQUEST_TIMEOUT_MS = 330_000
 // The most Orgo lets one shell command run.
 export const ORGO_COMMAND_MAX_SEC = 300
 
+// What Orgo charges for a running hour, by memory size (orgo.ai/pricing,
+// read 2026-12-03). Kept beside what Lor charges, for the margin.
+const ORGO_HOURLY_USD: Record<number, number> = {
+  4: 0.023,
+  8: 0.055,
+  16: 0.11,
+  32: 0.202,
+}
+export const orgoHourlyUsd = (memoryGb: number) =>
+  ORGO_HOURLY_USD[memoryGb] ?? (memoryGb / 8) * 0.055
+
 export function orgoConfigured(): boolean {
   return Boolean(env.ORGO_API_KEY)
 }

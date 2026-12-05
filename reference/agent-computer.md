@@ -2,8 +2,8 @@
 
 > Status: the agent's computer is being built on Orgo (LOR-175). Slice 1,
 > the computer as a tool, was built on 2026-12-03 and run end to end against a
-> local database, and tab groups for conversations on 2026-12-04; it is not
-> deployed and needs `db:push`. The rest of this
+> local database, and tab groups for conversations and charging on
+> 2026-12-04; it is not deployed and needs `db:push`. The rest of this
 > doc is the 2026-11-24 provider research and is still planned: vendor facts
 > were checked on the vendors' own pages on 2026-11-23 and 2026-11-24 unless a
 > line says otherwise. It is the design behind "Next" item 1 in
@@ -66,7 +66,9 @@ or Boat), which was never built.
   fifth conversation using desktop apps is told the computer is busy.
 - **Off by default.** The Computer group in the agent's tool profile turns
   it on; it is the one opt-in group (`OPT_IN_BUILTIN_TOOL_GROUPS`).
-- **Metering:** 10 credits an hour for 8 GB, like a chat sandbox. Not built.
+- **Charging:** 10 credits an hour for 8 GB while it runs, the sandbox rate
+  (1.25 credits per GB-hour); a stopped computer costs the team nothing.
+  Built 2026-12-04. No usage limits for now (Jacob, 2026-12-04).
 
 ### Slice 1, as built (2026-12-03)
 
@@ -163,6 +165,36 @@ new tab, and two conversations with the same title get two groups.
 Chrome's own menu ("Add tab to new group") also works through the Cua driver
 but needs the window in front and depends on Chrome's wording; ruled out.
 
+### Charging, as built (2026-12-04)
+
+Running time is charged like sandbox time, by the same jobs
+(`beta-pricing-runbook.md`); Orgo has no usage report, so Lor counts it.
+
+- **`computer_usage`:** one row per stretch of running, opened when the
+  computer becomes usable and closed when it stops (`computer/usage.ts`). A
+  start that fails before that costs the team nothing; the 30 to 60 seconds
+  of boot are Lor's. Closed at the stop for the idle stop, a block and a
+  deleted agent; at its last use when the machine turned out to have been
+  stopped or deleted on Orgo's side.
+- **The hourly charge:** `computerUsage` turns the rows into the same hourly
+  GB-second buckets as Blaxel's and Boat's, named `cmp-<computer id>`, and
+  `charge-sandbox-hours` sends each closed hour once to Autumn's
+  `sandbox_gb_hours`. Internal exemptions and beta caps apply as for
+  sandboxes. Each bucket carries Orgo's own price for the margin.
+- **The guard:** in hosted beta, every use first checks that the workspace
+  is active and has credits left (`guardComputer`, as `guardSandbox`), and
+  the agent is told to tell the person. The 5-minute
+  `sweep-blocked-sandboxes` stops a computer still running in a beta
+  workspace that is out of credits, expired or halted, with its disk kept.
+- **Not charged:** the roughly $2 a month a stopped computer's disk costs.
+
+Checked on a local stack with real Orgo: a first use opened a row; with the
+test workspace enrolled in a beta and its credits marked used up, the sweep
+stopped the computer (marked in use, so not for idling) and closed the row
+at 207 seconds; a later use opened a second row, and the idle stop closed
+it. Not exercised: the charge to Autumn itself (no Autumn key locally) and
+the refusal inside a turn (a team out of credits gets no turn to begin with).
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |
@@ -195,8 +227,10 @@ but needs the window in front and depends on Chrome's wording; ruled out.
 - There is no way yet for a person to sign in to a site on the agent's
   computer from Lor: that is the live view in step 2. Until then a person
   signs in from Orgo's own dashboard.
-- Running time is not metered or charged yet, and nothing checks a
-  workspace's credits before a computer starts.
+- Outside hosted beta nothing stops a computer for lack of credits: its
+  time goes to the pool as overage, like a sandbox's.
+- A computer that was already running when charging was deployed is not
+  charged until its next start.
 - A start, a stop or a first setup holds one database connection for as
   long as it takes (30 seconds to two minutes).
 - A conversation's tabs are closed only after it has been idle for the
@@ -217,11 +251,9 @@ but needs the window in front and depends on Chrome's wording; ruled out.
    in its settings): watch it live, take control to sign in, start and stop
    it. The live view is a VNC connection whose password gives full control,
    so it has to go through Lor's server. Jacob is sending screenshots.
-2. **Metering and a spend guard:** running time into credits, and the
-   credit check before a start.
-3. **Nightly backup and rebuild:** the home folder and the list of installed
+2. **Nightly backup and rebuild:** the home folder and the list of installed
    apps to Lor's own storage, so a lost computer can be rebuilt.
-4. **Later:** a person's own machine through the Cua driver, a residential
+3. **Later:** usage limits, a person's own machine through the Cua driver, a residential
    IP (Orgo sells the data), a Git repository of the agent's own, sizes
    above 8 GB (they need an Orgo plan).
 

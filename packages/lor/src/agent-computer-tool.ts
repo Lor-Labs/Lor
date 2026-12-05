@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { BetaAccessError } from "@repo/db/queries/beta-access"
 import { env } from "@repo/env/server"
 import { tool } from "ai"
 import sharp from "sharp"
@@ -46,14 +47,16 @@ function failure(err: unknown, agentId: string, what: string) {
     error:
       err instanceof AgentComputerUnavailableError
         ? "This deployment has no computers for agents."
-        : err instanceof AgentComputerBusyError
-          ? "Four of your conversations are using desktop apps on your computer right now, which is all its screens. Use the browser or the shell instead, or try again later, and say so if it matters."
-          : err instanceof OrgoError && err.status === 402
-            ? "Your computer could not start: its provider account is out of credit. Tell the person who asked."
-            : `It could not be done: ${err instanceof Error ? err.message : String(err)}`.slice(
-                0,
-                600
-              ),
+        : err instanceof BetaAccessError
+          ? `Your computer can't be used right now: ${err.message} Tell the person who asked; do not try again.`
+          : err instanceof AgentComputerBusyError
+            ? "Four of your conversations are using desktop apps on your computer right now, which is all its screens. Use the browser or the shell instead, or try again later, and say so if it matters."
+            : err instanceof OrgoError && err.status === 402
+              ? "Your computer could not start: its provider account is out of credit. Tell the person who asked."
+              : `It could not be done: ${err instanceof Error ? err.message : String(err)}`.slice(
+                  0,
+                  600
+                ),
   }
 }
 
@@ -94,6 +97,7 @@ async function keepForModel(bytes: Buffer): Promise<string | null> {
 export const agentComputerTools = {
   use_computer: tool({
     description: `Run a shell command on your own computer: a Linux desktop (Ubuntu) that is yours alone, the same one in every conversation. If your notes above say you have no computer, they are out of date: you have this one.
+- Its running time is paid from the team's credits, so use it when the work needs it and stop when it is done.
 - It starts when you use it: under a minute the very first time, 30 to 60 seconds when it had turned off. ${IDLE_NOTE}
 - What is kept when it turns off: every file, everything you install (apt-get, pip, npm) and your browser's logins. Not kept: open apps, running commands and anything else in memory. A job left in the background ends when the computer turns off, so finish it while you are using the computer.
 - Commands run as root, start in /root in a fresh shell, and return their output and exit code when they end. The default limit is ${AGENT_COMPUTER_DEFAULT_TIMEOUT_SEC} seconds; pass timeoutSeconds (up to ${AGENT_COMPUTER_MAX_TIMEOUT_SEC}) for more. For longer work, start it with nohup and &, write its output to a file, and look at the file later.

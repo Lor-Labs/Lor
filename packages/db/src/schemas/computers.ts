@@ -83,3 +83,29 @@ export const computer = pgTable(
 )
 
 export type Computer = typeof computer.$inferSelect
+
+// One stretch of a computer running, from usable to stopped: what its time
+// is charged from (10 credits an hour at 8 GB, like a sandbox), since Orgo
+// has no usage report. No foreign key on the computer: its row can be gone
+// (a deleted agent, a replaced machine) before the hour is charged.
+export const computerUsage = pgTable(
+  "computer_usage",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    computerId: uuid("computer_id").notNull(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    memoryGb: integer("memory_gb").notNull(),
+    startedAt: timestamp("started_at").defaultNow().notNull(),
+    // Null while it runs.
+    stoppedAt: timestamp("stopped_at"),
+  },
+  (table) => [
+    // At most one open stretch per computer.
+    uniqueIndex("computer_usage_open_unique")
+      .on(table.computerId)
+      .where(sql`stopped_at is null`),
+    index("computer_usage_startedAt_idx").on(table.startedAt),
+  ]
+)

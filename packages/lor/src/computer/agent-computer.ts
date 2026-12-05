@@ -1,5 +1,20 @@
 import { setTimeout as sleep } from "node:timers/promises"
-import { and, asc, db, eq, isNull, lt, ne, schema, sql } from "@repo/db"
+import {
+  and,
+  asc,
+  db,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  schema,
+  sql,
+} from "@repo/db"
+import {
+  assertBetaSandbox,
+  hostedBetaEnabled,
+} from "@repo/db/queries/beta-access"
 import type { Computer, ComputerScreen } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { logger } from "../logger"
@@ -30,12 +45,14 @@ import {
   newTabCommand,
   tabMarker,
 } from "./setup"
+import { closeComputerUsage, openComputerUsage } from "./usage"
 
 // An agent's own computer (reference/agent-computer.md, LOR-175): one Orgo
 // machine per agent, kept in the `computer` table. A tool call starts it,
 // never a turn; it stops LOR_AGENT_COMPUTER_IDLE_MINUTES after its last use
 // with its disk kept (files, installed apps, browser logins), and the next
-// call boots it again in 30 to 60 seconds. Several of the agent's
+// call boots it again in 30 to 60 seconds. Its running time is charged to
+// the team's credits like a sandbox's (./usage.ts). Several of the agent's
 // conversations use it at once: each gets tabs in the one Chrome, in a tab
 // group of its own, and a screen of its own for desktop apps.
 
@@ -172,6 +189,20 @@ async function runOrThrow(
 
 type Opened = { computer: Computer; machineId: string; started: ComputerStart }
 
+// Hosted beta: a computer runs only for an active workspace with credits
+// left, like a sandbox (guardSandbox). Checked on every use, so an allowed
+// answer is reused briefly. Throws BetaAccessError, whose message is for
+// people.
+const ALLOWED_TTL_MS = 15_000
+const allowedUntil = new Map<string, number>()
+
+async function guardComputer(workspaceId: string): Promise<void> {
+  if (!hostedBetaEnabled()) return
+  if ((allowedUntil.get(workspaceId) ?? 0) > Date.now()) return
+  await assertBetaSandbox(workspaceId)
+  allowedUntil.set(workspaceId, Date.now() + ALLOWED_TTL_MS)
+}
+
 // One statement, so two conversations noting their use at the same moment
 // both stay.
 const browserUsedNow = (conversationId: string) =>
@@ -193,6 +224,7 @@ async function openAgentComputer(
   } = {}
 ): Promise<Opened> {
   if (!agentComputerAvailable()) throw new AgentComputerUnavailableError()
+  await guardComputer(owner.workspaceId)
   const { abortSignal, browser } = options
   if (!options.verify) {
     const [row] = await db
@@ -244,10 +276,14 @@ async function openAgentComputer(
           { agentId: owner.agentId, computerId: row.id },
           "Agent computer: its machine is gone, making a new one"
         )
+        await closeComputerUsage(row.id, row.lastUsedAt)
         await db.delete(schema.computer).where(eq(schema.computer.id, row.id))
         row = await insertRow(owner)
         machineId = null
       } else if (actual !== "running") {
+        // Stopped from Orgo's side with its time still counting: it is
+        // charged up to its last use.
+        await closeComputerUsage(row.id, row.lastUsedAt)
         // Marked first: when the rest fails, the sweep still stops a machine
         // this started.
         row = await update(row.id, {
@@ -305,6 +341,9 @@ async function openAgentComputer(
           }
         : {}),
     })
+    // Charged from here: usable. A start that failed before this costs the
+    // team nothing.
+    await openComputerUsage(row, owner.workspaceId)
     if (browser) {
       await db
         .update(schema.computer)
@@ -807,7 +846,13 @@ export async function describeComputerDriver(
   })
 }
 
-async function stopIfIdle(id: string, key: string): Promise<void> {
+// Stops a computer with its disk kept. "idle": only when unused past the
+// limit. "blocked": its team may no longer run one (stopBlockedComputers).
+async function stopComputer(
+  id: string,
+  key: string,
+  why: "idle" | "blocked"
+): Promise<void> {
   await db.transaction(async (tx) => {
     // A use holds the lock while it starts the machine: skip, not wait.
     const locked = await tx.execute<{ locked: boolean }>(
@@ -825,7 +870,9 @@ async function stopIfIdle(id: string, key: string): Promise<void> {
         and(
           eq(schema.computer.id, id),
           ne(schema.computer.status, "stopped"),
-          lt(schema.computer.lastUsedAt, new Date(Date.now() - idleMs()))
+          why === "idle"
+            ? lt(schema.computer.lastUsedAt, new Date(Date.now() - idleMs()))
+            : undefined
         )
       )
       .returning()
@@ -843,13 +890,47 @@ async function stopIfIdle(id: string, key: string): Promise<void> {
       })
       await stopOrgoComputer(machineId)
     }
+    const stoppedAt = new Date()
     await update(id, {
       status: "stopped",
-      stoppedAt: new Date(),
+      stoppedAt,
       ...(machineId ? { providerComputerId: machineId } : {}),
     })
-    logger.info({ computerId: id }, "Agent computer: stopped after idle")
+    await closeComputerUsage(id, stoppedAt)
+    logger.info({ computerId: id, why }, "Agent computer: stopped")
   })
+}
+
+// Computers still running in beta workspaces that are out of credits,
+// expired or halted, from the usage sweep: stopped with their disks kept. A
+// use meanwhile is refused by guardComputer.
+export async function stopBlockedComputers(
+  computerIds: string[]
+): Promise<void> {
+  if (computerIds.length === 0) return
+  const rows = await db
+    .select({
+      id: schema.computer.id,
+      agentId: schema.computer.agentId,
+      workspaceId: schema.computer.workspaceId,
+    })
+    .from(schema.computer)
+    .where(
+      and(
+        inArray(schema.computer.id, computerIds),
+        ne(schema.computer.status, "stopped")
+      )
+    )
+  for (const row of rows) {
+    if (row.workspaceId) allowedUntil.delete(row.workspaceId)
+    await stopComputer(row.id, row.agentId ?? row.id, "blocked").catch(
+      (err: unknown) =>
+        logger.error(
+          { err, computerId: row.id },
+          "Agent computer: stopping a blocked one failed; the next sweep retries"
+        )
+    )
+  }
 }
 
 async function deleteOrphan(row: Computer): Promise<void> {
@@ -861,6 +942,7 @@ async function deleteOrphan(row: Computer): Promise<void> {
     }
   }
   await db.delete(schema.computer).where(eq(schema.computer.id, row.id))
+  await closeComputerUsage(row.id, new Date())
   logger.info({ computerId: row.id }, "Agent computer: deleted with its agent")
 }
 
@@ -950,8 +1032,12 @@ export async function sweepAgentComputers(): Promise<void> {
       )
     }
     for (const row of idle) {
-      await stopIfIdle(row.id, row.agentId ?? row.id).catch((err: unknown) =>
-        logger.error({ err, computerId: row.id }, "Agent computer: stop failed")
+      await stopComputer(row.id, row.agentId ?? row.id, "idle").catch(
+        (err: unknown) =>
+          logger.error(
+            { err, computerId: row.id },
+            "Agent computer: stop failed"
+          )
       )
     }
     await closeIdleTabGroups().catch((err: unknown) =>
