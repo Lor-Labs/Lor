@@ -29,6 +29,8 @@ export type SidebarSession = {
   creatorId: string | null
   // Code sessions: lines not committed yet. Null until first counted.
   uncommitted: UncommittedLines | null
+  // Code sessions: the number of the open pull request from its branch.
+  openPullRequest: number | null
   lastActivityAt: string
 }
 
@@ -1238,6 +1240,7 @@ export type RealtimeAgentSession = {
   sandboxMemoryMb: number | null
   uncommittedAdditions: number | null
   uncommittedDeletions: number | null
+  openPullRequestNumber: number | null
   sourceSessionId: string | null
   forkedFromMessageId: string | null
   title: string

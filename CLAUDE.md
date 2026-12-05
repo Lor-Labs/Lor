@@ -303,7 +303,10 @@ workspace's hidden sessions home (`channel.kind = "sessions"`,
 picked in New session (`agent_session.agent_profile_id`) and borrows no
 agent's memory, on web and mobile; it needs `db:push`. Between Pinned and Recent the sidebar
 lists those and the sessions a person started in a chat (`isOwnSession`,
-LOR-177); the rest stay under their chat. An agent joins a session
+LOR-177); the rest stay under their chat. All sessions
+(`/$workspaceSlug/sessions`, LOR-205, web only) lists every session a person
+can see, open or archived, with bulk archive
+(`apps/web/src/components/session/all-sessions-view.tsx`). An agent joins a session
 by mention or from its subscribers and answers there as itself (decision
 57, `addSessionMessageToAgentInbox`, `wakeSessionAgents`). Listeners are built (decisions 40
 to 42): an incoming connector event or webhook is heard by one or several
@@ -375,8 +378,12 @@ desktop apps through the Cua driver on the machine. Each conversation's
 tabs sit in a Chrome tab group of its own, made by a small extension Lor
 puts on the computer (2026-12-04). The worker's minute sweep stops idle
 computers, closes idle conversations' tab groups and deletes a deleted
-agent's computer. It needs `db:push` (again for `computer.browser_used_at`). Not built yet: the live view under the agent in the right sidebar
-(people sign in from Orgo's dashboard until then), metering, and backups.
+agent's computer. Its running time is charged like sandbox time (10 credits
+an hour at 8 GB, from `computer_usage`, by the sandbox charging jobs), and
+in hosted beta a team out of credits has it refused and stopped
+(2026-12-04). It needs `db:push` (again for `computer.browser_used_at` and
+`computer_usage`). Not built yet: the live view under the agent in the right
+sidebar (people sign in from Orgo's dashboard until then), and backups.
 
 ### Conventions
 

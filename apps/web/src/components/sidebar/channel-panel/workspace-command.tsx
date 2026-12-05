@@ -1,6 +1,7 @@
 import {
   BubbleChatIcon,
   ComputerIcon,
+  ListViewIcon,
   Moon02Icon,
   PencilEdit02Icon,
   PlusSignIcon,
@@ -413,6 +414,24 @@ export function WorkspaceCommand() {
                         strokeWidth={2}
                       />
                       <span className="flex-1">New session</span>
+                    </CommandItem>
+                    <CommandItem
+                      value="all-sessions"
+                      className="gap-2"
+                      onClick={() => {
+                        setOpen(false)
+                        void navigate({
+                          to: "/$workspaceSlug/sessions",
+                          params: { workspaceSlug },
+                        })
+                      }}
+                    >
+                      <HugeiconsIcon
+                        icon={ListViewIcon}
+                        className="size-4 text-muted-foreground"
+                        strokeWidth={2}
+                      />
+                      <span className="flex-1">All sessions</span>
                     </CommandItem>
                   </CommandGroup>
                 )}

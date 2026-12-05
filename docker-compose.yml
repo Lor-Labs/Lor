@@ -139,6 +139,28 @@ services:
       api:
         condition: service_started
 
+  # Optional MCP access to this database for Lor's agents (reference/dbhub.md):
+  # run `pnpm db:mcp-roles`, then `docker compose --profile dbhub up -d dbhub`.
+  # Lor only connects to MCP servers on a public https hostname, so put a
+  # reverse proxy or tunnel in front of port 8090.
+  dbhub:
+    profiles: ["dbhub"]
+    build:
+      context: deploy/dbhub
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8080"
+    environment:
+      PORT: 8080
+      DBHUB_READ_URL: postgresql://lor_mcp_read:${DBHUB_READ_PASSWORD:-}@postgres:5432/lor
+      DBHUB_WRITE_URL: postgresql://lor_mcp_write:${DBHUB_WRITE_PASSWORD:-}@postgres:5432/lor
+      # The image refuses to start without a token.
+      DBHUB_AUTH_TOKEN: ${DBHUB_AUTH_TOKEN:-}
+      DBHUB_ALLOWED_HOSTS: ${DBHUB_ALLOWED_HOSTS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   redis_data:
