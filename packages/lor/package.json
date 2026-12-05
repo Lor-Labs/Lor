@@ -9,6 +9,8 @@
     "./agent-sessions": "./src/agent-sessions.ts",
     "./agent-computer": "./src/computer/agent-computer.ts",
     "./computer-usage": "./src/computer/usage.ts",
+    "./computer-view": "./src/computer/view.ts",
+    "./computer-rfb": "./src/computer/rfb.ts",
     "./agent-loop": "./src/agent-loop.ts",
     "./agent-memory": "./src/agent-memory.ts",
     "./channel-agent": "./src/channel-agent.ts",

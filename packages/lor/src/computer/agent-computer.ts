@@ -53,6 +53,7 @@ import {
   COMPUTER_TRIM_COMMAND,
   COMPUTER_UP_COMMAND,
   closeTabGroupCommand,
+  computerWallpaperCommand,
   cuaCallCommand,
   newTabCommand,
   tabMarker,
@@ -86,6 +87,31 @@ export class AgentComputerBusyError extends Error {
     super("Every screen of the computer is in use")
     this.name = "AgentComputerBusyError"
   }
+}
+
+// A person took control of the screen from the live view (./view.ts) less
+// than this ago: the agent's own clicks and typing would fight theirs.
+export const COMPUTER_CONTROL_IDLE_MS = 3 * 60_000
+
+export class AgentComputerHeldError extends Error {
+  constructor(name: string) {
+    super(
+      `${name} has control of your computer's screen right now (signing in, or working by hand), so you can't click or type on it. Don't retry in a loop: say in the chat that you are waiting, and carry on once they tell you or hand it back. Shell commands with use_computer still work.`
+    )
+    this.name = "AgentComputerHeldError"
+  }
+}
+
+async function assertNotHeld(computer: Computer): Promise<void> {
+  const { controllerId, controlAt } = computer
+  if (!controllerId || !controlAt) return
+  if (controlAt.getTime() < Date.now() - COMPUTER_CONTROL_IDLE_MS) return
+  const [person] = await db
+    .select({ name: schema.user.name })
+    .from(schema.user)
+    .where(eq(schema.user.id, controllerId))
+    .limit(1)
+  throw new AgentComputerHeldError(person?.name ?? "A person")
 }
 
 export type AgentComputerOwner = { agentId: string; workspaceId: string }
@@ -360,6 +386,16 @@ async function openAgentComputer(
         "Setting up the computer",
         abortSignal
       )
+      // Not worth failing a start over.
+      const wallpaper = computerWallpaperCommand()
+      if (wallpaper) {
+        await runOrgoCommand(machineId, {
+          command: wallpaper,
+          timeoutSec: 60,
+        }).catch((err: unknown) =>
+          logger.warn({ err, computerId: row.id }, "Agent computer: wallpaper")
+        )
+      }
     }
     // Nothing starts by itself after a boot; a no-op when all of it is up.
     await runOrThrow(
@@ -385,6 +421,8 @@ async function openAgentComputer(
               usedAt: null,
             })),
             browserUsedAt: {},
+            controllerId: null,
+            controlAt: null,
           }
         : {}),
     })
@@ -405,6 +443,21 @@ async function openAgentComputer(
     }
     return { computer: row, machineId, started }
   })
+}
+
+// For a person's live view (./view.ts): the agent's computer, started when it
+// was asleep, as a use by the agent would. Null: the agent has none yet, and
+// a person looking does not make one.
+export async function wakeAgentComputer(
+  agentId: string
+): Promise<{ computerId: string; machineId: string } | null> {
+  const row = await computerOf(agentId)
+  if (!row?.workspaceId || !row.providerComputerId) return null
+  const opened = await openAgentComputer({
+    agentId,
+    workspaceId: row.workspaceId,
+  })
+  return { computerId: opened.computer.id, machineId: opened.machineId }
 }
 
 // Runs `fn` on the running computer, once more after a boot when the machine
@@ -667,6 +720,7 @@ export async function callComputerDriver(
   }
   const on = input.on ?? (isBrowserTool(input.tool) ? "browser" : "desktop")
   const use = async (opened: Opened) => {
+    await assertNotHeld(opened.computer)
     const claimed =
       on === "desktop"
         ? await claimScreen(opened, owner, input.conversationId)
@@ -757,6 +811,7 @@ export async function openComputerBrowserTab(
 ): Promise<ComputerBrowserTab> {
   const title = await tabGroupTitle(input.conversationId)
   const open = async (opened: Opened): Promise<ComputerBrowserTab> => {
+    await assertNotHeld(opened.computer)
     const signal = input.abortSignal ? { abortSignal: input.abortSignal } : {}
     const call = async (tool: string, args: Record<string, unknown>) => {
       const answer = await driverCall(opened.machineId, {

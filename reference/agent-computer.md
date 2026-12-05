@@ -259,6 +259,64 @@ stopped computer's backup waits for it, up to a few minutes. After a
 restore that failed, the nightly backups of the empty computer push the
 old ones out within 7 nights.
 
+### The live view, as built (2026-12-05)
+
+Designed with Jacob in Paper ("Agent computer view (LOR-175)"). His calls:
+anyone in a chat with the agent may watch and take control; opening the
+view wakes a sleeping computer, opening the chat's panel does not; a
+teammate's control can be taken over at once; no Stop button; backups are
+not shown anywhere.
+
+- **In a chat's panel:** an agent with a computer has a small picture of
+  its screen at the right of its row (`computer-tile.tsx`): a recent
+  screenshot while awake, dimmed with a moon while asleep. Which agents
+  have one is `computer:list`; the picture is `computer:preview`, one Orgo
+  screenshot per computer per 15 seconds whoever asks.
+- **The overlay** (`computer-overlay.tsx`): the screen across the window in
+  a frame, the control on a tab hanging from it ("Verse is driving / Take
+  control", "You have control / Hand back", "Jacob has control / Take
+  over"). Frame and tab take the agent's colour while you drive. The chat's
+  other agents with computers are a click away at the top. It grows out of
+  the picture that was clicked. Escape closes it unless you drive.
+- **The screen is VNC, relayed by Lor.** Orgo streams RFB over a WebSocket
+  whose password also opens a root shell on the machine, and Orgo has no
+  view-only password. So the browser never gets it: noVNC in the browser
+  (pinned to 1.5.0's `lib` build; later ones use top-level await, which the
+  app's build targets refuse) talks over the app's own socket
+  (`computer:view:data`, `computer-channel.ts`) to the realtime server,
+  where `RfbRelay` (`packages/lor/src/computer/rfb.ts`) signs in to Orgo
+  itself, tells the browser no password is needed, passes the picture down
+  and reads every message going up: mouse, keyboard and clipboard only from
+  the person in control, a resize or power-off from nobody.
+- **Control** is on the row (`computer.controller_id`, `control_at`), so it
+  holds across realtime servers. While a person has it, the agent's
+  `computer_action` calls are refused with who has it and told to wait
+  (`AgentComputerHeldError`); `use_computer` still runs. It lapses after 3
+  minutes without input, and ends when its holder closes the view. Their
+  input counts as use, so the idle stop waits for them; watching does not.
+- **Waking:** `computer:view:open` starts a stopped computer exactly as a
+  use by the agent does (charged, beta guard included).
+- **The wallpaper** (`packages/lor/src/computer/wallpaper.jpg`, setup
+  version 3): put on the machine after setup and set where Orgo's default
+  still is, so one picked since is kept. It is sent as a command of its
+  own and kept to 1280x720: Orgo passes a command as one argument, which
+  Linux caps at 128 KB.
+
+Checked on a local stack with real Orgo: the picture in the panel; the
+overlay showing the live desktop with the wallpaper and the agent's tab
+group; take control, a click and typing into Chrome's address bar on the
+computer, hand back; typing as a watcher changed nothing; with a person
+marked in control the agent's `open_tab` was refused and it said it would
+wait. Not exercised: two people at once (take over, the "is watching"
+line), several agents' computers in one chat, opening a sleeping computer
+from the overlay, a view open for half an hour (Orgo ends it; the overlay
+opens it again once), and mobile, which has no view.
+
+Limits: the boot screen only, so a desktop app a conversation runs on its
+own screen is not shown. Each viewer is a connection through the realtime
+server, about 1 to 4 MB for a full repaint. Clipboard goes only from the
+person in control. A paused tab keeps its view open.
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |
@@ -311,12 +369,10 @@ old ones out within 7 nights.
 
 ### What is left
 
-1. **The Computer view**, under the agent in the chat's right sidebar (not
-   in its settings): watch it live, take control to sign in, start and stop
-   it. The live view is a VNC connection whose password gives full control,
-   so it has to go through Lor's server. Jacob is sending screenshots.
-2. **A restore a person starts** (pick one of the 7 backups), with the
-   Computer view.
+1. **The view's second pass:** live QA with two people, a conversation's
+   own screens, a view on mobile.
+2. **A restore a person starts:** on hold; Jacob does not want backups in
+   the UI.
 3. **Later:** usage limits, a person's own machine through the Cua driver, a residential
    IP (Orgo sells the data), a Git repository of the agent's own, sizes
    above 8 GB (they need an Orgo plan).

@@ -1,0 +1,299 @@
+import { BetaAccessError } from "@repo/db/queries/beta-access"
+import { RfbRelay } from "@repo/lor/computer-rfb"
+import {
+  agentInChat,
+  type ComputerPerson,
+  chatComputers,
+  computerControls,
+  computerPreview,
+  openComputerView,
+  releaseComputerControl,
+  takeComputerControl,
+  touchComputerControl,
+} from "@repo/lor/computer-view"
+import {
+  type ClientToServerEvents,
+  type ComputerViewState,
+  computerControlPayloadSchema,
+  computerListPayloadSchema,
+  computerViewPayloadSchema,
+  type InterServerEvents,
+  type ServerToClientEvents,
+} from "@repo/realtime-types"
+import type { Socket } from "socket.io"
+import { toErrorMessage } from "@/lib/errors"
+import { logger } from "@/lib/logger"
+import { assertUserCanAccessChannel } from "@/services/channel-access"
+
+// A person's live view of an agent's computer (reference/agent-computer.md,
+// "The live view"): anyone in a chat with the agent may watch and take
+// control. The screen's VNC bytes travel over this socket; the relay signs
+// in to Orgo here, so the computer's password never reaches a browser.
+
+type ViewSocket<Data extends { user: { id: string; name: string } }> = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  Data
+>
+
+type View = {
+  socketId: string
+  computerId: string
+  person: ComputerPerson
+  relay: RfbRelay
+  emitState: (state: ComputerViewState) => void
+  end: (reason: "asleep" | "idle" | "lost") => void
+  // When this person's input last pushed their control forward.
+  touchedAt: number
+}
+
+const viewBySocket = new Map<string, View>()
+const viewsByComputer = new Map<string, Set<View>>()
+// Who drives each computer with a view open here; null: the agent.
+const controllers = new Map<string, ComputerPerson | null>()
+
+// The controller's input moves their control and the computer's idle stop
+// forward at most this often.
+const TOUCH_EVERY_MS = 20_000
+// Control taken on another server, lapsed control and a computer that
+// stopped are picked up this often.
+const REFRESH_EVERY_MS = 3_000
+// One message from a browser's VNC client (a pasted clipboard at most).
+const DATA_MAX_BYTES = 1024 * 1024
+
+function stateOf(computerId: string): ComputerViewState {
+  const seen = new Set<string>()
+  const viewers: ComputerPerson[] = []
+  for (const view of viewsByComputer.get(computerId) ?? []) {
+    if (seen.has(view.person.userId)) continue
+    seen.add(view.person.userId)
+    viewers.push(view.person)
+  }
+  return {
+    computerId,
+    controller: controllers.get(computerId) ?? null,
+    viewers,
+  }
+}
+
+function broadcast(computerId: string) {
+  const state = stateOf(computerId)
+  for (const view of viewsByComputer.get(computerId) ?? []) {
+    view.emitState(state)
+  }
+}
+
+let refreshing: NodeJS.Timeout | null = null
+
+async function refresh() {
+  const ids = [...viewsByComputer.keys()]
+  if (ids.length === 0) {
+    if (refreshing) clearInterval(refreshing)
+    refreshing = null
+    return
+  }
+  const controls = await computerControls(ids)
+  for (const id of ids) {
+    const control = controls.get(id)
+    if (!control?.running) {
+      for (const view of [...(viewsByComputer.get(id) ?? [])]) {
+        view.end("asleep")
+      }
+      continue
+    }
+    const before = controllers.get(id) ?? null
+    if (before?.userId !== control.controller?.userId) {
+      controllers.set(id, control.controller)
+      broadcast(id)
+    }
+  }
+}
+
+function watch() {
+  refreshing ??= setInterval(() => {
+    refresh().catch((err: unknown) =>
+      logger.warn({ err }, "Computer view: refresh failed")
+    )
+  }, REFRESH_EVERY_MS)
+}
+
+async function closeView(socketId: string) {
+  const view = viewBySocket.get(socketId)
+  if (!view) return
+  viewBySocket.delete(socketId)
+  view.relay.close()
+  const views = viewsByComputer.get(view.computerId)
+  views?.delete(view)
+  const { computerId, person } = view
+  const stillHere = [...(views ?? [])].some(
+    (other) => other.person.userId === person.userId
+  )
+  // Closing the view hands control back.
+  if (!stillHere && controllers.get(computerId)?.userId === person.userId) {
+    controllers.set(computerId, null)
+    await releaseComputerControl(computerId, person.userId).catch(
+      (err: unknown) =>
+        logger.warn({ err, computerId }, "Computer view: release failed")
+    )
+  }
+  if (views && views.size === 0) {
+    viewsByComputer.delete(computerId)
+    controllers.delete(computerId)
+  } else broadcast(computerId)
+}
+
+export function registerComputerView<
+  Data extends { user: { id: string; name: string } },
+>(socket: ViewSocket<Data>) {
+  const person: ComputerPerson = {
+    userId: socket.data.user.id,
+    name: socket.data.user.name,
+  }
+
+  // Raised by every open and close: an open still waking its computer when
+  // a newer one (or a close) arrives gives way to it.
+  let asked = 0
+
+  socket.on("computer:list", async (payload, ack) => {
+    try {
+      const { channelId } = computerListPayloadSchema.parse(payload)
+      await assertUserCanAccessChannel(person.userId, channelId)
+      ack({ ok: true, computers: await chatComputers(channelId) })
+    } catch (error) {
+      ack({ ok: false, error: toErrorMessage(error) })
+    }
+  })
+
+  socket.on("computer:preview", async (payload, ack) => {
+    try {
+      const { channelId, agentId } = computerViewPayloadSchema.parse(payload)
+      await assertUserCanAccessChannel(person.userId, channelId)
+      const computer = (await chatComputers(channelId)).find(
+        (entry) => entry.agentId === agentId
+      )
+      ack({
+        ok: true,
+        image:
+          computer?.state === "awake"
+            ? await computerPreview(computer.computerId)
+            : null,
+      })
+    } catch (error) {
+      ack({ ok: false, error: toErrorMessage(error) })
+    }
+  })
+
+  socket.on("computer:view:open", async (payload, ack) => {
+    try {
+      const { channelId, agentId } = computerViewPayloadSchema.parse(payload)
+      await assertUserCanAccessChannel(person.userId, channelId)
+      if (!(await agentInChat(agentId, channelId))) {
+        throw new Error("Computer not found")
+      }
+      asked += 1
+      const mine = asked
+      await closeView(socket.id)
+      const target = await openComputerView(agentId)
+      if (!target) throw new Error("Computer not found")
+      // The wake can take a minute: the person may have left meanwhile, or
+      // asked for another computer.
+      if (!socket.connected || mine !== asked) {
+        ack({ ok: false, error: "Another view was opened" })
+        return
+      }
+      const { computerId } = target
+      if (!controllers.has(computerId)) {
+        const control = (await computerControls([computerId])).get(computerId)
+        controllers.set(computerId, control?.controller ?? null)
+      }
+      if (!socket.connected || mine !== asked) {
+        ack({ ok: false, error: "Another view was opened" })
+        return
+      }
+      const view: View = {
+        socketId: socket.id,
+        computerId,
+        person,
+        touchedAt: 0,
+        emitState: (state) => socket.emit("computer:view:state", state),
+        end: (reason) => {
+          if (viewBySocket.get(socket.id) !== view) return
+          socket.emit("computer:view:ended", { reason })
+          void closeView(socket.id)
+        },
+        relay: new RfbRelay({
+          url: target.url,
+          password: target.password,
+          toClient: (bytes) => socket.emit("computer:view:data", bytes),
+          mayInput: () => controllers.get(computerId)?.userId === person.userId,
+          onInput: () => {
+            if (view.touchedAt > Date.now() - TOUCH_EVERY_MS) return
+            view.touchedAt = Date.now()
+            touchComputerControl(computerId, person.userId).catch(
+              (err: unknown) =>
+                logger.warn({ err, computerId }, "Computer view: touch failed")
+            )
+          },
+          onEnd: (reason) => view.end(reason),
+        }),
+      }
+      viewBySocket.set(socket.id, view)
+      const views = viewsByComputer.get(computerId) ?? new Set<View>()
+      views.add(view)
+      viewsByComputer.set(computerId, views)
+      watch()
+      ack({ ok: true, state: stateOf(computerId) })
+      broadcast(computerId)
+    } catch (error) {
+      if (!(error instanceof BetaAccessError)) {
+        logger.warn({ err: error }, "Computer view: open failed")
+      }
+      ack({
+        ok: false,
+        // BetaAccessError's message is written for people.
+        error:
+          error instanceof BetaAccessError
+            ? error.message
+            : toErrorMessage(error),
+      })
+    }
+  })
+
+  socket.on("computer:view:data", (data) => {
+    const view = viewBySocket.get(socket.id)
+    if (!view || !(data instanceof Uint8Array)) return
+    if (data.byteLength > DATA_MAX_BYTES) return view.end("lost")
+    view.relay.fromClient(data)
+  })
+
+  socket.on("computer:view:close", () => {
+    asked += 1
+    void closeView(socket.id)
+  })
+
+  socket.on("computer:control", async (payload, ack) => {
+    try {
+      const { take } = computerControlPayloadSchema.parse(payload)
+      const view = viewBySocket.get(socket.id)
+      if (!view) throw new Error("The computer's view is not open")
+      const { computerId } = view
+      if (take) {
+        await takeComputerControl(computerId, person.userId)
+        view.touchedAt = Date.now()
+        controllers.set(computerId, person)
+      } else if (controllers.get(computerId)?.userId === person.userId) {
+        await releaseComputerControl(computerId, person.userId)
+        controllers.set(computerId, null)
+      }
+      ack?.({ ok: true })
+      broadcast(computerId)
+    } catch (error) {
+      ack?.({ ok: false, error: toErrorMessage(error) })
+    }
+  })
+
+  socket.on("disconnect", () => {
+    void closeView(socket.id)
+  })
+}

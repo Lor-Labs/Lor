@@ -387,9 +387,14 @@ last backup (home folder, apps, the list of packages) to a private bucket,
 gone is rebuilt from the newest on its next use (2026-12-05,
 `packages/lor/src/computer/backup.ts`); with the bucket unset there are no
 backups. It needs `db:push` (again for `computer.browser_used_at`,
-`computer_usage`, `computer_backup` and two `computer` columns). Not built
-yet: the live view under the agent in the right sidebar (people sign in
-from Orgo's dashboard until then).
+`computer_usage`, `computer_backup` and four `computer` columns). People
+watch and drive it from the chat's panel (2026-12-05): a picture of its
+screen at the right of the agent's row opens it across the window, where
+anyone in the chat can take control, which makes the agent wait
+(`apps/web/src/components/computer/`). The screen is VNC relayed by the
+realtime server (`packages/lor/src/computer/rfb.ts`,
+`apps/realtime/src/services/computer-view.ts`), so the computer's
+password, which is also a root shell, never reaches a browser.
 
 ### Conventions
 

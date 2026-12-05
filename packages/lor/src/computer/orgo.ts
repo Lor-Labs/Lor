@@ -276,3 +276,48 @@ export async function addOrgoScreen(id: string): Promise<OrgoScreen> {
   )
   return { id: screen.id, display: Number(screen.display.replace(":", "")) }
 }
+
+// The machine's VNC password. It also opens a root shell there, so it stays
+// on the server (./rfb.ts). It can change after a restart: asked each time.
+export async function getOrgoVncPassword(id: string): Promise<string> {
+  const { password } = await request<{ password: string }>(
+    "GET",
+    `/computers/${id}/vnc-password`
+  )
+  return password
+}
+
+// Where the machine's boot screen streams as VNC over a WebSocket.
+export const orgoViewUrl = (id: string, password: string) =>
+  `wss://www.orgo.ai/desktops/${id}/ws/websockify?token=${encodeURIComponent(password)}`
+
+// A picture of the boot screen. Orgo answers with the image, a path to
+// fetch it from, or base64, depending on its size (seen 2026-12-03).
+export async function orgoScreenshot(id: string): Promise<Buffer> {
+  const headers = { authorization: `Bearer ${env.ORGO_API_KEY}` }
+  const signal = () => AbortSignal.timeout(20_000)
+  const response = await fetch(`${API}/computers/${id}/screenshot`, {
+    headers,
+    signal: signal(),
+  })
+  if (!response.ok) {
+    throw new OrgoError(response.status, null, "screenshot")
+  }
+  if ((response.headers.get("content-type") ?? "").startsWith("image/")) {
+    return Buffer.from(await response.arrayBuffer())
+  }
+  const body = (await response.json()) as Record<string, unknown>
+  const image = [body.image, body.screenshot, body.data].find(
+    (value): value is string => typeof value === "string"
+  )
+  if (!image) throw new OrgoError(502, null, "screenshot without an image")
+  if (!image.startsWith("/")) {
+    return Buffer.from(image.replace(/^data:.*?,/, ""), "base64")
+  }
+  const stored = await fetch(`https://www.orgo.ai${image}`, {
+    headers,
+    signal: signal(),
+  })
+  if (!stored.ok) throw new OrgoError(stored.status, null, "screenshot file")
+  return Buffer.from(await stored.arrayBuffer())
+}

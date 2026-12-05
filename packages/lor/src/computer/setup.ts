@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
 
 // What Lor puts on an agent's computer (reference/agent-computer.md): the
 // Cua driver, which drives both the browser and desktop apps, a few small
@@ -9,7 +10,7 @@ import { randomUUID } from "node:crypto"
 
 // Raise when anything below changes: a computer on an older version is set up
 // again on its next use.
-export const COMPUTER_SETUP_VERSION = 2
+export const COMPUTER_SETUP_VERSION = 3
 
 // Pinned: the driver's tool names and answers are part of the agent's prompt.
 const CUA_DRIVER_VERSION = "0.73.0"
@@ -50,6 +51,24 @@ for _ in $(seq 1 50); do
 done
 echo "a Cua driver did not start" >&2
 exit 1
+`
+
+// Lor's wallpaper on the boot screen's desktop (Xfce), only where Orgo's
+// default still is: one the agent or a person picked since is kept.
+const WALLPAPER_FILE = "/opt/lor/wallpaper.jpg"
+const WALLPAPER_SCRIPT = `#!/bin/bash
+export PATH=/usr/local/bin:/usr/bin:/bin HOME=/root DISPLAY=:${BOOT_DISPLAY}
+[ -s ${WALLPAPER_FILE} ] || exit 0
+wm=$(pgrep -x xfwm4 | head -1)
+[ -n "$wm" ] && export "$(tr '\\0' '\\n' < "/proc/$wm/environ" | grep '^DBUS_SESSION_BUS_ADDRESS=')"
+for p in $(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E '/(last-image|image-path)$'); do
+  now=$(xfconf-query -c xfce4-desktop -p "$p" 2>/dev/null)
+  case "$now" in
+    ""|/usr/share/backgrounds/*) xfconf-query -c xfce4-desktop -p "$p" -s ${WALLPAPER_FILE} ;;
+  esac
+done
+xfdesktop --reload >/dev/null 2>&1
+true
 `
 
 // One driver call on one screen: lor-cua <display> <tool>, JSON on stdin.
@@ -332,6 +351,7 @@ CUA_DRIVER_RS_VERSION=${CUA_DRIVER_VERSION} CUA_DRIVER_BIN_DIR=/usr/local/bin \\
 cua-driver telemetry disable
 ${file("/usr/local/bin/lor-computer-up", COMPUTER_UP_SCRIPT)}
 ${file("/usr/local/bin/lor-cua", CUA_CALL_SCRIPT)}
+${file("/usr/local/bin/lor-wallpaper", WALLPAPER_SCRIPT)}
 ${file(CHROME_COMMAND, CHROME_SCRIPT)}
 ${file("/usr/local/bin/lor-load-extension", LOAD_EXTENSION_SCRIPT)}
 mkdir -p ${TAB_GROUPS_DIR}
@@ -355,6 +375,25 @@ ${SETUP_SCRIPT}LOR_SETUP_END
 bash -e /tmp/lor-setup.sh >/var/log/lor/setup.log 2>&1 || { tail -c 1500 /var/log/lor/setup.log; exit 1; }`
 
 export const COMPUTER_UP_COMMAND = "/usr/local/bin/lor-computer-up"
+
+// After the setup, as a command of its own: Orgo passes a command as one
+// argument, which Linux caps at 128 KB, and the picture alone is 90 KB of
+// base64 (wallpaper.jpg is 1280x720 for that reason). Null: the file is not
+// in this deployment, and the computer keeps Orgo's wallpaper.
+export function computerWallpaperCommand(): string | null {
+  try {
+    const picture = readFileSync(
+      new URL("./wallpaper.jpg", import.meta.url)
+    ).toString("base64")
+    return `mkdir -p /opt/lor
+base64 -d > ${WALLPAPER_FILE} <<'LOR_FILE_END'
+${picture}
+LOR_FILE_END
+/usr/local/bin/lor-wallpaper`
+  } catch {
+    return null
+  }
+}
 
 // Before a stop: Orgo saves every block ever written, deleted files
 // included, until the disk is trimmed, and a start then fetches them all

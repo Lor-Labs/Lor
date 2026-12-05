@@ -12,6 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core"
 import { agent } from "./agents"
+import { user } from "./users"
 import { workspace } from "./workspaces"
 
 export const computerStatusEnum = pgEnum("computer_status", [
@@ -78,6 +79,13 @@ export const computer = pgTable(
     // A new machine that replaces a lost one: the backup (computer_backup.id)
     // still to be put on it before its first use.
     restoreBackupId: uuid("restore_backup_id"),
+    // The person driving it from the live view, and their last input: the
+    // agent's screen actions wait meanwhile, and control lapses when they
+    // go quiet (COMPUTER_CONTROL_IDLE_MS).
+    controllerId: uuid("controller_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    controlAt: timestamp("control_at"),
   },
   (table) => [
     uniqueIndex("computer_agentId_unique").on(table.agentId),
