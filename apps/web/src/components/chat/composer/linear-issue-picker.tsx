@@ -1,10 +1,14 @@
-import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
 import { Spinner } from "@repo/ui/components/spinner"
 import { toast } from "@repo/ui/components/toast"
 import { cn } from "@repo/ui/lib/utils"
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query"
 import { type RefObject, useEffect, useRef, useState } from "react"
+import {
+  ATTACH_MENU_WIDTH,
+  ATTACH_ROW_HIGHLIGHT,
+  AttachKeyHints,
+  AttachSearchHeader,
+} from "@/components/chat/composer/connector-attach-menu"
 import { LinearStatusIcon } from "@/components/voice/linear-issue-icons"
 import { apiClient } from "@/lib/api-client"
 import { connectorLogo } from "@/lib/connector-ui"
@@ -212,67 +216,60 @@ export function LinearIssuePicker({
   )
 
   return (
-    <div className="grid gap-1">
-      <div className="flex items-center gap-2 px-1 pb-1">
-        <button
-          type="button"
-          onClick={onBack}
-          className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-          aria-label="Back"
-        >
-          <HugeiconsIcon
-            icon={ArrowLeft01Icon}
-            className="size-4"
-            strokeWidth={2}
-          />
-        </button>
-        <LinearLogo className="size-4 shrink-0 text-muted-foreground" />
-        <span className="truncate text-sm font-medium">Linear</span>
-        {isFetching && <Spinner className="size-3.5 shrink-0" />}
-        <div className="ml-auto flex shrink-0 rounded-md bg-muted p-0.5">
-          {SCOPES.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              aria-pressed={scope === option.id}
-              onClick={() => changeScope(option.id)}
-              className={cn(
-                "rounded px-2 py-0.5 text-xs",
-                scope === option.id
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <input
-        ref={inputRef}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder={
-          scope === "mine" ? "Search my issues…" : "Search all issues…"
+    <div className={cn("flex flex-col", ATTACH_MENU_WIDTH)}>
+      <AttachSearchHeader
+        onBack={onBack}
+        mark={<LinearLogo className="size-4 shrink-0" />}
+        trailing={
+          <>
+            {isFetching && <Spinner className="size-3.5 shrink-0" />}
+            <div className="flex shrink-0 rounded-md bg-foreground/[0.06] p-0.5">
+              {SCOPES.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={scope === option.id}
+                  onClick={() => changeScope(option.id)}
+                  className={cn(
+                    "rounded px-2 py-0.5 text-xs",
+                    scope === option.id
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </>
         }
-        role="combobox"
-        aria-expanded={issues.length > 0}
-        aria-controls={LISTBOX_ID}
-        aria-activedescendant={
-          issues[selectedIndex] ? optionId(selectedIndex) : undefined
-        }
-        className="w-full rounded-md border border-input bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring"
-      />
+      >
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={
+            scope === "mine" ? "Search my issues…" : "Search all issues…"
+          }
+          role="combobox"
+          aria-expanded={issues.length > 0}
+          aria-controls={LISTBOX_ID}
+          aria-activedescendant={
+            issues[selectedIndex] ? optionId(selectedIndex) : undefined
+          }
+          className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+      </AttachSearchHeader>
       <div
         id={LISTBOX_ID}
         ref={listRef}
         role="listbox"
         onScroll={handleScroll}
-        className="max-h-72 overflow-y-auto"
+        className="max-h-72 overflow-y-auto p-1.5"
       >
         {issues.length === 0 ? (
-          <div className="px-2 py-3 text-sm text-muted-foreground">
+          <div className="px-2.5 py-3 text-muted-foreground text-sm">
             {emptyState}
           </div>
         ) : (
@@ -284,10 +281,8 @@ export function LinearIssuePicker({
               role="option"
               aria-selected={index === selectedIndex}
               className={cn(
-                "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left",
-                index === selectedIndex
-                  ? "bg-accent text-accent-foreground"
-                  : "hover:bg-accent/70"
+                "flex w-full items-start gap-2.5 rounded-[9px] px-2.5 py-2 text-left",
+                index === selectedIndex && ATTACH_ROW_HIGHLIGHT
               )}
               onMouseEnter={() => setSelectedIndex(index)}
               onClick={() => void pick(issue.id)}
@@ -304,7 +299,7 @@ export function LinearIssuePicker({
               </span>
               <span className="flex min-w-0 flex-col">
                 <span className="truncate text-sm">{issue.title}</span>
-                <span className="truncate text-xs text-muted-foreground">
+                <span className="truncate text-[12.5px] text-muted-foreground">
                   {[
                     issue.identifier,
                     issue.status,
@@ -323,6 +318,7 @@ export function LinearIssuePicker({
           </div>
         )}
       </div>
+      <AttachKeyHints enter="Attach" />
     </div>
   )
 }

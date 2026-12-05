@@ -2,13 +2,14 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   FolderOpenIcon,
+  Upload01Icon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { Kbd } from "@repo/ui/components/kbd"
 import { Spinner } from "@repo/ui/components/spinner"
 import { cn } from "@repo/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { FileUp } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { apiClient } from "@/lib/api-client"
 import type { ConnectorKey } from "@/lib/api-types"
 import { connectorLogo } from "@/lib/connector-ui"
@@ -62,8 +63,84 @@ interface ConnectorAttachMenuProps {
   onOpenLinear?: () => void
 }
 
+// What a source's search finds, beside its name. GitHub's files are a second
+// step, offered only when the connector can browse them.
+const SOURCE_HINTS: Partial<Record<ConnectorKey, string>> = {
+  github: "Issues, pull requests",
+  linear: "Issues",
+  attio: "People, companies, deals",
+  notion: "Pages",
+}
+
+// Shared with the Linear issue picker, the menu's other second level.
+export const ATTACH_MENU_WIDTH = "w-[400px] max-w-[calc(100vw-2rem)]"
+export const ATTACH_ROW_HIGHLIGHT = "bg-foreground/[0.06]"
+
 const rowClassName =
-  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-foreground/90 hover:bg-accent hover:text-accent-foreground"
+  "group flex h-10 w-full items-center gap-2.5 rounded-[9px] pr-2 pl-1.5 text-left text-sm outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06]"
+
+// Each mark on its own tile, so four different logos read as one set.
+function SourceTile({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06]">
+      {children}
+    </span>
+  )
+}
+
+// The search field is the second level's header: back, the source's mark,
+// the query, and what is being searched.
+export function AttachSearchHeader({
+  onBack,
+  mark,
+  children,
+  trailing,
+}: {
+  onBack: () => void
+  mark: ReactNode
+  children: ReactNode
+  trailing?: ReactNode
+}) {
+  return (
+    <div className="flex h-11 shrink-0 items-center gap-2 border-border/70 border-b pr-3 pl-2">
+      <button
+        type="button"
+        onClick={onBack}
+        className="flex size-6.5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+        aria-label="Back"
+      >
+        <HugeiconsIcon
+          icon={ArrowLeft01Icon}
+          className="size-4"
+          strokeWidth={2}
+        />
+      </button>
+      {mark}
+      {children}
+      {trailing}
+    </div>
+  )
+}
+
+// The keys the list already answers to, written along its bottom edge.
+export function AttachKeyHints({ enter }: { enter: string }) {
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-4 border-border/70 border-t px-3 text-muted-foreground text-xs">
+      <span className="flex items-center gap-1.5">
+        <Kbd>↑↓</Kbd>
+        Move
+      </span>
+      <span className="flex items-center gap-1.5">
+        <Kbd>↵</Kbd>
+        {enter}
+      </span>
+      <span className="ml-auto flex items-center gap-1.5">
+        <Kbd>⌫</Kbd>
+        Back
+      </span>
+    </div>
+  )
+}
 
 export function ConnectorAttachMenu({
   connectors,
@@ -245,16 +322,30 @@ export function ConnectorAttachMenu({
 
   if (view.kind === "root") {
     return (
-      <div className="grid gap-1">
+      <div className="w-[340px] max-w-[calc(100vw-2rem)] p-1.5">
         <button type="button" className={rowClassName} onClick={onUploadFile}>
-          <FileUp className="size-4 text-muted-foreground" />
-          Upload File
+          <SourceTile>
+            <HugeiconsIcon
+              icon={Upload01Icon}
+              className="size-4"
+              strokeWidth={1.75}
+            />
+          </SourceTile>
+          <span className="min-w-0 flex-1 truncate font-medium">
+            Upload a file
+          </span>
+          <span className="shrink-0 text-[12.5px] text-muted-foreground">
+            or paste, or drop
+          </span>
         </button>
         {connectors.length > 0 && (
-          <div className="my-1 h-px bg-border" aria-hidden="true" />
+          <div className="mt-1.5 border-border/70 border-t px-2.5 pt-3 pb-1.5 font-medium text-muted-foreground text-xs">
+            Add from
+          </div>
         )}
         {connectors.map((candidate) => {
           const Logo = connectorLogo(candidate.id)
+          const hint = SOURCE_HINTS[candidate.id]
           return (
             <button
               key={candidate.id}
@@ -266,11 +357,21 @@ export function ConnectorAttachMenu({
                   : go({ kind: "records", connector: candidate })
               }
             >
-              <Logo className="size-4 text-muted-foreground" />
-              Add from {candidate.label}
+              <SourceTile>
+                <Logo className="size-4" />
+              </SourceTile>
+              <span className="shrink-0 font-medium">{candidate.label}</span>
+              {hint && (
+                <span className="min-w-0 flex-1 truncate text-right text-[12.5px] text-muted-foreground">
+                  {candidate.supportsFiles ? `${hint}, files` : hint}
+                </span>
+              )}
               <HugeiconsIcon
                 icon={ArrowRight01Icon}
-                className="ml-auto size-4 text-muted-foreground"
+                className={cn(
+                  "size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-foreground group-focus-visible:text-foreground",
+                  !hint && "ml-auto"
+                )}
                 strokeWidth={2}
               />
             </button>
@@ -313,50 +414,52 @@ export function ConnectorAttachMenu({
         ? "Search paths…"
         : `Search ${view.connector.label}…`
 
+  const selected = items[selectedIndex]
+
   return (
-    <div className="grid gap-1">
-      <div className="flex items-center gap-2 px-1 pb-1">
-        <button
-          type="button"
-          onClick={back}
-          className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-          aria-label="Back"
-        >
-          <HugeiconsIcon
-            icon={ArrowLeft01Icon}
-            className="size-4"
-            strokeWidth={2}
-          />
-        </button>
-        {view.kind === "files" ? (
-          <HugeiconsIcon
-            icon={FolderOpenIcon}
-            className="size-4 shrink-0 text-muted-foreground"
-            strokeWidth={2}
-          />
-        ) : (
-          <ActiveLogo className="size-4 shrink-0 text-muted-foreground" />
-        )}
-        <span className="truncate text-sm font-medium">{heading}</span>
-        {isFetching && <Spinner className="ml-auto size-3.5 shrink-0" />}
-      </div>
-      <input
-        ref={inputRef}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder={placeholder}
-        role="combobox"
-        aria-expanded={items.length > 0}
-        aria-controls={LISTBOX_ID}
-        aria-activedescendant={
-          items[selectedIndex] ? optionId(selectedIndex) : undefined
+    <div className={cn("flex flex-col", ATTACH_MENU_WIDTH)}>
+      <AttachSearchHeader
+        onBack={back}
+        mark={
+          view.kind === "files" ? (
+            <HugeiconsIcon
+              icon={FolderOpenIcon}
+              className="size-4 shrink-0 text-muted-foreground"
+              strokeWidth={2}
+            />
+          ) : (
+            <ActiveLogo className="size-4 shrink-0" />
+          )
         }
-        className="w-full rounded-md border border-input bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring"
-      />
-      <div id={LISTBOX_ID} role="listbox" className="max-h-64 overflow-y-auto">
+        trailing={
+          <>
+            {isFetching && <Spinner className="size-3.5 shrink-0" />}
+            <span className="max-w-32 shrink-0 truncate text-[12.5px] text-muted-foreground">
+              {heading}
+            </span>
+          </>
+        }
+      >
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={placeholder}
+          role="combobox"
+          aria-expanded={items.length > 0}
+          aria-controls={LISTBOX_ID}
+          aria-activedescendant={selected ? optionId(selectedIndex) : undefined}
+          className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+      </AttachSearchHeader>
+      <div
+        id={LISTBOX_ID}
+        role="listbox"
+        className="max-h-64 overflow-y-auto p-1.5"
+      >
         {items.length === 0 ? (
-          <div className="px-2 py-3 text-sm text-muted-foreground">
+          <div className="px-2.5 py-3 text-muted-foreground text-sm">
             {isFetching ? "Searching…" : "No results"}
           </div>
         ) : (
@@ -368,33 +471,34 @@ export function ConnectorAttachMenu({
               role="option"
               aria-selected={index === selectedIndex}
               className={cn(
-                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left",
-                index === selectedIndex
-                  ? "bg-accent text-accent-foreground"
-                  : "hover:bg-accent/70"
+                "flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left",
+                index === selectedIndex && ATTACH_ROW_HIGHLIGHT
               )}
               onMouseEnter={() => setSelectedIndex(index)}
               onClick={item.onSelect}
             >
-              <span className="flex min-w-0 flex-col">
+              <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-sm">{item.title}</span>
                 {item.subtitle && (
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="truncate text-[12.5px] text-muted-foreground">
                     {item.subtitle}
                   </span>
                 )}
               </span>
-              {item.chevron && (
+              {item.chevron ? (
                 <HugeiconsIcon
                   icon={ArrowRight01Icon}
-                  className="ml-auto size-4 shrink-0 text-muted-foreground"
+                  className="size-3.5 shrink-0 text-muted-foreground"
                   strokeWidth={2}
                 />
+              ) : (
+                index === selectedIndex && <Kbd className="shrink-0">↵</Kbd>
               )}
             </button>
           ))
         )}
       </div>
+      <AttachKeyHints enter={selected?.chevron ? "Open" : "Attach"} />
     </div>
   )
 }
