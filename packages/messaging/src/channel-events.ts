@@ -119,6 +119,15 @@ export type ChannelEventContentInput =
       repoFullName: string
       agentName?: string
     }
+  | { eventType: "github_access_allowed"; actorName: string; login: string }
+  | {
+      eventType: "github_commented"
+      actorName: string
+      agentName: string
+      repoFullName: string
+      number: number
+      url: string
+    }
 
 export function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? ""
@@ -199,6 +208,11 @@ export function channelEventContent(input: ChannelEventContentInput): string {
       return `${doer(input)} opened pull request #${input.pullRequestNumber} from ${input.headBranch} into ${input.baseBranch} on ${input.repoFullName} (${input.pullRequestUrl})`
     case "session_pr_merged":
       return `${input.actorName} merged pull request #${input.pullRequestNumber} from ${input.headBranch} into ${input.baseBranch} on ${input.repoFullName} (${input.pullRequestUrl})`
+    // The agent that asked reads it as the person's go-ahead (LOR-201).
+    case "github_access_allowed":
+      return `${input.actorName} allowed agents to push, open pull requests and comment on GitHub as @${input.login}. Go ahead with what they asked.`
+    case "github_commented":
+      return `${doer(input)} commented on ${input.repoFullName}#${input.number} (${input.url})`
     // Lor reads it: a replaced sandbox lost everything outside the restore.
     case "session_setup_changed": {
       const parts: string[] = []

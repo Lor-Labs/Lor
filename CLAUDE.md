@@ -366,11 +366,16 @@ account (`personal_account.agent_access`, Settings → Linked accounts; needs
 session it runs, commit and push the session's own branch, open its pull
 request and comment (`push_changes`, `open_pull_request`, `comment_github`:
 `packages/lor/src/session-git.ts`, `apps/worker/src/lib/session-git.ts`),
-with the person's token on the server and never in the sandbox. A refusal
-tells the agent how the person switches it on. `share_preview` posts a
-session's live preview in a chat as a card (`Embed.preview`,
-`session-preview-card.tsx`; a link to Lor in Discord). People-facing text
-says "preview", not "browser"; `?side=preview` opens a session on it.
+with the person's token on the server and never in the sandbox. Without
+it the worker asks the person with an Allow card in the chat
+(`Embed.githubAccess`, `apps/api/src/lib/github-access-card.ts`); Allow
+switches it on and wakes the agent to go on. `share_preview` posts a
+session's live preview in a chat as a card that plays the app live while
+someone watches and shows its latest picture otherwise
+(`Embed.preview`, `agent_session.preview_picture`,
+`session-preview-card.tsx`; a picture and a link to Lor in Discord; needs
+`db:push`). People-facing text says "preview", not "browser";
+`?side=preview` opens a session on it.
 Step 3 is built; what is left is
 "What is left" in that doc's §9. The mock of the chat list is
 `/prototype/chats`; `/prototype/agents` is the earlier design.

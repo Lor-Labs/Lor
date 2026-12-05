@@ -57,6 +57,7 @@ import {
   sessionFilesResponseSchema,
   sessionParamsSchema,
   sessionPortsResponseSchema,
+  sessionPreviewResponseSchema,
   sessionReviewResponseSchema,
   sessionSetupResponseSchema,
   sessionTerminalsResponseSchema,
@@ -905,6 +906,28 @@ export const openSessionBrowser = createRoute({
 })
 
 export type OpenSessionBrowserRoute = typeof openSessionBrowser
+
+export const getSessionPreview = createRoute({
+  path: "/sessions/{sessionId}/preview",
+  method: "get",
+  summary: "A code session's preview, for a card in a chat",
+  description:
+    "The latest picture of the session's preview, whether someone is watching it live now, whether you may watch it, and the pull request it merged as once archived. Never wakes the sandbox.",
+  tags: ["Sessions"],
+  middleware: [sessionAuthMiddleware] as const,
+  request: { params: sessionParamsSchema },
+  hide: true,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: sessionPreviewResponseSchema,
+      description: "The preview's state",
+    }),
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+  },
+})
+
+export type GetSessionPreviewRoute = typeof getSessionPreview
 
 const shareResponses = {
   [HttpStatusCodes.OK]: jsonContent({

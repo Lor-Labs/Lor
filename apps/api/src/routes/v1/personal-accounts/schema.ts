@@ -18,6 +18,37 @@ export const updateGithubAccountResponseSchema = z.object({
   account: githubAccountSchema,
 })
 
+export const answerGithubAccessBodySchema = z.object({
+  // The message with the card (Embed.githubAccess).
+  messageId: z.string().uuid(),
+  allow: z.boolean(),
+})
+
+export const answerGithubAccessResponseSchema = z.object({
+  state: z.enum(["asking", "allowed", "declined"]),
+})
+
+// What agents did on GitHub as the person, newest first (LOR-201).
+export const githubAgentActivitySchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.string().uuid(),
+      kind: z.enum(["pushed", "opened", "commented"]),
+      at: z.string(),
+      agentName: z.string(),
+      // A chat's agent: its face (creature#color). Null for a session's
+      // coding agent, which shows its harness.
+      face: z.string().nullable(),
+      harness: z.enum(["claude_code", "codex"]).nullable(),
+      repoFullName: z.string(),
+      branch: z.string().nullable(),
+      commitCount: z.number().int().nullable(),
+      number: z.number().int().nullable(),
+      url: z.string().nullable(),
+    })
+  ),
+})
+
 export const claudeAccountSchema = z.object({
   id: z.string().uuid(),
   label: z.string().nullable(),

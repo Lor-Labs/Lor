@@ -1302,6 +1302,7 @@ function agentHooks(
     awaitsReply,
     embeds,
     discordContent,
+    discordFiles,
   }) => {
     const attached = files?.length
       ? await resolveAgentFiles(channel.workspaceId, files)
@@ -1456,7 +1457,7 @@ function agentHooks(
       content: forDiscord.linked.length
         ? `${said}\n\n${forDiscord.linked.map((file) => `[${file.filename}](${file.url})`).join("\n")}`
         : said,
-      files: forDiscord.files,
+      files: [...forDiscord.files, ...(discordFiles ?? [])],
       threadRootId: threadNote ? null : threadRootId,
     }).then(
       () => undefined,
@@ -1504,6 +1505,7 @@ function agentHooks(
     git: sessionGitExecutors(deps, {
       workspaceId: channel.workspaceId,
       agentName: channel.agentName,
+      agentId: channel.agentId,
       own: false,
       findSession: async (sessionId) =>
         sessionId ? agentSession(channel.agentId, sessionId) : null,
@@ -1519,13 +1521,26 @@ function agentHooks(
       },
       // Where this turn posts, and only a session of that chat: a card
       // elsewhere would name a session its readers may not see.
-      postPreview: async ({ session, content, embed, discordContent }) =>
+      postPreview: async ({
+        session,
+        content,
+        embed,
+        discordContent,
+        discordFiles,
+      }) =>
         session.channelId === channel.id
-          ? send({ content, embeds: [embed], discordContent })
+          ? send({ content, embeds: [embed], discordContent, discordFiles })
           : {
               error:
                 "That session belongs to another chat, so its preview is shared there. Ask in that chat.",
             },
+      place: async () =>
+        channel.id
+          ? { channelId: channel.id, threadRootId: turn.threadRootId }
+          : null,
+      postCard: ({ content, embed, discordContent }) =>
+        send({ content, embeds: [embed], discordContent }),
+      wake: { kind: "conversation", conversationId: conversation.id },
     }),
     completeLoop: agentCompleteLoop(deps, channel.agentId),
     loops: agentLoopExecutors(deps, {

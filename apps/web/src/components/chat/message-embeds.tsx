@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useParams } from "@tanstack/react-router"
 import { useState } from "react"
 import { EmbedCard } from "@/components/chat/embed-card"
+import { GithubAccessCard } from "@/components/chat/github-access-card"
 import {
   isMeetingCard,
   MeetingRecordingCard,
@@ -141,7 +142,17 @@ export function MessageEmbeds({
       <div className="flex flex-col gap-1">
         {embeds.map((embed, index) =>
           embed.preview ? (
-            <SessionPreviewCard key={keys[index]} embed={embed} />
+            <SessionPreviewCard
+              key={keys[index]}
+              embed={embed}
+              sharedAt={message.createdAt}
+            />
+          ) : embed.githubAccess ? (
+            <GithubAccessCard
+              key={keys[index]}
+              card={embed.githubAccess}
+              messageId={message.id}
+            />
           ) : isMeetingCard(embed) ? (
             <MeetingRecordingCard
               // recordingId keeps card state (transcript expand) pinned

@@ -255,7 +255,7 @@ stays as built.
 - ~~Lor still never commits or opens pull requests. People do.~~ Changed
   2026-12-04 (LOR-201, `agents-and-chats.md` decision 58): an agent commits,
   pushes and opens the pull request as a person who asked for it and
-  switched "Let agents push and open pull requests" on for their linked
+  switched "Agents can work on GitHub as you" on for their linked
   GitHub account. Without that switch, people still do.
 
 There is no product limit on how many sessions a channel runs. A safety

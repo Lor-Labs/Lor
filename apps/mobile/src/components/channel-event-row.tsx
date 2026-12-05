@@ -2,6 +2,7 @@ import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon"
 import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon"
 import CancelCircleIcon from "@hugeicons/core-free-icons/CancelCircleIcon"
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon"
+import Comment01Icon from "@hugeicons/core-free-icons/Comment01Icon"
 import GitCommitIcon from "@hugeicons/core-free-icons/GitCommitIcon"
 import GitForkIcon from "@hugeicons/core-free-icons/GitForkIcon"
 import GitMergeIcon from "@hugeicons/core-free-icons/GitMergeIcon"
@@ -92,6 +93,13 @@ type SessionChecksPayload = {
 type SessionSetupChangedPayload = {
   environmentName?: string | null
   sandboxMemoryMb?: number
+}
+type GithubAccessAllowedPayload = { login: string; cardMessageId: string }
+type GithubCommentedPayload = {
+  repoFullName: string
+  number: number
+  url: string
+  agentName: string
 }
 
 export type ResolveUserName = (userId: string) => string | undefined
@@ -341,6 +349,34 @@ function eventText(
         </>
       )
     }
+    case "github_access_allowed": {
+      if (!payload) break
+      const p = payload as GithubAccessAllowedPayload
+      return (
+        <>
+          {actor} allowed agents to push and open pull requests as{" "}
+          <Name>@{p.login}</Name>
+        </>
+      )
+    }
+    case "github_commented": {
+      if (!payload) break
+      const p = payload as GithubCommentedPayload
+      return (
+        <>
+          {doneBy(p.agentName)} commented on{" "}
+          <Text
+            accessibilityRole="link"
+            className="font-semibold text-muted underline"
+            onPress={() => void Linking.openURL(p.url)}
+            suppressHighlighting
+          >
+            {p.repoFullName}#{p.number}
+          </Text>
+          {doneAs(p.agentName)}
+        </>
+      )
+    }
     // The full card (Fix with Lor) is web only for now.
     case "session_checks": {
       if (!payload) break
@@ -500,6 +536,8 @@ const SESSION_EVENT_ICONS: Partial<
   session_pr_merged: GitMergeIcon,
   session_checks: CancelCircleIcon,
   session_setup_changed: Settings02Icon,
+  github_access_allowed: CheckmarkCircle02Icon,
+  github_commented: Comment01Icon,
   loop_run: Infinity01Icon,
   trigger_run: ZapIcon,
 }

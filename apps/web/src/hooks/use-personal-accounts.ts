@@ -254,3 +254,50 @@ export function useSetGithubAgentAccess() {
       queryClient.invalidateQueries({ queryKey: personalAccountsKey }),
   })
 }
+
+// The card an agent posted asking to act on GitHub as you (LOR-201), kept
+// across the GitHub link so "Connect and allow" allows it when linking ends.
+export const GITHUB_ALLOW_CARD_KEY = "lor:github-allow-card"
+
+export async function answerGithubAccess(messageId: string, allow: boolean) {
+  const res = await apiClient.v1["personal-accounts"].github[
+    "agent-access"
+  ].answer.$post({ json: { messageId, allow } })
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as {
+      message?: string
+    } | null
+    throw new Error(body?.message ?? "Couldn't save that")
+  }
+  return res.json()
+}
+
+export function useAnswerGithubAccess() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ messageId, allow }: { messageId: string; allow: boolean }) =>
+      answerGithubAccess(messageId, allow),
+    onError: (err) => toast.error(err.message),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: personalAccountsKey }),
+        queryClient.invalidateQueries({ queryKey: githubAgentActivityKey }),
+      ]),
+  })
+}
+
+export const githubAgentActivityKey = ["github-agent-activity"] as const
+
+// What agents did on GitHub as you, for Settings → Linked accounts.
+export function useGithubAgentActivity(enabled: boolean) {
+  return useQuery({
+    queryKey: githubAgentActivityKey,
+    queryFn: async () => {
+      const res =
+        await apiClient.v1["personal-accounts"].github["agent-activity"].$get()
+      if (!res.ok) throw new Error("Couldn't load what agents did")
+      return res.json()
+    },
+    enabled,
+  })
+}

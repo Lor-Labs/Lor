@@ -3,12 +3,16 @@ import * as HttpStatusCodes from "@/lib/helpers/http/status-codes"
 import jsonContent from "@/lib/helpers/openapi/json-content"
 import {
   badRequestSchema,
+  conflictSchema,
+  forbiddenSchema,
   internalServerErrorSchema,
   notFoundSchema,
   unauthorizedSchema,
 } from "@/lib/helpers/openapi/schemas"
 import { sessionAuthMiddleware } from "@/middleware/session-auth"
 import {
+  answerGithubAccessBodySchema,
+  answerGithubAccessResponseSchema,
   connectChatgptAccountBodySchema,
   connectChatgptAccountResponseSchema,
   connectClaudeAccountBodySchema,
@@ -17,6 +21,7 @@ import {
   connectGithubAccountResponseSchema,
   disconnectGithubAccountResponseSchema,
   disconnectHarnessAccountQuerySchema,
+  githubAgentActivitySchema,
   githubConnectUrlResponseSchema,
   personalAccountsResponseSchema,
   replaceClaudeAccountBodySchema,
@@ -143,6 +148,54 @@ export const updateGithubAccount = createRoute({
 })
 
 export type UpdateGithubAccountRoute = typeof updateGithubAccount
+
+export const answerGithubAccess = createRoute({
+  path: "/personal-accounts/github/agent-access/answer",
+  method: "post",
+  summary: "Answer an agent asking to act on GitHub as you",
+  description:
+    "Allow or Not now on the card an agent posted in a chat when it couldn't yet act on GitHub as you. Allow switches agent access on for your linked GitHub account and lets the agent go on with what you asked. Only the person the card asks can answer it.",
+  tags: ["Personal Accounts"],
+  middleware: [sessionAuthMiddleware] as const,
+  request: {
+    body: jsonContent({
+      schema: answerGithubAccessBodySchema,
+      description: "The card and the answer",
+    }),
+  },
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: answerGithubAccessResponseSchema,
+      description: "The card's state",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.CONFLICT]: conflictSchema,
+  },
+})
+
+export type AnswerGithubAccessRoute = typeof answerGithubAccess
+
+export const getGithubAgentActivity = createRoute({
+  path: "/personal-accounts/github/agent-activity",
+  method: "get",
+  summary: "What agents did on GitHub as you",
+  description:
+    "The last few pushes, pull requests and comments agents made with your linked GitHub account, newest first.",
+  tags: ["Personal Accounts"],
+  middleware: [sessionAuthMiddleware] as const,
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: githubAgentActivitySchema,
+      description: "Recent activity",
+    }),
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+  },
+})
+
+export type GetGithubAgentActivityRoute = typeof getGithubAgentActivity
 
 export const connectClaudeAccount = createRoute({
   path: "/personal-accounts/claude",

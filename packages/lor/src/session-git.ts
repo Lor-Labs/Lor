@@ -48,10 +48,31 @@ export type GitActor = {
   identity: { name: string; email: string }
 }
 
+// A person who could allow it: the worker asks them with a card in the chat
+// (Embed.githubAccess) and the agent goes on once they do.
+export type GitConsent = {
+  userId: string
+  name: string
+  // Null while their GitHub isn't linked.
+  login: string | null
+}
+
 export type GitActorResult =
   | { ok: true; actor: GitActor }
   // What the agent reads, and relays to the person.
-  | { ok: false; error: string }
+  | { ok: false; error: string; consent?: GitConsent }
+
+// The card's line, as the agent's: why it asks.
+export function githubAccessCardText(linked: boolean) {
+  return linked
+    ? "I'd be doing this as you on GitHub, and you haven't said that's OK yet."
+    : "I'd be doing this as you on GitHub, and your GitHub account isn't linked to Lor yet."
+}
+
+// What the agent reads once the card is up.
+export function githubAccessAsked(name: string, again: boolean) {
+  return `${name} hasn't allowed agents to act on GitHub as them yet. ${again ? "The card asking them is already in the chat" : "A card asking them to allow it is now in the chat, with a line saying why"}: don't repeat what it says. Say in a short sentence that you'll go ahead as soon as they allow it, then stop. When they allow it you're woken to carry on; if they say not now, leave it.`
+}
 
 // The person an agent acts as on GitHub: a real person who linked GitHub,
 // switched agents on, and (for a session) can write in its chat. Each refusal
@@ -113,12 +134,14 @@ export async function resolveGitActor(
     return {
       ok: false,
       error: `${name} hasn't linked a GitHub account in Lor, so nothing can be done on GitHub as them. Tell them how to allow it: ${WHERE_TO_OPT_IN} (connect GitHub there first). Then they ask again. ${MEANWHILE}`,
+      consent: { userId, name, login: null },
     }
   }
   if (!account.agentAccess) {
     return {
       ok: false,
       error: `${name} hasn't allowed agents to act on GitHub as them. Tell them how to allow it: ${WHERE_TO_OPT_IN}. Then they ask again. ${MEANWHILE}`,
+      consent: { userId, name, login: account.login },
     }
   }
   const token = await githubAccountToken(userId)
@@ -502,7 +525,7 @@ const sessionId = z
   .uuid()
   .describe("the session's id, from start_session or check_session")
 
-const OPT_IN_NOTE = `It is done as the person who asked, with their own GitHub account, and only when they allowed it: ${WHERE_TO_OPT_IN}. When the tool says they haven't, tell them exactly how to allow it and that they can ask again after, or do it themselves from the session's Changes panel. Never say it can't be done.`
+const OPT_IN_NOTE = `It is done as the person who asked, with their own GitHub account, and only when they allowed it (${WHERE_TO_OPT_IN}). When they haven't, the tool puts a card in the chat asking them and says so: follow what it says. Never say it can't be done.`
 
 const pushInput = {
   message: z
@@ -581,7 +604,7 @@ export const sessionGitTools = {
   }),
   share_preview: tool({
     description:
-      "Share this session's live preview (the app as it runs in the session, the page lor-browser has open) in the chat this session belongs to: people there get a card with a button that opens the preview, and in Discord a link to it in Lor, where they sign in to see it. Open the page to show first (lor-browser open). Use it when someone asks to see the result, or when the work is ready for a look.",
+      "Share this session's live preview (the app as it runs in the session, the page lor-browser has open) in the chat this session belongs to: people there see the app running in a card, with a button that opens the preview, and in Discord a picture of it and a link to it in Lor, where they sign in to see it live. Open the page to show first (lor-browser open). Use it when someone asks to see the result, or when the work is ready for a look.",
     inputSchema: z.object({ note: previewNote }),
     contextSchema: gitContext,
     execute: async (input, { context }) => context.git.sharePreview(input),
@@ -604,7 +627,7 @@ export const agentGitTools = {
   }),
   share_preview: tool({
     description:
-      "Share a code session's live preview (the app as it runs in the session) in the chat, where this turn posts: people get a card with a button that opens the preview, and in Discord a link to it in Lor, where they sign in to see it. Use it when someone asks to see the result or for the preview link, instead of pasting a link yourself. It fails when the session has nothing open to show: ask the session to start the app and open the page, then share.",
+      "Share a code session's live preview (the app as it runs in the session) in the chat, where this turn posts: people see the app running in a card, with a button that opens the preview, and in Discord a picture of it and a link to it in Lor, where they sign in to see it live. Use it when someone asks to see the result or for the preview link, instead of pasting a link yourself. It fails when the session has nothing open to show: ask the session to start the app and open the page, then share.",
     inputSchema: z.object({ sessionId, note: previewNote }),
     contextSchema: gitContext,
     execute: async (input, { context }) => context.git.sharePreview(input),

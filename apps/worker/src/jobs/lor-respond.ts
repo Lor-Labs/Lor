@@ -124,6 +124,7 @@ import { drainScopeQueue } from "@/lib/run-queue"
 import { turnSandboxMode } from "@/lib/sandbox-mode"
 import { saveSessionCommands } from "@/lib/session-commands"
 import {
+  sessionCardPoster,
   sessionGitExecutors,
   sessionLink,
   sessionPreviewPoster,
@@ -1575,6 +1576,14 @@ export function createLorRespondProcessor(
                             findAgentSessionByThreadRoot(threadRootId),
                           actorId: () => sessionTurnActor(gitUserId),
                           postPreview: sessionPreviewPoster({ emitter, redis }),
+                          ...sessionCardPoster({ emitter, redis }, () =>
+                            findAgentSessionByThreadRoot(threadRootId)
+                          ),
+                          wake: {
+                            kind: "session",
+                            sessionId: session.id,
+                            threadRootId,
+                          },
                         }
                       ),
                     }

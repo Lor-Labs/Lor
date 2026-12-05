@@ -8,7 +8,10 @@ import {
 } from "@repo/db/schema"
 import { CODE_SANDBOX_MEMORY_OPTIONS_MB } from "@repo/lor/dev-env/environments"
 import { MAX_TERMINAL_TABS } from "@repo/lor/dev-env/terminal"
-import { messageWithAuthorSchema } from "@/lib/helpers/openapi/message-schemas"
+import {
+  messageWithAuthorSchema,
+  previewPictureSchema,
+} from "@/lib/helpers/openapi/message-schemas"
 
 export const sessionParamsSchema = z.object({
   sessionId: z
@@ -258,6 +261,23 @@ export const openBrowserResponseSchema = z.discriminatedUnion("status", [
   }),
   z.object({ status: z.literal("unavailable") }),
 ])
+
+// A chat's preview card (LOR-201): the session's latest picture, whether
+// someone is watching it live now (its sandbox is awake), whether this
+// person may watch, and, once archived, the pull request it merged as.
+export const sessionPreviewResponseSchema = z.object({
+  picture: previewPictureSchema.nullable(),
+  watched: z.boolean(),
+  canView: z.boolean(),
+  merged: z
+    .object({
+      number: z.number().int(),
+      baseBranch: z.string(),
+      url: z.string(),
+      at: z.string(),
+    })
+    .nullable(),
+})
 
 export const browserControlRequestSchema = z.object({
   take: z.boolean(),

@@ -917,3 +917,80 @@ export async function readBrowserPage(sessionId: string): Promise<BrowserPage> {
   const url = read.stdout.trim()
   return /^https?:\/\//.test(url) ? { status: "ok", url } : { status: "blank" }
 }
+
+// A still of what the preview shows, as a JPEG (LOR-201): a chat's preview
+// card shows it while the sandbox sleeps, and Discord gets it. Like
+// readBrowserPage it never starts the browser.
+const PICTURE_SCRIPT = `
+const print = (value) => console.log(JSON.stringify(value))
+async function main() {
+  const targets = await (await fetch("http://127.0.0.1:9222/json/list")).json()
+  const page = targets.find((t) => t.type === "page" && /^https?:/.test(t.url))
+  if (!page) return print({ status: "blank" })
+  const ws = new WebSocket(page.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve
+    ws.onerror = () => reject(new Error("couldn't reach the page"))
+  })
+  let next = 0
+  const calls = new Map()
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data)
+    const call = msg.id && calls.get(msg.id)
+    if (!call) return
+    calls.delete(msg.id)
+    if (msg.error) call.reject(new Error(msg.error.message))
+    else call.resolve(msg.result)
+  }
+  const send = (method, params) =>
+    new Promise((resolve, reject) => {
+      next += 1
+      calls.set(next, { resolve, reject })
+      ws.send(JSON.stringify({ id: next, method, params: params || {} }))
+    })
+  const metrics = await send("Page.getLayoutMetrics")
+  const view = metrics.cssLayoutViewport || metrics.layoutViewport
+  const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 72 })
+  print({ status: "ok", url: page.url, width: Math.round(view.clientWidth), height: Math.round(view.clientHeight), data: shot.data })
+  ws.close()
+}
+main().then(
+  () => process.exit(0),
+  (err) => {
+    print({ status: "error", error: String((err && err.message) || err) })
+    process.exit(0)
+  }
+)
+`
+
+export type BrowserPicture =
+  | { status: "ok"; url: string; width: number; height: number; jpeg: Buffer }
+  | { status: "no_sandbox" | "unavailable" | "closed" | "blank" | "error" }
+
+export async function captureBrowserPicture(
+  sessionId: string
+): Promise<BrowserPicture> {
+  const read = await runInBrowserDir(sessionId, [
+    `curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${BROWSER_CDP_PORT}/json/version" || exit ${CLOSED}`,
+    `timeout 20 node -e ${q(PICTURE_SCRIPT)}`,
+  ])
+  if (!read) return { status: "no_sandbox" }
+  if (read.exitCode === MISSING) return { status: "unavailable" }
+  if (read.exitCode === CLOSED) return { status: "closed" }
+  try {
+    const parsed = JSON.parse(read.stdout.trim().split("\n").at(-1) ?? "")
+    if (parsed.status === "blank") return { status: "blank" }
+    if (parsed.status !== "ok" || typeof parsed.data !== "string") {
+      return { status: "error" }
+    }
+    return {
+      status: "ok",
+      url: String(parsed.url),
+      width: Number(parsed.width) || 0,
+      height: Number(parsed.height) || 0,
+      jpeg: Buffer.from(parsed.data, "base64"),
+    }
+  } catch {
+    return { status: "error" }
+  }
+}

@@ -38,5 +38,4 @@ export function parseGithubInstallationId(value: string): number | null {
 // The opt-in switch on a person's linked GitHub account (LOR-201). Settings
 // shows it and agents quote it when they tell someone how to allow it, so
 // the two can't drift.
-export const AGENT_GITHUB_ACCESS_LABEL =
-  "Let agents push and open pull requests"
+export const AGENT_GITHUB_ACCESS_LABEL = "Agents can work on GitHub as you"

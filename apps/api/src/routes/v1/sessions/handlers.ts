@@ -20,7 +20,7 @@ import {
   listAccessibleChannelIds,
   resolveChannelAccess,
 } from "@repo/db/queries/channel-access"
-import type { AgentSession } from "@repo/db/schema"
+import type { AgentSession, SessionPullRequestPayload } from "@repo/db/schema"
 import {
   countActWaiting,
   dropActWaiting as dropWaiting,
@@ -104,11 +104,13 @@ import { fetchSessionContext } from "@/lib/queries/session-context"
 import { fetchSessionTouches } from "@/lib/queries/session-touches"
 import { eventAuthor, postSessionEvent } from "@/lib/session-events"
 import {
+  browserSeenRecently,
   confirmBrowserViewer,
   endPreviewViewsSoon,
   markBrowserSeen,
   newPreviewToken,
   previewExpiry,
+  refreshPreviewPictureSoon,
   storeAnnotations,
   storedAnnotations,
 } from "@/lib/session-previews"
@@ -141,6 +143,7 @@ import type {
   GetSessionChangeDiffRoute,
   GetSessionChangesRoute,
   GetSessionContextRoute,
+  GetSessionPreviewRoute,
   GetSessionReviewRoute,
   GetSessionSetupRoute,
   ListChannelSessionsRoute,
@@ -1996,6 +1999,55 @@ export const openSessionBrowser: AppRouteHandler<
   }
 }
 
+export const getSessionPreview: AppRouteHandler<
+  GetSessionPreviewRoute
+> = async (c) => {
+  const { sessionId } = c.req.valid("param")
+  const row = await findAccessibleSession(sessionId, c.var.user.id)
+  if (!row || row.session.mode !== "code") {
+    return c.json(
+      { success: false as const, message: "Session not found" },
+      HttpStatusCodes.NOT_FOUND
+    )
+  }
+  const { session } = row
+  const ended = Boolean(session.archivedAt)
+  const [merged] = ended
+    ? await db
+        .select({
+          payload: schema.message.eventPayload,
+          createdAt: schema.message.createdAt,
+        })
+        .from(schema.message)
+        .where(
+          and(
+            eq(schema.message.threadRootId, session.threadRootId),
+            eq(schema.message.eventType, "session_pr_merged")
+          )
+        )
+        .orderBy(desc(schema.message.createdAt))
+        .limit(1)
+    : []
+  const pull = merged?.payload as SessionPullRequestPayload | undefined
+  return c.json(
+    {
+      picture: session.previewPicture ?? null,
+      watched: ended ? false : await browserSeenRecently(sessionId),
+      canView: row.canWrite && !ended,
+      merged:
+        pull && merged
+          ? {
+              number: pull.pullRequestNumber,
+              baseBranch: pull.baseBranch,
+              url: pull.pullRequestUrl,
+              at: merged.createdAt.toISOString(),
+            }
+          : null,
+    },
+    HttpStatusCodes.OK
+  )
+}
+
 // Preview links (reference/planned/sandbox-browser-runbook.md §8).
 const shareBody = (
   link: { token: string; access: "private" | "public"; expiresAt: Date } | null
@@ -2121,6 +2173,9 @@ export const markSessionBrowserSeen: AppRouteHandler<
     )
   }
   await markBrowserSeen(sessionId)
+  // Someone is watching, so the sandbox is awake: the chat's preview card
+  // gets a fresh picture for when it sleeps.
+  refreshPreviewPictureSoon(access.session)
   // Awaited, so a failed copy fails the request and the page asks again.
   if (body.annotations) {
     try {

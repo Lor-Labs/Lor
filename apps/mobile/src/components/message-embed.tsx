@@ -30,6 +30,8 @@ export function MessageEmbed({ embed }: { embed: Message["embeds"][number] }) {
   const footer = [embed.siteName, embed.footer, timestamp]
     .filter(Boolean)
     .join(" · ")
+  // A shared session preview shows its picture from when it was shared.
+  const picture = embed.image ?? embed.thumbnail ?? embed.preview?.picture?.url
   const body = (
     <>
       <View className="gap-one p-three">
@@ -86,15 +88,16 @@ export function MessageEmbed({ embed }: { embed: Message["embeds"][number] }) {
           </View>
         ) : null}
       </View>
-      {(embed.image ?? embed.thumbnail) ? (
+      {picture ? (
         <Image
           accessibilityLabel={embed.title ?? "Embed image"}
           cachePolicy="memory-disk"
           contentFit="cover"
-          source={{ uri: embed.image ?? embed.thumbnail }}
+          contentPosition="top"
+          source={{ uri: picture }}
           // A style, not a class: expo-image takes no className, so the
           // picture had no height and never showed.
-          style={{ height: 180, width: "100%" }}
+          style={{ height: embed.preview ? 220 : 180, width: "100%" }}
         />
       ) : null}
       {footer ? (

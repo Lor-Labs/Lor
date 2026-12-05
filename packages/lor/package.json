@@ -43,6 +43,7 @@
     "./github-account": "./src/github-account.ts",
     "./github-push": "./src/github-push.ts",
     "./session-git": "./src/session-git.ts",
+    "./preview-picture": "./src/preview-picture.ts",
     "./harness-accounts": "./src/harness-accounts.ts",
     "./harness-store": "./src/harness-store.ts",
     "./inbox-address": "./src/inbox-address.ts",

@@ -6,6 +6,8 @@ import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useRouter } from "@tanstack/react-router"
 import { useEffect, useRef } from "react"
 import {
+  answerGithubAccess,
+  GITHUB_ALLOW_CARD_KEY,
   GITHUB_CONNECT_RETURN_KEY,
   personalAccountsKey,
 } from "@/hooks/use-personal-accounts"
@@ -45,9 +47,13 @@ function GithubAccountCallback() {
 
     void (async () => {
       let back: string | null = null
+      // "Connect and allow" on an agent's card (LOR-201).
+      let allowCard: string | null = null
       try {
         back = localStorage.getItem(GITHUB_CONNECT_RETURN_KEY)
         localStorage.removeItem(GITHUB_CONNECT_RETURN_KEY)
+        allowCard = localStorage.getItem(GITHUB_ALLOW_CARD_KEY)
+        localStorage.removeItem(GITHUB_ALLOW_CARD_KEY)
       } catch {}
       if (error || !code || !state) {
         toast.error(
@@ -71,6 +77,15 @@ function GithubAccountCallback() {
               return false
             })
           if (continued) return
+        } else if (connected && allowCard) {
+          const allowed = await answerGithubAccess(allowCard, true)
+            .then(() => true)
+            .catch(() => false)
+          toast[allowed ? "success" : "error"](
+            allowed
+              ? "GitHub connected, and agents can go ahead"
+              : "GitHub connected. Allow it from the card in the chat."
+          )
         } else {
           toast[connected ? "success" : "error"](
             connected ? "GitHub connected" : "Couldn't connect GitHub"

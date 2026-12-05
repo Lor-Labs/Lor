@@ -2,6 +2,8 @@ import { APP_USER_ID, and, db, eq, inArray, schema, sql } from "@repo/db"
 import type {
   AgentSession,
   Embed,
+  GithubAccessCard,
+  GithubCommentedPayload,
   SessionCommittedPayload,
   SessionPullRequestPayload,
   SessionPushedPayload,
@@ -13,16 +15,20 @@ import {
 } from "@repo/lor/code-changes"
 import { writeCheckpoint } from "@repo/lor/code-checkpoints"
 import { readBrowserPage } from "@repo/lor/dev-env/browser"
-import { postAgentToDiscord } from "@repo/lor/discord"
+import { type DiscordFile, postAgentToDiscord } from "@repo/lor/discord"
 import { updateSessionCard } from "@repo/lor/discord-sessions"
 import { resolveWorkspaceGithub } from "@repo/lor/github"
 import { branchUrl } from "@repo/lor/github-push"
+import { takePreviewPicture } from "@repo/lor/preview-picture"
 import {
   type AgentGitExecutors,
   commentAs,
   commitAndPushAs,
   type GitActor,
+  type GitConsent,
   type GitSession,
+  githubAccessAsked,
+  githubAccessCardText,
   openPullRequestAs,
   parseGithubRef,
   resolveGitActor,
@@ -33,7 +39,7 @@ import {
 } from "@repo/lor/uncommitted-lines"
 import { channelEventContent } from "@repo/messaging"
 import type { RealtimeMessage } from "@repo/realtime-types"
-import { threadRoom } from "@repo/realtime-types/rooms"
+import { channelRoom, threadRoom } from "@repo/realtime-types/rooms"
 import { logger } from "@/lib/logger"
 import { type LorMessageDeps, postLorMessage } from "@/lib/lor-messages"
 import {
@@ -50,8 +56,9 @@ const ACTIVE_RUN_STATES = ["queued", "working", "finalizing"] as const
 export type GitTurn = {
   workspaceId: string
   // Who did it, in the lines people read: the agent's name, or the coding
-  // agent's ("Claude Code").
+  // agent's ("Claude Code"). agentId: a chat's agent, whose face shows.
   agentName: string
+  agentId?: string
   // A coding agent's own turn: its session, which the turn itself is
   // working in. The chat's agent names a session it started or follows.
   own: boolean
@@ -63,9 +70,25 @@ export type GitTurn = {
     session: AgentSession
     content: string
     embed: Embed
-    // The same, for a chat that lives in Discord.
+    // The same, for a chat that lives in Discord, with its picture.
+    discordContent: string
+    discordFiles: DiscordFile[]
+  }) => Promise<{ messageId: string } | { error: string }>
+  // Where this turn speaks: the card asking a person to allow GitHub goes
+  // there, and a comment's line. Null: nowhere (a turn about no chat).
+  place: () => Promise<{
+    channelId: string
+    threadRootId: string | null
+  } | null>
+  // Posts the card asking a person to allow GitHub where this turn speaks.
+  postCard: (input: {
+    content: string
+    embed: Embed
     discordContent: string
   }) => Promise<{ messageId: string } | { error: string }>
+  // Who goes on after the person allows it: this conversation, or the code
+  // session whose own agent asked. Null: nobody can be woken.
+  wake: GithubAccessCard["wake"] | null
 }
 
 const NO_SESSION = "No session you started or were brought into has that id."
@@ -102,11 +125,16 @@ async function turnRunning(threadRootId: string) {
   return Boolean(run)
 }
 
-// A commit, push or pull request an agent made, as a line in the session:
-// authored by the person it was done as, naming the agent that did it.
+// A commit, push, pull request or comment an agent made, as a line where
+// people read it: authored by the person it was done as, naming the agent
+// that did it.
 async function postGitEvent(
   deps: LorMessageDeps,
-  session: GitSession,
+  place: {
+    workspaceId: string
+    channelId: string
+    threadRootId: string | null
+  },
   actor: GitActor,
   event:
     | { eventType: "session_committed"; eventPayload: SessionCommittedPayload }
@@ -114,7 +142,8 @@ async function postGitEvent(
     | {
         eventType: "session_pr_opened"
         eventPayload: SessionPullRequestPayload
-      },
+      }
+    | { eventType: "github_commented"; eventPayload: GithubCommentedPayload },
   content: string,
   // Makes the line once-only (the message clientKey index).
   clientKey?: string
@@ -122,12 +151,12 @@ async function postGitEvent(
   const [row] = await db
     .insert(schema.message)
     .values({
-      channelId: session.channelId,
+      channelId: place.channelId,
       authorId: actor.userId,
       type: "event",
       ...event,
       content,
-      threadRootId: session.threadRootId,
+      threadRootId: place.threadRootId,
       excludedFromMemory: true,
       clientKey: clientKey ?? null,
     })
@@ -136,7 +165,7 @@ async function postGitEvent(
   if (!row) return
   const message: RealtimeMessage = {
     id: row.id,
-    channelId: session.channelId,
+    channelId: place.channelId,
     content,
     type: "event",
     ...event,
@@ -155,12 +184,38 @@ async function postGitEvent(
     attachments: [],
     embeds: [],
     referencedMessage: null,
-    threadRootId: session.threadRootId,
+    threadRootId: place.threadRootId,
   }
   deps.emitter
-    .to(threadRoom(session.threadRootId))
+    .to(
+      place.threadRootId
+        ? threadRoom(place.threadRootId)
+        : channelRoom(place.channelId)
+    )
     .emit("message:created", message)
-  notifyWorkspaceActivity(session.workspaceId)
+  notifyWorkspaceActivity(place.workspaceId)
+}
+
+// An asking card for this person and this wake, recent enough to still be
+// the one they answer: a second request in the same place doesn't post
+// another.
+const CARD_FRESH_MS = 12 * 60 * 60_000
+
+async function askingCard(
+  userId: string,
+  wake: GithubAccessCard["wake"]
+): Promise<boolean> {
+  const [card] = await db
+    .select({ id: schema.message.id })
+    .from(schema.message)
+    .where(
+      and(
+        sql`${schema.message.createdAt} > ${new Date(Date.now() - CARD_FRESH_MS)}`,
+        sql`exists (select 1 from jsonb_array_elements(coalesce(${schema.message.embeds}, '[]'::jsonb)) e where e->'githubAccess'->>'userId' = ${userId} and e->'githubAccess'->>'state' = 'asking' and e->'githubAccess'->'wake' = ${JSON.stringify(wake)}::jsonb)`
+      )
+    )
+    .limit(1)
+  return Boolean(card)
 }
 
 const logFailure = (what: string, sessionId: string) => (err: unknown) =>
@@ -177,14 +232,59 @@ export function sessionGitExecutors(
     if (session.archivedAt) return "That session is archived."
     return session
   }
-  const actorFor = async (session: AgentSession | null) => {
+  // Asks the person with a card where this turn speaks; what the agent
+  // reads. Without somewhere to ask, the refusal says how to allow it.
+  const askConsent = async (consent: GitConsent, fallback: string) => {
+    const wake = turn.wake
+    if (!wake) return { error: fallback }
+    if (await askingCard(consent.userId, wake)) {
+      return {
+        waitingFor: consent.name,
+        note: githubAccessAsked(consent.name, true),
+      }
+    }
+    const content = githubAccessCardText(consent.login !== null)
+    const posted = await turn
+      .postCard({
+        content,
+        embed: {
+          type: "rich",
+          title: "Let agents push and open pull requests as you?",
+          githubAccess: {
+            userId: consent.userId,
+            name: consent.name,
+            login: consent.login,
+            state: "asking",
+            wake,
+          },
+        },
+        discordContent: `${content} ${consent.name} can allow it in Lor, from the card in this chat or under Settings → Linked accounts.`,
+      })
+      .catch((err: unknown) => {
+        logger.warn({ err }, "GitHub access card failed")
+        return { error: "not posted" }
+      })
+    if ("error" in posted) return { error: fallback }
+    return {
+      waitingFor: consent.name,
+      note: githubAccessAsked(consent.name, false),
+    }
+  }
+  const actorFor = async (
+    session: AgentSession | null
+  ): Promise<
+    GitActor | { error: string } | { waitingFor: string; note: string }
+  > => {
     const userId = await turn.actorId()
     if (typeof userId !== "string") return userId
     const resolved = await resolveGitActor(userId, {
       workspaceId: turn.workspaceId,
       channelId: session?.channelId ?? null,
     })
-    return resolved.ok ? resolved.actor : { error: resolved.error }
+    if (resolved.ok) return resolved.actor
+    return resolved.consent
+      ? askConsent(resolved.consent, resolved.error)
+      : { error: resolved.error }
   }
 
   return {
@@ -202,7 +302,7 @@ export function sessionGitExecutors(
         }
       }
       const actor = await actorFor(session)
-      if ("error" in actor) return actor
+      if (!("userId" in actor)) return actor
       const sandbox = await attachCodeSandbox(session.id)
       if (!sandbox) return { error: FILES_AWAY }
       let result: Awaited<ReturnType<typeof commitAndPushAs>>
@@ -240,6 +340,7 @@ export function sessionGitExecutors(
           branch: commit.branch,
           fileCount: commit.fileCount,
           agentName: turn.agentName,
+          ...(turn.agentId ? { agentId: turn.agentId } : {}),
         }
         await postGitEvent(
           deps,
@@ -285,6 +386,7 @@ export function sessionGitExecutors(
           branch: result.branch,
           ...result.pushed,
           agentName: turn.agentName,
+          ...(turn.agentId ? { agentId: turn.agentId } : {}),
         }
         await postGitEvent(
           deps,
@@ -351,7 +453,7 @@ export function sessionGitExecutors(
       const git = gitSession(session)
       if (!git) return { error: NOT_CODE }
       const actor = await actorFor(session)
-      if ("error" in actor) return actor
+      if (!("userId" in actor)) return actor
       const link = await sessionLink(session)
       const opened = await openPullRequestAs(git, actor, {
         title,
@@ -404,6 +506,7 @@ export function sessionGitExecutors(
             baseBranch: opened.baseBranch,
             githubLogin: actor.login,
             agentName: turn.agentName,
+            ...(turn.agentId ? { agentId: turn.agentId } : {}),
           }
           await postGitEvent(
             deps,
@@ -469,7 +572,7 @@ export function sessionGitExecutors(
         }
       }
       const actor = await actorFor(null)
-      if ("error" in actor) return actor
+      if (!("userId" in actor)) return actor
       const posted = await commentAs(actor, {
         repoFullName: repo.fullName,
         number: target.number,
@@ -482,9 +585,31 @@ export function sessionGitExecutors(
             "GitHub didn't answer. Check whether the comment is there before trying again.",
         }
       })
-      return posted.ok
-        ? { ok: true, as: `@${actor.login}`, url: posted.url }
-        : { error: posted.detail }
+      if (!posted.ok) return { error: posted.detail }
+      const place = await turn.place().catch(() => null)
+      if (place) {
+        const eventPayload = {
+          repoFullName: repo.fullName,
+          number: target.number,
+          url: posted.url,
+          agentName: turn.agentName,
+          ...(turn.agentId ? { agentId: turn.agentId } : {}),
+        }
+        await postGitEvent(
+          deps,
+          { workspaceId: turn.workspaceId, ...place },
+          actor,
+          { eventType: "github_commented", eventPayload },
+          channelEventContent({
+            eventType: "github_commented",
+            actorName: actor.name,
+            ...eventPayload,
+          })
+        ).catch((err: unknown) =>
+          logger.warn({ err, ref }, "Comment event failed")
+        )
+      }
+      return { ok: true, as: `@${actor.login}`, url: posted.url }
     },
 
     sharePreview: async ({ sessionId, note }) => {
@@ -517,6 +642,14 @@ export function sessionGitExecutors(
       const url = `${link}?side=preview`
       const title = session.title ?? "Code session"
       const content = note?.trim() || `Live preview of ${title}`
+      // The card shows it while the sandbox sleeps; Discord gets it. A share
+      // without one still posts.
+      const picture = await takePreviewPicture(session).catch(
+        (err: unknown) => {
+          logger.warn({ err, sessionId: session.id }, "Preview picture failed")
+          return null
+        }
+      )
       const posted = await turn.postPreview({
         session,
         content,
@@ -533,16 +666,36 @@ export function sessionGitExecutors(
             repoFullName: session.repoFullName,
             branch: session.newBranch ?? session.baseBranch,
             page: page.url.replace(/^https?:\/\//, "").replace(/\/$/, ""),
+            ...(picture
+              ? {
+                  picture: {
+                    url: picture.url,
+                    width: picture.width,
+                    height: picture.height,
+                    capturedAt: picture.capturedAt,
+                    page: picture.page,
+                  },
+                }
+              : {}),
           },
         },
-        discordContent: `${content}\n[View the preview](${url}) (opens in Lor; sign in to see it)`,
+        discordContent: `${content}\n[View the preview in Lor](${url}) (sign in to see it live)`,
+        discordFiles: picture
+          ? [
+              {
+                filename: "preview.jpg",
+                contentType: "image/jpeg",
+                data: picture.jpeg,
+              },
+            ]
+          : [],
       })
       if ("error" in posted) return posted
       return {
         ok: true,
         messageId: posted.messageId,
         previewLink: url,
-        note: "Shared: a card with a View preview button in Lor, and the link in Discord when the chat lives there. Don't paste the link again.",
+        note: "Shared: people in Lor see the app running in a card with an Open preview button; Discord gets a picture and the link. Don't paste the link again.",
       }
     },
   }
@@ -578,7 +731,7 @@ export async function sessionTurnActor(
 export function sessionPreviewPoster(
   deps: LorMessageDeps
 ): GitTurn["postPreview"] {
-  return async ({ session, content, embed, discordContent }) => {
+  return async ({ session, content, embed, discordContent, discordFiles }) => {
     const [channel] = await db
       .select({
         kind: schema.channel.kind,
@@ -607,8 +760,42 @@ export function sessionPreviewPoster(
       channelId: session.channelId,
       messageId: posted.messageId,
       content: discordContent,
+      files: discordFiles,
       threadRootId: null,
     }).catch(logFailure("Discord preview post failed", session.id))
     return posted
+  }
+}
+
+// A code session's own agent asks in its session, where the person who
+// asked is reading; the card wakes the session's next turn.
+export function sessionCardPoster(
+  deps: LorMessageDeps,
+  findSession: () => Promise<AgentSession | null>
+): Pick<GitTurn, "postCard" | "place"> {
+  return {
+    place: async () => {
+      const session = await findSession()
+      return session
+        ? { channelId: session.channelId, threadRootId: session.threadRootId }
+        : null
+    },
+    postCard: async ({ content, embed, discordContent }) => {
+      const session = await findSession()
+      if (!session) return { error: "No session." }
+      const posted = await postLorMessage(deps, {
+        channelId: session.channelId,
+        threadRootId: session.threadRootId,
+        content,
+        embeds: [embed],
+      })
+      await postAgentToDiscord({
+        channelId: session.channelId,
+        messageId: posted.messageId,
+        content: discordContent,
+        threadRootId: session.threadRootId,
+      }).catch(logFailure("Discord card post failed", session.id))
+      return posted
+    },
   }
 }

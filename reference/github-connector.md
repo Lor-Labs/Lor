@@ -112,7 +112,7 @@ installed on. Disconnecting deletes the tokens and revokes them at GitHub.
 ### Agents acting as a person (LOR-201, built 2026-12-04)
 
 A person can let agents use that same user token for them: Settings →
-Linked accounts → "Let agents push and open pull requests"
+Linked accounts → "Agents can work on GitHub as you"
 (`personal_account.agent_access`, off by default; needs `db:push`). Design
 and rules: [agents-and-chats.md](agents-and-chats.md), decision 58. Code:
 `packages/lor/src/session-git.ts` (who it is done as, the tools),

@@ -370,6 +370,8 @@ export type RealtimeChannelEventType =
   | "agent_task"
   | "agent_session_started"
   | "agent_messaged"
+  | "github_access_allowed"
+  | "github_commented"
 
 export type RealtimeChannelEventPayload =
   | { channelName: string | null }
@@ -453,6 +455,8 @@ export type RealtimeChannelEventPayload =
       environmentName?: string | null
       sandboxMemoryMb?: number
     }
+  | { login: string; cardMessageId: string }
+  | { repoFullName: string; number: number; url: string; agentName: string }
   | null
 
 export type RealtimeAuthor = {
@@ -514,7 +518,28 @@ export type RealtimeEmbed = {
     repoFullName: string | null
     branch: string | null
     page: string | null
+    picture?: RealtimePreviewPicture
   }
+  // An agent asking a person to let agents act on GitHub as them
+  // (GithubAccessCard in @repo/db).
+  githubAccess?: {
+    userId: string
+    name: string
+    login: string | null
+    state: "asking" | "allowed" | "declined"
+    decidedAt?: string
+    wake:
+      | { kind: "conversation"; conversationId: string }
+      | { kind: "session"; sessionId: string; threadRootId: string }
+  }
+}
+
+export type RealtimePreviewPicture = {
+  url: string
+  width: number
+  height: number
+  capturedAt: string
+  page: string | null
 }
 
 // Mirrors ForwardedMessage in @repo/db (messages.ts), hand-copied so clients

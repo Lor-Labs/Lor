@@ -157,6 +157,12 @@ function sessionSource(sessionId: string): BrowserViewSource {
   }
 }
 
+// A chat's preview card (LOR-201) only watches: it never takes the mouse
+// and keyboard.
+export function watchOnlySource(sessionId: string): BrowserViewSource {
+  return { ...sessionSource(sessionId), canControl: false }
+}
+
 async function errorMessage(res: Response, fallback: string) {
   const body = (await res.json().catch(() => null)) as {
     message?: string

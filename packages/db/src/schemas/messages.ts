@@ -113,6 +113,13 @@ export const channelEventTypeEnum = pgEnum("channel_event_type", [
   // (reference/agents-and-chats.md, decision 39). The line opens the agents'
   // chat; what was said is in `agent_message`, not here.
   "agent_messaged",
+  // A person allowed agents to act on GitHub as them, from the card an agent
+  // posted when it couldn't yet (LOR-201). Authored by the person; it wakes
+  // the agent that asked, which goes on with the work.
+  "github_access_allowed",
+  // An agent commented on a GitHub issue or pull request as the line's
+  // author, who allowed it (LOR-201).
+  "github_commented",
 ])
 
 // Claude Code's own permission modes, picked per message in a Claude Code
@@ -402,8 +409,10 @@ export type SessionCommittedPayload = {
   // Null on a detached HEAD.
   branch: string | null
   fileCount: number
-  // Set when an agent did it for the message's author (LOR-201).
+  // Set when an agent did it for the message's author (LOR-201); agentId
+  // when it was a chat's agent rather than a session's coding agent.
   agentName?: string
+  agentId?: string
 }
 
 export type SessionPushedPayload = {
@@ -413,6 +422,7 @@ export type SessionPushedPayload = {
   commitCount: number
   headSha: string
   agentName?: string
+  agentId?: string
 }
 
 export type SessionForkedPayload = {
@@ -475,6 +485,7 @@ export type SessionPullRequestPayload = {
   githubLogin: string
   // session_pr_opened: an agent opened it for the message's author (LOR-201).
   agentName?: string
+  agentId?: string
 }
 
 // agent_task: which channel's agent wrote it, or the agent brought into the
@@ -513,8 +524,24 @@ export type AgentMessagedPayload = {
   roomIds?: string[]
 }
 
+export type GithubAccessAllowedPayload = {
+  login: string
+  // The card it answered.
+  cardMessageId: string
+}
+
+export type GithubCommentedPayload = {
+  repoFullName: string
+  number: number
+  url: string
+  agentName: string
+  agentId?: string
+}
+
 export type ChannelEventPayload =
   | AgentTaskPayload
+  | GithubAccessAllowedPayload
+  | GithubCommentedPayload
   | AgentMessagedPayload
   | AgentSessionStartedPayload
   | ChannelCreatedPayload
@@ -590,7 +617,38 @@ export type Embed = {
     branch: string | null
     // The page it showed when shared, without the scheme.
     page: string | null
+    // Its picture when shared: what the card shows while the preview sleeps,
+    // and what Discord gets.
+    picture?: PreviewPicture
   }
+  // An agent asking a person to let agents act on GitHub as them (LOR-201).
+  // Only that person answers; Allow wakes `wake` to go on.
+  githubAccess?: GithubAccessCard
+}
+
+// A still of a code session's preview (agent_session.preview_picture).
+export type PreviewPicture = {
+  url: string
+  width: number
+  height: number
+  capturedAt: string
+  // The page, without the scheme.
+  page: string | null
+}
+
+export type GithubAccessCard = {
+  userId: string
+  // Their name when asked, for the line everyone else sees.
+  name: string
+  // Null while their GitHub isn't linked.
+  login: string | null
+  state: "asking" | "allowed" | "declined"
+  decidedAt?: string
+  // Who goes on after Allow: the chat agent's conversation, or the code
+  // session whose own agent asked.
+  wake:
+    | { kind: "conversation"; conversationId: string }
+    | { kind: "session"; sessionId: string; threadRootId: string }
 }
 
 export type LorToolCall = {

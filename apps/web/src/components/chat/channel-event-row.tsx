@@ -1,6 +1,8 @@
 import {
   ArrowRight01Icon,
   ArrowUp02Icon,
+  CheckmarkCircle02Icon,
+  Comment01Icon,
   GitCommitIcon,
   GitForkIcon,
   GitMergeIcon,
@@ -115,6 +117,13 @@ type SessionPullRequestPayload = {
 type SessionSetupChangedPayload = {
   environmentName?: string | null
   sandboxMemoryMb?: number
+}
+type GithubAccessAllowedPayload = { login: string; cardMessageId: string }
+type GithubCommentedPayload = {
+  repoFullName: string
+  number: number
+  url: string
+  agentName: string
 }
 
 export type ResolveUserName = (userId: string) => string | undefined
@@ -681,6 +690,34 @@ function eventText(
         </>
       )
     }
+    case "github_access_allowed": {
+      if (!payload) break
+      const p = payload as GithubAccessAllowedPayload
+      return (
+        <>
+          {actor} allowed agents to push and open pull requests as{" "}
+          <span className="font-mono text-foreground/80">@{p.login}</span>
+        </>
+      )
+    }
+    case "github_commented": {
+      if (!payload) break
+      const p = payload as GithubCommentedPayload
+      return (
+        <>
+          {doneBy(p.agentName)} commented on{" "}
+          <a
+            href={p.url}
+            target="_blank"
+            rel="noreferrer"
+            className={HOVER_NAME_CLASS}
+          >
+            {p.repoFullName}#{p.number}
+          </a>
+          {doneAs(p.agentName)}
+        </>
+      )
+    }
     // The fork's heading links back to the reply it was forked at.
     case "session_forked": {
       if (!payload) break
@@ -828,6 +865,7 @@ const SESSION_EVENT_ICONS: Partial<
   session_pr_opened: GitPullRequestIcon,
   session_pr_merged: GitMergeIcon,
   session_setup_changed: Settings02Icon,
+  github_commented: Comment01Icon,
   loop_run: Infinity01Icon,
   trigger_run: ZapIcon,
 }
@@ -928,6 +966,15 @@ export function ChannelEventRow({
   if (first.eventType === "agent_messaged") {
     return <AgentMessagedLine message={first} />
   }
+  if (first.eventType === "github_access_allowed") {
+    return (
+      <GithubAllowedLine
+        message={first}
+        resolveUserName={resolveUserName}
+        layout={layout}
+      />
+    )
+  }
 
   if (layout === "document" && events.length === 1 && isReviewedEvent(first)) {
     return <ReviewCard message={first} />
@@ -994,6 +1041,38 @@ export function ChannelEventRow({
         )
       })}
     </HeightTransition>
+  )
+}
+
+// Where an agent's GitHub card was: the person allowed it, and the agent
+// goes on (LOR-201).
+function GithubAllowedLine({
+  message,
+  resolveUserName,
+  layout,
+}: {
+  message: Message
+  resolveUserName?: ResolveUserName
+  layout: ChannelEventRowProps["layout"]
+}) {
+  return (
+    <div className="group/event flex items-center gap-3 px-4 py-1">
+      <div className={cn("shrink-0", layout === "document" ? "w-7" : "w-10")} />
+      <div className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground">
+        <HugeiconsIcon
+          icon={CheckmarkCircle02Icon}
+          size={16}
+          strokeWidth={2}
+          className="shrink-0 text-emerald-500"
+        />
+        <span className="min-w-0">
+          {eventText(message, resolveUserName)}
+          <span className="ml-1.5 text-[11px] text-muted-foreground/50 opacity-0 transition-opacity group-hover/event:opacity-100">
+            {formatTime(message.createdAt)}
+          </span>
+        </span>
+      </div>
+    </div>
   )
 }
 
