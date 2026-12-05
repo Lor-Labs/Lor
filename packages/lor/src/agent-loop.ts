@@ -14,6 +14,7 @@ import {
 import { loadConversation } from "@repo/db/queries/agent-conversations"
 import { chatFeedMessage } from "@repo/db/queries/agent-sessions"
 import type { AgentStepKind, AgentStepMessage } from "@repo/db/schema"
+import { parseKeyModelId } from "@repo/utils/inference"
 import {
   generateText,
   type Instructions,
@@ -179,9 +180,16 @@ function kindOf(message: ModelMessage): AgentStepKind {
   return message.role === "assistant" ? "model" : "tools"
 }
 
+// Lor-credit models are Gateway slugs; a workspace key's model arrives as
+// provider/model (azure/gpt-6.2-sol) and is in that provider's catalog, so a
+// key's model is not held to the 200k fallback.
 export function contextWindowOf(model: string): number {
+  const keyed = parseKeyModelId(`key:${model}`)
   return (
     catalogModel("vercel-ai-gateway", model)?.contextWindow ??
+    (keyed
+      ? catalogModel(keyed.provider, keyed.model)?.contextWindow
+      : undefined) ??
     DEFAULT_CONTEXT_WINDOW
   )
 }
