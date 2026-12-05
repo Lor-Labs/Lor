@@ -102,7 +102,9 @@ export function AttachSearchHeader({
   trailing?: ReactNode
 }) {
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-border/70 border-b pr-3 pl-2">
+    // The input has no outline of its own; the header's bottom edge shows
+    // keyboard focus instead.
+    <div className="flex h-11 shrink-0 items-center gap-2 border-border/70 border-b pr-3 pl-2 transition-colors has-[input:focus-visible]:border-ring">
       <button
         type="button"
         onClick={onBack}
@@ -123,7 +125,14 @@ export function AttachSearchHeader({
 }
 
 // The keys the list already answers to, written along its bottom edge.
-export function AttachKeyHints({ enter }: { enter: string }) {
+// Backspace steps back only while the query is empty.
+export function AttachKeyHints({
+  enter,
+  canGoBack,
+}: {
+  enter: string
+  canGoBack: boolean
+}) {
   return (
     <div className="flex h-9 shrink-0 items-center gap-4 border-border/70 border-t px-3 text-muted-foreground text-xs">
       <span className="flex items-center gap-1.5">
@@ -134,10 +143,12 @@ export function AttachKeyHints({ enter }: { enter: string }) {
         <Kbd>↵</Kbd>
         {enter}
       </span>
-      <span className="ml-auto flex items-center gap-1.5">
-        <Kbd>⌫</Kbd>
-        Back
-      </span>
+      {canGoBack && (
+        <span className="ml-auto flex items-center gap-1.5">
+          <Kbd>⌫</Kbd>
+          Back
+        </span>
+      )}
     </div>
   )
 }
@@ -498,7 +509,10 @@ export function ConnectorAttachMenu({
           ))
         )}
       </div>
-      <AttachKeyHints enter={selected?.chevron ? "Open" : "Attach"} />
+      <AttachKeyHints
+        enter={selected?.chevron ? "Open" : "Attach"}
+        canGoBack={query.length === 0}
+      />
     </div>
   )
 }

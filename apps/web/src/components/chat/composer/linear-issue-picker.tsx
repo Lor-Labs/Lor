@@ -318,7 +318,7 @@ export function LinearIssuePicker({
           </div>
         )}
       </div>
-      <AttachKeyHints enter="Attach" />
+      <AttachKeyHints enter="Attach" canGoBack={query.length === 0} />
     </div>
   )
 }
