@@ -1619,8 +1619,8 @@ Allow card, the live preview card and the Linked accounts redesign.
   from Discord with no Lor account, or a Loop runs the turn. The commit's
   author is the bot (`githubAppBot`, its numbered noreply address), the
   push and pull request use an installation token for that one
-  repository, minted on the server, and the pull request says who it was
-  opened for. The lines in Lor are the agent's own and read "Quill pushed
+  repository, minted on the server, and the pull request names no person
+  (only the agent and the Lor session). The lines in Lor are the agent's own and read "Quill pushed
   3 commits … as Lor" (`asLor` on the payloads). The tool result tells
   the agent when a person's own account wasn't used, so it says once how
   to have it under their name. Two refusals stay whatever the switch

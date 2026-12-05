@@ -306,7 +306,7 @@ export function sessionGitExecutors(
     session: AgentSession | null,
     repoFullName: string
   ): Promise<
-    | { actor: GitActor; askedBy: string | null; asLorNote?: string }
+    | { actor: GitActor; asLorNote?: string }
     | { error: string }
     | { waitingFor: string; note: string }
   > => {
@@ -319,19 +319,18 @@ export function sessionGitExecutors(
         }
       }
       const lor = await lorActor(repoFullName)
-      return lor ? { actor: lor, askedBy: null } : userId
+      return lor ? { actor: lor } : userId
     }
     const resolved = await resolveGitActor(userId, {
       workspaceId: turn.workspaceId,
       channelId: session?.channelId ?? null,
     })
-    if (resolved.ok) return { actor: resolved.actor, askedBy: null }
+    if (resolved.ok) return { actor: resolved.actor }
     if (resolved.denied) return { error: resolved.error }
     const lor = await lorActor(repoFullName)
     if (lor) {
       return {
         actor: lor,
-        askedBy: resolved.consent?.name ?? null,
         ...(resolved.why ? { asLorNote: wentOutAsLor(resolved.why) } : {}),
       }
     }
@@ -520,15 +519,11 @@ export function sessionGitExecutors(
       if (!("actor" in acting)) return acting
       const { actor } = acting
       const link = await sessionLink(session)
-      const forWhom = actor.asLor
-        ? acting.askedBy
-          ? ` for ${acting.askedBy}`
-          : ""
-        : ` for @${actor.login}`
       const opened = await openPullRequestAs(git, actor, {
         title,
-        // Reviewers see who wrote it and where the work happened.
-        body: `${body.trim()}\n\n---\nOpened by ${turn.agentName}${forWhom}${link ? ` from [a Lor session](${link})` : ""}.`,
+        // Reviewers see who wrote it and where the work happened. As Lor's
+        // app it names no person: it is Lor's pull request.
+        body: `${body.trim()}\n\n---\nOpened by ${turn.agentName}${actor.asLor ? "" : ` for @${actor.login}`}${link ? ` from [a Lor session](${link})` : ""}.`,
         ...(base ? { base } : {}),
         ...(draft === undefined ? {} : { draft }),
       }).catch((err: unknown) => {
