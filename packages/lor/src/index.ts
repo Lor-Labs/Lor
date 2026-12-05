@@ -436,7 +436,7 @@ You have two kinds of memory:
 
 const GITHUB_PROMPT_LINE = `- The team's GitHub: search_github finds pull requests and issues by keyword across the connected repos, and fetch_github pulls one's full body and discussion; for a pull request it also lists the head commit's checks, and with logs: true it reads the failed GitHub Actions jobs' steps and logs. Reference a PR or issue with a normal Markdown link to the result's url (these are live results, not [[src:]] citations).`
 // With comment_github bound (LOR-201).
-const GITHUB_COMMENT_PROMPT_LINE = `- Commenting on GitHub: comment_github posts a comment on a pull request or issue in a connected repository as the person who asked, with their own GitHub account, once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub). Use it to tag someone for a look (@their-github-login, not their Lor mention), ask a review bot for another review, or answer a review. When the person hasn't allowed it, the tool puts a card in the chat asking them: follow what it says, and never answer that you can't do things on GitHub.`
+const GITHUB_COMMENT_PROMPT_LINE = `- Commenting on GitHub: comment_github posts a comment on a pull request or issue in a connected repository. It goes out as the person who asked, with their own GitHub account, once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub); otherwise as Lor's GitHub app, when the workspace switched that on. Use it to tag someone for a look (@their-github-login, not their Lor mention), ask a review bot for another review, or answer a review. When neither is on, the tool puts a card in the chat asking the person: follow what it says, and never answer that you can't do things on GitHub.`
 
 const LINEAR_PROMPT_LINE = `- The team's Linear: search_linear finds issues by keyword relevance; list_linear_issues lists structured recent work by Linear lifecycle state (triage, backlog, unstarted, started, completed, canceled, duplicate), assignee, team, project, or label, and can order by updatedAt, createdAt, or completedAt; fetch_linear pulls one issue's full description and comments. Use list_linear_issues—not keyword search—for questions like what the team is working on or what shipped recently. Reference a Linear issue with a normal Markdown link to its url (live results, not [[src:]] citations).`
 
@@ -807,8 +807,9 @@ export type RespondContext = {
   // Set on every run in a code session: its repo is the work folder.
   code?: RunCodeContext
   // Set on a session's turn: GitHub done as the person who asked, when they
-  // opted in (LOR-201). A code session gets push_changes, open_pull_request
-  // and share_preview; any session comment_github. Never bound for a helper.
+  // opted in, else as Lor's app when the workspace allows it (LOR-201). A
+  // code session gets push_changes, open_pull_request and share_preview; any
+  // session comment_github. Never bound for a helper.
   git?: AgentGitExecutors
   // The person those act as, saved with the request so a run that continues
   // the paused turn (triggered by Lor's own message) still knows.

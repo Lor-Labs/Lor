@@ -1,4 +1,14 @@
-import { APP_USER_ID, and, db, eq, inArray, schema, sql } from "@repo/db"
+import {
+  APP_USER_ID,
+  and,
+  db,
+  eq,
+  inArray,
+  LOR_USER_ID,
+  ne,
+  schema,
+  sql,
+} from "@repo/db"
 import type {
   AgentSession,
   Embed,
@@ -32,6 +42,8 @@ import {
   openPullRequestAs,
   parseGithubRef,
   resolveGitActor,
+  resolveLorActor,
+  wentOutAsLor,
 } from "@repo/lor/session-git"
 import {
   recordUncommittedLines,
@@ -47,9 +59,11 @@ import {
   notifyWorkspaceActivity,
 } from "@/lib/workspace-activity"
 
-// The worker's side of agents acting on GitHub for a person (LOR-201,
-// @repo/lor/session-git): who an agent acts as, the lines people read in the
-// session, and a session's preview shared in a chat.
+// The worker's side of agents acting on GitHub (LOR-201,
+// @repo/lor/session-git): who an agent acts as (the one person behind the
+// turn who allowed it, else Lor's GitHub app when the workspace allows
+// that), the lines people read in the session, and a session's preview
+// shared in a chat.
 
 const ACTIVE_RUN_STATES = ["queued", "working", "finalizing"] as const
 
@@ -63,7 +77,8 @@ export type GitTurn = {
   // working in. The chat's agent names a session it started or follows.
   own: boolean
   findSession: (sessionId: string | undefined) => Promise<AgentSession | null>
-  // The person it is done as, or why nobody is.
+  // The one person behind the turn, or why there isn't one (nobody, or more
+  // than one): a person's name is never guessed.
   actorId: () => Promise<string | { error: string }>
   // Posts the preview's message where this turn speaks.
   postPreview: (input: {
@@ -89,6 +104,9 @@ export type GitTurn = {
   // Who goes on after the person allows it: this conversation, or the code
   // session whose own agent asked. Null: nobody can be woken.
   wake: GithubAccessCard["wake"] | null
+  // An event or webhook woke this turn: what it reads came from outside the
+  // team, so with no person behind it nothing is written to GitHub.
+  outside?: () => Promise<boolean>
 }
 
 const NO_SESSION = "No session you started or were brought into has that id."
@@ -127,7 +145,7 @@ async function turnRunning(threadRootId: string) {
 
 // A commit, push, pull request or comment an agent made, as a line where
 // people read it: authored by the person it was done as, naming the agent
-// that did it.
+// that did it; by the agent itself when it went out as Lor's app.
 async function postGitEvent(
   deps: LorMessageDeps,
   place: {
@@ -270,22 +288,69 @@ export function sessionGitExecutors(
       note: githubAccessAsked(consent.name, false),
     }
   }
+  // Lor's own GitHub app, when the workspace switched it on.
+  const lorActor = (repoFullName: string) =>
+    resolveLorActor({
+      workspaceId: turn.workspaceId,
+      repoFullName,
+      author: { userId: turn.agentId ?? LOR_USER_ID, name: turn.agentName },
+    }).catch((err: unknown) => {
+      logger.warn({ err, repoFullName }, "Lor GitHub actor failed")
+      return null
+    })
+  // Whose name it goes out under. The one person behind the turn, with
+  // their own account, when they allowed it. Anything else (they haven't,
+  // or it isn't clear who asked) goes out as Lor's app when the workspace
+  // allows that, and otherwise asks the person or refuses.
   const actorFor = async (
-    session: AgentSession | null
+    session: AgentSession | null,
+    repoFullName: string
   ): Promise<
-    GitActor | { error: string } | { waitingFor: string; note: string }
+    | { actor: GitActor; askedBy: string | null; asLorNote?: string }
+    | { error: string }
+    | { waitingFor: string; note: string }
   > => {
     const userId = await turn.actorId()
-    if (typeof userId !== "string") return userId
+    if (typeof userId !== "string") {
+      if (await turn.outside?.().catch(() => true)) {
+        return {
+          error:
+            "An event from outside the team woke this turn, and nothing is pushed or commented on GitHub for one. When a person asks you here, it is done.",
+        }
+      }
+      const lor = await lorActor(repoFullName)
+      return lor ? { actor: lor, askedBy: null } : userId
+    }
     const resolved = await resolveGitActor(userId, {
       workspaceId: turn.workspaceId,
       channelId: session?.channelId ?? null,
     })
-    if (resolved.ok) return resolved.actor
+    if (resolved.ok) return { actor: resolved.actor, askedBy: null }
+    if (resolved.denied) return { error: resolved.error }
+    const lor = await lorActor(repoFullName)
+    if (lor) {
+      return {
+        actor: lor,
+        askedBy: resolved.consent?.name ?? null,
+        ...(resolved.why ? { asLorNote: wentOutAsLor(resolved.why) } : {}),
+      }
+    }
     return resolved.consent
       ? askConsent(resolved.consent, resolved.error)
       : { error: resolved.error }
   }
+  // What the agent reads about whose name it went out under.
+  const wentOutAs = (acting: { actor: GitActor; asLorNote?: string }) => ({
+    as: acting.actor.asLor
+      ? `Lor's GitHub app (${acting.actor.login})`
+      : `@${acting.actor.login}`,
+    ...(acting.asLorNote ? { whyAsLor: acting.asLorNote } : {}),
+  })
+  const byAgent = (actor: GitActor) => ({
+    agentName: turn.agentName,
+    ...(turn.agentId ? { agentId: turn.agentId } : {}),
+    ...(actor.asLor ? { asLor: true } : {}),
+  })
 
   return {
     push: async ({ sessionId, message, paths }) => {
@@ -301,8 +366,9 @@ export function sessionGitExecutors(
             "The session is working. Wait for its report, then push what it made.",
         }
       }
-      const actor = await actorFor(session)
-      if (!("userId" in actor)) return actor
+      const acting = await actorFor(session, git.repoFullName)
+      if (!("actor" in acting)) return acting
+      const { actor } = acting
       const sandbox = await attachCodeSandbox(session.id)
       if (!sandbox) return { error: FILES_AWAY }
       let result: Awaited<ReturnType<typeof commitAndPushAs>>
@@ -339,8 +405,7 @@ export function sessionGitExecutors(
           subject: commit.subject,
           branch: commit.branch,
           fileCount: commit.fileCount,
-          agentName: turn.agentName,
-          ...(turn.agentId ? { agentId: turn.agentId } : {}),
+          ...byAgent(actor),
         }
         await postGitEvent(
           deps,
@@ -385,8 +450,7 @@ export function sessionGitExecutors(
           repoFullName: git.repoFullName,
           branch: result.branch,
           ...result.pushed,
-          agentName: turn.agentName,
-          ...(turn.agentId ? { agentId: turn.agentId } : {}),
+          ...byAgent(actor),
         }
         await postGitEvent(
           deps,
@@ -417,7 +481,7 @@ export function sessionGitExecutors(
       }
       return {
         ok: true,
-        as: `@${actor.login}`,
+        ...wentOutAs(acting),
         branch: result.branch,
         branchUrl: onGithub,
         ...(commit
@@ -452,13 +516,19 @@ export function sessionGitExecutors(
       if (typeof session === "string") return { error: session }
       const git = gitSession(session)
       if (!git) return { error: NOT_CODE }
-      const actor = await actorFor(session)
-      if (!("userId" in actor)) return actor
+      const acting = await actorFor(session, git.repoFullName)
+      if (!("actor" in acting)) return acting
+      const { actor } = acting
       const link = await sessionLink(session)
+      const forWhom = actor.asLor
+        ? acting.askedBy
+          ? ` for ${acting.askedBy}`
+          : ""
+        : ` for @${actor.login}`
       const opened = await openPullRequestAs(git, actor, {
         title,
         // Reviewers see who wrote it and where the work happened.
-        body: `${body.trim()}\n\n---\nOpened by ${turn.agentName} for @${actor.login}${link ? ` from [a Lor session](${link})` : ""}.`,
+        body: `${body.trim()}\n\n---\nOpened by ${turn.agentName}${forWhom}${link ? ` from [a Lor session](${link})` : ""}.`,
         ...(base ? { base } : {}),
         ...(draft === undefined ? {} : { draft }),
       }).catch((err: unknown) => {
@@ -504,9 +574,8 @@ export function sessionGitExecutors(
             title: opened.title,
             headBranch: opened.headBranch,
             baseBranch: opened.baseBranch,
-            githubLogin: actor.login,
-            agentName: turn.agentName,
-            ...(turn.agentId ? { agentId: turn.agentId } : {}),
+            githubLogin: actor.login.replace(/\[bot\]$/, ""),
+            ...byAgent(actor),
           }
           await postGitEvent(
             deps,
@@ -526,7 +595,7 @@ export function sessionGitExecutors(
       }
       return {
         ok: true,
-        as: `@${actor.login}`,
+        ...wentOutAs(acting),
         url: opened.url,
         number: opened.number,
         into: opened.baseBranch,
@@ -558,7 +627,7 @@ export function sessionGitExecutors(
         (candidate) =>
           candidate.fullName.toLowerCase() === target.repoFullName.toLowerCase()
       )
-      // A write as a person fails closed: their token also reaches other
+      // A write fails closed: a person's token also reaches other
       // installations' repositories, so an empty (failed) listing refuses.
       if (!repo) {
         return {
@@ -571,8 +640,9 @@ export function sessionGitExecutors(
               : "Lor can't list the connected repositories right now, so it can't check that one. Try again shortly.",
         }
       }
-      const actor = await actorFor(null)
-      if (!("userId" in actor)) return actor
+      const acting = await actorFor(null, repo.fullName)
+      if (!("actor" in acting)) return acting
+      const { actor } = acting
       const posted = await commentAs(actor, {
         repoFullName: repo.fullName,
         number: target.number,
@@ -592,8 +662,7 @@ export function sessionGitExecutors(
           repoFullName: repo.fullName,
           number: target.number,
           url: posted.url,
-          agentName: turn.agentName,
-          ...(turn.agentId ? { agentId: turn.agentId } : {}),
+          ...byAgent(actor),
         }
         await postGitEvent(
           deps,
@@ -609,7 +678,7 @@ export function sessionGitExecutors(
           logger.warn({ err, ref }, "Comment event failed")
         )
       }
-      return { ok: true, as: `@${actor.login}`, url: posted.url }
+      return { ok: true, ...wentOutAs(acting), url: posted.url }
     },
 
     sharePreview: async ({ sessionId, note }) => {
@@ -715,15 +784,43 @@ export async function sessionLink(
 }
 
 // The person a code session's own turn acts as: whoever's message started
-// it. A turn an automation or an agent's brief started has nobody.
+// it. A turn an automation or an agent's brief started has nobody, and one
+// that took someone else's message while it ran (steered in) has more than
+// one: neither is done under a person's name.
 export async function sessionTurnActor(
-  directUserId: string | null
+  directUserId: string | null,
+  runId: string | null
 ): Promise<string | { error: string }> {
-  if (directUserId && directUserId !== APP_USER_ID) return directUserId
-  return {
-    error:
-      "No person's message started this turn, so there is nobody to do this as. Say what is ready; when a person asks here, it is done as them.",
+  if (!directUserId || directUserId === APP_USER_ID) {
+    return {
+      error:
+        "No person's message started this turn, so there is nobody to do this as. Say what is ready; when a person asks here, it is done as them.",
+    }
   }
+  if (runId) {
+    const [other] = await db
+      .select({ id: schema.message.id })
+      .from(schema.agentRunQueue)
+      .innerJoin(
+        schema.message,
+        eq(schema.message.id, schema.agentRunQueue.messageId)
+      )
+      .where(
+        and(
+          eq(schema.agentRunQueue.runId, runId),
+          inArray(schema.agentRunQueue.state, ["steered", "consumed"]),
+          ne(schema.message.authorId, directUserId)
+        )
+      )
+      .limit(1)
+    if (other) {
+      return {
+        error:
+          "More than one person's messages are behind this turn, so it isn't clear whose GitHub account this would use. Say what is ready; when one of them asks in a message of their own, it is done as them.",
+      }
+    }
+  }
+  return directUserId
 }
 
 // A coding agent shares its preview in the chat its session belongs to. A

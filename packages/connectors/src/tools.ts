@@ -977,14 +977,15 @@ export const AGENT_LOOP_GATE_TOOLS = [
   },
 ] as const
 
-// GitHub done by an agent as a person who opted in (LOR-201): a code
-// session's push and pull request, and comments. The person's own switch
-// (Settings → Linked accounts) is what allows them; they are in no profile
-// tool group, so they are listed here only as gate targets for a workspace
-// that also wants an approval each time.
+// GitHub done by an agent (LOR-201): a code session's push and pull request,
+// and comments, as a person who opted in or as Lor's own app. The person's
+// switch (Settings → Linked accounts) or the workspace's (the GitHub
+// connector) is what allows them; they are in no profile tool group, so they
+// are listed here only as gate targets for a workspace that also wants an
+// approval each time.
 export const AGENT_GITHUB_GATE_GROUP = {
   key: "github-as-person",
-  label: "GitHub, as a person",
+  label: "GitHub, as a person or as Lor",
 } as const
 
 export const AGENT_GITHUB_GATE_TOOLS = [
@@ -992,21 +993,21 @@ export const AGENT_GITHUB_GATE_TOOLS = [
     name: "push_changes",
     label: "Commit and push",
     description:
-      "An agent commits a code session's changes and pushes its branch, as a person who allowed it.",
+      "An agent commits a code session's changes and pushes its branch, as a person who allowed it or as Lor's GitHub app.",
     readOnlyHint: false,
   },
   {
     name: "open_pull_request",
     label: "Open a pull request",
     description:
-      "An agent opens the pull request from a code session's branch, as a person who allowed it.",
+      "An agent opens the pull request from a code session's branch, as a person who allowed it or as Lor's GitHub app.",
     readOnlyHint: false,
   },
   {
     name: "comment_github",
     label: "Comment on GitHub",
     description:
-      "An agent comments on a pull request or issue, as a person who allowed it.",
+      "An agent comments on a pull request or issue, as a person who allowed it or as Lor's GitHub app.",
     readOnlyHint: false,
   },
 ] as const

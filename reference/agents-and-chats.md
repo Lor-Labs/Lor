@@ -120,7 +120,7 @@ objected to and should confirm.
 | 55 | An agent's face is one of four, in a colour picked apart from it (LOR-179): Lor's little guy from the logo (the default for a new agent), the ghost, the Clanker and the kraken, each in any of ten colours (`agent.color`, null = the creature's own; `creaturesOffered`, `FACE_COLORS`). A new agent takes the colour the workspace's other agents wear least. The other creatures are off the picker and the API, and an agent that wore one becomes the little guy in its old creature's colour (`agent-faces.ts`, run after `db:push`). Their drawing code stays until every environment has pushed | Jacob, 11-29 |
 | 56 | A session is bare and belongs to no chat. New session asks for no chat: the session is kept in the workspace's hidden sessions home (`channel.kind = "sessions"`), anyone in the workspace opens it by its link, and it is listed only for the people following it. Its coding agent works with a tool profile picked at the start (`agent_session.agent_profile_id`, null = the workspace default) and borrows no agent's memory: no facts, no journal, no `remember` or `recall`, and no line in an agent's journal. It still reads the workspace's memory and searches chats and threads with its tools. This changes decision 25 for sessions | Jacob, 11-29 |
 | 57 | An agent joins a session as a person does: mention it there, or tick it in the session's subscribers, and it follows the session and answers there as itself, with its own memory, tools and model. Only a mention or a reply wakes it. A message that names nobody goes to the coding agent; one that names an agent goes only to that agent. The agent writes to the coding agent with `message_session`, and hears back when that turn ends; the coding agent brings an agent in by writing its mention. Nothing caps agents and the coding agent waking each other beyond spend and Stop, and a coding turn an agent starts runs on the asking person's plan, as a person's message there does | Jacob, 11-29 |
-| 58 | Agents push and open pull requests as a person who opted in, and share a session's preview (LOR-201). The opt-in is each person's own switch on their linked GitHub account ("Agents can work on GitHub as you", `personal_account.agent_access`, off by default). With it on, when that person asks, a coding agent in its own session or the chat's agent for a session it runs commits and pushes the session's own branch (`push_changes`), opens its pull request (`open_pull_request`) and comments on a pull request or issue (`comment_github`), all on the server with the person's GitHub token. Without it the agent asks them with an Allow card in the chat, and goes on once they allow it, instead of "I can't". `share_preview` posts a session's live preview in the chat as a card showing the app running (its latest picture while the sandbox sleeps); a chat that lives in Discord gets the picture and the link to Lor instead. The word is "preview", not "browser". This changes "Lor never commits or opens pull requests" (`always-on-agents.md` §6, `github-connector.md`) | Jacob, 12-03 (the issue); built 12-04; Allow card, live card and Linked accounts redesign from the approved Paper designs, 12-05 |
+| 58 | Agents push and open pull requests as a person who opted in, and share a session's preview (LOR-201). The opt-in is each person's own switch on their linked GitHub account ("Agents can work on GitHub as you", `personal_account.agent_access`, off by default). With it on, when that person asks, a coding agent in its own session or the chat's agent for a session it runs commits and pushes the session's own branch (`push_changes`), opens its pull request (`open_pull_request`) and comments on a pull request or issue (`comment_github`), all on the server with the person's GitHub token. Without it the agent asks them with an Allow card in the chat, and goes on once they allow it, instead of "I can't". `share_preview` posts a session's live preview in the chat as a card showing the app running (its latest picture while the sandbox sleeps); a chat that lives in Discord gets the picture and the link to Lor instead. The word is "preview", not "browser". This changes "Lor never commits or opens pull requests" (`always-on-agents.md` §6, `github-connector.md`). Amended 12-05: when no person's own account is used (they haven't allowed it, or it isn't clear which one person asked), it goes out as Lor's GitHub app, if the workspace switched that on ("Agents can work on GitHub as Lor" on the GitHub connector, `integration_connection.agent_access`, off by default); a person's name is used only when exactly one person is behind the turn | Jacob, 12-03 (the issue); built 12-04; Allow card, live card and Linked accounts redesign from the approved Paper designs, 12-05; as Lor's app, 12-05 (Jacob: autonomy over a per-push button, after Ruby's ask in Discord) |
 
 Considered and dropped:
 
@@ -1546,9 +1546,10 @@ mention rows.
 
 ### Agents on GitHub for a person, and shared previews (LOR-201, built 2026-12-04)
 
-Decision 58. Needs `db:push`: two additive columns
-(`personal_account.agent_access`, `agent_session.preview_picture`) and two
-`channel_event_type` values (`github_access_allowed`, `github_commented`).
+Decision 58. Needs `db:push`: three additive columns
+(`personal_account.agent_access`, `integration_connection.agent_access`,
+`agent_session.preview_picture`) and two `channel_event_type` values
+(`github_access_allowed`, `github_commented`).
 Not run against a live sandbox or GitHub: type-checked, linted and the web
 pieces looked at in the app with stubbed responses. The second pass
 (2026-12-05, from the Paper designs Jacob approved) added the in-chat
@@ -1598,13 +1599,35 @@ Allow card, the live preview card and the Linked accounts redesign.
   Follow up form, a turn someone else started in the session) is nobody's,
   and a wake that leads to two people is refused. A helper session (one
   the agent started) gets none of these tools; the agent pushes for it
-  ("one voice", `always-on-agents.md` §6). Known limits: a message someone
-  else steers into a running turn is still done as the person who started
-  that turn; after an approval pause inside a helper session its report
-  no longer leads to a person, so the person asks the agent again; and
-  asking is enforced by the agent's instructions, not by code, so a
-  workspace that wants a person's yes each time adds the approval gates
-  below.
+  ("one voice", `always-on-agents.md` §6). A person's name is used only
+  when exactly one person is behind the turn (2026-12-05): a chat agent's
+  turn that someone else's message also woke (`wokenByAnother`), and a
+  session turn that took another author's message while it ran
+  (`sessionTurnActor`, the run's steered `agent_run_queue` rows), are
+  nobody's. Known limits: after an approval pause inside a helper session
+  its report no longer leads to a person, so the person asks the agent
+  again; and asking is enforced by the agent's instructions, not by code,
+  so a workspace that wants a person's yes each time adds the approval
+  gates below.
+- **As Lor's GitHub app** (2026-12-05, `resolveLorActor`): a workspace
+  admin switches on "Agents can work on GitHub as Lor" on the GitHub
+  connector's page (`PATCH …/integrations/{connectionId}/agent-access`,
+  `github-agent-access.tsx`; the label is `LOR_GITHUB_ACCESS_LABEL`). Then
+  whatever isn't done under one person's own account goes out as the
+  App's bot instead of asking or refusing: the person hasn't linked
+  GitHub or allowed it, it isn't clear which one person asked, they wrote
+  from Discord with no Lor account, or a Loop runs the turn. The commit's
+  author is the bot (`githubAppBot`, its numbered noreply address), the
+  push and pull request use an installation token for that one
+  repository, minted on the server, and the pull request says who it was
+  opened for. The lines in Lor are the agent's own and read "Quill pushed
+  3 commits … as Lor" (`asLor` on the payloads). The tool result tells
+  the agent when a person's own account wasn't used, so it says once how
+  to have it under their name. Two refusals stay whatever the switch
+  says: a person who can't write in the session's chat or left the
+  workspace (`denied`), and a turn only a connector event or webhook woke
+  (`GitTurn.outside`), since what it read came from outside the team.
+  With the switch off nothing changes: the Allow card asks the person.
 - **What runs** is the Changes panel's own code, now shared by API and
   worker (`packages/lor/src/github-push.ts`, moved from the API, and
   `github-account.ts`): the commit is made in the sandbox as the person,
@@ -1662,9 +1685,10 @@ Allow card, the live preview card and the Linked accounts redesign.
   a provider has two or more).
 - **Owed:** GitHub App settings for comments on issues
   (`github-connector.md`), `db:push`, an image push for the `lor-browser`
-  text, and a live run: a push and pull request by each agent kind, the
-  Allow card answered in a chat and in a session (the agent going on), a
-  preview card live and asleep, and in Discord.
+  text, and a live run: a push and pull request by each agent kind, as a
+  person and as Lor's app, the Allow card answered in a chat and in a
+  session (the agent going on), a preview card live and asleep, and in
+  Discord.
 - **Later:** a phone frame for a simulator preview, the preview beside the
   chat without leaving it, requesting a GitHub review from a person, the
   same link in Slack.

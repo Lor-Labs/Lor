@@ -39,3 +39,7 @@ export function parseGithubInstallationId(value: string): number | null {
 // shows it and agents quote it when they tell someone how to allow it, so
 // the two can't drift.
 export const AGENT_GITHUB_ACCESS_LABEL = "Agents can work on GitHub as you"
+
+// The workspace's switch on the GitHub connector: what goes out as Lor's own
+// GitHub app when no person's account is used (LOR-201).
+export const LOR_GITHUB_ACCESS_LABEL = "Agents can work on GitHub as Lor"

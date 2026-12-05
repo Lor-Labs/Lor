@@ -369,7 +369,12 @@ request and comment (`push_changes`, `open_pull_request`, `comment_github`:
 with the person's token on the server and never in the sandbox. Without
 it the worker asks the person with an Allow card in the chat
 (`Embed.githubAccess`, `apps/api/src/lib/github-access-card.ts`); Allow
-switches it on and wakes the agent to go on. `share_preview` posts a
+switches it on and wakes the agent to go on. A workspace can instead let
+what isn't done under one person's own account go out as Lor's GitHub app
+(the GitHub connector's "Agents can work on GitHub as Lor",
+`integration_connection.agent_access`, `resolveLorActor`; needs
+`db:push`): a person's name is used only when exactly one person is
+behind the turn, and a turn only an event woke writes nothing. `share_preview` posts a
 session's live preview in a chat as a card that plays the app live while
 someone watches and shows its latest picture otherwise
 (`Embed.preview`, `agent_session.preview_picture`,

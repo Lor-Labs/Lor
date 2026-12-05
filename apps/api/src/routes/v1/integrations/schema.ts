@@ -75,6 +75,9 @@ export const integrationStatusSchema = z.object({
     })
   ),
   enabledTools: z.array(z.string()),
+  // GitHub: agents may push, open pull requests and comment as Lor's own
+  // app when no person's account is used (LOR-201).
+  agentAccess: z.boolean(),
   connected: z.boolean(),
   accountLogin: z.string().nullable(),
   connectionId: z.string().nullable(),
@@ -285,6 +288,10 @@ export const disconnectResponseSchema = z.object({
 
 export const updateIntegrationToolsRequestSchema = z.object({
   enabledTools: z.array(z.string().trim().min(1).max(128)).max(200),
+})
+
+export const updateIntegrationAgentAccessRequestSchema = z.object({
+  enabled: z.boolean(),
 })
 
 export const connectBetterstackRequestSchema = z.object({

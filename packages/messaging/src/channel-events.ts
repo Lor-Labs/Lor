@@ -58,8 +58,10 @@ export type ChannelEventContentInput =
       subject: string
       branch: string | null
       fileCount: number
-      // Set when an agent did it as the person (LOR-201).
+      // Set when an agent did it as the person (LOR-201); asLor, as Lor's
+      // GitHub app instead.
       agentName?: string
+      asLor?: boolean
     }
   | {
       eventType: "session_pushed"
@@ -69,6 +71,7 @@ export type ChannelEventContentInput =
       commitCount: number
       headSha: string
       agentName?: string
+      asLor?: boolean
     }
   | {
       eventType: "session_forked"
@@ -118,12 +121,14 @@ export type ChannelEventContentInput =
       baseBranch: string
       repoFullName: string
       agentName?: string
+      asLor?: boolean
     }
   | { eventType: "github_access_allowed"; actorName: string; login: string }
   | {
       eventType: "github_commented"
       actorName: string
       agentName: string
+      asLor?: boolean
       repoFullName: string
       number: number
       url: string
@@ -135,10 +140,15 @@ export function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
 }
 
-// "Jacob" or, when an agent did it as them, "Claude Code, as Jacob,".
-const doer = (input: { actorName: string; agentName?: string }) =>
+// "Jacob" or, when an agent did it as them, "Claude Code, as Jacob,"; as
+// Lor's GitHub app when it used no person's account.
+const doer = (input: {
+  actorName: string
+  agentName?: string
+  asLor?: boolean
+}) =>
   input.agentName
-    ? `${input.agentName}, as ${input.actorName},`
+    ? `${input.agentName}, as ${input.asLor ? "Lor's GitHub app" : input.actorName},`
     : input.actorName
 
 export function channelEventContent(input: ChannelEventContentInput): string {

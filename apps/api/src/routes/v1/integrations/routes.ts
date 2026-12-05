@@ -55,6 +55,7 @@ import {
   setRailwayProjectWebhookResponseSchema,
   startGithubConnectResponseSchema,
   startPosthogConnectResponseSchema,
+  updateIntegrationAgentAccessRequestSchema,
   updateIntegrationToolsRequestSchema,
   updateListenerRequestSchema,
 } from "@/routes/v1/integrations/schema"
@@ -455,6 +456,33 @@ export const updateIntegrationTools = createRoute({
   },
 })
 export type UpdateIntegrationToolsRoute = typeof updateIntegrationTools
+
+export const updateIntegrationAgentAccess = createRoute({
+  path: "/workspaces/{workspaceSlug}/integrations/{connectionId}/agent-access",
+  method: "patch",
+  summary: "Let agents work on GitHub as Lor's own app",
+  tags: ["Integrations"],
+  middleware: [workspaceAuthMiddleware] as const,
+  request: {
+    params: connectionIdParamsSchema,
+    body: jsonContent({
+      schema: updateIntegrationAgentAccessRequestSchema,
+      description: "The switch",
+    }),
+  },
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: integrationOkResponseSchema,
+      description: "Saved",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+  },
+})
+export type UpdateIntegrationAgentAccessRoute =
+  typeof updateIntegrationAgentAccess
 
 export const connectBetterstack = createRoute({
   path: "/workspaces/{workspaceSlug}/integrations/betterstack/connect",

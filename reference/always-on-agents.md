@@ -240,7 +240,7 @@ stays as built.
 | How | `start_session` from a turn | New session, as today |
 | Tools | Code tools, read-only connectors, memory search | Unchanged |
 | Writes to connectors, sending messages | No. It reports to the agent, which acts | Unchanged, with approvals |
-| Push, pull request, sharing its preview (LOR-201) | No. The agent does, for a person who asked and opted in | Its coding agent does, for the person who asked and opted in |
+| Push, pull request, sharing its preview (LOR-201) | No. The agent does, as the person who asked and opted in, else as Lor's app when the workspace allows it | Its coding agent does, the same way |
 | Coding agent | The asker's Claude or ChatGPT plan when a known person asked and has connected one. Otherwise Lor's own, on the API | Unchanged |
 | When it ends | A short report arrives in the inbox and wakes the agent | Unchanged |
 
@@ -256,7 +256,8 @@ stays as built.
   2026-12-04 (LOR-201, `agents-and-chats.md` decision 58): an agent commits,
   pushes and opens the pull request as a person who asked for it and
   switched "Agents can work on GitHub as you" on for their linked
-  GitHub account. Without that switch, people still do.
+  GitHub account. Without that switch, people still do, unless the
+  workspace lets it go out as Lor's GitHub app (2026-12-05).
 
 There is no product limit on how many sessions a channel runs. A safety
 ceiling of 15 at once stops a runaway.

@@ -111,6 +111,7 @@ import type {
   SetRailwayProjectWebhookRoute,
   StartGithubConnectRoute,
   StartPosthogConnectRoute,
+  UpdateIntegrationAgentAccessRoute,
   UpdateIntegrationToolsRoute,
   UpdateListenerRoute,
 } from "@/routes/v1/integrations/routes"
@@ -303,6 +304,7 @@ export const listIntegrations: AppRouteHandler<ListIntegrationsRoute> = async (
       provider: integrationConnection.provider,
       accountLogin: integrationConnection.accountLogin,
       enabledTools: integrationConnection.enabledTools,
+      agentAccess: integrationConnection.agentAccess,
       externalId: integrationConnection.externalId,
       webhookId: integrationConnection.webhookId,
       webhookSecret: integrationConnection.webhookSecret,
@@ -414,6 +416,11 @@ export const listIntegrations: AppRouteHandler<ListIntegrationsRoute> = async (
         enabledTools: conn
           ? enabledConnectorTools(descriptor.id, conn.enabledTools)
           : recommendedConnectorTools(descriptor.id),
+        agentAccess:
+          descriptor.id === "github" &&
+          connections.some(
+            (row) => row.provider === "github" && row.agentAccess
+          ),
         connected: !!conn,
         accountLogin: conn?.accountLogin ?? null,
         connectionId: conn?.id ?? null,
@@ -1785,6 +1792,37 @@ export const updateIntegrationTools: AppRouteHandler<
       { success: false, message: "Connection not found" },
       HttpStatusCodes.NOT_FOUND
     )
+  return c.json({ success: true as const }, HttpStatusCodes.OK)
+}
+
+// GitHub only: whether agents push, open pull requests and comment as Lor's
+// own app when no person's account is used (LOR-201).
+export const updateIntegrationAgentAccess: AppRouteHandler<
+  UpdateIntegrationAgentAccessRoute
+> = async (c) => {
+  assertWorkspaceAuthority(c.var.authority, { connector: ["manage"] })
+  const { connectionId } = c.req.valid("param")
+  const { enabled } = c.req.valid("json")
+  // The switch is the workspace's: every GitHub connection it has follows.
+  const github = and(
+    eq(integrationConnection.workspaceId, c.var.workspace.id),
+    eq(integrationConnection.provider, "github"),
+    eq(integrationConnection.status, "active")
+  )
+  const [connection] = await db
+    .select({ id: integrationConnection.id })
+    .from(integrationConnection)
+    .where(and(github, eq(integrationConnection.id, connectionId)))
+    .limit(1)
+  if (!connection)
+    return c.json(
+      { success: false, message: "Connection not found" },
+      HttpStatusCodes.NOT_FOUND
+    )
+  await db
+    .update(integrationConnection)
+    .set({ agentAccess: enabled })
+    .where(github)
   return c.json({ success: true as const }, HttpStatusCodes.OK)
 }
 

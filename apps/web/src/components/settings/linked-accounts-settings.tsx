@@ -9,6 +9,7 @@ import { AGENT_GITHUB_ACCESS_LABEL } from "@repo/utils/github"
 import type { ReactNode } from "react"
 import { useId } from "react"
 import { AgentAvatar } from "@/components/agent/agent-avatar"
+import { AgentOnGithub } from "@/components/agent/agent-on-github"
 import { HarnessLogo } from "@/components/session/harness-logo"
 import {
   useConnectGithubAccount,
@@ -182,32 +183,6 @@ function AgentAccess({ on }: { on: boolean }) {
         </div>
       )}
     </div>
-  )
-}
-
-// Lor's little guy with a GitHub badge: an agent, on GitHub.
-function AgentOnGithub({ on }: { on: boolean }) {
-  return (
-    <span className="relative size-9 shrink-0">
-      <span
-        className={cn(
-          "flex size-9 items-center justify-center rounded-full border transition-[filter,opacity] duration-300",
-          on
-            ? "border-primary/35 bg-primary/12"
-            : "border-transparent bg-muted opacity-70 grayscale"
-        )}
-      >
-        <AgentAvatar creature="lor" size={22} />
-      </span>
-      <span
-        className={cn(
-          "absolute -right-0.5 -bottom-0.5 flex size-4.5 items-center justify-center rounded-full ring-2 ring-card",
-          on ? "bg-foreground" : "bg-muted-foreground"
-        )}
-      >
-        <GitHubLogo className="size-2.5 text-background" />
-      </span>
-    </span>
   )
 }
 

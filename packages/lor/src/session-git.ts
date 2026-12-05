@@ -15,6 +15,7 @@ import {
   stagePaths,
 } from "./code-changes"
 import { isSafeBranch } from "./code-repo"
+import { agentGithubInstallation } from "./github"
 import {
   commitIdentity,
   githubAccountToken,
@@ -28,24 +29,31 @@ import {
   pushCommits,
 } from "./github-push"
 import { logger } from "./logger"
+import { getInstallationToken, githubAppBot } from "./providers/github"
 
-// Agents acting on GitHub as a person who opted in (LOR-201): commit and push
-// a code session's own branch, open its pull request, comment on an issue or
-// pull request. Everything runs on the server with the person's own GitHub
-// token; nothing that can write enters the sandbox. The opt-in is
-// personal_account.agent_access, switched in Settings → Linked accounts.
+// Agents acting on GitHub (LOR-201): commit and push a code session's own
+// branch, open its pull request, comment on an issue or pull request. As the
+// person who asked, with their own GitHub token, when they opted in
+// (personal_account.agent_access, Settings → Linked accounts); otherwise as
+// Lor's GitHub app, when the workspace switched that on
+// (integration_connection.agent_access, the GitHub connector). Everything
+// runs on the server; nothing that can write enters the sandbox.
 
 const WHERE_TO_OPT_IN = `in Lor, open Settings → Linked accounts and switch on "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub`
 const MEANWHILE =
   "Until then they commit, push and open the pull request themselves from the session's Changes panel."
 
 export type GitActor = {
+  // The author of the lines people read in Lor: the person, or for Lor's
+  // app the agent that did it.
   userId: string
   name: string
   image: string | null
   login: string
   token: string
   identity: { name: string; email: string }
+  // Lor's GitHub app, not a person.
+  asLor?: true
 }
 
 // A person who could allow it: the worker asks them with a card in the chat
@@ -59,14 +67,28 @@ export type GitConsent = {
 
 export type GitActorResult =
   | { ok: true; actor: GitActor }
-  // What the agent reads, and relays to the person.
-  | { ok: false; error: string; consent?: GitConsent }
+  // What the agent reads, and relays to the person. `denied`: this person
+  // may not have it done at all, whoever's name it would carry. `why`:
+  // their own account can't be used, in a sentence (wentOutAsLor).
+  | {
+      ok: false
+      error: string
+      consent?: GitConsent
+      denied?: true
+      why?: string
+    }
 
 // The card's line, as the agent's: why it asks.
 export function githubAccessCardText(linked: boolean) {
   return linked
     ? "I'd be doing this as you on GitHub, and you haven't said that's OK yet."
     : "I'd be doing this as you on GitHub, and your GitHub account isn't linked to Lor yet."
+}
+
+// What the agent reads when it went out as Lor's app for a person whose own
+// account wasn't used.
+export function wentOutAsLor(why: string) {
+  return `${why} So this went out as Lor's GitHub app. If they'd rather have it under their own name: ${WHERE_TO_OPT_IN}. Say so once, in a few words, and not again in this conversation.`
 }
 
 // What the agent reads once the card is up.
@@ -117,7 +139,8 @@ export async function resolveGitActor(
   if (!member) {
     return {
       ok: false,
-      error: `${name} isn't in this workspace, so nothing is done on GitHub as them.`,
+      error: `${name} isn't in this workspace, so nothing is done on GitHub for them.`,
+      denied: true,
     }
   }
   if (channelId) {
@@ -125,7 +148,8 @@ export async function resolveGitActor(
     if (!(access.ok && access.access.canWrite)) {
       return {
         ok: false,
-        error: `${name} can't write in this session, so nothing is done on GitHub as them.`,
+        error: `${name} can't write in this session, so nothing is done on GitHub for them.`,
+        denied: true,
       }
     }
   }
@@ -134,6 +158,7 @@ export async function resolveGitActor(
     return {
       ok: false,
       error: `${name} hasn't linked a GitHub account in Lor, so nothing can be done on GitHub as them. Tell them how to allow it: ${WHERE_TO_OPT_IN} (connect GitHub there first). Then they ask again. ${MEANWHILE}`,
+      why: `${name} hasn't linked a GitHub account in Lor.`,
       consent: { userId, name, login: null },
     }
   }
@@ -141,6 +166,7 @@ export async function resolveGitActor(
     return {
       ok: false,
       error: `${name} hasn't allowed agents to act on GitHub as them. Tell them how to allow it: ${WHERE_TO_OPT_IN}. Then they ask again. ${MEANWHILE}`,
+      why: `${name} hasn't allowed agents to use their own GitHub account.`,
       consent: { userId, name, login: account.login },
     }
   }
@@ -149,6 +175,7 @@ export async function resolveGitActor(
     return {
       ok: false,
       error: `${name}'s GitHub link in Lor ${token.status === "expired" ? "expired" : "is missing"}. They link GitHub again in Settings → Linked accounts, then ask again.`,
+      why: `${name}'s GitHub link in Lor ${token.status === "expired" ? "expired" : "is missing"}: they link it again in Settings → Linked accounts.`,
     }
   }
   return {
@@ -161,6 +188,35 @@ export async function resolveGitActor(
       token: token.token,
       identity: commitIdentity(account),
     },
+  }
+}
+
+// Lor's own GitHub app as the actor, for when no person's account is used:
+// null unless the workspace switched it on. The token reaches this one
+// repository and stays on the server.
+export async function resolveLorActor(input: {
+  workspaceId: string
+  repoFullName: string
+  // Who writes the lines in Lor: the agent's own user, or Lor's.
+  author: { userId: string; name: string }
+}): Promise<GitActor | null> {
+  const name = input.repoFullName.split("/")[1]
+  const installationId = await agentGithubInstallation(input.workspaceId)
+  if (!installationId || !name) return null
+  const token = await getInstallationToken(installationId, {
+    repositories: [name],
+  })
+  if (!token) return null
+  const bot = await githubAppBot(token)
+  if (!bot) return null
+  return {
+    userId: input.author.userId,
+    name: input.author.name,
+    image: null,
+    login: bot.login,
+    token,
+    identity: { name: bot.login, email: bot.email },
+    asLor: true,
   }
 }
 
@@ -525,7 +581,7 @@ const sessionId = z
   .uuid()
   .describe("the session's id, from start_session or check_session")
 
-const OPT_IN_NOTE = `It is done as the person who asked, with their own GitHub account, and only when they allowed it (${WHERE_TO_OPT_IN}). When they haven't, the tool puts a card in the chat asking them and says so: follow what it says. Never say it can't be done.`
+const OPT_IN_NOTE = `It goes out as the person who asked, with their own GitHub account, when they allowed it (${WHERE_TO_OPT_IN}); otherwise as Lor's GitHub app, when the workspace switched that on. The result says which. When neither is on, the tool puts a card in the chat asking the person and says so: follow what it says. Never say it can't be done.`
 
 const pushInput = {
   message: z
@@ -565,7 +621,7 @@ const pullRequestInput = {
 }
 
 const commentGithub = tool({
-  description: `Comment on a GitHub pull request or issue in a connected repository, as the person who asked: to tag a colleague for a look (@their-github-login), ask a review bot for another review, or answer a review. ${OPT_IN_NOTE}`,
+  description: `Comment on a GitHub pull request or issue in a connected repository: to tag a colleague for a look (@their-github-login), ask a review bot for another review, or answer a review. ${OPT_IN_NOTE}`,
   inputSchema: z.object({
     ref: z.string().describe("the pull request or issue, as owner/repo#number"),
     body: z
@@ -614,7 +670,7 @@ export const sessionGitTools = {
 // The chat's agent, for the sessions it started or was brought into.
 export const agentGitTools = {
   push_changes: tool({
-    description: `Commit a code session's uncommitted changes and push its branch to GitHub, once its turn has ended. Use it when a person asks you to push the work or to open a pull request, which needs the branch on GitHub. It pushes only the session's own branch and never forces. ${OPT_IN_NOTE}`,
+    description: `Commit a code session's uncommitted changes and push its branch to GitHub, once its turn has ended. Use it when a person asked you to push the work or to open a pull request, which needs the branch on GitHub; one who asked ahead ("when it's done, open the pull request") is not asked again. It pushes only the session's own branch and never forces. ${OPT_IN_NOTE}`,
     inputSchema: z.object({ sessionId, ...pushInput }),
     contextSchema: gitContext,
     execute: async (input, { context }) => context.git.push(input),

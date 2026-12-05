@@ -64,6 +64,7 @@ import {
   DiscordConnectorRow,
   useDiscordConnected,
 } from "@/components/workspace/discord-connector"
+import { GithubAgentAccess } from "@/components/workspace/github-agent-access"
 import { RailwayWebhookSetup } from "@/components/workspace/railway-webhook-setup"
 import {
   IconTile,
@@ -705,6 +706,14 @@ function ConnectorDetail({
         </div>
         <p className="text-sm text-muted-foreground">{p.description}</p>
       </div>
+
+      {p.id === "github" && p.connected && p.connectionId && (
+        <GithubAgentAccess
+          workspaceSlug={workspaceSlug}
+          provider={p}
+          connectionId={p.connectionId}
+        />
+      )}
 
       {p.connected && p.tools.length > 0 && (
         <ConnectorToolSettings

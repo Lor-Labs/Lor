@@ -119,7 +119,7 @@ and rules: [agents-and-chats.md](agents-and-chats.md), decision 58. Code:
 `packages/lor/src/github-push.ts` (push, pull request, comment),
 `apps/worker/src/lib/session-git.ts` (the lines people see).
 
-| Tool | GitHub call (user token) | App permission it needs |
+| Tool | GitHub call (user token, or the installation's as Lor) | App permission it needs |
 |---|---|---|
 | `push_changes` | Git Data API: blobs, trees, commits, ref | Contents: write (already set). Workflows: write only for pushes that change `.github/workflows/` |
 | `open_pull_request` | `POST /repos/{repo}/pulls` | Pull requests: write (already set) |
@@ -138,6 +138,18 @@ merging, which stays a person's.
 The token never enters the sandbox: the commit is made there under the
 person's name and email, and the server replays it to GitHub. An agent
 pushes only a session's own branch and never forces.
+
+**As Lor's own app (2026-12-05).** A workspace admin can switch on "Agents
+can work on GitHub as Lor" on this connector's page
+(`integration_connection.agent_access`, off by default; needs `db:push`).
+Then the same three tools, when they aren't done under one person's own
+account, run on an installation token for that one repository instead of a
+user token, and the commit's author is the App's bot
+(`<slug>[bot]`, `githubAppBot` in `packages/lor/src/providers/github.ts`).
+The permissions in the table are the same. Rules and refusals:
+[agents-and-chats.md](agents-and-chats.md), decision 58. Worth knowing:
+some CI and deploy services treat a bot's commits differently from a team
+member's, so a team that relies on those keeps pushes under people's names.
 
 ## How it works today (as-built)
 
@@ -205,7 +217,7 @@ reading is part of Lor's own turn, metered like the rest of it.
 
 - ~~**No embedding by default** of GitHub PRs/issues — brain-centric. The old `SOURCE_INGEST_ENABLED` flag is gone: an event becomes a source only when its trigger has Remember on (`apps/api/src/lib/connector-triggers.ts`).~~ **Reversed 2026-10-17** (`planned/context-engine.md` §8 decision 3): PRs and issues with their comments and reviews are ingested by default as real text, chunked and embedded; Remember is removed.
 - **Clones live in the session sandbox** (2026-10-22): shallow, no deps unless Lor installs them; freshness comes from a fetch when `clone_repo` is called again, and Lor's own changes are never reset.
-- **Lor never commits, pushes or opens a PR by itself** (2026-10-22); a person does, from a code session. Never auto-merge, never force-push. **Amended 2026-12-04 (LOR-201):** an agent does it when a person asks and has switched it on for their linked GitHub account, as that person; still never merges or force-pushes.
+- **Lor never commits, pushes or opens a PR by itself** (2026-10-22); a person does, from a code session. Never auto-merge, never force-push. **Amended 2026-12-04 (LOR-201):** an agent does it when a person asks and has switched it on for their linked GitHub account, as that person; still never merges or force-pushes. **2026-12-05:** or as Lor's own app, when the workspace switched that on for the connector.
 - **No push credential ever enters the sandbox**, Lor's or a person's.
 - ~~**Webhooks not needed** for GitHub's core loop (brain-centric → no index to sync). They'd only return for proactive notifs/synthesis.~~ **Reversed 2026-10-17:** webhooks are the refetch signal for ingestion. No catch-up sweep: the stored copy is a search index, not a mirror, so a dropped delivery (GitHub never redelivers) leaves the item stale until its next change, and current state comes from the live tools.
 - **Linear is deferred** until GitHub is done; when resumed: proper OAuth + write scope + webhooks from day 1 (tokens expire ~24h w/ refresh — design researched).

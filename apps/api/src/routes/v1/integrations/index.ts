@@ -42,6 +42,10 @@ const integrationsRouter = createRouter()
   .openapi(routes.connectDatadog, handlers.connectDatadog)
   .openapi(routes.connectCloudwatch, handlers.connectCloudwatch)
   .openapi(routes.updateIntegrationTools, handlers.updateIntegrationTools)
+  .openapi(
+    routes.updateIntegrationAgentAccess,
+    handlers.updateIntegrationAgentAccess
+  )
   .openapi(routes.createListener, handlers.createListener)
   .openapi(routes.updateListener, handlers.updateListener)
   .openapi(routes.deleteListener, handlers.deleteListener)

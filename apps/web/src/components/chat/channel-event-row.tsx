@@ -96,6 +96,7 @@ type SessionCommittedPayload = {
   branch: string | null
   fileCount: number
   agentName?: string
+  asLor?: boolean
 }
 type SessionPushedPayload = {
   repoFullName: string
@@ -103,6 +104,7 @@ type SessionPushedPayload = {
   commitCount: number
   headSha: string
   agentName?: string
+  asLor?: boolean
 }
 type SessionForkedPayload = { sessionId: string; fromMessageId: string }
 type SessionPullRequestPayload = {
@@ -113,6 +115,7 @@ type SessionPullRequestPayload = {
   baseBranch: string
   githubLogin: string
   agentName?: string
+  asLor?: boolean
 }
 type SessionSetupChangedPayload = {
   environmentName?: string | null
@@ -124,6 +127,7 @@ type GithubCommentedPayload = {
   number: number
   url: string
   agentName: string
+  asLor?: boolean
 }
 
 export type ResolveUserName = (userId: string) => string | undefined
@@ -453,7 +457,8 @@ function eventText(
   )
   const payload = message.eventPayload
   // A commit, push or pull request an agent made as the person (LOR-201):
-  // "Claude Code pushed … as Jacob".
+  // "Claude Code pushed … as Jacob"; "as Lor" when it used Lor's GitHub app
+  // and no person's account.
   const doneBy = (agentName: string | undefined) =>
     agentName ? (
       <>
@@ -463,8 +468,8 @@ function eventText(
     ) : (
       actor
     )
-  const doneAs = (agentName: string | undefined) =>
-    agentName ? <> as {person}</> : null
+  const doneAs = (p: { agentName?: string; asLor?: boolean }) =>
+    p.agentName ? <> as {p.asLor ? <Name>Lor</Name> : person}</> : null
 
   switch (message.eventType) {
     case "channel_created": {
@@ -638,7 +643,7 @@ function eventText(
               to <Name>{p.branch}</Name>
             </>
           ) : null}
-          {doneAs(p.agentName)}: {p.subject}{" "}
+          {doneAs(p)}: {p.subject}{" "}
           <span className="font-mono text-xs">{p.sha.slice(0, 7)}</span>
         </>
       )
@@ -651,7 +656,7 @@ function eventText(
           {doneBy(p.agentName)} pushed {p.commitCount}{" "}
           {p.commitCount === 1 ? "commit" : "commits"} to{" "}
           <Name>{p.branch}</Name>
-          {doneAs(p.agentName)}{" "}
+          {doneAs(p)}{" "}
           <a
             href={`https://github.com/${p.repoFullName}/commit/${p.headSha}`}
             target="_blank"
@@ -686,7 +691,7 @@ function eventText(
             #{p.pullRequestNumber} {p.title}
           </a>{" "}
           into <Name>{p.baseBranch}</Name>
-          {doneAs(p.agentName)}
+          {doneAs(p)}
         </>
       )
     }
@@ -714,7 +719,7 @@ function eventText(
           >
             {p.repoFullName}#{p.number}
           </a>
-          {doneAs(p.agentName)}
+          {doneAs(p)}
         </>
       )
     }

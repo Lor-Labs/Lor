@@ -114,6 +114,53 @@ export async function getInstallationToken(
   }
 }
 
+// Lor's own user on GitHub, the App's bot ("<slug>[bot]"): the name and
+// numbered noreply address that make a commit show as the app's. `token` is
+// any installation token.
+let appBot: Promise<{ login: string; email: string } | null> | null = null
+export async function githubAppBot(
+  token: string
+): Promise<{ login: string; email: string } | null> {
+  appBot ??= (async () => {
+    const signal = () => AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    const slug =
+      env.GITHUB_APP_SLUG ??
+      (await getApp()
+        ?.octokit.rest.apps.getAuthenticated({ request: { signal: signal() } })
+        .then(({ data }) => data?.slug))
+    if (!slug) return null
+    const login = `${slug}[bot]`
+    const user = await fetch(
+      `https://api.github.com/users/${encodeURIComponent(login)}`,
+      {
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "User-Agent": "lor",
+        },
+        signal: signal(),
+      }
+    ).then((res) => (res.ok ? (res.json() as Promise<{ id?: number }>) : null))
+    if (!user?.id) return null
+    return { login, email: `${user.id}+${login}@users.noreply.github.com` }
+  })().catch((err: unknown) => {
+    logger.warn({ err }, "Failed to read the GitHub App's bot user")
+    return null
+  })
+  const bot = await appBot
+  if (bot) return bot
+  // A failed read is tried again next time. Meanwhile the plain noreply
+  // address still names the app; only the numbered one links its profile.
+  appBot = null
+  const slug = env.GITHUB_APP_SLUG
+  return slug
+    ? {
+        login: `${slug}[bot]`,
+        email: `${slug}[bot]@users.noreply.github.com`,
+      }
+    : null
+}
+
 export type InstallationRepo = {
   fullName: string
   private: boolean

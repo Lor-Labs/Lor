@@ -63,6 +63,7 @@ type SessionCommittedPayload = {
   branch: string | null
   fileCount: number
   agentName?: string
+  asLor?: boolean
 }
 type SessionPushedPayload = {
   repoFullName: string
@@ -70,6 +71,7 @@ type SessionPushedPayload = {
   commitCount: number
   headSha: string
   agentName?: string
+  asLor?: boolean
 }
 type SessionForkedPayload = { sessionId: string; fromMessageId: string }
 type SessionPullRequestPayload = {
@@ -80,6 +82,7 @@ type SessionPullRequestPayload = {
   baseBranch: string
   githubLogin: string
   agentName?: string
+  asLor?: boolean
 }
 type SessionChecksPayload = {
   repoFullName: string
@@ -100,6 +103,7 @@ type GithubCommentedPayload = {
   number: number
   url: string
   agentName: string
+  asLor?: boolean
 }
 
 export type ResolveUserName = (userId: string) => string | undefined
@@ -175,8 +179,8 @@ function eventText(
   // "Claude Code pushed … as Jacob".
   const doneBy = (agentName: string | undefined) =>
     agentName ? <Name>{agentName}</Name> : actor
-  const doneAs = (agentName: string | undefined) =>
-    agentName ? <> as {actor}</> : null
+  const doneAs = (p: { agentName?: string; asLor?: boolean }) =>
+    p.agentName ? <> as {p.asLor ? <Name>Lor</Name> : actor}</> : null
 
   switch (message.eventType) {
     case "channel_created": {
@@ -303,7 +307,7 @@ function eventText(
               to <Name>{p.branch}</Name>
             </>
           ) : null}
-          {doneAs(p.agentName)}: {p.subject} <ShortSha sha={p.sha} />
+          {doneAs(p)}: {p.subject} <ShortSha sha={p.sha} />
         </>
       )
     }
@@ -315,7 +319,7 @@ function eventText(
           {doneBy(p.agentName)} pushed {p.commitCount}{" "}
           {p.commitCount === 1 ? "commit" : "commits"} to{" "}
           <Name>{p.branch}</Name>
-          {doneAs(p.agentName)}{" "}
+          {doneAs(p)}{" "}
           <ShortSha
             href={`https://github.com/${p.repoFullName}/commit/${p.headSha}`}
             sha={p.headSha}
@@ -345,7 +349,7 @@ function eventText(
             #{p.pullRequestNumber} {p.title}
           </Text>{" "}
           into <Name>{p.baseBranch}</Name>
-          {doneAs(p.agentName)}
+          {doneAs(p)}
         </>
       )
     }
@@ -373,7 +377,7 @@ function eventText(
           >
             {p.repoFullName}#{p.number}
           </Text>
-          {doneAs(p.agentName)}
+          {doneAs(p)}
         </>
       )
     }

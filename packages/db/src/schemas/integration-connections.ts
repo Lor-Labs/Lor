@@ -1,5 +1,6 @@
 import { relations } from "drizzle-orm"
 import {
+  boolean,
   index,
   pgEnum,
   pgTable,
@@ -93,6 +94,10 @@ export const integrationConnection = pgTable(
     status: integrationConnectionStatusEnum("status")
       .notNull()
       .default("active"),
+    // Agents may write as the connection's own identity when no person's
+    // account is used: GitHub pushes, pull requests and comments as Lor's
+    // app (LOR-201). An admin switches it on.
+    agentAccess: boolean("agent_access").notNull().default(false),
   },
   (table) => [
     // A provider account maps to one connection (installation ids are unique).

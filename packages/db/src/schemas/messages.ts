@@ -410,9 +410,12 @@ export type SessionCommittedPayload = {
   branch: string | null
   fileCount: number
   // Set when an agent did it for the message's author (LOR-201); agentId
-  // when it was a chat's agent rather than a session's coding agent.
+  // when it was a chat's agent rather than a session's coding agent. asLor:
+  // it went out as Lor's GitHub app, not as a person; the author is then
+  // the agent.
   agentName?: string
   agentId?: string
+  asLor?: boolean
 }
 
 export type SessionPushedPayload = {
@@ -423,6 +426,7 @@ export type SessionPushedPayload = {
   headSha: string
   agentName?: string
   agentId?: string
+  asLor?: boolean
 }
 
 export type SessionForkedPayload = {
@@ -486,6 +490,7 @@ export type SessionPullRequestPayload = {
   // session_pr_opened: an agent opened it for the message's author (LOR-201).
   agentName?: string
   agentId?: string
+  asLor?: boolean
 }
 
 // agent_task: which channel's agent wrote it, or the agent brought into the
@@ -536,6 +541,7 @@ export type GithubCommentedPayload = {
   url: string
   agentName: string
   agentId?: string
+  asLor?: boolean
 }
 
 export type ChannelEventPayload =
