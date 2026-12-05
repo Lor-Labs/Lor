@@ -91,7 +91,7 @@ proposal that he has not objected to and should confirm.
 | 26 | No product limit on how many sessions a channel runs. A safety ceiling of 15 at once | Jacob, 11-18 |
 | 25 | Later: a persistent computer and its own repo per agent, agents talking to each other, custom apps | Jacob, 11-17 |
 | 27 | The agent's turn runs on a loop Lor owns: Lor stores every step and assembles the prompt by hand. It does not run on a session's engine. Sessions keep their harnesses | Jacob, 11-18 |
-| 28 | Compaction as in Lee Robinson's talk: the history grows until it passes about 100k tokens, then is summarized about 10 minutes after a turn, on the warm cache, unless other work is about to wake the agent. The latest messages stay word for word. Every step stays stored, and the agent can read its history, a thread or a session back in full | Jacob, 11-18 |
+| 28 | Compaction as in Lee Robinson's talk: the history grows until it passes about 100k tokens, then is summarized about 10 minutes after a turn, on the warm cache, unless other work is about to wake the agent (raised to about 150k on 2026-12-05: instructions and tools alone are about 90k, so at 100k nearly every turn compacted). The latest messages stay word for word. Every step stays stored, and the agent can read its history, a thread or a session back in full | Jacob, 11-18 |
 | 29 | The agent's computer is its own: for installing things and using websites, not for writing code. Planned, not built now. A tool starts it, a turn never does | Jacob, 11-18 |
 | 30 | The chat never shows what woke the agent. A Loop's or a `wake_up`'s turn reads as the agent noticing something itself: no "ran on schedule" line, no line when the agent completes a Loop (the card shows it), no failure notice on a turn no person asked for, and the agent doesn't narrate the Loop. `wake_up` and Loops stay separate | Jacob, 11-20 |
 | 31 | Loops and triggers have no model of their own: the channel's agent receives them and runs on the channel's model (decision 15). The per-Loop and per-trigger model pickers on `dev` (785d3ec) go when it is merged in | Jacob, 11-20 |
@@ -337,7 +337,7 @@ stays in context, across turns.
 
 | | Rule |
 |---|---|
-| When | A turn has ended, the prompt is above about 100,000 tokens, and about 10 minutes passed with nothing new |
+| When | A turn has ended, the prompt is above about 150,000 tokens (100,000 until 2026-12-05), and about 10 minutes passed with nothing new |
 | Not when | Background work is about to wake the agent anyway: a session about to report back, a `wake_up` due, a wake pending in the inbox |
 | How | One call on the identical prefix (same tools, system prompt, model and settings) while the cache is warm, with the request to summarize added at the end. It calls no tools |
 | Then | A new conversation: the same tools, a fresh snapshot of the profile and log, and a first message with the summary and the latest messages |
@@ -432,7 +432,7 @@ Discord's approval once an app is in 100 or more servers.
 | Channel brief and profile | None. Instructions exist per workspace only | New |
 | Log and open block | None | New, derived from existing records |
 | The agent's turn | Every Lor run goes through the session engine on Pi | A loop of Lor's own for the channel's agent: stored steps and a prompt built by hand. Sessions unchanged |
-| Compaction | When the window is nearly full | For the agent: above about 100k tokens, about 10 minutes after a turn, on the warm cache. Sessions unchanged |
+| Compaction | When the window is nearly full | For the agent: above about 150k tokens, about 10 minutes after a turn, on the warm cache. Sessions unchanged |
 | Brain pages, search | Built | Unchanged. For the agent, the write-back pass becomes the memory pass on the warm cache (§7) |
 | Approval rules | Per tool, per workspace | Unchanged. Add the order for who is asked, and record who set up a trigger |
 | Discord | Only the webhook payload format | New: a bot, one-way sync, account linking |

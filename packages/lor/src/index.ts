@@ -5633,15 +5633,17 @@ async function respondImpl(
 
       // Only a finished turn has a total. Charged before the save, since the
       // tokens are spent either way: a retry that finds the turn saved
-      // delivers it without charging again.
-      const extraUsage =
-        turn.usage && billed
-          ? extraTurnUsage(turn.usage, recorded, answeringModel)
-          : null
+      // delivers it without charging again. A turn on its starter's own plan
+      // records no steps, so its whole total is counted, uncharged.
+      const turnUsage = turn.usage
+        ? extraTurnUsage(turn.usage, recorded, answeringModel)
+        : null
+      const extraUsage = billed ? turnUsage : null
       await chargeTurn(extraUsage)
       await harness.saveTurn({
         save: turn.save,
         extraUsage,
+        unbilledUsage: billed ? null : turnUsage,
         toolCalls: toolCallCount,
         toolOutputBytes: guarded.guard.takeStepBytes(),
         approvals,

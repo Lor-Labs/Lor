@@ -14,6 +14,7 @@ import {
 import { loadConversation } from "@repo/db/queries/agent-conversations"
 import { chatFeedMessage } from "@repo/db/queries/agent-sessions"
 import type { AgentStepKind, AgentStepMessage } from "@repo/db/schema"
+import { parseKeyModelId } from "@repo/utils/inference"
 import {
   generateText,
   type Instructions,
@@ -59,8 +60,11 @@ import type { OnUsage } from "./usage"
 
 export { CHANNEL_AGENT_DEFAULT_MODEL as AGENT_DEFAULT_MODEL } from "@repo/utils/inference"
 // Compaction: once a turn ends above this prompt size and the conversation
-// stays idle, summarize it while the cache is still warm.
-export const COMPACT_AT_TOKENS = 100_000
+// stays idle, summarize it while the cache is still warm. Instructions and
+// tools alone are about 90k tokens, so a lower bar compacts nearly every turn
+// for little gain (measured 2026-12-05: 94% of a week's compactions ran under
+// 150k).
+export const COMPACT_AT_TOKENS = 150_000
 export const COMPACT_IDLE_MS = 10 * 60_000
 // A single turn that fills this share of the window compacts in place.
 const COMPACT_IN_TURN_SHARE = 0.8
@@ -176,9 +180,16 @@ function kindOf(message: ModelMessage): AgentStepKind {
   return message.role === "assistant" ? "model" : "tools"
 }
 
+// Lor-credit models are Gateway slugs; a workspace key's model arrives as
+// provider/model (azure/gpt-6.2-sol) and is in that provider's catalog, so a
+// key's model is not held to the 200k fallback.
 export function contextWindowOf(model: string): number {
+  const keyed = parseKeyModelId(`key:${model}`)
   return (
     catalogModel("vercel-ai-gateway", model)?.contextWindow ??
+    (keyed
+      ? catalogModel(keyed.provider, keyed.model)?.contextWindow
+      : undefined) ??
     DEFAULT_CONTEXT_WINDOW
   )
 }
