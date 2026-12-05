@@ -81,8 +81,20 @@ export const listChatsResponseSchema = z.object({
   chats: z.array(chatSchema),
 })
 
+export const listAgentMessagesQuerySchema = z.object({
+  // A post to open at: when it is older than the newest ones, the posts
+  // around it are sent instead.
+  around: z
+    .string()
+    .uuid()
+    .optional()
+    .openapi({ param: { name: "around", in: "query" } }),
+})
+
 // What a chat's agents said to each other (decision 39), oldest first.
 export const listAgentMessagesResponseSchema = z.object({
+  // Posts newer than these exist: the list is a stretch around `around`.
+  newer: z.boolean(),
   messages: z.array(
     z.object({
       id: z.string().uuid(),

@@ -390,8 +390,11 @@ whose provider or model can't be used tells the person why
 4. **Coding agents and computer in the tool profile** (decision 53), once
    agents get their own computer: whether it may drive Claude Code, Codex,
    its machine. Maybe rename "tool profile" to Access.
-5. **The agents' room**: a link to a post older than the newest 200 can't
-   open it; the agent-messages route needs an `around` anchor.
+5. ~~**The agents' room**: a link to a post older than the newest 200 can't
+   open it.~~ Built 2026-12-05, not run live: `GET …/agent-messages?around=`
+   sends the 200 posts around an older one with `newer: true`, and the room
+   opens there with "Show the latest" (`agents-chat-view.tsx`). Live posts
+   wait until the latest is shown.
 6. **Discord leftovers**: files changed by an edit are saved but don't show
    live (`message:updated` carries no attachments); a change to the server's
    @everyone role doesn't re-check places' privacy until a channel changes;
@@ -403,13 +406,12 @@ whose provider or model can't be used tells the person why
    `agent-model-select.tsx` and the mobile agent screen, not applied:
    https://cdn.lor.chat/artifacts/aa5b7d27-2b2f-4f9d-a0de-ba847a06b546/926da81d-a381-455e-9225-25faa84fae5b/1eb898b5-6091-427b-b7b1-6bbe643d68fb/lor-screenshots_ironwood-provider-models.patch
 9. **No private chat from the web app** (Jacob, 11-26: no switch for now).
-10. **Rollout**: rehearse `pnpm db:push` on a copy of production (it runs
-    every data move above in order, and asks about the dropped columns);
-    then stop the workers, push, deploy API, realtime, worker and web
-    together, start the workers, and reset the one workspace using tool
-    profiles. Set `DISCORD_BOT_TOKEN` and `DISCORD_APPLICATION_ID` on the API
-    and turn on the Message Content intent. Not yet run live: Discord on a
-    real server, the mobile app on a phone, the plan-limit refusal.
+10. **Rollout**: done 2026-11-28 (Jacob ran `pnpm db:push` and deployed).
+    Confirmed in the database on 2026-12-05: the one workspace that used
+    tool profiles has a profile on each of its agents, and the two
+    workspaces whose agents ran in the last week both have provider keys
+    (credit balances live in Autumn and were not checked). Not yet run
+    live: the plan-limit refusal.
 
 11. **Remove Act sessions** (Jacob, 11-27): since 11-19 a listener on a chat
     wakes its agent, which starts code sessions itself; an event still opens
@@ -422,6 +424,9 @@ whose provider or model can't be used tells the person why
     (`apps/api/src/lib/act-runs.ts`, `act-target.ts`,
     `apps/worker/src/lib/trigger-session.ts`) and the listener UI for them;
     `reference/act-sessions-runbook.md` then goes to the archive.
+    Checked 2026-12-05: all 13 listeners in production are on text chats
+    (12 chats, one Discord place), so no listener opens an Act session
+    today.
 
 Accepted as they are (Jacob, 11-27): a turn about no chat shows nowhere
 while it runs and can't be stopped from the app; the API's errors and what

@@ -14,6 +14,7 @@ import {
   chatPeopleChangedResponseSchema,
   chatPersonParamsSchema,
   chatWorkspaceParamsSchema,
+  listAgentMessagesQuerySchema,
   listAgentMessagesResponseSchema,
   listChatPeopleResponseSchema,
   listChatsQuerySchema,
@@ -210,10 +211,10 @@ export const listAgentMessages = createRoute({
   method: "get",
   summary: "List what a chat's agents said to each other",
   description:
-    "The agents' own chat about this chat's work: read-only, for anyone who can see the chat. The newest 200, oldest first.",
+    "The agents' own chat about this chat's work: read-only, for anyone who can see the chat. The newest 200, oldest first, or the 200 around the post `around` names.",
   tags: ["Chats"],
   middleware: [workspaceAuthMiddleware] as const,
-  request: { params: chatParamsSchema },
+  request: { params: chatParamsSchema, query: listAgentMessagesQuerySchema },
   hide: true,
   responses: {
     [HttpStatusCodes.OK]: jsonContent({
