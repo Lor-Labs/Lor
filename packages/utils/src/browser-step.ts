@@ -5,7 +5,7 @@
 // chained ones, which stay as the command Lor ran.
 
 // `show`: Lor showing people the browser (`lor-browser show [url]`); the app
-// opens the session's Browser tab and the chat shows a card.
+// opens the session's Preview tab and the chat shows a card.
 export type BrowserStep = { verb: string; target: string | null; show?: true }
 
 const CHAINED = /&&|\|\||[;|`\n]|\$\(/
@@ -86,13 +86,13 @@ export function browserStep(command: string): BrowserStep | null {
     .filter((token) => !token.startsWith("-"))
     .map(unquote)
   const [name, first, second] = args
-  if (!name) return { verb: "Used the browser", target: null }
+  if (!name) return { verb: "Used the preview", target: null }
   if (name === "open" && first)
     return { verb: "Opened", target: shortUrl(first) }
   if (name === "show") {
     return first
       ? { verb: "Showed", target: shortUrl(first), show: true }
-      : { verb: "Showed the browser", target: null, show: true }
+      : { verb: "Showed the preview", target: null, show: true }
   }
   if (name === "tab") {
     if (first === "new" && second) {
@@ -111,5 +111,5 @@ export function browserStep(command: string): BrowserStep | null {
       ? { verb: elementVerb, target: first }
       : { verb: `${elementVerb} an element`, target: null }
   }
-  return { verb: PAGE_STEPS[name] ?? "Used the browser", target: null }
+  return { verb: PAGE_STEPS[name] ?? "Used the preview", target: null }
 }

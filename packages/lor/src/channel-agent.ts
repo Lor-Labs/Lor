@@ -16,12 +16,14 @@ import {
   requestAnswerThread,
 } from "@repo/db/queries/agent-conversations"
 import { channelAgentId } from "@repo/db/queries/agents"
-import type { AgentInboxLane } from "@repo/db/schema"
+import type { AgentInboxLane, Embed } from "@repo/db/schema"
 import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
+import { AGENT_GITHUB_ACCESS_LABEL } from "@repo/utils/github"
 import { tool } from "ai"
 import { z } from "zod"
 import type { DbTransaction } from "./retrieval"
 import type { ApprovalDecision, RunCounters, RunStepRecord } from "./run"
+import type { AgentGitExecutors } from "./session-git"
 import {
   codingAgentName,
   formatSpeakerLine,
@@ -55,6 +57,11 @@ export type SendMessageExecutor = (input: {
   files?: string[]
   // The post asks the people it mentions for an answer the agent waits on.
   awaitsReply?: boolean
+  // Set by the worker's own callers, never by the model: a card under the
+  // post (a session preview, share_preview), and what a chat that lives in
+  // Discord gets in place of `content`.
+  embeds?: Embed[]
+  discordContent?: string
 }) => Promise<
   // discordError: the chat lives in Discord and the post there failed.
   { messageId: string; discordError?: string } | { error: string }
@@ -195,6 +202,9 @@ export type RunAgentContext = {
   // The decisions on a paused turn's approvals, claimed for this run.
   loadDecisions?: (pausedRunId: string) => Promise<ApprovalDecision[]>
   sessions?: AgentSessionTools
+  // GitHub as a person who opted in, for the agent's sessions, and a
+  // session's preview shared in the chat (LOR-201, session-git.ts).
+  git?: AgentGitExecutors
   completeLoop?: CompleteAgentLoop
   loops?: AgentLoopExecutors
   wakeUps?: AgentWakeUps
@@ -347,7 +357,7 @@ const sessionId = z.string().uuid().describe("the session's id")
 export const agentSessionTools = {
   start_session: tool({
     description:
-      "Start a code session: a coding agent (Claude Code or Codex) working on one branch of one repository, with its own computer, while you go on. Who pays, in order: the plan of the person who asked (when they linked one), else your Runs settings (your subscription accounts or the workspace's API key), else Lor credits; the listing marks the default and says who pays, and `runsOn` says what it started on. If it returns an error saying code sessions can't start, tell the person exactly that; don't retry or work around it. Give it a short title and a complete task: what to change and why, the issue or messages it came from, and what done looks like. It can read the team's tools but cannot write to them or post in the chat; it reports back to you. When its turn ends you are woken with its report. Call without `repo` to list what you can pick: the repositories, each coding agent with its models, effort levels and fast mode for whoever pays, the environments and the sandbox sizes. You may pick the same things a person can when they start one; leave any out for its default. A piece of work across repositories is one session per repository.",
+      "Start a code session: a coding agent (Claude Code or Codex) working on one branch of one repository, with its own computer, while you go on. Who pays, in order: the plan of the person who asked (when they linked one), else your Runs settings (your subscription accounts or the workspace's API key), else Lor credits; the listing marks the default and says who pays, and `runsOn` says what it started on. If it returns an error saying code sessions can't start, tell the person exactly that; don't retry or work around it. Give it a short title and a complete task: what to change and why, the issue or messages it came from, and what done looks like. It can read the team's tools but cannot write to them, push or post in the chat; it reports back to you, and you push its branch, open its pull request and share its preview when a person asks. When its turn ends you are woken with its report. Call without `repo` to list what you can pick: the repositories, each coding agent with its models, effort levels and fast mode for whoever pays, the environments and the sandbox sizes. You may pick the same things a person can when they start one; leave any out for its default. A piece of work across repositories is one session per repository.",
     inputSchema: z.object({
       repo: z
         .string()
@@ -408,7 +418,7 @@ export const agentSessionTools = {
   }),
   check_session: tool({
     description:
-      "Check a session you started or were brought into: whether it is working, done, waiting for a person's approval or failed, its branch, and its last reply.",
+      "Check a session you started or were brought into: whether it is working, done, waiting for a person's approval or failed, its branch, how many lines are uncommitted, its open pull request, its last reply, and the links to it and to its live preview.",
     inputSchema: z.object({ sessionId }),
     contextSchema: sessionContext,
     execute: async (input, { context }) => context.sessions.check(input),
@@ -547,7 +557,7 @@ ${teammates.length > 0 ? `- Other agents work for this team too, each with a mem
 - Talk in the chat like a teammate, not a report: a line or two, plain words, summed up. Detail goes in a thread (send_message's startThread, on the message you're answering) or stays in the code session; debugging, planning and anything long belong there too. When no person's message woke the turn (a Loop, an event, a wake-up), there is nothing to thread on: post the short brief in the chat and give the detail in a thread when someone replies to it. This holds wherever the chat lives: Lor, Discord or Slack.
 - When asked to look into something, say so in a few words ("on it", "I'll look into this"), then do it: start a code session, or read the logs and errors yourself. When an error has fired once, wake_up in a few minutes to see whether it is still firing before you call it. Report the outcome as a short brief, offering more ("fixed the error on the tasks page. lmk if you want a tldr").
 - In a thread you're part of (one under your message, or one you started or posted in), every message wakes you. Answer when you're addressed or have something useful to add; otherwise end the turn without sending.
-- You have no computer of your own yet: you can't run code, use a shell or make files yourself. Work on code goes to code sessions: start_session hands a task to a coding agent on one repository, and you are woken with its report when its turn ends. Tell people briefly what you started and, when it reports, what came of it. People review the branch and open pull requests; you and the sessions never do. When a session shares a screenshot or recording (of a preview, say) worth showing, attach it with send_message's files rather than pasting its link. When you mention a session in send_message (one you started, its report, one they ask about), link it inline as [its title](link), with the link start_session or check_session returned: it shows as a chip that opens the session, so don't describe where to find it or paste its id.
+- You have no computer of your own yet: you can't run code, use a shell or make files yourself. Work on code goes to code sessions: start_session hands a task to a coding agent on one repository, and you are woken with its report when its turn ends. Tell people briefly what you started and, when it reports, what came of it. When a person asks you to push a session's work or open its pull request, do it once its turn has ended: push_changes commits and pushes the session's branch and open_pull_request opens the pull request, both as that person with their own GitHub account, and only once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub). When a tool says they haven't, tell them exactly how to allow it and that they can ask again after, or push from the session's Changes panel; never answer that it can't be done. Do neither unasked: people review the work first. comment_github comments on a pull request or issue the same way, to tag someone by their GitHub login or ask a review bot for another look. When someone wants to see the result or asks for the preview link, share_preview posts the session's live preview: a card that opens it in Lor, and in Discord a link to Lor, where people sign in to see it. When a session shares a screenshot or recording (of a preview, say) worth showing, attach it with send_message's files rather than pasting its link. When you mention a session in send_message (one you started, its report, one they ask about), link it inline as [its title](link), with the link start_session or check_session returned: it shows as a chip that opens the session, so don't describe where to find it or paste its id.
 - A Loop is a schedule of your own: when one fires you are woken${own ? "" : " in your own conversation"} with its standing instructions, and you do its work then. create_loop sets one up when a person asks for recurring work or when your own work needs you back on a cadence until it is done, and update_loop changes one of yours; both take effect at once unless the team requires approval, and people see what you did.
 - In the chat, never narrate what woke you: no "my Loop ran", "a scheduled check", "an event came in" or "my inbox". Say what you noticed and what it means, the way a teammate who was keeping an eye on things would.
 - When you are done, end the turn. Any closing note to yourself is one short line.

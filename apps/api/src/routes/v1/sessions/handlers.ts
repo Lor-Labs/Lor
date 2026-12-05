@@ -77,6 +77,8 @@ import {
   openTerminal,
 } from "@repo/lor/dev-env/terminal"
 import { updateSessionCard } from "@repo/lor/discord-sessions"
+import { commitIdentity, linkedGithubAccount } from "@repo/lor/github-account"
+import { pullRequestLink, pushCommits } from "@repo/lor/github-push"
 import {
   githubErrorDetails,
   sessionPullRequestReview,
@@ -86,6 +88,7 @@ import {
   forkSession,
   rewindSession,
 } from "@repo/lor/session-branches"
+import { recordSessionCommit } from "@repo/lor/session-git"
 import {
   recordUncommittedLines,
   recordUncommittedPaths,
@@ -95,7 +98,6 @@ import { channelRoom, threadRoom } from "@repo/realtime-types/rooms"
 import { isHarnessEnabled } from "@repo/utils/features"
 import { getEmitter } from "@/lib/bot-messages"
 import { githubAccountToken } from "@/lib/github-account"
-import { pullRequestLink, pushCommits } from "@/lib/github-push"
 import * as HttpStatusCodes from "@/lib/helpers/http/status-codes"
 import { logger } from "@/lib/logger"
 import { fetchSessionContext } from "@/lib/queries/session-context"
@@ -1182,29 +1184,6 @@ function checkpointAfter(session: CodeSession) {
     )
 }
 
-// "Which session made this commit": GitHub's blame gives the SHA (Push keeps
-// it), this row the session, person and the Lor turn before it.
-async function recordSessionCommit(
-  session: CodeSession,
-  userId: string,
-  commit: { sha: string; branch: string | null }
-) {
-  const [run] = await db
-    .select({ id: schema.agentRun.id })
-    .from(schema.agentRun)
-    .where(eq(schema.agentRun.threadRootId, session.threadRootId))
-    .orderBy(desc(schema.agentRun.createdAt))
-    .limit(1)
-  await db.insert(schema.sessionCommit).values({
-    sha: commit.sha,
-    sessionId: session.id,
-    userId,
-    repoFullName: session.repoFullName,
-    branch: commit.branch,
-    runId: run?.id ?? null,
-  })
-}
-
 // Everyone else with the session open refetches its changes.
 function broadcastChangesUpdated(
   session: CodeSession,
@@ -1223,41 +1202,6 @@ function broadcastChangesUpdated(
     .catch((err) =>
       logger.warn({ err, sessionId: session.id }, "Changes broadcast failed")
     )
-}
-
-function linkedGithubAccount(userId: string) {
-  return db
-    .select({
-      externalId: schema.personalAccount.externalId,
-      login: schema.personalAccount.login,
-      name: schema.personalAccount.name,
-      email: schema.personalAccount.email,
-    })
-    .from(schema.personalAccount)
-    .where(
-      and(
-        eq(schema.personalAccount.userId, userId),
-        eq(schema.personalAccount.provider, "github")
-      )
-    )
-    .limit(1)
-    .then((rows) => rows[0] ?? null)
-}
-
-// Commits show as the person on GitHub through their email; the noreply
-// address when GitHub didn't share one.
-function commitIdentity(account: {
-  externalId: string
-  login: string
-  name: string | null
-  email: string | null
-}) {
-  return {
-    name: account.name || account.login,
-    email:
-      account.email ??
-      `${account.externalId}+${account.login}@users.noreply.github.com`,
-  }
 }
 
 export const commitSessionChanges: AppRouteHandler<

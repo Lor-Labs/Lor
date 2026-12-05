@@ -6,6 +6,7 @@ import { Text, View } from "react-native"
 import { PressableScale } from "@/components/ui/pressable-scale"
 import type { Message } from "@/lib/api-types"
 import { openExternalUrl } from "@/lib/open-url"
+import { openSessionBrowser } from "@/lib/session-browser"
 
 // Link previews and webhook cards (Discord embeds / Slack attachments).
 // Rich cards may have no url (not tappable), sender-chosen accent colors,
@@ -121,13 +122,18 @@ export function MessageEmbed({ embed }: { embed: Message["embeds"][number] }) {
     <PressableScale
       scale={0.98}
       hitSlop={0}
-      accessibilityHint="Opens the link"
+      accessibilityHint={
+        embed.preview ? "Opens the live preview" : "Opens the link"
+      }
       accessibilityLabel={embed.title ?? embed.url}
       accessibilityRole="link"
       className={className}
       style={accentStyle}
       onPress={() => {
-        if (embed.url) openExternalUrl(embed.url)
+        // A session preview an agent shared (share_preview): watch it here.
+        if (embed.preview) {
+          void openSessionBrowser(embed.preview.sessionId, false)
+        } else if (embed.url) openExternalUrl(embed.url)
       }}
     >
       {body}

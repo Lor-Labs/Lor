@@ -93,12 +93,14 @@ type SessionCommittedPayload = {
   subject: string
   branch: string | null
   fileCount: number
+  agentName?: string
 }
 type SessionPushedPayload = {
   repoFullName: string
   branch: string
   commitCount: number
   headSha: string
+  agentName?: string
 }
 type SessionForkedPayload = { sessionId: string; fromMessageId: string }
 type SessionPullRequestPayload = {
@@ -108,6 +110,7 @@ type SessionPullRequestPayload = {
   headBranch: string
   baseBranch: string
   githubLogin: string
+  agentName?: string
 }
 type SessionSetupChangedPayload = {
   environmentName?: string | null
@@ -425,18 +428,34 @@ function eventText(
   // Session rows: the event's icon, between the person and the verb.
   afterActor?: ReactNode
 ): ReactNode {
+  const person = (
+    <UserName
+      userId={message.authorId}
+      avatarColor={message.author.avatarColor}
+    >
+      {message.author.name}
+    </UserName>
+  )
   const actor = (
     <>
-      <UserName
-        userId={message.authorId}
-        avatarColor={message.author.avatarColor}
-      >
-        {message.author.name}
-      </UserName>
+      {person}
       {afterActor}
     </>
   )
   const payload = message.eventPayload
+  // A commit, push or pull request an agent made as the person (LOR-201):
+  // "Claude Code pushed … as Jacob".
+  const doneBy = (agentName: string | undefined) =>
+    agentName ? (
+      <>
+        <Name>{agentName}</Name>
+        {afterActor}
+      </>
+    ) : (
+      actor
+    )
+  const doneAs = (agentName: string | undefined) =>
+    agentName ? <> as {person}</> : null
 
   switch (message.eventType) {
     case "channel_created": {
@@ -602,14 +621,15 @@ function eventText(
       const p = payload as SessionCommittedPayload
       return (
         <>
-          {actor} committed {p.fileCount} {p.fileCount === 1 ? "file" : "files"}
+          {doneBy(p.agentName)} committed {p.fileCount}{" "}
+          {p.fileCount === 1 ? "file" : "files"}
           {p.branch ? (
             <>
               {" "}
               to <Name>{p.branch}</Name>
             </>
           ) : null}
-          : {p.subject}{" "}
+          {doneAs(p.agentName)}: {p.subject}{" "}
           <span className="font-mono text-xs">{p.sha.slice(0, 7)}</span>
         </>
       )
@@ -619,9 +639,10 @@ function eventText(
       const p = payload as SessionPushedPayload
       return (
         <>
-          {actor} pushed {p.commitCount}{" "}
+          {doneBy(p.agentName)} pushed {p.commitCount}{" "}
           {p.commitCount === 1 ? "commit" : "commits"} to{" "}
-          <Name>{p.branch}</Name>{" "}
+          <Name>{p.branch}</Name>
+          {doneAs(p.agentName)}{" "}
           <a
             href={`https://github.com/${p.repoFullName}/commit/${p.headSha}`}
             target="_blank"
@@ -644,7 +665,7 @@ function eventText(
           {message.authorId === APP_USER_ID ? (
             <Name>{p.githubLogin}</Name>
           ) : (
-            actor
+            doneBy(p.agentName)
           )}{" "}
           {merged ? "merged" : "opened"}{" "}
           <a
@@ -656,6 +677,7 @@ function eventText(
             #{p.pullRequestNumber} {p.title}
           </a>{" "}
           into <Name>{p.baseBranch}</Name>
+          {doneAs(p.agentName)}
         </>
       )
     }

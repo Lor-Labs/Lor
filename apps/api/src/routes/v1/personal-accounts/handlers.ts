@@ -30,6 +30,7 @@ import type {
   GetPersonalAccountsRoute,
   ReplaceClaudeAccountRoute,
   StartGithubAccountConnectRoute,
+  UpdateGithubAccountRoute,
 } from "@/routes/v1/personal-accounts/routes"
 
 const accountColumns = {
@@ -37,6 +38,7 @@ const accountColumns = {
   name: schema.personalAccount.name,
   email: schema.personalAccount.email,
   avatarUrl: schema.personalAccount.avatarUrl,
+  agentAccess: schema.personalAccount.agentAccess,
 }
 
 const isGithubAccount = (userId: string) =>
@@ -290,13 +292,21 @@ export const connectGithubAccount: AppRouteHandler<
     )
   }
   const values = { ...connected.profile, ...connected.tokens }
+  // The opt-in to agents acting as the person is for the GitHub account it
+  // was given for: linking a different one starts with it off.
+  const [linked] = await db
+    .select({ externalId: schema.personalAccount.externalId })
+    .from(schema.personalAccount)
+    .where(isGithubAccount(c.var.user.id))
+    .limit(1)
+  const sameAccount = linked?.externalId === connected.profile.externalId
   const [account] = await db
     .insert(schema.personalAccount)
     .values({ userId: c.var.user.id, provider: "github", ...values })
     .onConflictDoUpdate({
       target: [schema.personalAccount.userId, schema.personalAccount.provider],
       targetWhere: sql`${schema.personalAccount.provider} = 'github'`,
-      set: values,
+      set: sameAccount ? values : { ...values, agentAccess: false },
     })
     .returning(accountColumns)
   if (!account) throw new Error("GitHub account upsert returned no row")
@@ -323,4 +333,22 @@ export const disconnectGithubAccount: AppRouteHandler<
       .catch((err) => logger.warn({ err }, "GitHub token revoke failed"))
   }
   return c.json({ success: true as const }, HttpStatusCodes.OK)
+}
+
+export const updateGithubAccount: AppRouteHandler<
+  UpdateGithubAccountRoute
+> = async (c) => {
+  const { agentAccess } = c.req.valid("json")
+  const [account] = await db
+    .update(schema.personalAccount)
+    .set({ agentAccess })
+    .where(isGithubAccount(c.var.user.id))
+    .returning(accountColumns)
+  if (!account) {
+    return c.json(
+      { success: false as const, message: "Link your GitHub account first" },
+      HttpStatusCodes.NOT_FOUND
+    )
+  }
+  return c.json({ account }, HttpStatusCodes.OK)
 }

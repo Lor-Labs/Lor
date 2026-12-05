@@ -506,6 +506,15 @@ export type RealtimeEmbed = {
   footer?: string
   timestamp?: string
   color?: string
+  // A code session's live preview an agent shared (Embed.preview in @repo/db).
+  preview?: {
+    sessionId: string
+    channelId: string
+    threadRootId: string
+    repoFullName: string | null
+    branch: string | null
+    page: string | null
+  }
 }
 
 // Mirrors ForwardedMessage in @repo/db (messages.ts), hand-copied so clients

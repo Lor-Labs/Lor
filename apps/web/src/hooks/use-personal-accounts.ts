@@ -1,3 +1,4 @@
+import type { InferResponseType } from "@repo/api-client"
 import { authClient } from "@repo/auth/client"
 import { toast } from "@repo/ui/components/toast"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -208,5 +209,48 @@ export function useDisconnectGithubAccount() {
         queryClient.invalidateQueries({ queryKey: ["agent-models"] }),
       ]),
     onError: (err) => toast.error(err.message),
+  })
+}
+
+type PersonalAccounts = InferResponseType<
+  (typeof apiClient.v1)["personal-accounts"]["$get"],
+  200
+>
+
+// Lets agents act on GitHub as the person (LOR-201). The switch moves at
+// once; a failure puts it back.
+export function useSetGithubAgentAccess() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (agentAccess: boolean) => {
+      const res = await apiClient.v1["personal-accounts"].github.$patch({
+        json: { agentAccess },
+      })
+      if (!res.ok) throw new Error("Couldn't save that")
+      return res.json()
+    },
+    onMutate: async (agentAccess) => {
+      await queryClient.cancelQueries({ queryKey: personalAccountsKey })
+      const previous =
+        queryClient.getQueryData<PersonalAccounts>(personalAccountsKey)
+      if (previous?.github.account) {
+        queryClient.setQueryData<PersonalAccounts>(personalAccountsKey, {
+          ...previous,
+          github: {
+            ...previous.github,
+            account: { ...previous.github.account, agentAccess },
+          },
+        })
+      }
+      return { previous }
+    },
+    onError: (err, _agentAccess, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(personalAccountsKey, context.previous)
+      }
+      toast.error(err.message)
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: personalAccountsKey }),
   })
 }

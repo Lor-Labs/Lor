@@ -377,7 +377,7 @@ export function SessionBrowserPanel({
     // biome-ignore lint/a11y/useIframeTitle: named by aria-label; Safari shows a title as a tooltip over the whole view
     <iframe
       key={`${src}:${reloads}`}
-      aria-label="Browser"
+      aria-label="Preview"
       src={src}
       onLoad={() => setFrameLoading(false)}
       // Light like a new browser tab. A dark-scheme page (JSON and plain text
@@ -609,7 +609,7 @@ function usePreviewLink(sessionId: string, enabled: boolean) {
         () => {
           toast.success(
             on
-              ? "Anyone with the link can now watch this browser"
+              ? "Anyone with the link can now watch this preview"
               : "Only people in this workspace can open the link now"
           )
         },
@@ -661,7 +661,7 @@ export function ShareMenu({
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
-        title="Share the browser or the app"
+        title="Share the preview or the app"
         className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/70 px-2 font-medium text-xs transition-colors hover:bg-foreground/[0.04] data-popup-open:bg-foreground/[0.06]"
       >
         <HugeiconsIcon

@@ -109,6 +109,10 @@ function ServiceIcon({ service }: { service: Service }) {
     const Logo = connectorLogo(null)
     return <Logo className={className} />
   }
+  if (service.key === "builtin:github-as-person") {
+    const Logo = connectorLogo("github")
+    return <Logo className={className} />
+  }
   const icon =
     service.key === "builtin:loops"
       ? Infinity01Icon

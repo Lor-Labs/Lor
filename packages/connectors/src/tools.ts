@@ -977,6 +977,40 @@ export const AGENT_LOOP_GATE_TOOLS = [
   },
 ] as const
 
+// GitHub done by an agent as a person who opted in (LOR-201): a code
+// session's push and pull request, and comments. The person's own switch
+// (Settings → Linked accounts) is what allows them; they are in no profile
+// tool group, so they are listed here only as gate targets for a workspace
+// that also wants an approval each time.
+export const AGENT_GITHUB_GATE_GROUP = {
+  key: "github-as-person",
+  label: "GitHub, as a person",
+} as const
+
+export const AGENT_GITHUB_GATE_TOOLS = [
+  {
+    name: "push_changes",
+    label: "Commit and push",
+    description:
+      "An agent commits a code session's changes and pushes its branch, as a person who allowed it.",
+    readOnlyHint: false,
+  },
+  {
+    name: "open_pull_request",
+    label: "Open a pull request",
+    description:
+      "An agent opens the pull request from a code session's branch, as a person who allowed it.",
+    readOnlyHint: false,
+  },
+  {
+    name: "comment_github",
+    label: "Comment on GitHub",
+    description:
+      "An agent comments on a pull request or issue, as a person who allowed it.",
+    readOnlyHint: false,
+  },
+] as const
+
 const BUILTIN_TOOLS_BY_NAME: ReadonlyMap<string, BuiltinTool> = new Map<
   string,
   BuiltinTool
@@ -990,10 +1024,9 @@ const BUILTIN_TOOLS_BY_NAME: ReadonlyMap<string, BuiltinTool> = new Map<
   ...STANDALONE_TOOLS.filter((tool) => tool.group !== "sandbox").map(
     (tool): [string, BuiltinTool] => [tool.name, { ...tool, provider: null }]
   ),
-  ...AGENT_LOOP_GATE_TOOLS.map((tool): [string, BuiltinTool] => [
-    tool.name,
-    { ...tool, provider: null },
-  ]),
+  ...[...AGENT_LOOP_GATE_TOOLS, ...AGENT_GITHUB_GATE_TOOLS].map(
+    (tool): [string, BuiltinTool] => [tool.name, { ...tool, provider: null }]
+  ),
 ])
 
 // Every connector catalog tool name: profile selection filters these, and

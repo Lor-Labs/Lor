@@ -1,4 +1,6 @@
 import {
+  AGENT_GITHUB_GATE_GROUP,
+  AGENT_GITHUB_GATE_TOOLS,
   AGENT_LOOP_GATE_GROUP,
   AGENT_LOOP_GATE_TOOLS,
   approvalTargetKey,
@@ -81,6 +83,16 @@ export async function workspaceApprovalTargets(
       group: "builtin" as const,
       groupKey: `builtin:${AGENT_LOOP_GATE_GROUP.key}`,
       groupLabel: AGENT_LOOP_GATE_GROUP.label,
+      connected: true,
+    })),
+    // Each person allows these for themselves; a workspace can also ask for
+    // an approval each time.
+    ...AGENT_GITHUB_GATE_TOOLS.map((tool) => ({
+      ...tool,
+      key: approvalTargetKey({ kind: "builtinTool", toolName: tool.name }),
+      group: "builtin" as const,
+      groupKey: `builtin:${AGENT_GITHUB_GATE_GROUP.key}`,
+      groupLabel: AGENT_GITHUB_GATE_GROUP.label,
       connected: true,
     })),
     ...Object.values(CONNECTORS).flatMap((connector) =>

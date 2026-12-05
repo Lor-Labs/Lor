@@ -12,6 +12,7 @@ import {
   schema,
   sql,
 } from "@repo/db"
+import { findAgentSessionByThreadRoot } from "@repo/db/queries/agent-sessions"
 import { channelAgentId } from "@repo/db/queries/agents"
 import {
   assertHostedHarness,
@@ -81,7 +82,9 @@ import {
 } from "@repo/realtime-types/rooms"
 import {
   assertHarnessEnabled,
+  HARNESS_LABELS,
   HarnessDisabledError,
+  isCodeSessionHarness,
 } from "@repo/utils/features"
 import { harnessKeyPick } from "@repo/utils/inference"
 import { LOR_STOPPED_EMPTY_TEXT } from "@repo/utils/lor"
@@ -120,6 +123,12 @@ import { noopRunEventWriter } from "@/lib/run-events"
 import { drainScopeQueue } from "@/lib/run-queue"
 import { turnSandboxMode } from "@/lib/sandbox-mode"
 import { saveSessionCommands } from "@/lib/session-commands"
+import {
+  sessionGitExecutors,
+  sessionLink,
+  sessionPreviewPoster,
+  sessionTurnActor,
+} from "@/lib/session-git"
 import { titleSessionOnFirstRun } from "@/lib/session-title"
 import { updateStreamMentionState } from "@/lib/stream-mentions"
 import { briefActEvent, loadTriggerRun } from "@/lib/trigger-session"
@@ -1143,6 +1152,14 @@ export function createLorRespondProcessor(
             const accountUserId = pinnedAccount
               ? pinnedAccount.userId
               : (legacyUserId ?? directUserId)
+            // Whom the turn's GitHub tools act as (LOR-201). A run that only
+            // finishes a paused turn is triggered by Lor's own message: the
+            // person is the paused turn's.
+            const gitUserId =
+              directUserId ??
+              (continueOnly && !automated
+                ? (previousContext?.gitUserId ?? null)
+                : null)
             const stillAuthorized = accountUserId
               ? await resolveChannelAccess(accountUserId, channelId)
                   .then((access) => access.ok)
@@ -1531,7 +1548,35 @@ export function createLorRespondProcessor(
                         baseBranch: session.baseBranch,
                         newBranch: session.newBranch,
                         environmentId: session.environmentId,
+                        previewUrl: await sessionLink({
+                          id: session.id,
+                          workspaceId,
+                        }).then(
+                          (link) => (link ? `${link}?side=preview` : null),
+                          () => null
+                        ),
                       },
+                    }
+                  : {}),
+                // GitHub as the person whose message started this turn, when
+                // they opted in (LOR-201). A helper's turn never binds it.
+                ...(gitUserId ? { gitUserId } : {}),
+                ...(threadRootId
+                  ? {
+                      git: sessionGitExecutors(
+                        { emitter, redis },
+                        {
+                          workspaceId,
+                          agentName: isCodeSessionHarness(session.harness)
+                            ? HARNESS_LABELS[session.harness]
+                            : "Lor",
+                          own: true,
+                          findSession: () =>
+                            findAgentSessionByThreadRoot(threadRootId),
+                          actorId: () => sessionTurnActor(gitUserId),
+                          postPreview: sessionPreviewPoster({ emitter, redis }),
+                        }
+                      ),
                     }
                   : {}),
                 ...(harnessAccount ? { harnessAccount } : {}),

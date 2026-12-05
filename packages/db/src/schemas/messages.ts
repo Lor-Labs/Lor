@@ -402,6 +402,8 @@ export type SessionCommittedPayload = {
   // Null on a detached HEAD.
   branch: string | null
   fileCount: number
+  // Set when an agent did it for the message's author (LOR-201).
+  agentName?: string
 }
 
 export type SessionPushedPayload = {
@@ -410,6 +412,7 @@ export type SessionPushedPayload = {
   branch: string
   commitCount: number
   headSha: string
+  agentName?: string
 }
 
 export type SessionForkedPayload = {
@@ -470,6 +473,8 @@ export type SessionPullRequestPayload = {
   headBranch: string
   baseBranch: string
   githubLogin: string
+  // session_pr_opened: an agent opened it for the message's author (LOR-201).
+  agentName?: string
 }
 
 // agent_task: which channel's agent wrote it, or the agent brought into the
@@ -478,6 +483,9 @@ export type AgentTaskPayload = {
   channelName: string | null
   agentId?: string
   agentName?: string
+  // The person the agent wrote the brief for: whoever asked it. When the
+  // brief's turn reports, the agent may act on GitHub as them (LOR-201).
+  askedById?: string
 }
 
 // agent_session_started: the session the channel's agent started.
@@ -570,6 +578,18 @@ export type Embed = {
     transcriptTruncated: boolean
     summary?: string
     followUps: { label: string; prompt: string }[]
+  }
+  // A code session's live preview an agent shared in a chat (share_preview,
+  // LOR-201): clients show a card that opens the session's preview. `url`
+  // is the session's own link, for clients that only know link embeds.
+  preview?: {
+    sessionId: string
+    channelId: string
+    threadRootId: string
+    repoFullName: string | null
+    branch: string | null
+    // The page it showed when shared, without the scheme.
+    page: string | null
   }
 }
 

@@ -25,7 +25,7 @@ needs a link sweep over `CLAUDE.md`, `reference/` and code comments.
 | `automation-primitives.md` | Triggers, effects, Act, custom tools, MCP servers |
 | `mcp-oauth.md` | Workspace-scoped OAuth for MCP servers (written as the plan; routes shipped) |
 | `lor-mvp-spec.md` | Lor MVP as built: brain, retrieval, write-back; overrides the archived architecture doc |
-| `github-connector.md` | GitHub App, `clone_repo` code reading in the session sandbox, definition-of-done list; status 2026-10-22 (coding child and draft-PR loop deleted) |
+| `github-connector.md` | GitHub App, `clone_repo` code reading in the session sandbox, definition-of-done list; status 2026-10-22 (coding child and draft-PR loop deleted); agents pushing, opening pull requests and commenting as a person who opted in (LOR-201, 2026-12-04, App Issues: write and a live run owed) |
 | `context-continuation.md` | Continuation on the Pi path (deltas, Pi compaction), data-to-file pipe, `read_thread`/image fixes; legacy replay and compaction sections kept as history |
 | `loops.md` | Scheduled Lor runs |
 | `tasks-v2.md` | Plans (formerly tasks): emergent tasks, thread anchors, scope-keyed sandboxes |

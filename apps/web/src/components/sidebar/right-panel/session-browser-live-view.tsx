@@ -143,7 +143,7 @@ function sessionSource(sessionId: string): BrowserViewSource {
         param: { sessionId },
       })
       if (!res.ok) {
-        throw new Error(await errorMessage(res, "Couldn't open the browser"))
+        throw new Error(await errorMessage(res, "Couldn't open the preview"))
       }
       return res.json()
     },
@@ -393,7 +393,7 @@ export function useSessionBrowserLive(
       exports.current.set(id, resolve)
       const failed = () => {
         if (exports.current.delete(id)) {
-          reject(new Error("The browser didn't answer. Try again"))
+          reject(new Error("The preview didn't answer. Try again"))
         }
       }
       if (post({ type: "export", id })) setTimeout(failed, EXPORT_TIMEOUT_MS)
@@ -651,7 +651,7 @@ export function SessionBrowserLiveView({
     />
   ) : !live.everConnected ? (
     <FrameMessage
-      text="Starting the browser…"
+      text="Starting the preview…"
       detail="The first start takes a few seconds."
       spinner
     />
@@ -692,7 +692,7 @@ export function SessionBrowserLiveView({
             <iframe
               ref={live.frame}
               src={live.url}
-              aria-label="Session browser"
+              aria-label="Session preview"
               allow="clipboard-read; clipboard-write"
               className="absolute inset-0 size-full border-0"
             />
@@ -726,7 +726,7 @@ export function SessionBrowserLiveView({
               // While you drive, Esc goes to the page (the iframe takes it).
               title={expanded ? "Shrink" : "Expand"}
               aria-label={
-                expanded ? "Shrink the browser" : "Expand the browser"
+                expanded ? "Shrink the preview" : "Expand the preview"
               }
               onClick={() => setExpanded(!expanded)}
               className="absolute top-2 right-2 flex size-7 cursor-pointer items-center justify-center rounded-md bg-black/50 text-white backdrop-blur-sm transition-colors hover:bg-black/70 focus-visible:outline-2 focus-visible:outline-ring"
@@ -835,15 +835,15 @@ function BrowserFooter({
   const status = live.slowSwitch
     ? "Switching control…"
     : asking
-      ? `Lor wants the browser. It goes back in ${live.handBackIn ?? 15} s unless you keep using it.`
+      ? `Lor wants the preview. It goes back in ${live.handBackIn ?? 15} s unless you keep using it.`
       : live.youControl
         ? "You have control. Lor waits until you hand it back."
         : live.controller && live.lorWants
-          ? `Lor is waiting for ${live.controller.name} to hand the browser back.`
+          ? `Lor is waiting for ${live.controller.name} to hand the preview back.`
           : live.controller
             ? `${live.controller.name} has control.`
             : live.lorStep
-              ? `Lor is using the browser · ${live.lorStep.text}`
+              ? `Lor is using the preview · ${live.lorStep.text}`
               : watchingNote
   return (
     <div className={footerClass(live.expanded)}>
@@ -909,8 +909,8 @@ function AnnotateBar({
   const asking = !shared && live.youControl && live.lorWants
   const status = asking
     ? count > 0
-      ? "Lor wants the browser. Send or discard your notes to hand it back."
-      : "Lor wants the browser. Select Done to hand it back."
+      ? "Lor wants the preview. Send or discard your notes to hand it back."
+      : "Lor wants the preview. Select Done to hand it back."
     : phase === "starting"
       ? "Taking control…"
       : phase === "picking"
@@ -1026,7 +1026,7 @@ export function BrowserPresence({
       title={people.map(label).join(", ")}
     >
       <span className="sr-only">
-        In the browser: {people.map(label).join(", ")}
+        In the preview: {people.map(label).join(", ")}
       </span>
       {shown.map((person) => (
         <span

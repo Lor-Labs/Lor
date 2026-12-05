@@ -5,6 +5,17 @@ export const githubAccountSchema = z.object({
   name: z.string().nullable(),
   email: z.string().nullable(),
   avatarUrl: z.string().nullable(),
+  // The person lets agents act on GitHub as them (LOR-201): commit, push and
+  // open pull requests in code sessions, and comment.
+  agentAccess: z.boolean(),
+})
+
+export const updateGithubAccountBodySchema = z.object({
+  agentAccess: z.boolean(),
+})
+
+export const updateGithubAccountResponseSchema = z.object({
+  account: githubAccountSchema,
 })
 
 export const claudeAccountSchema = z.object({

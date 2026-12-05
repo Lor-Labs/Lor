@@ -21,6 +21,8 @@ import {
   personalAccountsResponseSchema,
   replaceClaudeAccountBodySchema,
   replaceClaudeAccountParamsSchema,
+  updateGithubAccountBodySchema,
+  updateGithubAccountResponseSchema,
   validationErrorResponseSchema,
 } from "@/routes/v1/personal-accounts/schema"
 
@@ -114,6 +116,33 @@ export const disconnectGithubAccount = createRoute({
 })
 
 export type DisconnectGithubAccountRoute = typeof disconnectGithubAccount
+
+export const updateGithubAccount = createRoute({
+  path: "/personal-accounts/github",
+  method: "patch",
+  summary: "Let agents act on GitHub as you",
+  description:
+    "Switches whether agents may commit, push, open pull requests and comment on GitHub as the current user, with their linked account. Off by default.",
+  tags: ["Personal Accounts"],
+  middleware: [sessionAuthMiddleware] as const,
+  request: {
+    body: jsonContent({
+      schema: updateGithubAccountBodySchema,
+      description: "The new setting",
+    }),
+  },
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: updateGithubAccountResponseSchema,
+      description: "Saved",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+  },
+})
+
+export type UpdateGithubAccountRoute = typeof updateGithubAccount
 
 export const connectClaudeAccount = createRoute({
   path: "/personal-accounts/claude",

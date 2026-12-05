@@ -2,10 +2,14 @@ import { Button } from "@repo/ui/components/button"
 import { GitHubLogo } from "@repo/ui/components/logos/github"
 import { Separator } from "@repo/ui/components/separator"
 import { Spinner } from "@repo/ui/components/spinner"
+import { Switch } from "@repo/ui/components/switch"
+import { AGENT_GITHUB_ACCESS_LABEL } from "@repo/utils/github"
+import { useId } from "react"
 import {
   useConnectGithubAccount,
   useDisconnectGithubAccount,
   usePersonalAccounts,
+  useSetGithubAgentAccess,
 } from "@/hooks/use-personal-accounts"
 
 import { PersonalHarnessSettings } from "./personal-harness-settings"
@@ -16,6 +20,8 @@ export function LinkedAccountsSettings() {
   const { data, isPending, isError, refetch } = usePersonalAccounts()
   const connect = useConnectGithubAccount()
   const disconnect = useDisconnectGithubAccount()
+  const setAgentAccess = useSetGithubAgentAccess()
+  const agentAccessId = useId()
 
   if (isPending) {
     return (
@@ -86,6 +92,30 @@ export function LinkedAccountsSettings() {
           </Button>
         )}
       </div>
+
+      {account ? (
+        <label
+          htmlFor={agentAccessId}
+          className="flex items-start justify-between gap-4 pl-12"
+        >
+          <span className="min-w-0">
+            <span className="block font-medium text-sm">
+              {AGENT_GITHUB_ACCESS_LABEL}
+            </span>
+            <span className="block text-muted-foreground text-xs">
+              When you ask an agent to, it commits and pushes a code session's
+              branch, opens its pull request and comments on GitHub as @
+              {account.login}. Off, only you do, from the session's Changes
+              panel.
+            </span>
+          </span>
+          <Switch
+            id={agentAccessId}
+            checked={account.agentAccess}
+            onCheckedChange={(checked) => setAgentAccess.mutate(checked)}
+          />
+        </label>
+      ) : null}
     </div>
   )
 }

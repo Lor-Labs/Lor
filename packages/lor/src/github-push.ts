@@ -1,10 +1,6 @@
-import {
-  type CodeSandbox,
-  type LocalCommit,
-  readBlobs,
-} from "@repo/lor/code-changes"
-import { GITHUB_API, GITHUB_HEADERS } from "@/lib/github-account"
-import { logger } from "@/lib/logger"
+import { type CodeSandbox, type LocalCommit, readBlobs } from "./code-changes"
+import { GITHUB_API, GITHUB_HEADERS } from "./github-account"
+import { logger } from "./logger"
 
 // Push without a token in the sandbox (reference/planned/code-sessions-runbook.md,
 // chunk 4c): the server replays the sandbox's commits through GitHub's Git
@@ -61,7 +57,24 @@ async function github<T>(
     const text = await res.text()
     let message = text
     try {
-      message = (JSON.parse(text) as { message?: string }).message ?? text
+      const body = JSON.parse(text) as {
+        message?: string
+        errors?: (
+          | string
+          | { message?: string; field?: string; code?: string }
+        )[]
+      }
+      // A 422's reason is in `errors` ("A pull request already exists…").
+      const reasons = (body.errors ?? []).flatMap((error) =>
+        typeof error === "string"
+          ? [error]
+          : error.message
+            ? [error.message]
+            : error.field && error.code
+              ? [`${error.field} ${error.code}`]
+              : []
+      )
+      message = [body.message ?? text, ...reasons].join(": ")
     } catch {}
     throw new GithubError(res.status, message.slice(0, 300))
   }
@@ -236,3 +249,163 @@ export async function pullRequestLink(input: {
     return null
   }
 }
+
+const branchPath = (branch: string) =>
+  branch.split("/").map(encodeURIComponent).join("/")
+
+export type CreatedPullRequest =
+  | {
+      ok: true
+      url: string
+      number: number
+      title: string
+      baseBranch: string
+      draft: boolean
+      // It was open already: nothing was created.
+      existing: boolean
+    }
+  | { ok: false; detail: string }
+
+// Opens a pull request from a pushed branch as the person (LOR-201), or
+// returns the one already open from it. Needs the App's Pull requests write
+// permission and the person's write access to the repository.
+export async function createPullRequest(input: {
+  token: string
+  repoFullName: string
+  head: string
+  base: string
+  title: string
+  body: string
+  draft: boolean
+}): Promise<CreatedPullRequest> {
+  const repo = `/repos/${input.repoFullName}`
+  const owner = input.repoFullName.split("/")[0]
+  type PullRequest = {
+    html_url: string
+    number: number
+    title: string
+    draft?: boolean
+    base: { ref: string }
+  }
+  const found = (pr: PullRequest, existing: boolean) => ({
+    ok: true as const,
+    url: pr.html_url,
+    number: pr.number,
+    title: pr.title,
+    baseBranch: pr.base.ref,
+    draft: Boolean(pr.draft),
+    existing,
+  })
+  try {
+    const head = encodeURIComponent(`${owner}:${input.head}`)
+    const [open] = await github<PullRequest[]>(
+      input.token,
+      "GET",
+      `${repo}/pulls?state=open&head=${head}&per_page=1`
+    )
+    if (open) return found(open, true)
+    const created = await github<PullRequest>(
+      input.token,
+      "POST",
+      `${repo}/pulls`,
+      {
+        title: input.title,
+        head: input.head,
+        base: input.base,
+        body: input.body,
+        draft: input.draft,
+      }
+    )
+    return found(created, false)
+  } catch (err) {
+    if (!(err instanceof GithubError)) throw err
+    logger.warn(
+      {
+        repoFullName: input.repoFullName,
+        head: input.head,
+        status: err.status,
+        githubMessage: err.message,
+      },
+      "GitHub refused a session pull request"
+    )
+    if (err.status === 403 || err.status === 404) {
+      return {
+        ok: false,
+        detail: `GitHub refused the pull request on ${input.repoFullName} (${err.message}). The person's account needs write access, and the Lor GitHub App needs the Pull requests write permission`,
+      }
+    }
+    if (/no commits between/i.test(err.message)) {
+      return {
+        ok: false,
+        detail: `${input.head} has no commits that ${input.base} lacks, so there is nothing to open a pull request for`,
+      }
+    }
+    if (/head.*invalid|head.*missing/i.test(err.message)) {
+      return {
+        ok: false,
+        detail: `${input.head} isn't on GitHub yet. Push it first; a branch with no commits of its own has nothing to open a pull request for`,
+      }
+    }
+    if (/base.*invalid|base.*missing/i.test(err.message)) {
+      return {
+        ok: false,
+        detail: `${input.repoFullName} has no branch named ${input.base} to merge into`,
+      }
+    }
+    return {
+      ok: false,
+      detail: `GitHub refused the pull request: ${err.message}`,
+    }
+  }
+}
+
+export type PostedComment =
+  | { ok: true; url: string }
+  | { ok: false; detail: string }
+
+// A comment on an issue or pull request as the person (LOR-201). Pull
+// requests take it with the App's Pull requests write permission; issues
+// need Issues write.
+export async function commentOnIssue(input: {
+  token: string
+  repoFullName: string
+  number: number
+  body: string
+}): Promise<PostedComment> {
+  try {
+    const comment = await github<{ html_url: string }>(
+      input.token,
+      "POST",
+      `/repos/${input.repoFullName}/issues/${input.number}/comments`,
+      { body: input.body }
+    )
+    return { ok: true, url: comment.html_url }
+  } catch (err) {
+    if (!(err instanceof GithubError)) throw err
+    logger.warn(
+      {
+        repoFullName: input.repoFullName,
+        number: input.number,
+        status: err.status,
+        githubMessage: err.message,
+      },
+      "GitHub refused a comment"
+    )
+    if (err.status === 404) {
+      return {
+        ok: false,
+        detail: `${input.repoFullName}#${input.number} wasn't found, or the person's GitHub account can't see it`,
+      }
+    }
+    if (err.status === 403) {
+      return {
+        ok: false,
+        detail: `GitHub refused the comment on ${input.repoFullName}#${input.number} (${err.message}). The Lor GitHub App needs the Issues and Pull requests write permissions, approved by the owner of the account it is installed on`,
+      }
+    }
+    return { ok: false, detail: `GitHub refused the comment: ${err.message}` }
+  }
+}
+
+export const branchUrl = (repoFullName: string, branch: string) =>
+  `https://github.com/${repoFullName}/tree/${branchPath(branch)}`

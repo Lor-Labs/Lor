@@ -4,11 +4,8 @@ import {
   db,
   desc,
   eq,
-  isNotNull,
   isNull,
   LOR_USER_ID,
-  ne,
-  or,
   schema,
   sql,
 } from "@repo/db"
@@ -19,6 +16,10 @@ import {
   fetchCommitChecks,
   reviewStartsThreads,
 } from "@repo/lor/pr-reviews"
+import {
+  markOpenPullRequest,
+  recordPullRequestTouch,
+} from "@repo/lor/session-git"
 import { channelEventContent } from "@repo/messaging"
 import { threadRoom } from "@repo/realtime-types/rooms"
 import { getEmitter } from "@/lib/bot-messages"
@@ -272,18 +273,7 @@ export async function recordSessionPullRequest(
   // githubItemKey(repo, number)
   pullRequestKey: string
 ): Promise<void> {
-  const inserted = await db
-    .insert(schema.touch)
-    .values({
-      workspaceId: session.workspaceId,
-      sessionId: session.id,
-      kind: "github_pr",
-      value: pullRequestKey,
-      action: "wrote",
-    })
-    .onConflictDoNothing()
-    .returning({ id: schema.touch.id })
-  if (inserted.length === 0) return
+  if (!(await recordPullRequestTouch(session, pullRequestKey))) return
   void getEmitter()
     .then((io) =>
       io
@@ -301,20 +291,9 @@ export async function setSessionOpenPullRequest(
   session: Pick<AgentSession, "id" | "workspaceId">,
   pullRequestNumber: number | null
 ): Promise<void> {
-  const column = schema.agentSession.openPullRequestNumber
-  const changed = await db
-    .update(schema.agentSession)
-    .set({ openPullRequestNumber: pullRequestNumber })
-    .where(
-      and(
-        eq(schema.agentSession.id, session.id),
-        pullRequestNumber === null
-          ? isNotNull(column)
-          : or(isNull(column), ne(column, pullRequestNumber))
-      )
-    )
-    .returning({ id: schema.agentSession.id })
-  if (changed.length > 0) notifyWorkspaceActivity(session.workspaceId)
+  if (await markOpenPullRequest(session, pullRequestNumber)) {
+    notifyWorkspaceActivity(session.workspaceId)
+  }
 }
 
 // A pull request merged or closed: every session that lists it leaves the

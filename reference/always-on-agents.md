@@ -240,6 +240,7 @@ stays as built.
 | How | `start_session` from a turn | New session, as today |
 | Tools | Code tools, read-only connectors, memory search | Unchanged |
 | Writes to connectors, sending messages | No. It reports to the agent, which acts | Unchanged, with approvals |
+| Push, pull request, sharing its preview (LOR-201) | No. The agent does, for a person who asked and opted in | Its coding agent does, for the person who asked and opted in |
 | Coding agent | The asker's Claude or ChatGPT plan when a known person asked and has connected one. Otherwise Lor's own, on the API | Unchanged |
 | When it ends | A short report arrives in the inbox and wakes the agent | Unchanged |
 
@@ -251,7 +252,11 @@ stays as built.
 - **A piece of work that spans repos** is several sessions. A session stays
   one repo.
 - People can open, watch and take over any session, as today.
-- Lor still never commits or opens pull requests. People do.
+- ~~Lor still never commits or opens pull requests. People do.~~ Changed
+  2026-12-04 (LOR-201, `agents-and-chats.md` decision 58): an agent commits,
+  pushes and opens the pull request as a person who asked for it and
+  switched "Let agents push and open pull requests" on for their linked
+  GitHub account. Without that switch, people still do.
 
 There is no product limit on how many sessions a channel runs. A safety
 ceiling of 15 at once stops a runaway.

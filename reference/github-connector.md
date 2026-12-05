@@ -1,5 +1,10 @@
 # GitHub Connector — Status & Definition of Done
 
+**Changed 2026-12-04 (LOR-201):** an agent now commits, pushes, opens pull
+requests and comments on GitHub as a person who opted in (see "Agents acting
+as a person" below). Where this doc says Lor never does, read: never on its
+own, and never without that person's switch.
+
 Status as of 2026-10-22. Lor reads code with `clone_repo` in its own session
 sandbox; the coding child agent (`investigate_code`) and the draft-PR write
 loop (`propose_code_change`) are deleted
@@ -104,6 +109,36 @@ and dev):
 A user token acts as the person, limited to repositories the App is
 installed on. Disconnecting deletes the tokens and revokes them at GitHub.
 
+### Agents acting as a person (LOR-201, built 2026-12-04)
+
+A person can let agents use that same user token for them: Settings →
+Linked accounts → "Let agents push and open pull requests"
+(`personal_account.agent_access`, off by default; needs `db:push`). Design
+and rules: [agents-and-chats.md](agents-and-chats.md), decision 58. Code:
+`packages/lor/src/session-git.ts` (who it is done as, the tools),
+`packages/lor/src/github-push.ts` (push, pull request, comment),
+`apps/worker/src/lib/session-git.ts` (the lines people see).
+
+| Tool | GitHub call (user token) | App permission it needs |
+|---|---|---|
+| `push_changes` | Git Data API: blobs, trees, commits, ref | Contents: write (already set). Workflows: write only for pushes that change `.github/workflows/` |
+| `open_pull_request` | `POST /repos/{repo}/pulls` | Pull requests: write (already set) |
+| `comment_github` on a pull request | `POST /repos/{repo}/issues/{n}/comments` | Pull requests: write (already set) |
+| `comment_github` on an issue | same call | **Issues: write (to add)** |
+
+**Owed in the App's settings (prod and dev):** raise repository permission
+**Issues** from read to **Read and write**, so comments on issues work;
+installation owners approve the change on GitHub, and until they do GitHub
+answers 403 and the tool says which permission is missing. Nothing else is
+new: search and reads already run on the installation token
+(`search_github`, `fetch_github`). Not built: requesting a review from a
+person (`POST …/requested_reviewers`, Pull requests: write), reactions, and
+merging, which stays a person's.
+
+The token never enters the sandbox: the commit is made there under the
+person's name and email, and the server replays it to GitHub. An agent
+pushes only a session's own branch and never forces.
+
 ## How it works today (as-built)
 
 The flow: Lor calls `clone_repo(repo, branch)` → the repo is shallow-cloned
@@ -154,7 +189,7 @@ reading is part of Lor's own turn, metered like the rest of it.
 
 ### 🟡 For the "proper = read + write" bar
 
-- [ ] Write side moves to code sessions (later; [code-channels.md](planned/code-channels.md) §2). Add `checks: read` to the App then, so Lor can read CI results and iterate.
+- [x] Write side in code sessions: people from the Changes panel, and agents for a person who opted in (LOR-201, built 2026-12-04; live run and the App's Issues: write owed).
 - [ ] **CI access (built 2026-11-26, owed: App settings).** On the prod and dev Apps grant repository permissions **Checks: read**, **Actions: read** and **Commit statuses: read**, and subscribe to the **Check run**, **Check suite** and **Status** events; installation owners approve the changed permissions on GitHub. What reads them: `fetch_github` lists a PR head's checks with failure annotations, and with `logs: true` (or `check`) reads failed GitHub Actions jobs' steps and an excerpt of each log around its `##[error]` lines (`fetchPullRequestCheckLogs`); the PR card's CI status; a code session's Checks list and checks cards ([pr-reviews.md](planned/pr-reviews.md) step 5). Logs are a mode of `fetch_github`, not a new tool, because saved connections never enable new catalog tools ([connector-tools.md](connector-tools.md)). Without Checks: read each surface says checks are unavailable; without Actions: read the logs mode says so per job.
 
 ### ⚪ Nice-to-have / robustness
@@ -170,7 +205,7 @@ reading is part of Lor's own turn, metered like the rest of it.
 
 - ~~**No embedding by default** of GitHub PRs/issues — brain-centric. The old `SOURCE_INGEST_ENABLED` flag is gone: an event becomes a source only when its trigger has Remember on (`apps/api/src/lib/connector-triggers.ts`).~~ **Reversed 2026-10-17** (`planned/context-engine.md` §8 decision 3): PRs and issues with their comments and reviews are ingested by default as real text, chunked and embedded; Remember is removed.
 - **Clones live in the session sandbox** (2026-10-22): shallow, no deps unless Lor installs them; freshness comes from a fetch when `clone_repo` is called again, and Lor's own changes are never reset.
-- **Lor never commits, pushes or opens a PR by itself** (2026-10-22); a person does, from a code session. Never auto-merge, never force-push.
+- **Lor never commits, pushes or opens a PR by itself** (2026-10-22); a person does, from a code session. Never auto-merge, never force-push. **Amended 2026-12-04 (LOR-201):** an agent does it when a person asks and has switched it on for their linked GitHub account, as that person; still never merges or force-pushes.
 - **No push credential ever enters the sandbox**, Lor's or a person's.
 - ~~**Webhooks not needed** for GitHub's core loop (brain-centric → no index to sync). They'd only return for proactive notifs/synthesis.~~ **Reversed 2026-10-17:** webhooks are the refetch signal for ingestion. No catch-up sweep: the stored copy is a search index, not a mirror, so a dropped delivery (GitHub never redelivers) leaves the item stale until its next change, and current state comes from the live tools.
 - **Linear is deferred** until GitHub is done; when resumed: proper OAuth + write scope + webhooks from day 1 (tokens expire ~24h w/ refresh — design researched).

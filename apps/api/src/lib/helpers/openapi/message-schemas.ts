@@ -65,6 +65,16 @@ export const messageEmbedSchema = z.object({
       followUps: z.array(z.object({ label: z.string(), prompt: z.string() })),
     })
     .optional(),
+  preview: z
+    .object({
+      sessionId: z.string(),
+      channelId: z.string(),
+      threadRootId: z.string(),
+      repoFullName: z.string().nullable(),
+      branch: z.string().nullable(),
+      page: z.string().nullable(),
+    })
+    .optional(),
 })
 
 // Mirrors LorToolTask in @repo/db/schema.

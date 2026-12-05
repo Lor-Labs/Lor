@@ -34,3 +34,9 @@ export function parseGithubInstallationId(value: string): number | null {
   const id = Number(value)
   return Number.isSafeInteger(id) && String(id) === value ? id : null
 }
+
+// The opt-in switch on a person's linked GitHub account (LOR-201). Settings
+// shows it and agents quote it when they tell someone how to allow it, so
+// the two can't drift.
+export const AGENT_GITHUB_ACCESS_LABEL =
+  "Let agents push and open pull requests"

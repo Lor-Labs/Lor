@@ -896,3 +896,24 @@ export async function openBrowserPage(
   if (!opened) return { status: "no_sandbox" }
   return opened.exitCode === 0 ? { status: "ok" } : { status: "not_ready" }
 }
+
+// Exit code: Chromium isn't running, so nobody has opened the preview yet.
+const CLOSED = 5
+
+export type BrowserPage =
+  | { status: "ok"; url: string }
+  | { status: "no_sandbox" | "unavailable" | "closed" | "blank" }
+
+// The page the session's preview shows now, for share_preview (LOR-201): a
+// card should open on something. It never starts the browser.
+export async function readBrowserPage(sessionId: string): Promise<BrowserPage> {
+  const read = await runInBrowserDir(sessionId, [
+    `curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${BROWSER_CDP_PORT}/json/version" || exit ${CLOSED}`,
+    `${AGENT_BROWSER} --cdp ${BROWSER_CDP_PORT} get url 2>/dev/null | grep -oE '(https?://[^[:space:]]+|about:blank)' | head -1`,
+  ])
+  if (!read) return { status: "no_sandbox" }
+  if (read.exitCode === MISSING) return { status: "unavailable" }
+  if (read.exitCode === CLOSED) return { status: "closed" }
+  const url = read.stdout.trim()
+  return /^https?:\/\//.test(url) ? { status: "ok", url } : { status: "blank" }
+}

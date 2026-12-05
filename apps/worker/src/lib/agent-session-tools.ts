@@ -32,7 +32,11 @@ import {
   addInboxNote,
   type SessionPicks,
 } from "@repo/lor/channel-agent"
-import { allowedCodeRepo, isSafeBranch } from "@repo/lor/code-repo"
+import {
+  allowedCodeRepo,
+  isSafeBranch,
+  listRepoBranches,
+} from "@repo/lor/code-repo"
 import {
   type CodeSessionRoute,
   payerLabel,
@@ -140,7 +144,7 @@ async function reposForAgent(
 // A session one of the agent's conversations started, or one it was brought
 // into and follows (decision 57). `joined`: the latter; its coding turns run
 // on the asking person's plan, as a person's message there does.
-async function agentSession(agentId: string, sessionId: string) {
+export async function agentSession(agentId: string, sessionId: string) {
   const [session] = await db
     .select({
       session: schema.agentSession,
@@ -321,7 +325,9 @@ async function runTask(
   harnessAccount: TaskRoute,
   picks: SessionPicks = {},
   // An agent brought into the session: the brief is its own message.
-  joined?: { agentId: string; name: string }
+  joined?: { agentId: string; name: string },
+  // The person the brief is written for (AgentTaskPayload.askedById).
+  askedById?: string | null
 ): Promise<"started" | "busy" | "failed"> {
   const { messageId } = await postLorMessage(deps, {
     ...(joined ? { agentId: joined.agentId } : {}),
@@ -333,6 +339,7 @@ async function runTask(
     eventPayload: {
       channelName,
       ...(joined ? { agentId: joined.agentId, agentName: joined.name } : {}),
+      ...(askedById ? { askedById } : {}),
     },
     silent: true,
     // Read by the turn it starts, like a person's composer picks.
@@ -400,6 +407,8 @@ export function agentSessionExecutors(
     planUserId: string | null
     // Set only for a direct request; automation attribution is not a payer.
     requestUserId: string | null
+    // The person this turn is for, written on each brief (LOR-201).
+    briefFor?: () => Promise<string | null>
     // The turn's place in the chat: a session started in a Discord place
     // moves it into the thread its card opens.
     turn?: { threadRootId: string | null; triggerMessageId?: string | null }
@@ -516,6 +525,25 @@ export function agentSessionExecutors(
       if (named && (named === branch || !isValidNewBranchName(named))) {
         return { error: `${named} can't be used as the new branch's name.` }
       }
+      // A session's branch is its own: an agent may push it for a person
+      // (LOR-201), so it must not be a branch the repository already has.
+      if (named) {
+        const existing = await listRepoBranches(
+          allowed.installationId,
+          allowed.repo.fullName,
+          named
+        ).catch(() => null)
+        if (!existing) {
+          return {
+            error: `Couldn't check whether ${named} already exists on GitHub. Leave newBranch out for a new name, or try again.`,
+          }
+        }
+        if (existing.branches.includes(named)) {
+          return {
+            error: `${allowed.repo.fullName} already has a branch named ${named}. Pick another name, or leave newBranch out.`,
+          }
+        }
+      }
       const environmentId = wantedEnvironment
         ? await environmentForRepo(
             workspaceId,
@@ -612,7 +640,9 @@ export function agentSessionExecutors(
         channelName,
         task,
         route,
-        picks
+        picks,
+        undefined,
+        await args.briefFor?.().catch(() => null)
       ).catch(async (err: unknown) => {
         logger.warn({ err, sessionId }, "Agent session first turn failed")
         // A run that took the brief before the throw may still be working.
@@ -707,15 +737,27 @@ export function agentSessionExecutors(
             : lastRun?.state === "stopped"
               ? "stopped"
               : "idle"
+      const link = await linkFor(sessionId)
       return {
         sessionId,
         title: session.title,
         status,
         repo: session.repoFullName,
         branch: session.newBranch,
+        uncommitted: {
+          added: session.uncommittedAdditions,
+          removed: session.uncommittedDeletions,
+        },
+        pullRequest:
+          session.openPullRequestNumber && session.repoFullName
+            ? `https://github.com/${session.repoFullName}/pull/${session.openPullRequestNumber}`
+            : null,
         archived: session.archivedAt !== null,
         lastReply: reply ? clip(reply, REPLY_CHARS) : null,
-        link: await linkFor(sessionId),
+        link,
+        // share_preview posts it as a card; the link is for a reply's text.
+        previewLink:
+          link && session.mode === "code" ? `${link}?side=preview` : null,
       }
     },
 
@@ -775,7 +817,8 @@ export function agentSessionExecutors(
         // A joined agent hears how the turn went (reportJoinedAgentTurn).
         session.joined
           ? { agentId: args.agentId, name: await agentName(args.agentId) }
-          : undefined
+          : undefined,
+        await args.briefFor?.().catch(() => null)
       )
       if (started === "started") {
         void updateSessionCard(session.id, { state: "working" }).catch(() => {})
@@ -820,7 +863,7 @@ async function isPlace(channelId: string) {
 
 // The person behind a turn: someone who wrote in Discord without a linked
 // account is the app, not a person.
-async function personAsking(userId: string | null) {
+export async function personAsking(userId: string | null) {
   if (!userId || userId === LOR_USER_ID || userId === APP_USER_ID) return null
   const [row] = await db
     .select({ isBot: schema.user.isBot })

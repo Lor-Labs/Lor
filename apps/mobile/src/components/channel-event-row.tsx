@@ -61,12 +61,14 @@ type SessionCommittedPayload = {
   subject: string
   branch: string | null
   fileCount: number
+  agentName?: string
 }
 type SessionPushedPayload = {
   repoFullName: string
   branch: string
   commitCount: number
   headSha: string
+  agentName?: string
 }
 type SessionForkedPayload = { sessionId: string; fromMessageId: string }
 type SessionPullRequestPayload = {
@@ -76,6 +78,7 @@ type SessionPullRequestPayload = {
   headBranch: string
   baseBranch: string
   githubLogin: string
+  agentName?: string
 }
 type SessionChecksPayload = {
   repoFullName: string
@@ -160,6 +163,12 @@ function eventText(
 ): ReactNode {
   const actor = <Name>{message.author.name}</Name>
   const payload = message.eventPayload
+  // A commit, push or pull request an agent made as the person (LOR-201):
+  // "Claude Code pushed … as Jacob".
+  const doneBy = (agentName: string | undefined) =>
+    agentName ? <Name>{agentName}</Name> : actor
+  const doneAs = (agentName: string | undefined) =>
+    agentName ? <> as {actor}</> : null
 
   switch (message.eventType) {
     case "channel_created": {
@@ -278,14 +287,15 @@ function eventText(
       const p = payload as SessionCommittedPayload
       return (
         <>
-          {actor} committed {p.fileCount} {p.fileCount === 1 ? "file" : "files"}
+          {doneBy(p.agentName)} committed {p.fileCount}{" "}
+          {p.fileCount === 1 ? "file" : "files"}
           {p.branch ? (
             <>
               {" "}
               to <Name>{p.branch}</Name>
             </>
           ) : null}
-          : {p.subject} <ShortSha sha={p.sha} />
+          {doneAs(p.agentName)}: {p.subject} <ShortSha sha={p.sha} />
         </>
       )
     }
@@ -294,9 +304,10 @@ function eventText(
       const p = payload as SessionPushedPayload
       return (
         <>
-          {actor} pushed {p.commitCount}{" "}
+          {doneBy(p.agentName)} pushed {p.commitCount}{" "}
           {p.commitCount === 1 ? "commit" : "commits"} to{" "}
-          <Name>{p.branch}</Name>{" "}
+          <Name>{p.branch}</Name>
+          {doneAs(p.agentName)}{" "}
           <ShortSha
             href={`https://github.com/${p.repoFullName}/commit/${p.headSha}`}
             sha={p.headSha}
@@ -314,7 +325,7 @@ function eventText(
           {message.authorId === APP_USER_ID ? (
             <Name>{p.githubLogin}</Name>
           ) : (
-            actor
+            doneBy(p.agentName)
           )}{" "}
           {message.eventType === "session_pr_merged" ? "merged" : "opened"}{" "}
           <Text
@@ -326,6 +337,7 @@ function eventText(
             #{p.pullRequestNumber} {p.title}
           </Text>{" "}
           into <Name>{p.baseBranch}</Name>
+          {doneAs(p.agentName)}
         </>
       )
     }

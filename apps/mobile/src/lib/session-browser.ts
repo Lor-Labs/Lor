@@ -22,13 +22,13 @@ export async function openSessionBrowser(sessionId: string, drive: boolean) {
       param: { sessionId },
     })
     if (!res.ok) {
-      throw new Error(await responseMessage(res, "The browser didn't start"))
+      throw new Error(await responseMessage(res, "The preview didn't start"))
     }
     const view = await res.json()
     if (view.status === "unavailable") {
       Alert.alert(
-        "No browser in this session",
-        "This session's sandbox predates the browser. Start a new session to use it."
+        "No preview in this session",
+        "This session's sandbox predates the preview. Start a new session to use it."
       )
       return
     }
@@ -41,7 +41,7 @@ export async function openSessionBrowser(sessionId: string, drive: boolean) {
     }
   } catch (err) {
     Alert.alert(
-      "Couldn't open the browser",
+      "Couldn't open the preview",
       err instanceof Error ? err.message : "Please try again in a moment."
     )
   }

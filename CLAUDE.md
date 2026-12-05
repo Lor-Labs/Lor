@@ -221,7 +221,8 @@ subagents, commands and monitors are due to report back (LOR-137, built
 2026-11-29, live QA owed: `reference/planned/code-sessions-runbook.md` 7h).
 Lor reads code with `clone_repo` in its
 session sandbox; the coding child agent is deleted and Lor never commits or
-opens PRs itself. Update its slices and gates as
+opens PRs on its own (an agent does for a person who opted in: decision 58,
+below). Update its slices and gates as
 they land. Official provider adapters, Git checkpoints and fork/rewind remain
 in later phases.
 
@@ -358,6 +359,18 @@ An agent's face is one of four in a colour of its own (decision 55,
 LOR-179): Lor's little guy from the logo (the default), ghost, Clanker or
 kraken (`creaturesOffered`, `agent.color`). It needs `db:push`, which then
 runs `agent-faces.ts` (agents on a dropped creature become the little guy).
+Agents act on GitHub as a person who opted in (decision 58, LOR-201, built
+2026-12-04, live run owed): the person's own switch on their linked GitHub
+account (`personal_account.agent_access`, Settings → Linked accounts; needs
+`db:push`) lets a coding agent in its session, or the chat's agent for a
+session it runs, commit and push the session's own branch, open its pull
+request and comment (`push_changes`, `open_pull_request`, `comment_github`:
+`packages/lor/src/session-git.ts`, `apps/worker/src/lib/session-git.ts`),
+with the person's token on the server and never in the sandbox. A refusal
+tells the agent how the person switches it on. `share_preview` posts a
+session's live preview in a chat as a card (`Embed.preview`,
+`session-preview-card.tsx`; a link to Lor in Discord). People-facing text
+says "preview", not "browser"; `?side=preview` opens a session on it.
 Step 3 is built; what is left is
 "What is left" in that doc's §9. The mock of the chat list is
 `/prototype/chats`; `/prototype/agents` is the earlier design.
