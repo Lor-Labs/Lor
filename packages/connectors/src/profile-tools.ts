@@ -1,8 +1,7 @@
-import {
-  type BuiltinToolGroup,
-  OPT_IN_BUILTIN_TOOL_GROUPS,
-  type ProfileToolAccess,
-  type ProfileToolSelection,
+import type {
+  BuiltinToolGroup,
+  ProfileToolAccess,
+  ProfileToolSelection,
 } from "@repo/db/schema"
 
 export function profileSelectedTools(
@@ -41,17 +40,6 @@ export const CUSTOM_TOOLS_GROUP_ID = "api"
 
 type GroupRef = Pick<ProfileToolGroup, "kind" | "id">
 
-// A built-in group's selection, with an opt-in group off until it is saved on.
-export function builtinGroupSelection(
-  access: ProfileToolAccess,
-  group: BuiltinToolGroup
-): ProfileToolSelection | undefined {
-  return (
-    access.builtins[group] ??
-    (OPT_IN_BUILTIN_TOOL_GROUPS.has(group) ? { mode: "off" } : undefined)
-  )
-}
-
 export function profileGroupSelection(
   access: ProfileToolAccess,
   group: GroupRef
@@ -64,7 +52,7 @@ export function profileGroupSelection(
     case "mcpServer":
       return access.mcpServers[group.id]
     case "builtin":
-      return builtinGroupSelection(access, group.id as BuiltinToolGroup)
+      return access.builtins[group.id as BuiltinToolGroup]
     case "customTools":
       return access.customTools
   }

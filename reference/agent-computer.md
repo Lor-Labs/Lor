@@ -66,8 +66,10 @@ or Boat), which was never built.
   the conversation, and the first screen is Chrome's alone (2026-12-05, see
   "Screens per chat"). Orgo allows four screens, so a fourth chat using
   desktop apps is told the computer is busy.
-- **Off by default.** The Computer group in the agent's tool profile turns
-  it on; it is the one opt-in group (`OPT_IN_BUILTIN_TOOL_GROUPS`).
+- **On by default** (Jacob, 2026-12-06; opt-in until then). The Computer
+  group in a tool profile follows the workspace like every other group, so
+  an agent has a computer unless its profile turns the group off. A
+  deployment with no `ORGO_API_KEY` has no group and no computers.
 - **Charging:** 10 credits an hour for 8 GB while it runs, the sandbox rate
   (1.25 credits per GB-hour); a stopped computer costs the team nothing.
   Built 2026-12-04. No usage limits for now (Jacob, 2026-12-04).

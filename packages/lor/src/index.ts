@@ -3382,7 +3382,7 @@ async function respondImpl(
         sandboxBuiltins.some((name) => name === "read" || name === "bash")
     )
     // The agent's own computer (LOR-175): the Computer group in its tool
-    // profile, off unless a person turned it on.
+    // profile, on unless a person turned it off.
     const computerShell = Boolean(
       ctx.agent &&
         agentComputerAvailable() &&

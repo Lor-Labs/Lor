@@ -370,8 +370,8 @@ can have one computer of its own: an Orgo machine (orgo.ai, `ORGO_API_KEY`)
 with a desktop, kept in the `computer` table and started by a tool call,
 never a turn. It stops 15 minutes after its last use with its disk kept
 (files, installed apps, browser logins) and boots again on the next call in
-30 to 60 seconds (`packages/lor/src/computer/`). It is off until the Computer
-group is turned on in the agent's tool profile (the one opt-in group) and
+30 to 60 seconds (`packages/lor/src/computer/`). It is on unless the Computer
+group is turned off in the agent's tool profile (2026-12-06; opt-in before) and
 runs through two tools (`packages/lor/src/agent-computer-tool.ts`):
 `use_computer` for shell commands and `computer_action` for websites and
 desktop apps through the Cua driver on the machine. Each chat's tabs sit
