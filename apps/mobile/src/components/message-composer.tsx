@@ -1,15 +1,19 @@
+import ArrowTurnBackwardIcon from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon"
 import AtSignIcon from "@hugeicons/core-free-icons/AtSignIcon"
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon"
 import CommandLineIcon from "@hugeicons/core-free-icons/CommandLineIcon"
 import LaughingIcon from "@hugeicons/core-free-icons/LaughingIcon"
+import PencilEdit02Icon from "@hugeicons/core-free-icons/PencilEdit02Icon"
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon"
 import SentIcon from "@hugeicons/core-free-icons/SentIcon"
-import StopIcon from "@hugeicons/core-free-icons/StopIcon"
 import TextFontIcon from "@hugeicons/core-free-icons/TextFontIcon"
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { RealtimeHarnessCommandList } from "@repo/realtime-types"
+import {
+  MESSAGE_CONTENT_MAX_LENGTH,
+  type RealtimeHarnessCommandList,
+} from "@repo/realtime-types"
 import { Alert } from "heroui-native/alert"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
@@ -24,7 +28,13 @@ import {
   useRef,
   useState,
 } from "react"
-import { Keyboard, Text, useWindowDimensions, View } from "react-native"
+import {
+  Keyboard,
+  Text,
+  useColorScheme,
+  useWindowDimensions,
+  View,
+} from "react-native"
 import {
   EnrichedMarkdownTextInput,
   type EnrichedMarkdownTextInputInstance,
@@ -46,12 +56,20 @@ import {
   DestinationBar,
   type PingedPerson,
 } from "@/components/composer-destination"
+import {
+  type AttachedRecord,
+  ConnectorAttachSheet,
+} from "@/components/connector-attach-sheet"
 import { HintCard } from "@/components/hint-card"
 import { MentionSuggestionMenu } from "@/components/mention-suggestion-menu"
 import { messageDisplayName } from "@/components/message-row"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { IconButton } from "@/components/ui/icon-button"
 import { useConnectionLost, useSocket } from "@/context/socket-context"
+import {
+  type AttachableConnector,
+  useAttachableConnectors,
+} from "@/hooks/use-attachable-connectors"
 import {
   useChannelAgent,
   useChannelHasNoAgent,
@@ -75,6 +93,19 @@ const attachmentPanelGap = 8
 const SEND_RECONNECT_WAIT_MS = 6_000
 const toolbarSwapIn = FadeIn.duration(160)
 const toolbarSwapOut = FadeOut.duration(120)
+// Roughly the bottom sheet's closing animation.
+const SHEET_CLOSE_MS = 300
+
+// The composer card's depth (matches web's COMPOSER_CARD): a long soft shadow,
+// a top highlight in dark, and a 4px focus halo whose colour is the state's.
+const CARD_SHADOW = {
+  dark: "inset 0 1px 0 rgba(255,255,255,0.04), 0 1px 2px rgba(0,0,0,0.4), 0 12px 32px -14px rgba(0,0,0,0.55)",
+  light: "0 1px 2px rgba(0,0,0,0.05), 0 10px 28px -14px rgba(40,30,20,0.22)",
+}
+const CARD_HALO = {
+  dark: { focus: "rgba(255,255,255,0.04)", agent: "rgba(129,86,232,0.16)" },
+  light: { focus: "rgba(0,0,0,0.04)", agent: "rgba(91,51,196,0.12)" },
+}
 
 export type MessageComposerMentionHandle = {
   insertMention: (mention: { id: string; label: string }) => void
@@ -116,6 +147,7 @@ export function MessageComposer({
   subscribers,
   currentUserId,
   harnessCommands,
+  attachFromTools = true,
 }: {
   channelId: string
   channelName: string
@@ -168,6 +200,9 @@ export function MessageComposer({
   // Session only, when its agent answers this person: the harness's own "/"
   // commands and "$" skills, for the menu that opens as one is typed.
   harnessCommands?: RealtimeHarnessCommandList | null
+  // Attach records from the chat's connectors (off in DMs, which have no
+  // workspace connectors).
+  attachFromTools?: boolean
 }) {
   const lorHint = useHint("lor_intro")
   const lorLabel = useChannelAgent()?.name ?? "Lor"
@@ -175,9 +210,8 @@ export function MessageComposer({
   const showLorIntro = lorIntro && !noAgent && !lorHint.dismissed
   const { bottom: bottomInset } = useSafeAreaInsets()
   const { height: windowHeight } = useWindowDimensions()
-  const [accent, danger, foreground, muted, placeholderColor] = useThemeColor([
+  const [accent, foreground, muted, placeholderColor] = useThemeColor([
     "accent",
-    "danger",
     "foreground",
     "muted",
     "field-placeholder",
@@ -192,6 +226,15 @@ export function MessageComposer({
     plainText: string
   } | null>(null)
   const attachmentUpload = useMessageAttachments(channelId)
+  const attachableConnectors = useAttachableConnectors(
+    channelId,
+    attachFromTools
+  )
+  // Connector records waiting to send, and the source being searched.
+  const [records, setRecords] = useState<AttachedRecord[]>([])
+  const [attachSource, setAttachSource] = useState<AttachableConnector | null>(
+    null
+  )
   const mentionMenuOpenRef = useRef(false)
   const [content, setContent] = useState(initialDraft)
   const [plainText, setPlainText] = useState(initialDraft)
@@ -217,6 +260,7 @@ export function MessageComposer({
   const isEditing = Boolean(editingMessage)
   const hasMessage = plainText.trim().length > 0
   const hasUploadedAttachments = attachmentUpload.uploadedAttachments.length > 0
+  const hasRecords = records.length > 0
   const pendingStoredContent = toStoredMessageMarkdown(content).trim()
   const canSaveEdit =
     isEditing &&
@@ -226,7 +270,7 @@ export function MessageComposer({
   const readyToSend =
     (isEditing
       ? canSaveEdit
-      : (hasMessage || hasUploadedAttachments) &&
+      : (hasMessage || hasUploadedAttachments || hasRecords) &&
         !attachmentUpload.hasError &&
         !attachmentUpload.isUploading &&
         !sendBlocked) &&
@@ -248,6 +292,7 @@ export function MessageComposer({
     Boolean(onStop) &&
     !isEditing &&
     !hasMessage &&
+    !hasRecords &&
     attachmentUpload.attachments.length === 0
   const canActivateSubmit = isStopMode ? !isStopping : canSend
   const [manualToPeople, setManualToPeople] = useState(false)
@@ -274,6 +319,15 @@ export function MessageComposer({
   // Only a session shows where the message goes; in chat a mention speaks
   // for itself.
   const showDestination = isSession && !isEditing
+  // As on web, the card goes accent only for a send that runs the session's
+  // coding agent; a mention in chat is just a mention.
+  const toAgent = showDestination && routing.toLor
+  const scheme = useColorScheme() === "light" ? "light" : "dark"
+  const cardHalo = toAgent
+    ? CARD_HALO[scheme].agent
+    : isFocused
+      ? CARD_HALO[scheme].focus
+      : null
   // A command reaches the harness only in a message that goes to Lor.
   const commandMenu =
     !isEditing && isSession && routing.toLor
@@ -284,6 +338,7 @@ export function MessageComposer({
     isFocused ||
     isAttachmentPickerOpen ||
     plainText.length > 0 ||
+    hasRecords ||
     attachmentUpload.attachments.length > 0
 
   // Avoid committing React state in the same frame that starts the native
@@ -325,7 +380,7 @@ export function MessageComposer({
       minHeight: isExpanded ? 56 : 48,
       maxHeight: 120,
       paddingLeft: isExpanded ? 16 : 52,
-      paddingRight: isExpanded ? 16 : 60,
+      paddingRight: isExpanded ? 16 : 52,
       paddingTop: 12,
       paddingBottom: isExpanded ? 8 : 12,
       backgroundColor: "transparent",
@@ -600,7 +655,31 @@ export function MessageComposer({
       return
     }
 
-    if (!storedContent && !hasUploadedAttachments) return
+    if (!storedContent && !hasUploadedAttachments && !hasRecords) return
+    // Records go after the text, as the Markdown web's connector chips and
+    // Linear cards serialize to. Those sent leave the composer once the send
+    // lands; any picked meanwhile stay.
+    const sentRecords = records
+    const sentContent = [storedContent, ...sentRecords.map((r) => r.markdown)]
+      .filter(Boolean)
+      .join("\n\n")
+    // Over the send limit, nothing is cleared or sent: name the selection that
+    // tips it over so it can be removed (a Linear issue carries its whole
+    // description).
+    if (sentContent.length > MESSAGE_CONTENT_MAX_LENGTH) {
+      let length = storedContent.length
+      const tipping = sentRecords.find((record) => {
+        length += (length > 0 ? 2 : 0) + record.markdown.length
+        return length > MESSAGE_CONTENT_MAX_LENGTH
+      })
+      const limit = MESSAGE_CONTENT_MAX_LENGTH.toLocaleString()
+      setSubmitError(
+        tipping && storedContent.length <= MESSAGE_CONTENT_MAX_LENGTH
+          ? `"${tipping.title}" makes this message longer than ${limit} characters. Remove it or shorten your text.`
+          : `This message is longer than ${limit} characters. Shorten it to send.`
+      )
+      return
+    }
 
     setContent("")
     setPlainText("")
@@ -609,10 +688,13 @@ export function MessageComposer({
     setSubmitError(null)
     try {
       await reconnected()
-      await onSend(storedContent, attachmentUpload.uploadedAttachments, {
+      await onSend(sentContent, attachmentUpload.uploadedAttachments, {
         toPeople: isSession && !routing.toLor,
       })
       attachmentUpload.clearAttachments()
+      setRecords((current) =>
+        current.filter((record) => !sentRecords.includes(record))
+      )
       setManualToPeople(false)
       // Asking Lor is what the lor_intro hint teaches, from any composer.
       if (storedContent.includes(`<@${LOR_USER_ID}>`)) lorHint.dismiss()
@@ -693,251 +775,271 @@ export function MessageComposer({
       {/* No layout transition on the input card: under the keyboard-sticky
           view it could stick at an old height, clipping the draft and leaving
           a blank band above the keyboard. */}
-      <View className="relative overflow-hidden rounded-lor-sm border border-border bg-surface">
-        {editingMessage ? (
-          <View className="min-h-10 flex-row items-center gap-two border-b border-border px-three py-two">
-            <View className="w-[3px] self-stretch rounded-full bg-accent" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-xs font-semibold text-accent">
+      {/* The shadow sits on an outer view: the card clips its content, and
+          a clipping view can clip its own shadow. */}
+      <View
+        className="rounded-[22px]"
+        style={{
+          boxShadow: `${CARD_SHADOW[scheme]}${
+            cardHalo ? `, 0 0 0 4px ${cardHalo}` : ""
+          }`,
+        }}
+      >
+        <View
+          className={cn(
+            "relative overflow-hidden rounded-[22px] border bg-surface",
+            toAgent
+              ? "border-accent/50"
+              : isFocused
+                ? "border-foreground/20"
+                : "border-foreground/10"
+          )}
+        >
+          {editingMessage ? (
+            <ComposerContextLine
+              cancelLabel="Cancel editing"
+              icon={PencilEdit02Icon}
+              muted={muted}
+              onCancel={onCancelEdit}
+            >
+              <Text className="font-medium text-foreground">
                 Editing message
               </Text>
-              <Text className="text-xs text-muted" numberOfLines={1}>
-                Save changes or cancel to return to your draft.
-              </Text>
-            </View>
-            <IconButton
-              accessibilityLabel="Cancel editing"
-              onPress={onCancelEdit}
-              size="sm"
-              variant="ghost"
+            </ComposerContextLine>
+          ) : replyingTo ? (
+            <ComposerContextLine
+              accessibilityLabel={`Replying to ${messageDisplayName(replyingTo)}: ${replyingTo.content ?? "Message"}`}
+              cancelLabel="Cancel reply"
+              icon={ArrowTurnBackwardIcon}
+              muted={muted}
+              onCancel={onCancelReply}
             >
-              <HugeiconsIcon color={muted} icon={Cancel01Icon} size={16} />
-            </IconButton>
-          </View>
-        ) : replyingTo ? (
-          <View className="min-h-10 flex-row items-center gap-two border-b border-border px-three py-two">
-            <View className="w-[3px] self-stretch rounded-full bg-accent" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-xs font-semibold text-accent">
-                Replying to {messageDisplayName(replyingTo)}
-              </Text>
-              <Text className="text-xs text-muted" numberOfLines={1}>
-                {replyingTo.content ?? "Message"}
-              </Text>
-            </View>
-            <IconButton
-              accessibilityLabel="Cancel reply"
-              onPress={onCancelReply}
-              size="sm"
-              variant="ghost"
-            >
-              <HugeiconsIcon color={muted} icon={Cancel01Icon} size={16} />
-            </IconButton>
-          </View>
-        ) : null}
-        {!isEditing ? (
-          <ComposerAttachmentPreview
-            attachments={attachmentUpload.attachments}
-            onRemove={attachmentUpload.removeAttachment}
-            onRetry={attachmentUpload.retryAttachment}
+              <Text className="font-medium text-foreground">
+                {messageDisplayName(replyingTo)}
+              </Text>{" "}
+              {replyingTo.content ?? "Message"}
+            </ComposerContextLine>
+          ) : null}
+          {!isEditing ? (
+            <ComposerAttachmentPreview
+              attachments={attachmentUpload.attachments}
+              onRemove={attachmentUpload.removeAttachment}
+              onRemoveRecord={(key) =>
+                setRecords((current) =>
+                  current.filter((record) => record.key !== key)
+                )
+              }
+              onRetry={attachmentUpload.retryAttachment}
+              records={records}
+            />
+          ) : null}
+          <EnrichedMarkdownTextInput
+            accessibilityLabel={
+              isEditing
+                ? "Edit message"
+                : (accessibilityLabel ?? `Message ${channelName}`)
+            }
+            autoCapitalize="sentences"
+            cursorColor={accent}
+            // Never locked while a new message sends or the connection is
+            // down: that drops keystrokes typed straight after Send. An edit
+            // locks while it saves, since leaving edit mode restores the draft
+            // and would drop what was typed meanwhile.
+            editable={
+              !appendRequest &&
+              !(isEditing && (isSending || isAwaitingConnection))
+            }
+            markdownStyle={markdownStyle}
+            mentionIndicators={["@"]}
+            multiline
+            nativeID={inputNativeID}
+            onBlur={() => {
+              scheduleFocusState(false)
+              closeMentionMenu()
+            }}
+            onChangeMarkdown={(markdown) => {
+              setContent(markdown)
+              if (submitError) setSubmitError(null)
+            }}
+            onChangeMention={({ text }) => {
+              setMentionQuery(text)
+              openMentionMenu()
+            }}
+            onChangeText={(text) => {
+              setPlainText(text)
+              if (text.length > 0 && !isEditing) onTypingRef.current?.()
+            }}
+            onEndMention={closeMentionMenu}
+            onFocus={() => {
+              scheduleFocusState(true)
+            }}
+            onStartMention={() => {
+              setMentionQuery("")
+              openMentionMenu()
+            }}
+            placeholder={
+              isEditing
+                ? "Edit message"
+                : (placeholder ??
+                  (showLorIntro
+                    ? `Message #${channelName}, or ask @${lorLabel}`
+                    : `Message #${channelName}`))
+            }
+            placeholderTextColor={placeholderColor}
+            ref={inputRef}
+            defaultValue={initialDraft}
+            scrollEnabled
+            selectionColor={accent}
+            style={inputStyle}
           />
-        ) : null}
-        <EnrichedMarkdownTextInput
-          accessibilityLabel={
-            isEditing
-              ? "Edit message"
-              : (accessibilityLabel ?? `Message ${channelName}`)
-          }
-          autoCapitalize="sentences"
-          cursorColor={accent}
-          // Never locked while a new message sends or the connection is
-          // down: that drops keystrokes typed straight after Send. An edit
-          // locks while it saves, since leaving edit mode restores the draft
-          // and would drop what was typed meanwhile.
-          editable={
-            !appendRequest &&
-            !(isEditing && (isSending || isAwaitingConnection))
-          }
-          markdownStyle={markdownStyle}
-          mentionIndicators={["@"]}
-          multiline
-          nativeID={inputNativeID}
-          onBlur={() => {
-            scheduleFocusState(false)
-            closeMentionMenu()
-          }}
-          onChangeMarkdown={(markdown) => {
-            setContent(markdown)
-            if (submitError) setSubmitError(null)
-          }}
-          onChangeMention={({ text }) => {
-            setMentionQuery(text)
-            openMentionMenu()
-          }}
-          onChangeText={(text) => {
-            setPlainText(text)
-            if (text.length > 0 && !isEditing) onTypingRef.current?.()
-          }}
-          onEndMention={closeMentionMenu}
-          onFocus={() => {
-            scheduleFocusState(true)
-          }}
-          onStartMention={() => {
-            setMentionQuery("")
-            openMentionMenu()
-          }}
-          placeholder={
-            isEditing
-              ? "Edit message"
-              : (placeholder ??
-                (showLorIntro
-                  ? `Message #${channelName}, or ask @${lorLabel}`
-                  : `Message #${channelName}`))
-          }
-          placeholderTextColor={placeholderColor}
-          ref={inputRef}
-          defaultValue={initialDraft}
-          scrollEnabled
-          selectionColor={accent}
-          style={inputStyle}
-        />
-        {isExpanded ? (
-          <View className="min-h-10 flex-row items-center gap-one px-two pb-two">
-            {!isEditing ? (
-              <ComposerShortcut
-                accessibilityLabel={
-                  isAttachmentPickerOpen ? "Show keyboard" : "Add attachment"
-                }
-                color={isAttachmentPickerOpen ? foreground : muted}
-                emphasized
-                icon={isAttachmentPickerOpen ? Cancel01Icon : PlusSignIcon}
-                onPress={
-                  isAttachmentPickerOpen
-                    ? returnToKeyboard
-                    : openAttachmentPicker
-                }
-              />
-            ) : null}
-            {/* Where the message goes replaces the shortcuts, under the
-                text so the field never moves. */}
-            {showDestination ? (
-              <Animated.View
-                className="min-w-0 flex-1 flex-row items-center gap-one"
-                entering={toolbarSwapIn}
-                exiting={toolbarSwapOut}
-                key="destination"
-              >
+          {isExpanded ? (
+            <View className="min-h-10 flex-row items-center gap-[2px] px-[6px] pb-[6px]">
+              {!isEditing ? (
                 <ComposerShortcut
-                  accessibilityLabel="Mention someone"
-                  color={muted}
-                  icon={AtSignIcon}
-                  onPress={startMention}
-                />
-                {/* Starts a command: the menu opens on the "/" it types. */}
-                {routing.toLor &&
-                !hasMessage &&
-                (harnessCommands?.slash.length ?? 0) > 0 ? (
-                  <ComposerShortcut
-                    accessibilityLabel="Run a command"
-                    color={muted}
-                    icon={CommandLineIcon}
-                    onPress={() => writeDraft("/")}
-                  />
-                ) : null}
-                <DestinationBar
-                  onSwitch={
-                    routing.canSwitch
-                      ? () => {
-                          setManualToPeople((current) => !current)
-                          sessionReplyHint.dismiss()
-                        }
-                      : undefined
+                  accessibilityLabel={
+                    isAttachmentPickerOpen ? "Show keyboard" : "Add attachment"
                   }
-                  pinged={routing.pinged}
-                  subscribers={subscribers}
-                  toLor={routing.toLor}
+                  color={isAttachmentPickerOpen ? foreground : muted}
+                  emphasized
+                  icon={isAttachmentPickerOpen ? Cancel01Icon : PlusSignIcon}
+                  pressed={isAttachmentPickerOpen}
+                  onPress={
+                    isAttachmentPickerOpen
+                      ? returnToKeyboard
+                      : openAttachmentPicker
+                  }
                 />
-              </Animated.View>
-            ) : (
-              <Animated.View
-                className="flex-row items-center gap-one"
-                entering={toolbarSwapIn}
-                exiting={toolbarSwapOut}
-                key="shortcuts"
-              >
-                <ComposerShortcut color={muted} icon={TextFontIcon} />
-                <ComposerShortcut color={muted} icon={LaughingIcon} />
-                <ComposerShortcut
-                  accessibilityLabel="Mention someone"
-                  color={muted}
-                  icon={AtSignIcon}
-                  onPress={startMention}
-                />
-                <ComposerShortcut color={muted} icon={CommandLineIcon} />
-              </Animated.View>
-            )}
-            <ComposerSendButton
-              accessibilityLabel={
-                isStopMode
-                  ? isStopping
-                    ? "Stopping Lor"
-                    : "Stop Lor"
-                  : isWaitingToSend
-                    ? "Reconnecting, can't send yet"
-                    : isEditing
-                      ? "Save message changes"
-                      : "Send message"
-              }
-              activeColor={isStopMode ? danger : accent}
-              canSend={canActivateSubmit}
-              className="ml-auto"
-              icon={isStopMode ? StopIcon : isEditing ? Tick02Icon : SentIcon}
-              isSending={isStopMode ? isStopping : isSending}
-              isWaiting={!isStopMode && isWaitingToSend}
-              muted={muted}
-              onPress={() => {
-                if (isStopMode) void onStop?.()
-                else void send()
-              }}
-            />
-          </View>
-        ) : (
-          <>
-            <View className="absolute bottom-two left-two">
-              <ComposerShortcut
-                accessibilityLabel="Add attachment"
-                color={muted}
-                emphasized
-                icon={PlusSignIcon}
-                onPress={openAttachmentPicker}
+              ) : null}
+              {/* Where the message goes replaces the shortcuts, under the
+                text so the field never moves. */}
+              {showDestination ? (
+                <Animated.View
+                  className="min-w-0 flex-1 flex-row items-center gap-one"
+                  entering={toolbarSwapIn}
+                  exiting={toolbarSwapOut}
+                  key="destination"
+                >
+                  <ComposerShortcut
+                    accessibilityLabel="Mention someone"
+                    color={muted}
+                    icon={AtSignIcon}
+                    onPress={startMention}
+                  />
+                  {/* Starts a command: the menu opens on the "/" it types. */}
+                  {routing.toLor &&
+                  !hasMessage &&
+                  (harnessCommands?.slash.length ?? 0) > 0 ? (
+                    <ComposerShortcut
+                      accessibilityLabel="Run a command"
+                      color={muted}
+                      icon={CommandLineIcon}
+                      onPress={() => writeDraft("/")}
+                    />
+                  ) : null}
+                  <DestinationBar
+                    onSwitch={
+                      routing.canSwitch
+                        ? () => {
+                            setManualToPeople((current) => !current)
+                            sessionReplyHint.dismiss()
+                          }
+                        : undefined
+                    }
+                    pinged={routing.pinged}
+                    subscribers={subscribers}
+                    toLor={routing.toLor}
+                  />
+                </Animated.View>
+              ) : (
+                <Animated.View
+                  className="flex-row items-center gap-one"
+                  entering={toolbarSwapIn}
+                  exiting={toolbarSwapOut}
+                  key="shortcuts"
+                >
+                  <ComposerShortcut color={muted} icon={TextFontIcon} />
+                  <ComposerShortcut color={muted} icon={LaughingIcon} />
+                  <ComposerShortcut
+                    accessibilityLabel="Mention someone"
+                    color={muted}
+                    icon={AtSignIcon}
+                    onPress={startMention}
+                  />
+                  <ComposerShortcut color={muted} icon={CommandLineIcon} />
+                </Animated.View>
+              )}
+              <ComposerSendButton
+                accessibilityLabel={
+                  isStopMode
+                    ? isStopping
+                      ? "Stopping Lor"
+                      : "Stop Lor"
+                    : isWaitingToSend
+                      ? "Reconnecting, can't send yet"
+                      : isEditing
+                        ? "Save message changes"
+                        : "Send message"
+                }
+                accent={accent}
+                canSend={canActivateSubmit}
+                className="ml-auto"
+                foreground={foreground}
+                icon={isEditing ? Tick02Icon : SentIcon}
+                isStopMode={isStopMode}
+                isSending={isStopMode ? isStopping : isSending}
+                isWaiting={!isStopMode && isWaitingToSend}
+                muted={muted}
+                onPress={() => {
+                  if (isStopMode) void onStop?.()
+                  else void send()
+                }}
               />
             </View>
-            <ComposerSendButton
-              accessibilityLabel={
-                isStopMode
-                  ? isStopping
-                    ? "Stopping Lor"
-                    : "Stop Lor"
-                  : "Send message"
-              }
-              activeColor={isStopMode ? danger : accent}
-              canSend={canActivateSubmit}
-              className="absolute bottom-one right-one"
-              icon={isStopMode ? StopIcon : SentIcon}
-              isSending={isStopMode ? isStopping : isSending}
-              muted={muted}
-              onPress={() => {
-                if (isStopMode) void onStop?.()
-                else void send()
-              }}
-            />
-          </>
-        )}
+          ) : (
+            <>
+              <View className="absolute bottom-[6px] left-[6px]">
+                <ComposerShortcut
+                  accessibilityLabel="Add attachment"
+                  color={muted}
+                  emphasized
+                  icon={PlusSignIcon}
+                  onPress={openAttachmentPicker}
+                />
+              </View>
+              <ComposerSendButton
+                accessibilityLabel={
+                  isStopMode
+                    ? isStopping
+                      ? "Stopping Lor"
+                      : "Stop Lor"
+                    : "Send message"
+                }
+                accent={accent}
+                canSend={canActivateSubmit}
+                className="absolute bottom-[6px] right-[6px]"
+                foreground={foreground}
+                icon={SentIcon}
+                isStopMode={isStopMode}
+                isSending={isStopMode ? isStopping : isSending}
+                muted={muted}
+                onPress={() => {
+                  if (isStopMode) void onStop?.()
+                  else void send()
+                }}
+              />
+            </>
+          )}
+        </View>
       </View>
       {isAttachmentPickerOpen && !isEditing ? (
         <AttachmentPickerPanel
           animateOpen={!pickerOpenedOverKeyboard}
+          connectors={attachableConnectors}
           height={attachmentPickerHeight}
+          onPickConnector={(connector) => {
+            closeAttachmentPicker()
+            setAttachSource(connector)
+          }}
           onPickFiles={attachmentUpload.pickFiles}
           onPickMedia={attachmentUpload.pickMedia}
           onSelectPhoto={selectRecentPhoto}
@@ -945,6 +1047,65 @@ export function MessageComposer({
           selectedPhotoUris={selectedPhotoUris}
         />
       ) : null}
+      <ConnectorAttachSheet
+        channelId={channelId}
+        connector={attachSource}
+        onAttach={(record) => {
+          setRecords((current) =>
+            current.some((item) => item.key === record.key)
+              ? current
+              : [...current, record]
+          )
+          setAttachSource(null)
+          // Back to typing once the sheet is down.
+          setTimeout(returnToKeyboard, SHEET_CLOSE_MS)
+        }}
+        onBack={() => {
+          setAttachSource(null)
+          setTimeout(openAttachmentPicker, SHEET_CLOSE_MS)
+        }}
+        onClose={() => setAttachSource(null)}
+      />
+    </View>
+  )
+}
+
+// The reply or edit line along the card's top: an icon, one line of text
+// (name, then the start of the message), and a round cancel.
+function ComposerContextLine({
+  accessibilityLabel,
+  cancelLabel,
+  children,
+  icon,
+  muted,
+  onCancel,
+}: {
+  accessibilityLabel?: string
+  cancelLabel: string
+  children: ReactNode
+  icon: IconSvgElement
+  muted: string
+  onCancel?: () => void
+}) {
+  return (
+    <View className="min-h-11 flex-row items-center gap-[10px] border-b border-foreground/[0.07] py-two pl-four pr-two">
+      <HugeiconsIcon color={muted} icon={icon} size={15} strokeWidth={1.75} />
+      <Text
+        accessibilityLabel={accessibilityLabel}
+        className="min-w-0 flex-1 text-[13.5px] text-muted"
+        numberOfLines={1}
+      >
+        {children}
+      </Text>
+      <IconButton
+        accessibilityLabel={cancelLabel}
+        className="size-7 rounded-full"
+        onPress={onCancel}
+        size="sm"
+        variant="ghost"
+      >
+        <HugeiconsIcon color={muted} icon={Cancel01Icon} size={14} />
+      </IconButton>
     </View>
   )
 }
@@ -955,18 +1116,26 @@ function ComposerShortcut({
   emphasized = false,
   icon,
   onPress,
+  pressed = false,
 }: {
   accessibilityLabel?: string
   color: string
+  // The plus: a round button with a hairline, filled while its panel is open.
   emphasized?: boolean
   icon: IconSvgElement
   onPress?: () => void
+  pressed?: boolean
 }) {
+  const shape = cn(
+    "size-9 items-center justify-center rounded-full",
+    emphasized && "border border-foreground/10",
+    pressed && "border-foreground/15 bg-foreground/10"
+  )
   if (onPress && accessibilityLabel) {
     return (
       <IconButton
         accessibilityLabel={accessibilityLabel}
-        className="size-8"
+        className={shape}
         onPress={onPress}
         size="sm"
         variant="ghost"
@@ -979,9 +1148,7 @@ function ComposerShortcut({
   return (
     <View
       accessibilityElementsHidden
-      className={`size-8 items-center justify-center rounded-lor-sm ${
-        emphasized ? "bg-default" : ""
-      }`}
+      className={shape}
       importantForAccessibility="no-hide-descendants"
     >
       <HugeiconsIcon color={color} icon={icon} size={18} />
@@ -989,46 +1156,67 @@ function ComposerShortcut({
   )
 }
 
+// Round, like web: the accent plane on an accent tint when it can send, the
+// plain muted plane when it can't, and a neutral circle with a filled square
+// to stop (red is kept for errors).
 function ComposerSendButton({
+  accent,
   accessibilityLabel,
-  activeColor,
   canSend,
   className,
+  foreground,
   icon,
   isSending,
+  isStopMode = false,
   isWaiting = false,
   muted,
   onPress,
 }: {
+  accent: string
   accessibilityLabel: string
-  activeColor: string
   canSend: boolean
   className?: string
+  foreground: string
   icon: IconSvgElement
   isSending: boolean
+  isStopMode?: boolean
   // Something to send and no connection: a quiet spinner in place of the icon.
   isWaiting?: boolean
   muted: string
   onPress: () => void
 }) {
+  const activeColor = isStopMode ? foreground : accent
   return (
     <IconButton
       accessibilityLabel={accessibilityLabel}
-      className={cn("active:bg-surface-tertiary", className)}
+      className={cn(
+        "size-9 rounded-full",
+        isStopMode
+          ? "bg-foreground/10 active:bg-foreground/15"
+          : canSend
+            ? "bg-accent/15 active:bg-accent/25"
+            : "bg-transparent",
+        className
+      )}
       feedbackVariant="scale"
       isDisabled={!canSend}
       onPress={onPress}
-      variant="secondary"
+      variant="ghost"
     >
       {isSending ? (
         <Spinner color={activeColor} size="sm" />
       ) : isWaiting ? (
         <Spinner color={muted} size="sm" />
+      ) : isStopMode ? (
+        <View
+          className="size-[11px] rounded-[3px]"
+          style={{ backgroundColor: foreground }}
+        />
       ) : (
         <HugeiconsIcon
           color={canSend ? activeColor : muted}
           icon={icon}
-          size={16}
+          size={18}
         />
       )}
     </IconButton>
