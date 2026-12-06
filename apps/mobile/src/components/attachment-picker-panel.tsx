@@ -77,7 +77,7 @@ export function AttachmentPickerPanel({
 
   return (
     <Animated.View
-      className="-mx-three mt-two overflow-hidden bg-surface-secondary"
+      className="-mx-three mt-two overflow-hidden rounded-t-[22px] border-t border-foreground/10 bg-surface-secondary"
       style={containerStyle}
     >
       <View className="flex-1">
@@ -235,11 +235,14 @@ function AccessoryAction({
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
-      className="min-h-11 flex-1 flex-row items-center justify-center gap-two rounded-lor-sm bg-default px-three active:bg-surface-tertiary"
+      className="min-h-12 flex-1 flex-row items-center gap-[10px] rounded-[14px] bg-foreground/5 pl-two pr-three active:bg-surface-tertiary"
       onPress={onPress}
     >
-      <HugeiconsIcon color={color} icon={icon} size={18} />
-      <Text className="text-sm font-semibold text-foreground">{label}</Text>
+      {/* The icon on its own tile, as in web's attach menu. */}
+      <View className="size-8 items-center justify-center rounded-[9px] bg-foreground/[0.07]">
+        <HugeiconsIcon color={color} icon={icon} size={17} />
+      </View>
+      <Text className="text-[15px] font-medium text-foreground">{label}</Text>
     </Pressable>
   )
 }
@@ -262,7 +265,7 @@ function PhotoTile({
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: isSelected, selected: isSelected }}
-      className={`items-center justify-center gap-two overflow-hidden bg-default active:opacity-80 ${
+      className={`items-center justify-center gap-two overflow-hidden rounded-[4px] bg-default active:opacity-80 ${
         isSelected ? "border-[3px] border-accent" : ""
       }`}
       disabled={isSelected}

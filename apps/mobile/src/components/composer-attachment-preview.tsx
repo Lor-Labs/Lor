@@ -34,7 +34,7 @@ export function ComposerAttachmentPreview({
   return (
     <ScrollView
       className="max-h-24"
-      contentContainerClassName="gap-two px-three pb-one pt-three"
+      contentContainerClassName="gap-[10px] px-[10px] pb-one pt-[14px]"
       horizontal
       keyboardShouldPersistTaps="handled"
       showsHorizontalScrollIndicator={false}
@@ -106,7 +106,7 @@ function AttachmentPreviewItem({
       }`}
     >
       <View
-        className={`size-full overflow-hidden rounded-lor-sm border bg-background ${
+        className={`size-full overflow-hidden rounded-xl border bg-background ${
           isUploadError ? "border-danger" : "border-border"
         }`}
       >
@@ -183,7 +183,7 @@ function AttachmentPreviewItem({
 
       <IconButton
         accessibilityLabel={`Remove ${attachment.filename}`}
-        className="absolute -right-two -top-two size-7 border border-border bg-foreground"
+        className="absolute -right-[7px] -top-[7px] size-6 rounded-full border border-border bg-foreground"
         hitSlop={8}
         onPress={() => onRemove(attachment.id)}
         size="sm"
