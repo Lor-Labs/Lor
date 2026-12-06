@@ -59,11 +59,13 @@ or Boat), which was never built.
 - **A computer is its own row** (`computer`), which one agent points to, so
   a computer can be handed to another agent later. Two agents never share
   one: they would share every login. A new computer starts empty.
-- **Several conversations at once.** The agent's conversations share the one
-  Chrome (one login profile is one Chrome window), each with its tabs in a
-  named, coloured tab group of its own (2026-12-04), and each gets a screen
-  of its own for desktop apps. Orgo allows four screens, so a
-  fifth conversation using desktop apps is told the computer is busy.
+- **Several chats at once.** The agent's chats share the one Chrome (one
+  login profile is one Chrome window), each with its tabs in a named,
+  coloured tab group of its own (2026-12-04), and each gets a screen of its
+  own for desktop apps. Screens and tab groups belong to the chat, not to
+  the conversation, and the first screen is Chrome's alone (2026-12-05, see
+  "Screens per chat"). Orgo allows four screens, so a fourth chat using
+  desktop apps is told the computer is busy.
 - **Off by default.** The Computer group in the agent's tool profile turns
   it on; it is the one opt-in group (`OPT_IN_BUILTIN_TOOL_GROUPS`).
 - **Charging:** 10 credits an hour for 8 GB while it runs, the sandbox rate
@@ -307,15 +309,60 @@ overlay showing the live desktop with the wallpaper and the agent's tab
 group; take control, a click and typing into Chrome's address bar on the
 computer, hand back; typing as a watcher changed nothing; with a person
 marked in control the agent's `open_tab` was refused and it said it would
-wait. Not exercised: two people at once (take over, the "is watching"
-line), several agents' computers in one chat, opening a sleeping computer
-from the overlay, a view open for half an hour (Orgo ends it; the overlay
-opens it again once), and mobile, which has no view.
+wait; opening a sleeping computer from its picture woke it in about 40
+seconds and showed its screen. Not exercised: two people at once (take
+over, the "is watching" line), several agents' computers in one chat, a
+view open for half an hour (Orgo ends it; the overlay opens it again
+once), and mobile, which has no view.
 
-Limits: the boot screen only, so a desktop app a conversation runs on its
-own screen is not shown. Each viewer is a connection through the realtime
-server, about 1 to 4 MB for a full repaint. Clipboard goes only from the
-person in control. A paused tab keeps its view open.
+Limits: each viewer is a connection through the realtime server, about 1
+to 4 MB for a full repaint. Clipboard goes only from the person in control.
+A paused tab keeps its view open. Control held when the realtime server
+restarts stays until it lapses (3 minutes).
+
+### Screens per chat, as built (2026-12-05)
+
+Jacob asked what two conversations at once look like. Run on a real
+computer (one agent asked in two chats at the same moment, each for a tab
+and a desktop app): nothing collided, each saw the other's tab in the tab
+list marked not its own, and the driver typed into an app that was not in
+front. Two things were wrong, and he agreed to both fixes:
+
+- **The first conversation's app shared Chrome's screen,** so the other
+  chat's tab covered it. Now the boot screen is Chrome's alone and
+  `claimScreen` never hands it out: three chats can have desktop apps open
+  at once, the fourth is told the computer is busy.
+- **A follow-up message was a new conversation** (each top-level message to
+  the agent is one), so it got a new screen and a second tab group of the
+  same name. Now both belong to the chat: `chatKeyOf` is the chat's channel
+  id, or the conversation's id outside a chat (the agent's own work, a
+  session). `ComputerScreen.chatKey` and the keys of
+  `computer.browser_used_at` hold it, and the extension's groups are kept
+  by it. The driver session stays per conversation, so two requests in one
+  chat at the same moment keep their own snapshots; they share the screen.
+- **The view shows every screen.** Beside the agents, the overlay lists
+  "Browser" and one screen per chat with desktop apps open, named after the
+  chat when the viewer can see that chat and "Other work" otherwise
+  (`computerScreenChoices`). Control is of the whole computer and stays
+  through a change of screen: a closed view hands it back after 5 seconds
+  unless that person has opened the computer again.
+- **A chat's screen has the wallpaper too** (setup version 4): Orgo's extra
+  screens have a window manager and no desktop, so `lor-computer-up` paints
+  it with `feh`.
+
+Checked the same way: `general` and `product` got screens 100 and 101 with
+the boot screen left free; a follow-up in `general` typed into the editor
+its first request had left open and its tab joined the same group; the
+view switched between Browser and both chats' screens, and typing while in
+control landed in the chat's app. Two bugs found and fixed on the way: two
+opens arriving together could finish in the wrong order (the order is now
+taken on arrival), and picture data of the screen just left reached the
+next screen's client (it now drops everything before its open is answered).
+
+Limits: a second request in a chat does not know which tabs the first one
+left (the tab list marks only the tab just opened as its own). Two chats'
+tab groups can get the same colour (it comes from the chat's id). A shell
+command from a chat with no screen yet runs on Chrome's display.
 
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
@@ -369,8 +416,7 @@ person in control. A paused tab keeps its view open.
 
 ### What is left
 
-1. **The view's second pass:** live QA with two people, a conversation's
-   own screens, a view on mobile.
+1. **The view's second pass:** live QA with two people, a view on mobile.
 2. **A restore a person starts:** on hold; Jacob does not want backups in
    the UI.
 3. **Later:** usage limits, a person's own machine through the Cua driver, a residential

@@ -3,9 +3,11 @@ import { RfbRelay } from "@repo/lor/computer-rfb"
 import {
   agentInChat,
   type ComputerPerson,
+  type ComputerScreenChoice,
   chatComputers,
   computerControls,
   computerPreview,
+  computerScreenChoices,
   openComputerView,
   releaseComputerControl,
   takeComputerControl,
@@ -41,6 +43,9 @@ type View = {
   socketId: string
   computerId: string
   person: ComputerPerson
+  // The screen shown, and the ones this person may pick from.
+  screenId: string
+  screens: ComputerScreenChoice[]
   relay: RfbRelay
   emitState: (state: ComputerViewState) => void
   end: (reason: "asleep" | "idle" | "lost") => void
@@ -52,6 +57,9 @@ const viewBySocket = new Map<string, View>()
 const viewsByComputer = new Map<string, Set<View>>()
 // Who drives each computer with a view open here; null: the agent.
 const controllers = new Map<string, ComputerPerson | null>()
+// Each computer's screens and whose they are, as last read: a change means
+// the viewers' choices have to be named again.
+const screensRead = new Map<string, string>()
 
 // The controller's input moves their control and the computer's idle stop
 // forward at most this often.
@@ -61,27 +69,51 @@ const TOUCH_EVERY_MS = 20_000
 const REFRESH_EVERY_MS = 3_000
 // One message from a browser's VNC client (a pasted clipboard at most).
 const DATA_MAX_BYTES = 1024 * 1024
+// A closed view hands control back unless the person opens the computer
+// again within this (another of its screens, a reconnect).
+const RELEASE_AFTER_MS = 5_000
 
-function stateOf(computerId: string): ComputerViewState {
+function stateOf(view: View): ComputerViewState {
   const seen = new Set<string>()
   const viewers: ComputerPerson[] = []
-  for (const view of viewsByComputer.get(computerId) ?? []) {
-    if (seen.has(view.person.userId)) continue
-    seen.add(view.person.userId)
-    viewers.push(view.person)
+  for (const other of viewsByComputer.get(view.computerId) ?? []) {
+    if (seen.has(other.person.userId)) continue
+    seen.add(other.person.userId)
+    viewers.push(other.person)
   }
   return {
-    computerId,
-    controller: controllers.get(computerId) ?? null,
+    computerId: view.computerId,
+    screen: view.screenId,
+    screens: view.screens,
+    controller: controllers.get(view.computerId) ?? null,
     viewers,
   }
 }
 
 function broadcast(computerId: string) {
-  const state = stateOf(computerId)
   for (const view of viewsByComputer.get(computerId) ?? []) {
-    view.emitState(state)
+    view.emitState(stateOf(view))
   }
+}
+
+const watching = (computerId: string, userId: string) =>
+  [...(viewsByComputer.get(computerId) ?? [])].some(
+    (view) => view.person.userId === userId
+  )
+
+function releaseSoon(computerId: string, person: ComputerPerson) {
+  setTimeout(() => {
+    if (watching(computerId, person.userId)) return
+    releaseComputerControl(computerId, person.userId)
+      .then(() => {
+        if (controllers.get(computerId)?.userId !== person.userId) return
+        controllers.set(computerId, null)
+        broadcast(computerId)
+      })
+      .catch((err: unknown) =>
+        logger.warn({ err, computerId }, "Computer view: release failed")
+      )
+  }, RELEASE_AFTER_MS)
 }
 
 let refreshing: NodeJS.Timeout | null = null
@@ -103,7 +135,18 @@ async function refresh() {
       continue
     }
     const before = controllers.get(id) ?? null
-    if (before?.userId !== control.controller?.userId) {
+    const screens = JSON.stringify(control.screens)
+    const rescreened = screensRead.get(id) !== screens
+    if (rescreened) {
+      screensRead.set(id, screens)
+      for (const view of viewsByComputer.get(id) ?? []) {
+        view.screens = await computerScreenChoices(
+          control.screens,
+          view.person.userId
+        )
+      }
+    }
+    if (rescreened || before?.userId !== control.controller?.userId) {
       controllers.set(id, control.controller)
       broadcast(id)
     }
@@ -118,7 +161,7 @@ function watch() {
   }, REFRESH_EVERY_MS)
 }
 
-async function closeView(socketId: string) {
+function closeView(socketId: string) {
   const view = viewBySocket.get(socketId)
   if (!view) return
   viewBySocket.delete(socketId)
@@ -126,20 +169,13 @@ async function closeView(socketId: string) {
   const views = viewsByComputer.get(view.computerId)
   views?.delete(view)
   const { computerId, person } = view
-  const stillHere = [...(views ?? [])].some(
-    (other) => other.person.userId === person.userId
-  )
-  // Closing the view hands control back.
-  if (!stillHere && controllers.get(computerId)?.userId === person.userId) {
-    controllers.set(computerId, null)
-    await releaseComputerControl(computerId, person.userId).catch(
-      (err: unknown) =>
-        logger.warn({ err, computerId }, "Computer view: release failed")
-    )
+  if (controllers.get(computerId)?.userId === person.userId) {
+    releaseSoon(computerId, person)
   }
   if (views && views.size === 0) {
     viewsByComputer.delete(computerId)
     controllers.delete(computerId)
+    screensRead.delete(computerId)
   } else broadcast(computerId)
 }
 
@@ -185,16 +221,23 @@ export function registerComputerView<
   })
 
   socket.on("computer:view:open", async (payload, ack) => {
+    // Before anything is awaited, so the order is the order of arrival.
+    asked += 1
+    const mine = asked
     try {
-      const { channelId, agentId } = computerViewPayloadSchema.parse(payload)
+      const { channelId, agentId, screen } =
+        computerViewPayloadSchema.parse(payload)
       await assertUserCanAccessChannel(person.userId, channelId)
       if (!(await agentInChat(agentId, channelId))) {
         throw new Error("Computer not found")
       }
-      asked += 1
-      const mine = asked
-      await closeView(socket.id)
-      const target = await openComputerView(agentId)
+      // A newer open may have a view up already: it is not this one's to close.
+      if (mine !== asked) {
+        ack({ ok: false, error: "Another view was opened" })
+        return
+      }
+      closeView(socket.id)
+      const target = await openComputerView(agentId, screen)
       if (!target) throw new Error("Computer not found")
       // The wake can take a minute: the person may have left meanwhile, or
       // asked for another computer.
@@ -203,9 +246,14 @@ export function registerComputerView<
         return
       }
       const { computerId } = target
+      const control = (await computerControls([computerId])).get(computerId)
+      const screens = await computerScreenChoices(
+        control?.screens ?? [],
+        person.userId
+      )
       if (!controllers.has(computerId)) {
-        const control = (await computerControls([computerId])).get(computerId)
         controllers.set(computerId, control?.controller ?? null)
+        screensRead.set(computerId, JSON.stringify(control?.screens ?? []))
       }
       if (!socket.connected || mine !== asked) {
         ack({ ok: false, error: "Another view was opened" })
@@ -215,12 +263,14 @@ export function registerComputerView<
         socketId: socket.id,
         computerId,
         person,
+        screenId: target.screenId,
+        screens,
         touchedAt: 0,
         emitState: (state) => socket.emit("computer:view:state", state),
         end: (reason) => {
           if (viewBySocket.get(socket.id) !== view) return
           socket.emit("computer:view:ended", { reason })
-          void closeView(socket.id)
+          closeView(socket.id)
         },
         relay: new RfbRelay({
           url: target.url,
@@ -243,7 +293,7 @@ export function registerComputerView<
       views.add(view)
       viewsByComputer.set(computerId, views)
       watch()
-      ack({ ok: true, state: stateOf(computerId) })
+      ack({ ok: true, state: stateOf(view) })
       broadcast(computerId)
     } catch (error) {
       if (!(error instanceof BetaAccessError)) {
@@ -269,7 +319,7 @@ export function registerComputerView<
 
   socket.on("computer:view:close", () => {
     asked += 1
-    void closeView(socket.id)
+    closeView(socket.id)
   })
 
   socket.on("computer:control", async (payload, ack) => {
@@ -294,6 +344,6 @@ export function registerComputerView<
   })
 
   socket.on("disconnect", () => {
-    void closeView(socket.id)
+    closeView(socket.id)
   })
 }

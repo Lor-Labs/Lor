@@ -10,6 +10,8 @@ export const computerListPayloadSchema = z.object({
 export const computerViewPayloadSchema = z.object({
   channelId: z.string().uuid(),
   agentId: z.string().uuid(),
+  // Which of the computer's screens; left out, the browser's.
+  screen: z.string().min(1).max(64).optional(),
 })
 export const computerControlPayloadSchema = z.object({ take: z.boolean() })
 
@@ -27,8 +29,14 @@ export type ChatComputerPayload = {
 
 export type ComputerPersonPayload = { userId: string; name: string }
 
+export type ComputerScreenPayload = { id: string; label: string }
+
 export type ComputerViewState = {
   computerId: string
+  // The screen shown, and the ones there are: the browser's first, then one
+  // per chat with desktop apps open.
+  screen: string
+  screens: ComputerScreenPayload[]
   // Null: the agent drives.
   controller: ComputerPersonPayload | null
   // Everyone with the view open, the person asking included.

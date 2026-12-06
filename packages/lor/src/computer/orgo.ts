@@ -287,9 +287,14 @@ export async function getOrgoVncPassword(id: string): Promise<string> {
   return password
 }
 
-// Where the machine's boot screen streams as VNC over a WebSocket.
-export const orgoViewUrl = (id: string, password: string) =>
-  `wss://www.orgo.ai/desktops/${id}/ws/websockify?token=${encodeURIComponent(password)}`
+// Where one of the machine's screens streams as VNC over a WebSocket: the
+// boot screen when none is named.
+export const orgoViewUrl = (id: string, password: string, screen?: string) =>
+  `wss://www.orgo.ai/desktops/${id}/ws/websockify?token=${encodeURIComponent(password)}${
+    screen && screen !== "default"
+      ? `&screen=${encodeURIComponent(screen)}`
+      : ""
+  }`
 
 // A picture of the boot screen. Orgo answers with the image, a path to
 // fetch it from, or base64, depending on its size (seen 2026-12-03).

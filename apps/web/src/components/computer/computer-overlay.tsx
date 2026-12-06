@@ -29,8 +29,12 @@ const FRAME_PX = 5
 // Until the screen reports its own size.
 const DEFAULT_ASPECT = 16 / 9
 
+// The screen Chrome is on, shown first.
+const BROWSER_SCREEN = "default"
+
 type Phase =
-  | { at: "opening" }
+  // `switching`: to another screen of a computer already on show.
+  | { at: "opening"; switching: boolean }
   | { at: "live" }
   | { at: "ended"; reason: ComputerViewEnd }
   | { at: "failed"; message: string }
@@ -73,8 +77,15 @@ export function ComputerOverlay({
   const agent = agents.find((item) => item.id === agentId) ?? agents[0]
   const screenRef = useRef<HTMLDivElement>(null)
   const rfbRef = useRef<RFB | null>(null)
-  const [phase, setPhase] = useState<Phase>({ at: "opening" })
+  const [phase, setPhase] = useState<Phase>({ at: "opening", switching: false })
   const [view, setView] = useState<ComputerViewState | null>(null)
+  // The screen picked, for the agent it was picked on: another agent's
+  // computer opens at its browser.
+  const [picked, setPicked] = useState<{ agentId: string; screen: string }>()
+  const screenId =
+    picked && picked.agentId === agent?.id ? picked.screen : BROWSER_SCREEN
+  // The agent whose computer is on show, and whether its screen has come.
+  const shown = useRef<{ agentId: string; live: boolean } | null>(null)
   const [aspect, setAspect] = useState(DEFAULT_ASPECT)
   // Raised to open the view again (after it went to sleep, or a lost link).
   const [attempt, setAttempt] = useState(0)
@@ -89,8 +100,13 @@ export function ComputerOverlay({
     if (!socket || !target || !agent) return
     let closed = false
     let retried = false
-    setPhase({ at: "opening" })
-    setView(null)
+    // Who has control and the screens stay up through a change of screen.
+    const sameAgent = shown.current?.agentId === agent.id
+    if (!sameAgent) {
+      shown.current = { agentId: agent.id, live: false }
+      setView(null)
+    }
+    setPhase({ at: "opening", switching: Boolean(shown.current?.live) })
     // The chat's composer would keep the keyboard otherwise.
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur()
@@ -107,19 +123,25 @@ export function ComputerOverlay({
         setAttempt((n) => n + 1)
         return
       }
+      if (shown.current) shown.current.live = false
       setPhase({ at: "ended", reason })
     }
     socket.on("computer:view:state", onState)
     socket.on("computer:view:ended", onEnded)
     socket.emit(
       "computer:view:open",
-      { channelId, agentId: agent.id },
+      {
+        channelId,
+        agentId: agent.id,
+        ...(screenId === BROWSER_SCREEN ? {} : { screen: screenId }),
+      },
       (result) => {
         if (closed) return
         void queryClient.invalidateQueries({
           queryKey: chatComputersKey(channelId),
         })
         if (!result.ok) {
+          if (shown.current) shown.current.live = false
           setPhase({ at: "failed", message: result.error })
           return
         }
@@ -135,8 +157,11 @@ export function ComputerOverlay({
           if (canvas && canvas.width > 0 && canvas.height > 0) {
             setAspect(canvas.width / canvas.height)
           }
+          if (shown.current) shown.current.live = true
           setPhase({ at: "live" })
         })
+        // The client gave up by itself (a handshake that went wrong).
+        rfb.addEventListener("disconnect", () => onEnded({ reason: "lost" }))
         rfbRef.current = rfb
         channel.open()
       }
@@ -155,7 +180,7 @@ export function ComputerOverlay({
       channel.close()
       target.replaceChildren()
     }
-  }, [socket, channelId, agent?.id, attempt, queryClient])
+  }, [socket, channelId, agent?.id, screenId, attempt, queryClient])
 
   // The server drops a watcher's input anyway; this stops the local client
   // from grabbing the keyboard and showing a hand it does not have.
@@ -182,6 +207,8 @@ export function ComputerOverlay({
   const frame = mine ? color : NEUTRAL
   const controller = view?.controller ?? null
   const others = (view?.viewers ?? []).filter((person) => person.userId !== me)
+  const screens = view?.screens ?? []
+  const switching = phase.at === "opening" && phase.switching
 
   const control = (take: boolean) => {
     socket?.emit("computer:control", { take }, (result) => {
@@ -217,25 +244,50 @@ export function ComputerOverlay({
       exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.16 } }}
       transition={{ duration: 0.26, ease: EASE_OUT }}
     >
-      <div className="flex h-16 shrink-0 items-center justify-between px-5">
-        <div className="flex h-[38px] items-center gap-0.5 rounded-[13px] border bg-card p-[3px]">
-          {agents.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={item.id === agent.id}
-              onClick={() => onAgentChange(item.id)}
-              className={cn(
-                "flex h-[30px] cursor-pointer items-center gap-2 rounded-[10px] pr-3 pl-1.5 text-[13px] outline-none transition-[background-color,color,transform] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97]",
-                item.id === agent.id
-                  ? "bg-foreground/[0.1] font-medium"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <AgentAvatar creature={agentCreature(item)} size={18} />
-              {item.name}
-            </button>
-          ))}
+      <div className="flex h-16 shrink-0 items-center justify-between gap-3 px-5">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-[38px] items-center gap-0.5 rounded-[13px] border bg-card p-[3px]">
+            {agents.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={item.id === agent.id}
+                onClick={() => onAgentChange(item.id)}
+                className={cn(
+                  "flex h-[30px] cursor-pointer items-center gap-2 rounded-[10px] pr-3 pl-1.5 text-[13px] outline-none transition-[background-color,color,transform] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97]",
+                  item.id === agent.id
+                    ? "bg-foreground/[0.1] font-medium"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <AgentAvatar creature={agentCreature(item)} size={18} />
+                {item.name}
+              </button>
+            ))}
+          </div>
+          {/* The browser's screen, and one per chat with desktop apps open. */}
+          {screens.length > 1 && (
+            <div className="flex h-[38px] min-w-0 items-center gap-0.5 overflow-x-auto rounded-[13px] border bg-card p-[3px]">
+              {screens.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={item.id === screenId}
+                  onClick={() =>
+                    setPicked({ agentId: agent.id, screen: item.id })
+                  }
+                  className={cn(
+                    "flex h-[30px] max-w-40 shrink-0 cursor-pointer items-center truncate rounded-[10px] px-3 text-[13px] outline-none transition-[background-color,color,transform] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97]",
+                    item.id === screenId
+                      ? "bg-foreground/[0.1] font-medium"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-3">
           {others.length > 0 && (
@@ -289,13 +341,20 @@ export function ComputerOverlay({
                   "linear-gradient(rgb(10 9 9 / 0.7), rgb(10 9 9 / 0.78)), url(/computer-wallpaper.jpg)",
               }}
             >
-              <AgentAvatar
-                creature={agentCreature(agent)}
-                state={asleep ? "asleep" : "working"}
-                still={false}
-                size={80}
-              />
-              <div className="flex flex-col items-center gap-2 px-6 text-center text-white">
+              {!switching && (
+                <AgentAvatar
+                  creature={agentCreature(agent)}
+                  state={asleep ? "asleep" : "working"}
+                  still={false}
+                  size={80}
+                />
+              )}
+              <div
+                className={cn(
+                  "flex flex-col items-center gap-2 px-6 text-center text-white",
+                  switching && "hidden"
+                )}
+              >
                 <div className="font-semibold text-[26px] leading-8 tracking-[-0.025em]">
                   {phase.at === "failed"
                     ? `${agent.name}'s computer can't be shown`
@@ -340,12 +399,19 @@ export function ComputerOverlay({
             style={{ background: frame, transition: "background 200ms ease" }}
           >
             {!live ? (
-              <span className="pr-2 font-medium text-muted-foreground">
-                {phase.at === "opening"
-                  ? "Waking up, about a minute"
-                  : asleep
-                    ? "Asleep"
-                    : "Not connected"}
+              <span
+                className={cn(
+                  "pr-2 font-medium",
+                  mine ? "text-white/80" : "text-muted-foreground"
+                )}
+              >
+                {switching
+                  ? "Opening"
+                  : phase.at === "opening"
+                    ? "Waking up, about a minute"
+                    : asleep
+                      ? "Asleep"
+                      : "Not connected"}
               </span>
             ) : mine ? (
               <>

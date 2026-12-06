@@ -1,4 +1,6 @@
 import { and, db, eq, inArray, schema } from "@repo/db"
+import { resolveChannelAccess } from "@repo/db/queries/channel-access"
+import type { ComputerScreen } from "@repo/db/schema"
 import sharp from "sharp"
 import { logger } from "../logger"
 import { COMPUTER_CONTROL_IDLE_MS, wakeAgentComputer } from "./agent-computer"
@@ -65,31 +67,66 @@ export async function agentInChat(
 
 export type ComputerViewTarget = {
   computerId: string
+  // The screen shown: "default" is Chrome's.
+  screenId: string
   // For RfbRelay. Never sent to a browser.
   url: string
   password: string
 }
 
+export const BROWSER_SCREEN_ID = "default"
+
 // Opening the view wakes a sleeping computer (Jacob, 2026-12-05): the same
 // start, charge and beta check as a use by the agent. Null: the agent has no
 // computer.
 export async function openComputerView(
-  agentId: string
+  agentId: string,
+  // One of the computer's screens; anything else shows Chrome's.
+  screenId?: string
 ): Promise<ComputerViewTarget | null> {
   const woken = await wakeAgentComputer(agentId)
   if (!woken) return null
   const password = await getOrgoVncPassword(woken.machineId)
+  // A boot frees every screen: one nothing is on any more shows Chrome's.
+  const screen = woken.screens.find(
+    (item) => item.id === screenId && item.chatKey
+  )
   return {
     computerId: woken.computerId,
-    url: orgoViewUrl(woken.machineId, password),
+    screenId: screen?.id ?? BROWSER_SCREEN_ID,
+    url: orgoViewUrl(woken.machineId, password, screen?.id),
     password,
   }
+}
+
+export type ComputerScreenChoice = { id: string; label: string }
+
+// The screens a person can look at: Chrome's, and one per chat with desktop
+// apps open, named after the chat when the person can see that chat.
+export async function computerScreenChoices(
+  screens: Pick<ComputerScreen, "id" | "chatKey">[],
+  userId: string
+): Promise<ComputerScreenChoice[]> {
+  const choices: ComputerScreenChoice[] = [
+    { id: BROWSER_SCREEN_ID, label: "Browser" },
+  ]
+  for (const screen of screens) {
+    if (screen.id === BROWSER_SCREEN_ID || !screen.chatKey) continue
+    // Not a chat (the agent's own work), or one this person is not in.
+    const access = await resolveChannelAccess(userId, screen.chatKey)
+    choices.push({
+      id: screen.id,
+      label: access.ok ? (access.access.channel.name ?? "Apps") : "Other work",
+    })
+  }
+  return choices
 }
 
 export type ComputerControl = {
   // Null: the agent drives.
   controller: ComputerPerson | null
   running: boolean
+  screens: Pick<ComputerScreen, "id" | "chatKey">[]
 }
 
 // Who drives each computer now. Control a person left idle past the limit
@@ -105,6 +142,7 @@ export async function computerControls(
       status: schema.computer.status,
       controllerId: schema.computer.controllerId,
       controlAt: schema.computer.controlAt,
+      screens: schema.computer.screens,
       name: schema.user.name,
     })
     .from(schema.computer)
@@ -125,6 +163,10 @@ export async function computerControls(
           ? { userId: row.controllerId, name: row.name ?? "Someone" }
           : null,
       running: row.status === "running",
+      screens: row.screens.map(({ id, chatKey }) => ({
+        id,
+        chatKey: chatKey ?? null,
+      })),
     })
   }
   return controls

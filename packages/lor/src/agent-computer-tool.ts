@@ -26,7 +26,8 @@ import { logger } from "./logger"
 const computerContext = z.object({
   agentId: z.string(),
   workspaceId: z.string(),
-  // The agent's conversation: its own browser tab, driver session and screen.
+  // The agent's conversation: its driver session, and through its chat the
+  // tab group and screen it works in.
   conversationId: z.string(),
 })
 
@@ -66,7 +67,7 @@ function failure(err: unknown, agentId: string, what: string) {
         : err instanceof BetaAccessError
           ? `Your computer can't be used right now: ${err.message} Tell the person who asked; do not try again.`
           : err instanceof AgentComputerBusyError
-            ? "Four of your conversations are using desktop apps on your computer right now, which is all its screens. Use the browser or the shell instead, or try again later, and say so if it matters."
+            ? "Three of your chats are using desktop apps on your computer right now, which is all the screens it has for them. Use the browser or the shell instead, or try again later, and say so if it matters."
             : err instanceof OrgoError && err.status === 402
               ? "Your computer could not start: its provider account is out of credit. Tell the person who asked."
               : `It could not be done: ${err instanceof Error ? err.message : String(err)}`.slice(
@@ -165,13 +166,13 @@ export const agentComputerTools = {
   computer_action: tool({
     description: `Look at and use your computer's screen: websites in its Chrome and desktop apps. Same computer as use_computer. It goes through the Cua driver on the computer: pass one of the driver's tools and its arguments. The driver's answers often carry a hint or a next_call: follow them.
 
-Websites. Your computer has one Chrome, shared by all your conversations with the same logins; each conversation works in tabs of its own, also while other tabs are in front.
-- Start with tool "open_tab", args {"url": "https://…"}: it opens a new tab for this conversation and answers with targetId, tabId and the open tabs. Only use tabs you opened here; the others belong to your other conversations. Never start Chrome yourself (launch_app, the shell): that opens a second window your tools cannot reach. This conversation's tabs sit in a tab group of their own, and they are closed once it has not used the browser for ${env.LOR_AGENT_COMPUTER_IDLE_MINUTES} minutes: open the page again then.
+Websites. Your computer has one Chrome, shared by all your chats with the same logins; you work in tabs of your own, also while other tabs are in front.
+- Start with tool "open_tab", args {"url": "https://…"}: it opens a new tab and answers with targetId, tabId and the open tabs. Only use tabs you opened here; the others belong to your other work. Never start Chrome yourself (launch_app, the shell): that opens a second window your tools cannot reach. Everything you open from one chat sits in that chat's tab group, and the group is closed once nothing in the chat has used the browser for ${env.LOR_AGENT_COMPUTER_IDLE_MINUTES} minutes: open the page again then.
 - Read the page: get_browser_state {"target_id", "tab_id"} gives its elements with refs. Add "include_screenshot": true for a picture, "snapshot_format": "semantic_v2" for roles and names, "query" to search a long page.
 - Act: browser_click {"target_id", "tab_id", "ref"}; browser_type {"target_id", "tab_id", "ref", "text"} (end the text with a newline to press Enter; "replace": true clears the field first); browser_navigate {"target_id", "tab_id", "url"}; browser_pointer for hover, scroll and drag. Refs change when the page does: read the page again after navigating.
 - Never use the desktop tools below on a web page.
 
-Desktop apps. They open on a screen of this conversation's own, so your other conversations do not get in the way.
+Desktop apps. They open on a screen that belongs to this chat, apart from Chrome's and from your other chats', so those do not get in the way. A later request in the same chat finds the same screen, with what was left open on it.
 - list_apps shows what is installed; launch_app {"name": "…"} or {"launch_path": "/usr/bin/…", "additional_arguments": […]} starts one and answers with its pid; list_windows gives each window's window_id.
 - get_window_state {"pid", "window_id"} gives the window as text, each element with an element_token. Add "include_screenshot": true for a picture when the text is not enough; get_desktop_state is a picture of the whole screen.
 - click {"pid", "window_id", "element_token"} (or "x" and "y" in the window's own pixels); type_text {"pid", "window_id", "element_token", "text"}; set_value; press_key {"pid", "window_id", "key"}; hotkey; scroll; invoke_menu for menu items. Some apps show no elements: use a picture and x, y there.
@@ -194,7 +195,7 @@ Tool "list_tools" lists every driver tool, and "describe" with args {"name": "�
         .enum(["browser", "desktop"])
         .optional()
         .describe(
-          'which screen: "browser" is the one Chrome is on, "desktop" this conversation\'s own. Left out, browser tools go to the browser and the rest to the desktop; pass "browser" with list_windows or get_window_state when you mean Chrome\'s own window'
+          'which screen: "browser" is the one Chrome is on, "desktop" this chat\'s own. Left out, browser tools go to the browser and the rest to the desktop; pass "browser" with list_windows or get_window_state when you mean Chrome\'s own window'
         ),
     }),
     contextSchema: computerContext,
@@ -252,7 +253,7 @@ Tool "list_tools" lists every driver tool, and "describe" with args {"name": "�
         const notes = [
           startNote(answer.started),
           answer.inheritedScreen
-            ? "This screen was another of your conversations' until it went idle: windows already open on it are that conversation's."
+            ? "This screen was another chat's until it went idle: windows already open on it are from there."
             : null,
         ].filter((note): note is string => note !== null)
         // A long page or a deep window can answer with hundreds of

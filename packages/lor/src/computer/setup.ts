@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs"
 
 // Raise when anything below changes: a computer on an older version is set up
 // again on its next use.
-export const COMPUTER_SETUP_VERSION = 3
+export const COMPUTER_SETUP_VERSION = 4
 
 // Pinned: the driver's tool names and answers are part of the agent's prompt.
 const CUA_DRIVER_VERSION = "0.73.0"
@@ -36,6 +36,10 @@ if ! pgrep -f at-spi-bus-launcher >/dev/null; then
 fi
 for x in /tmp/.X11-unix/X*; do
   n=\${x##*X}
+  # A chat's screen has no desktop of its own to draw a wallpaper.
+  if [ "$n" != ${BOOT_DISPLAY} ] && [ -s /opt/lor/wallpaper.jpg ]; then
+    DISPLAY=":$n" feh --no-fehbg --bg-fill /opt/lor/wallpaper.jpg >/dev/null 2>&1
+  fi
   if ! cua-driver status --socket "/run/lor/cua-$n.sock" >/dev/null 2>&1; then
     (DISPLAY=":$n" setsid nohup cua-driver serve --socket "/run/lor/cua-$n.sock" \\
       --grant existing-profile </dev/null >"/var/log/lor/cua-$n.log" 2>&1 &)
@@ -343,7 +347,7 @@ const data = (path: string, content: string) =>
 
 const SETUP_SCRIPT = `export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq at-spi2-core
+apt-get install -y -qq at-spi2-core feh
 curl -fsSL https://cua.ai/driver/install.sh -o /tmp/cua-install.sh
 CUA_DRIVER_RS_VERSION=${CUA_DRIVER_VERSION} CUA_DRIVER_BIN_DIR=/usr/local/bin \\
   CUA_DRIVER_NO_CONNECT=1 CUA_DRIVER_NO_TEST=1 CUA_DRIVER_NO_MODIFY_PATH=1 \\

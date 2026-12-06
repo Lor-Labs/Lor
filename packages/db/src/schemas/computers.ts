@@ -25,12 +25,14 @@ export const computerStatusEnum = pgEnum("computer_status", [
   "stopped",
 ])
 
-// One of a computer's screens and the agent conversation whose desktop apps
-// are on it. `display` is its X display number (99 for Orgo's boot screen).
+// One of a computer's screens and whose desktop apps are on it. `display` is
+// its X display number (99 for Orgo's boot screen, which is Chrome's alone).
 export type ComputerScreen = {
   id: string
   display: number
-  conversationId: string | null
+  // The chat's channel id, or the agent conversation's id for work outside
+  // a chat. Null: free.
+  chatKey: string | null
   usedAt: string | null
 }
 
@@ -63,8 +65,8 @@ export const computer = pgTable(
     setupVersion: integer("setup_version").notNull().default(0),
     memoryGb: integer("memory_gb").notNull(),
     screens: jsonb("screens").$type<ComputerScreen[]>().notNull().default([]),
-    // When each conversation last used the browser (ISO time by conversation
-    // id): a conversation idle past the limit has its tab group closed.
+    // When each chat last used the browser (ISO time by ComputerScreen's
+    // chatKey): a chat idle past the limit has its tab group closed.
     browserUsedAt: jsonb("browser_used_at")
       .$type<Record<string, string>>()
       .notNull()

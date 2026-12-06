@@ -13,8 +13,6 @@ export class ComputerChannel {
   onmessage: ((event: { data: ArrayBuffer }) => void) | null = null
   onclose: ((event: { code: number; reason: string }) => void) | null = null
   onerror: ((event: unknown) => void) | null = null
-  // Bytes that arrived before the client was attached.
-  private early: ArrayBuffer[] = []
   private readonly receive = (data: ArrayBuffer | Uint8Array) => {
     const bytes =
       data instanceof ArrayBuffer
@@ -23,8 +21,9 @@ export class ComputerChannel {
             data.byteOffset,
             data.byteOffset + data.byteLength
           ) as ArrayBuffer)
-    if (this.readyState === 1 && this.onmessage) this.onmessage({ data: bytes })
-    else if (this.readyState === 0) this.early.push(bytes)
+    // Before open() the bytes are a view just closed (another screen of the
+    // computer): the server answers the open first, then sends this one's.
+    if (this.readyState === 1) this.onmessage?.({ data: bytes })
   }
 
   constructor(private readonly socket: AppSocket) {
@@ -36,7 +35,6 @@ export class ComputerChannel {
     if (this.readyState !== 0) return
     this.readyState = 1
     this.onopen?.()
-    for (const bytes of this.early.splice(0)) this.onmessage?.({ data: bytes })
   }
 
   send(data: ArrayBuffer | ArrayBufferView) {
