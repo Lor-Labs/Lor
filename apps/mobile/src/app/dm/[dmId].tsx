@@ -238,6 +238,7 @@ function EnabledDMScreen() {
         renderComposer={({ inputNativeID, onCustomInputViewChange }) => (
           <MessageComposer
             accessibilityLabel={`Message ${name}`}
+            attachFromTools={false}
             channelId={dmId}
             channelName={name}
             editingMessage={editingMessage}

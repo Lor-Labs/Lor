@@ -2,6 +2,7 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { authClient } from "@repo/auth/client"
 import { Button } from "@repo/ui/components/button"
+import { Kbd } from "@repo/ui/components/kbd"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { type ReactNode, useCallback, useMemo, useState } from "react"
@@ -296,6 +297,32 @@ function NewSessionComposer({
       ) : undefined,
     [claudeCode, claudeMode.mode, claudeMode.setMode]
   )
+  // Where its code is, along the prompt card's top edge; the tools row under
+  // the prompt keeps only how it runs.
+  const composerHeader = useMemo(
+    () => (
+      <div className="flex min-h-10 min-w-0 items-center gap-1 border-border/70 border-b px-2 py-1.5 text-xs">
+        <CodeTargetPicker
+          workspaceSlug={workspaceSlug}
+          channelId={channel.id}
+          code={code}
+        />
+        {/* One group on the right: each pushing itself right left the
+            first of them stranded mid-strip. */}
+        <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
+          <ToolProfilePicker profile={toolProfile} />
+          {code.repo && (
+            <EnvironmentPicker
+              workspaceSlug={workspaceSlug}
+              repo={code.repo}
+              environment={environment}
+            />
+          )}
+        </div>
+      </div>
+    ),
+    [workspaceSlug, channel.id, code, toolProfile, environment]
+  )
   const onHarness = useStableCallback(setHarness)
   const composerTools = useMemo(
     () => (
@@ -358,27 +385,6 @@ function NewSessionComposer({
           open={connectingChatgpt}
           onOpenChange={setConnectingChatgpt}
         />
-        {/* Where its code is, on the prompt's top edge; the prompt keeps only
-          how it runs. */}
-        <div className="mx-6 flex min-h-9 min-w-0 items-center gap-1 rounded-t-lg border border-input border-b-0 bg-muted/30 px-1.5 py-1 text-xs">
-          <CodeTargetPicker
-            workspaceSlug={workspaceSlug}
-            channelId={channel.id}
-            code={code}
-          />
-          {/* One group on the right: each pushing itself right left the
-            first of them stranded mid-strip. */}
-          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
-            <ToolProfilePicker profile={toolProfile} />
-            {code.repo && (
-              <EnvironmentPicker
-                workspaceSlug={workspaceSlug}
-                repo={code.repo}
-                environment={environment}
-              />
-            )}
-          </div>
-        </div>
         <MessageInput
           key={workspaceSlug}
           draftKey={`new-session:${workspaceSlug}`}
@@ -388,6 +394,7 @@ function NewSessionComposer({
           channelId={channel.id}
           destination="new"
           notice={composerNotice}
+          header={composerHeader}
           leadingTools={composerLeadingTools}
           placeholder={`Ask ${HARNESS_LABELS[harness]} for changes, or attach screenshots`}
           sendBlocked={
@@ -410,6 +417,18 @@ function NewSessionComposer({
           getUploadedAttachments={fileUpload.getUploadedAttachments}
           isUploading={fileUpload.isUploading}
         />
+        <div className="flex items-center justify-center gap-4 pt-1 text-muted-foreground text-xs">
+          <span className="flex items-center gap-1.5">
+            <Kbd>↵</Kbd>
+            to start
+          </span>
+          {claudeCode && (
+            <span className="flex items-center gap-1.5">
+              <Kbd>⇧ Tab</Kbd>
+              to change mode
+            </span>
+          )}
+        </div>
       </div>
     </div>
   )
