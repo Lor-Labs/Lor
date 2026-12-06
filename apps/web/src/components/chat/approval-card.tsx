@@ -629,7 +629,8 @@ function ResolvedApprovalView({
             ? approval.toolName
             : approval.description}
         </span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs leading-5">
+        {/* A long title gives way first: who decided keeps up to half the row. */}
+        <span className="max-w-[50%] shrink-0 truncate text-muted-foreground text-xs leading-5">
           {approval.questions
             ? approved
               ? "Answered"
@@ -642,7 +643,7 @@ function ResolvedApprovalView({
           <HugeiconsIcon
             icon={ArrowDown01Icon}
             className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none",
+              "ms-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none",
               open && "rotate-180"
             )}
             strokeWidth={2}

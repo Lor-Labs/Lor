@@ -437,12 +437,20 @@ function ArgumentsJson({ args }: { args: Record<string, unknown> }) {
   const muted = useThemeColor("muted")
   const json = approvalArgumentsJson(args)
   const copy = () => {
+    // Resolves false on web when the browser refuses the write.
     void Clipboard.setStringAsync(json)
-      .then(() => {
+      .catch(() => false)
+      .then((copied) => {
+        if (!copied) {
+          toast.show({
+            variant: "danger",
+            label: "Couldn't copy. Select the text instead.",
+          })
+          return
+        }
         triggerHaptic("soft")
         toast.show({ variant: "success", label: "Copied" })
       })
-      .catch(() => undefined)
   }
   return (
     <View className="overflow-hidden rounded-lor-sm border border-border bg-background">

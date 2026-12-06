@@ -25,6 +25,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+// Entries, keys and small values draw on the same budget as string text, so a
+// call made of many tiny values is bounded too.
+function spend(bounds: Bounds, cost: number): boolean {
+  if (bounds.budget < cost) {
+    bounds.truncated = true
+    return false
+  }
+  bounds.budget -= cost
+  return true
+}
+
 function bounded(value: unknown, depth: number, bounds: Bounds): unknown {
   if (typeof value === "string") {
     const max = Math.max(0, Math.min(STRING_MAX_CHARS, bounds.budget))
@@ -38,21 +49,28 @@ function bounded(value: unknown, depth: number, bounds: Bounds): unknown {
       bounds.truncated = true
       return "…"
     }
+    // Out of budget, a list or group stops taking entries: a placeholder per
+    // remaining entry would itself be unbounded.
     if (Array.isArray(value)) {
       if (value.length > MAX_ENTRIES) bounds.truncated = true
-      return value
-        .slice(0, MAX_ENTRIES)
-        .map((item) => bounded(item, depth + 1, bounds))
+      const items: unknown[] = []
+      for (const item of value.slice(0, MAX_ENTRIES)) {
+        if (!spend(bounds, 1)) break
+        items.push(bounded(item, depth + 1, bounds))
+      }
+      return items
     }
     const entries = Object.entries(value)
     if (entries.length > MAX_ENTRIES) bounds.truncated = true
-    return Object.fromEntries(
-      entries
-        .slice(0, MAX_ENTRIES)
-        .map(([key, item]) => [key, bounded(item, depth + 1, bounds)])
-    )
+    const kept: [string, unknown][] = []
+    for (const [key, item] of entries.slice(0, MAX_ENTRIES)) {
+      if (!spend(bounds, key.length + 1)) break
+      kept.push([key, bounded(item, depth + 1, bounds)])
+    }
+    return Object.fromEntries(kept)
   }
-  return value ?? null
+  if (value === null || value === undefined) return null
+  return spend(bounds, String(value).length) ? value : "…"
 }
 
 export function approvalInput(payload: unknown): ApprovalInput | null {
