@@ -10,7 +10,10 @@ import TextFontIcon from "@hugeicons/core-free-icons/TextFontIcon"
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react-native"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { RealtimeHarnessCommandList } from "@repo/realtime-types"
+import {
+  MESSAGE_CONTENT_MAX_LENGTH,
+  type RealtimeHarnessCommandList,
+} from "@repo/realtime-types"
 import { Alert } from "heroui-native/alert"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
@@ -654,10 +657,29 @@ export function MessageComposer({
 
     if (!storedContent && !hasUploadedAttachments && !hasRecords) return
     // Records go after the text, as the Markdown web's connector chips and
-    // Linear cards serialize to.
-    const sentContent = [storedContent, ...records.map((r) => r.markdown)]
+    // Linear cards serialize to. Those sent leave the composer once the send
+    // lands; any picked meanwhile stay.
+    const sentRecords = records
+    const sentContent = [storedContent, ...sentRecords.map((r) => r.markdown)]
       .filter(Boolean)
       .join("\n\n")
+    // Over the send limit, nothing is cleared or sent: name the selection that
+    // tips it over so it can be removed (a Linear issue carries its whole
+    // description).
+    if (sentContent.length > MESSAGE_CONTENT_MAX_LENGTH) {
+      let length = storedContent.length
+      const tipping = sentRecords.find((record) => {
+        length += (length > 0 ? 2 : 0) + record.markdown.length
+        return length > MESSAGE_CONTENT_MAX_LENGTH
+      })
+      const limit = MESSAGE_CONTENT_MAX_LENGTH.toLocaleString()
+      setSubmitError(
+        tipping && storedContent.length <= MESSAGE_CONTENT_MAX_LENGTH
+          ? `"${tipping.title}" makes this message longer than ${limit} characters. Remove it or shorten your text.`
+          : `This message is longer than ${limit} characters. Shorten it to send.`
+      )
+      return
+    }
 
     setContent("")
     setPlainText("")
@@ -670,7 +692,9 @@ export function MessageComposer({
         toPeople: isSession && !routing.toLor,
       })
       attachmentUpload.clearAttachments()
-      setRecords([])
+      setRecords((current) =>
+        current.filter((record) => !sentRecords.includes(record))
+      )
       setManualToPeople(false)
       // Asking Lor is what the lor_intro hint teaches, from any composer.
       if (storedContent.includes(`<@${LOR_USER_ID}>`)) lorHint.dismiss()

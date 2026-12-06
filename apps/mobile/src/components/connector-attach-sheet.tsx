@@ -19,7 +19,7 @@ import { BottomSheet } from "heroui-native/bottom-sheet"
 import { useThemeColor } from "heroui-native/hooks"
 import { Spinner } from "heroui-native/spinner"
 import { cn } from "heroui-native/utils"
-import { type ReactNode, useEffect, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Pressable, Text, View } from "react-native"
 import { ConnectorIcon, type ConnectorKey } from "@/components/connector-icon"
 import { triggerHaptic } from "@/components/ui/haptics"
@@ -124,6 +124,7 @@ export function ConnectorAttachSheet({
           {shown ? (
             <SourceSearch
               channelId={channelId}
+              isOpen={connector !== null}
               connector={shown}
               key={`${shown.id}:${openings}`}
               onAttach={onAttach}
@@ -140,12 +141,14 @@ export function ConnectorAttachSheet({
 function SourceSearch({
   channelId,
   connector,
+  isOpen,
   onAttach,
   onBack,
   onClose,
 }: {
   channelId: string
   connector: AttachableConnector
+  isOpen: boolean
   onAttach: (record: AttachedRecord) => void
   onBack: () => void
   onClose: () => void
@@ -230,7 +233,9 @@ function SourceSearch({
     },
     enabled: view.kind === "files" && Boolean(workspaceSlug),
     staleTime: RESULTS_STALE_MS,
-    placeholderData: keepPreviousData,
+    // Kept while the search changes, never across repositories.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[4] === scope?.id ? previous : undefined,
   })
 
   const attachLink = (result: {
@@ -303,6 +308,7 @@ function SourceSearch({
         channelId={channelId}
         errorText={errorText}
         header={header}
+        isOpen={isOpen}
         muted={muted}
         onAttach={onAttach}
         onBack={back}
@@ -385,6 +391,7 @@ function LinearIssues({
   channelId,
   errorText,
   header,
+  isOpen,
   muted,
   onAttach,
   onBack,
@@ -394,11 +401,22 @@ function LinearIssues({
   channelId: string
   errorText: string
   header: ReactNode
+  isOpen: boolean
   muted: string
   onAttach: (record: AttachedRecord) => void
   onBack: () => void
   workspaceSlug: string
 }) {
+  // Closing the sheet cancels a pick still loading: it never attaches later,
+  // and a sheet opened since is a new instance with its own picks.
+  const liveRef = useRef(isOpen)
+  liveRef.current = isOpen
+  useEffect(
+    () => () => {
+      liveRef.current = false
+    },
+    []
+  )
   const [scope, setScope] = useState<"mine" | "all">("mine")
   const [query, setQuery] = useState("")
   const debouncedQuery = useDebounced(query)
@@ -449,6 +467,7 @@ function LinearIssues({
       })
       if (!res.ok) throw new Error("Couldn't load the issue")
       const full = await res.json()
+      if (!liveRef.current) return
       triggerHaptic("selection")
       onAttach({
         key: `linear:${issue.identifier}`,
@@ -459,7 +478,7 @@ function LinearIssues({
         linearState: issue.state,
       })
     } catch {
-      setPickError(true)
+      if (liveRef.current) setPickError(true)
     } finally {
       setPickingId(null)
     }

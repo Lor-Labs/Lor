@@ -27,7 +27,7 @@ export function useAttachableConnectors(
       ].connectors.$get({
         param: { workspaceSlug: workspaceSlug as string, channelId },
       })
-      if (!res.ok) return []
+      if (!res.ok) throw new Error("Failed to load the chat's connectors")
       const { connectors } = await res.json()
       return connectors as AttachableConnector[]
     },
