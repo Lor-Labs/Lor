@@ -53,12 +53,20 @@ import {
   DestinationBar,
   type PingedPerson,
 } from "@/components/composer-destination"
+import {
+  type AttachedRecord,
+  ConnectorAttachSheet,
+} from "@/components/connector-attach-sheet"
 import { HintCard } from "@/components/hint-card"
 import { MentionSuggestionMenu } from "@/components/mention-suggestion-menu"
 import { messageDisplayName } from "@/components/message-row"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { IconButton } from "@/components/ui/icon-button"
 import { useConnectionLost, useSocket } from "@/context/socket-context"
+import {
+  type AttachableConnector,
+  useAttachableConnectors,
+} from "@/hooks/use-attachable-connectors"
 import {
   useChannelAgent,
   useChannelHasNoAgent,
@@ -82,6 +90,8 @@ const attachmentPanelGap = 8
 const SEND_RECONNECT_WAIT_MS = 6_000
 const toolbarSwapIn = FadeIn.duration(160)
 const toolbarSwapOut = FadeOut.duration(120)
+// Roughly the bottom sheet's closing animation.
+const SHEET_CLOSE_MS = 300
 
 // The composer card's depth (matches web's COMPOSER_CARD): a long soft shadow,
 // a top highlight in dark, and a 4px focus halo whose colour is the state's.
@@ -134,6 +144,7 @@ export function MessageComposer({
   subscribers,
   currentUserId,
   harnessCommands,
+  attachFromTools = true,
 }: {
   channelId: string
   channelName: string
@@ -186,6 +197,9 @@ export function MessageComposer({
   // Session only, when its agent answers this person: the harness's own "/"
   // commands and "$" skills, for the menu that opens as one is typed.
   harnessCommands?: RealtimeHarnessCommandList | null
+  // Attach records from the chat's connectors (off in DMs, which have no
+  // workspace connectors).
+  attachFromTools?: boolean
 }) {
   const lorHint = useHint("lor_intro")
   const lorLabel = useChannelAgent()?.name ?? "Lor"
@@ -209,6 +223,15 @@ export function MessageComposer({
     plainText: string
   } | null>(null)
   const attachmentUpload = useMessageAttachments(channelId)
+  const attachableConnectors = useAttachableConnectors(
+    channelId,
+    attachFromTools
+  )
+  // Connector records waiting to send, and the source being searched.
+  const [records, setRecords] = useState<AttachedRecord[]>([])
+  const [attachSource, setAttachSource] = useState<AttachableConnector | null>(
+    null
+  )
   const mentionMenuOpenRef = useRef(false)
   const [content, setContent] = useState(initialDraft)
   const [plainText, setPlainText] = useState(initialDraft)
@@ -234,6 +257,7 @@ export function MessageComposer({
   const isEditing = Boolean(editingMessage)
   const hasMessage = plainText.trim().length > 0
   const hasUploadedAttachments = attachmentUpload.uploadedAttachments.length > 0
+  const hasRecords = records.length > 0
   const pendingStoredContent = toStoredMessageMarkdown(content).trim()
   const canSaveEdit =
     isEditing &&
@@ -243,7 +267,7 @@ export function MessageComposer({
   const readyToSend =
     (isEditing
       ? canSaveEdit
-      : (hasMessage || hasUploadedAttachments) &&
+      : (hasMessage || hasUploadedAttachments || hasRecords) &&
         !attachmentUpload.hasError &&
         !attachmentUpload.isUploading &&
         !sendBlocked) &&
@@ -265,6 +289,7 @@ export function MessageComposer({
     Boolean(onStop) &&
     !isEditing &&
     !hasMessage &&
+    !hasRecords &&
     attachmentUpload.attachments.length === 0
   const canActivateSubmit = isStopMode ? !isStopping : canSend
   const [manualToPeople, setManualToPeople] = useState(false)
@@ -310,6 +335,7 @@ export function MessageComposer({
     isFocused ||
     isAttachmentPickerOpen ||
     plainText.length > 0 ||
+    hasRecords ||
     attachmentUpload.attachments.length > 0
 
   // Avoid committing React state in the same frame that starts the native
@@ -626,7 +652,12 @@ export function MessageComposer({
       return
     }
 
-    if (!storedContent && !hasUploadedAttachments) return
+    if (!storedContent && !hasUploadedAttachments && !hasRecords) return
+    // Records go after the text, as the Markdown web's connector chips and
+    // Linear cards serialize to.
+    const sentContent = [storedContent, ...records.map((r) => r.markdown)]
+      .filter(Boolean)
+      .join("\n\n")
 
     setContent("")
     setPlainText("")
@@ -635,10 +666,11 @@ export function MessageComposer({
     setSubmitError(null)
     try {
       await reconnected()
-      await onSend(storedContent, attachmentUpload.uploadedAttachments, {
+      await onSend(sentContent, attachmentUpload.uploadedAttachments, {
         toPeople: isSession && !routing.toLor,
       })
       attachmentUpload.clearAttachments()
+      setRecords([])
       setManualToPeople(false)
       // Asking Lor is what the lor_intro hint teaches, from any composer.
       if (storedContent.includes(`<@${LOR_USER_ID}>`)) lorHint.dismiss()
@@ -768,7 +800,13 @@ export function MessageComposer({
             <ComposerAttachmentPreview
               attachments={attachmentUpload.attachments}
               onRemove={attachmentUpload.removeAttachment}
+              onRemoveRecord={(key) =>
+                setRecords((current) =>
+                  current.filter((record) => record.key !== key)
+                )
+              }
               onRetry={attachmentUpload.retryAttachment}
+              records={records}
             />
           ) : null}
           <EnrichedMarkdownTextInput
@@ -972,7 +1010,12 @@ export function MessageComposer({
       {isAttachmentPickerOpen && !isEditing ? (
         <AttachmentPickerPanel
           animateOpen={!pickerOpenedOverKeyboard}
+          connectors={attachableConnectors}
           height={attachmentPickerHeight}
+          onPickConnector={(connector) => {
+            closeAttachmentPicker()
+            setAttachSource(connector)
+          }}
           onPickFiles={attachmentUpload.pickFiles}
           onPickMedia={attachmentUpload.pickMedia}
           onSelectPhoto={selectRecentPhoto}
@@ -980,6 +1023,25 @@ export function MessageComposer({
           selectedPhotoUris={selectedPhotoUris}
         />
       ) : null}
+      <ConnectorAttachSheet
+        channelId={channelId}
+        connector={attachSource}
+        onAttach={(record) => {
+          setRecords((current) =>
+            current.some((item) => item.key === record.key)
+              ? current
+              : [...current, record]
+          )
+          setAttachSource(null)
+          // Back to typing once the sheet is down.
+          setTimeout(returnToKeyboard, SHEET_CLOSE_MS)
+        }}
+        onBack={() => {
+          setAttachSource(null)
+          setTimeout(openAttachmentPicker, SHEET_CLOSE_MS)
+        }}
+        onClose={() => setAttachSource(null)}
+      />
     </View>
   )
 }

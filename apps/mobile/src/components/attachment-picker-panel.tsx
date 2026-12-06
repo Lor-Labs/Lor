@@ -21,6 +21,8 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated"
+import { ConnectorIcon } from "@/components/connector-icon"
+import type { AttachableConnector } from "@/hooks/use-attachable-connectors"
 import { type RecentPhoto, useRecentPhotos } from "@/hooks/use-recent-photos"
 import { EASE_OUT, REFLOW_MS } from "@/lib/motion"
 
@@ -29,7 +31,9 @@ const gridPadding = 12
 
 export function AttachmentPickerPanel({
   animateOpen,
+  connectors = [],
   height,
+  onPickConnector,
   onPickFiles,
   onPickMedia,
   onSelectPhoto,
@@ -38,7 +42,10 @@ export function AttachmentPickerPanel({
 }: {
   // No keyboard was up for the panel to take the place of.
   animateOpen: boolean
+  // The chat's attachable connectors, under "Add from"; none hides the row.
+  connectors?: AttachableConnector[]
   height: number
+  onPickConnector?: (connector: AttachableConnector) => void
   onPickFiles: () => Promise<void>
   onPickMedia: () => Promise<void>
   onSelectPhoto: (photo: RecentPhoto) => void
@@ -98,6 +105,44 @@ export function AttachmentPickerPanel({
             onPress={() => void onPickFiles()}
           />
         </View>
+        {connectors.length > 0 && onPickConnector ? (
+          <View className="gap-two px-three pb-[14px]">
+            <Text className="pl-one text-xs font-medium text-muted">
+              Add from
+            </Text>
+            {/* Four fit across; more scroll sideways. */}
+            {connectors.length > 4 ? (
+              <ScrollView
+                contentContainerClassName="gap-two"
+                horizontal
+                keyboardShouldPersistTaps="handled"
+                showsHorizontalScrollIndicator={false}
+              >
+                {connectors.map((connector) => (
+                  <SourceButton
+                    className="w-[82px]"
+                    color={foreground}
+                    connector={connector}
+                    key={connector.id}
+                    onPress={() => onPickConnector(connector)}
+                  />
+                ))}
+              </ScrollView>
+            ) : (
+              <View className="flex-row gap-two">
+                {connectors.map((connector) => (
+                  <SourceButton
+                    className="flex-1"
+                    color={foreground}
+                    connector={connector}
+                    key={connector.id}
+                    onPress={() => onPickConnector(connector)}
+                  />
+                ))}
+              </View>
+            )}
+          </View>
+        ) : null}
 
         {isLoading ? (
           <View className="flex-1 items-center justify-center">
@@ -276,6 +321,38 @@ function PhotoTile({
       }}
     >
       {children}
+    </Pressable>
+  )
+}
+
+// A connector under "Add from": its mark on a tile, like web's attach menu.
+function SourceButton({
+  className,
+  color,
+  connector,
+  onPress,
+}: {
+  className: string
+  color: string
+  connector: AttachableConnector
+  onPress: () => void
+}) {
+  return (
+    <Pressable
+      accessibilityLabel={`Add from ${connector.label}`}
+      accessibilityRole="button"
+      className={`items-center gap-[6px] rounded-[14px] bg-foreground/5 pb-two pt-[10px] active:bg-surface-tertiary ${className}`}
+      onPress={onPress}
+    >
+      <View className="size-8 items-center justify-center rounded-[9px] bg-foreground/[0.07]">
+        <ConnectorIcon color={color} connector={connector.id} size={17} />
+      </View>
+      <Text
+        className="text-[12.5px] font-medium text-foreground"
+        numberOfLines={1}
+      >
+        {connector.label}
+      </Text>
     </Pressable>
   )
 }

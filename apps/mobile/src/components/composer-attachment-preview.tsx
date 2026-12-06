@@ -6,7 +6,10 @@ import { HugeiconsIcon } from "@hugeicons/react-native"
 import { useThemeColor } from "heroui-native/hooks"
 import { useState } from "react"
 import { Image, Pressable, ScrollView, Text, View } from "react-native"
+import type { AttachedRecord } from "@/components/connector-attach-sheet"
+import { ConnectorIcon } from "@/components/connector-icon"
 import { IconButton } from "@/components/ui/icon-button"
+import { LinearStatusIcon } from "@/components/voice/linear-issue-icons"
 import type { PendingMessageAttachment } from "@/hooks/use-message-attachments"
 
 function formatFileSize(bytes: number) {
@@ -18,18 +21,23 @@ function formatFileSize(bytes: number) {
 export function ComposerAttachmentPreview({
   attachments,
   onRemove,
+  onRemoveRecord,
   onRetry,
+  records = [],
 }: {
   attachments: PendingMessageAttachment[]
   onRemove: (id: string) => void
+  onRemoveRecord?: (key: string) => void
   onRetry: (id: string) => void
+  // Records picked from a connector, after the files.
+  records?: AttachedRecord[]
 }) {
   const [foreground, background, danger] = useThemeColor([
     "foreground",
     "background",
     "danger",
   ])
-  if (attachments.length === 0) return null
+  if (attachments.length === 0 && records.length === 0) return null
 
   return (
     <ScrollView
@@ -48,6 +56,15 @@ export function ComposerAttachmentPreview({
           key={attachment.id}
           onRemove={onRemove}
           onRetry={onRetry}
+        />
+      ))}
+      {records.map((record) => (
+        <RecordPreviewItem
+          background={background}
+          foreground={foreground}
+          key={record.key}
+          onRemove={() => onRemoveRecord?.(record.key)}
+          record={record}
         />
       ))}
     </ScrollView>
@@ -186,6 +203,61 @@ function AttachmentPreviewItem({
         className="absolute -right-[7px] -top-[7px] size-6 rounded-full border border-border bg-foreground"
         hitSlop={8}
         onPress={() => onRemove(attachment.id)}
+        size="sm"
+        variant="ghost"
+      >
+        <HugeiconsIcon color={background} icon={Cancel01Icon} size={13} />
+      </IconButton>
+    </View>
+  )
+}
+
+// A connector record as a 60px card like a file's: its source's mark (a
+// Linear issue shows its status), title and subtitle.
+function RecordPreviewItem({
+  background,
+  foreground,
+  onRemove,
+  record,
+}: {
+  background: string
+  foreground: string
+  onRemove: () => void
+  record: AttachedRecord
+}) {
+  return (
+    <View className="relative h-15 w-[220px] shrink-0 overflow-visible">
+      <View className="size-full flex-row items-center gap-[10px] overflow-hidden rounded-xl border border-border bg-background pl-[10px] pr-three">
+        <View className="size-[34px] items-center justify-center rounded-[9px] bg-foreground/[0.07]">
+          {record.connector === "linear" && record.linearState !== undefined ? (
+            <LinearStatusIcon state={record.linearState} />
+          ) : (
+            <ConnectorIcon
+              color={foreground}
+              connector={record.connector}
+              size={16}
+            />
+          )}
+        </View>
+        <View className="min-w-0 flex-1">
+          <Text
+            className="text-[13px] font-medium text-foreground"
+            numberOfLines={1}
+          >
+            {record.title}
+          </Text>
+          {record.subtitle ? (
+            <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+              {record.subtitle}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+      <IconButton
+        accessibilityLabel={`Remove ${record.title}`}
+        className="absolute -right-[7px] -top-[7px] size-6 rounded-full border border-border bg-foreground"
+        hitSlop={8}
+        onPress={onRemove}
         size="sm"
         variant="ghost"
       >
