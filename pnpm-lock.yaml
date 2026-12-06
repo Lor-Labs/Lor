@@ -201,6 +201,9 @@ importers:
       '@livekit/react-native-webrtc':
         specifier: ^144.2.0
         version: 144.2.0(react-native@0.86.3(@babel/core@7.29.0)(@react-native/metro-config@0.86.0(@babel/core@7.29.0))(@types/react@19.2.13)(react@19.2.3))
+      '@novnc/novnc':
+        specifier: 1.5.0
+        version: 1.5.0
       '@repo/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client

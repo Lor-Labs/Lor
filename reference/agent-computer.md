@@ -366,6 +366,81 @@ left (the tab list marks only the tab just opened as its own). Two chats'
 tab groups can get the same colour (it comes from the chat's id). A shell
 command from a chat with no screen yet runs on Chrome's display.
 
+### The view on a phone, as built (2026-12-06)
+
+Jacob asked for the view on mobile and approved the design in the same
+Paper file, page "Mobile" (M1 to M9). Built; compiled, not yet run on a
+phone.
+
+- **Where it is.** In a chat's details an agent with a computer shows its
+  screen at the right of its row (`computer-tile.tsx`); the picture opens
+  the computer, the rest of the row still opens the agent's page. Under
+  the name the row says the computer's own state: mobile knows one working
+  state for a chat, not one per agent, so it does not say what each agent
+  is doing. The view is a screen of the chat's stack
+  (`apps/mobile/src/app/channel/[channelId]/computer.tsx`,
+  `components/computer/computer-view.tsx`), always dark, closed by its X
+  or, while watching, a drag down. The swipe back from the screen's edge
+  is off while it is open, for the chat's screen too: it belongs to the
+  computer.
+- **The server did not change.** The phone's own socket opens the view
+  and carries its bytes, with the same events and the same rules: anyone
+  in the chat watches and takes control, the agent waits, control lapses
+  after 3 minutes.
+- **The screen is noVNC in a page inside the app**
+  (`computer-screen.tsx`, an Expo DOM component in `@expo/dom-webview`,
+  already a dependency; `@novnc/novnc` pinned to 1.5.0 as on web). The
+  app holds the connection, so the bytes cross to the page and back as
+  base64 text: down by `push(session, data)`, up by `onSend`. `session`
+  is a number raised for every view opened; the page starts a new client
+  for each and drops bytes for any other.
+- **Touch is read by the page, not by noVNC**, which is view-only here.
+  A phone shows no pointer; a tap leaves a mark where it landed. In
+  control one finger works the computer: a tap clicks, a
+  drag turns the wheel where it started, a hold is a right click, a hold
+  and then a drag is a mouse drag. A finger beside the picture does
+  nothing. Two fingers zoom and move the person's own view. Watching,
+  every touch moves the view. The page writes the
+  pointer messages to the stream noVNC writes to
+  (`apps/mobile/src/lib/rfb-input.ts`).
+- **Typing is the phone's keyboard.** A hidden field takes it; what it
+  did to the field goes up as keys (backspaces for what went, then what
+  came), written by the app straight to the socket. While it is up the
+  control tab is a row of the keys a phone lacks (esc, tab, ctrl, the
+  arrows; ctrl holds for the next key) and Paste, which types the phone's
+  clipboard. The curly quotes and long dashes a phone's keyboard swaps in
+  are typed as the plain ones.
+- **Only this view turns with the phone**, as the call screen share
+  viewer does; sideways the controls are a rail at the left.
+- **Leaving.** Leaving the app or losing the connection closes the view,
+  which hands control back; it opens again on return.
+- **Smaller things.** Picture quality 4 over mobile data, 6 otherwise.
+  The touch hint shows the first time on a device
+  (`lor.computer-touch-hint`). The page has its own copy of web's channel
+  (`apps/mobile/src/lib/rfb-channel.ts`), so the web view, which was run
+  for real, did not change, apart from one fix found while porting it:
+  a dropped view was opened again quietly every time, not once.
+
+Checked: the type check, lint, and `expo export --platform ios`, which
+builds the app and the screen's page with noVNC in it; and a second,
+independent read of the code against noVNC's, Expo's and the relay's
+source, whose findings are fixed. The mobile app does not start in a
+browser (its push notification code throws there), so none of this was
+seen running. Owed on an iPhone and an Android phone: how smoothly the
+picture arrives through the page; touch (tap, scroll, hold, drag,
+pinch); the keyboard, the key row and Paste, and that a tap on the screen
+while typing keeps the keyboard up; turning the phone; that no swipe
+from the edge leaves the view; coming back from the background; a narrow
+phone (360 points); two people. If the picture stutters, the fallback is
+a socket opened from inside the page with the session token
+(`socket.handshake.auth.token`), which needs the realtime server to
+allow the page's origin.
+
+Limits: when a teammate takes over while a person is dragging, the
+mouse button stays down on the computer until the next click (the relay
+drops the release with the rest of that person's input; web has the same
+gap).
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |
@@ -418,7 +493,9 @@ command from a chat with no screen yet runs on Chrome's display.
 
 ### What is left
 
-1. **The view's second pass:** live QA with two people, a view on mobile.
+1. **The view's second pass:** live QA with two people; the phone's view
+   run on real phones; each agent's own state on mobile; opening a
+   computer from a notification.
 2. **A restore a person starts:** on hold; Jacob does not want backups in
    the UI.
 3. **Later:** usage limits, a person's own machine through the Cua driver, a residential

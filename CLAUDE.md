@@ -397,7 +397,11 @@ switch between the browser's screen and each chat's
 (`apps/web/src/components/computer/`). The screen is VNC relayed by the
 realtime server (`packages/lor/src/computer/rfb.ts`,
 `apps/realtime/src/services/computer-view.ts`), so the computer's
-password, which is also a root shell, never reaches a browser.
+password, which is also a root shell, never reaches a browser. Mobile
+has the same view (2026-12-06, built, not yet run on a phone): the
+picture in a chat's details opens it, noVNC runs in a page inside the app
+fed from the app's socket, and touches and the phone's keyboard are sent
+as mouse and keys (`apps/mobile/src/components/computer/`).
 
 ### Conventions
 

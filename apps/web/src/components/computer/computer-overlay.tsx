@@ -89,17 +89,24 @@ export function ComputerOverlay({
   const [aspect, setAspect] = useState(DEFAULT_ASPECT)
   // Raised to open the view again (after it went to sleep, or a lost link).
   const [attempt, setAttempt] = useState(0)
+  // A dropped link is opened again once, quietly, until a screen shows.
+  const retried = useRef(false)
 
   const mine = Boolean(me && view?.controller?.userId === me)
   const mineRef = useRef(mine)
   mineRef.current = mine
+
+  // Another computer or screen gets a quiet retry of its own.
+  const showing = `${agent?.id}:${screenId}`
+  useEffect(() => {
+    if (showing) retried.current = false
+  }, [showing])
 
   // `attempt` is here to open the view again.
   useEffect(() => {
     const target = screenRef.current
     if (!socket || !target || !agent) return
     let closed = false
-    let retried = false
     // Who has control and the screens stay up through a change of screen.
     const sameAgent = shown.current?.agentId === agent.id
     if (!sameAgent) {
@@ -117,9 +124,8 @@ export function ComputerOverlay({
     }
     const onEnded = ({ reason }: { reason: ComputerViewEnd }) => {
       if (closed) return
-      // A dropped link is opened again once, quietly.
-      if (reason !== "asleep" && !retried) {
-        retried = true
+      if (reason !== "asleep" && !retried.current) {
+        retried.current = true
         setAttempt((n) => n + 1)
         return
       }
@@ -158,6 +164,7 @@ export function ComputerOverlay({
             setAspect(canvas.width / canvas.height)
           }
           if (shown.current) shown.current.live = true
+          retried.current = false
           setPhase({ at: "live" })
         })
         // The client gave up by itself (a handshake that went wrong).
@@ -379,7 +386,10 @@ export function ComputerOverlay({
               ) : (
                 <button
                   type="button"
-                  onClick={() => setAttempt((n) => n + 1)}
+                  onClick={() => {
+                    retried.current = false
+                    setAttempt((n) => n + 1)
+                  }}
                   className="flex h-9 cursor-pointer items-center rounded-full bg-white px-4 font-semibold text-[#0a0909] text-sm outline-none transition-transform duration-150 ease-out focus-visible:ring-2 focus-visible:ring-white/50 active:scale-[0.97]"
                 >
                   {asleep ? "Wake it" : "Try again"}
