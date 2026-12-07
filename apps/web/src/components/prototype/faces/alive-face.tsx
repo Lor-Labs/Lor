@@ -9,11 +9,13 @@ import {
   type KrakenTune,
   type Live,
   newLive,
+  playOwnMove,
   startAct,
 } from "@/components/prototype/faces/alive"
 
 // Dev-only: one livelier face (/prototype/alive). One driver steps every
-// face on the page and writes each one's SVG when it changes.
+// face on the page and writes each one's SVG when it changes. A click on a
+// face plays its creature's own move.
 
 type Rig = {
   el: SVGSVGElement
@@ -168,13 +170,25 @@ export const AliveFace = memo(function AliveFace({
   }, [quiet, size])
 
   return (
+    // Click to play its own move. A try-out: in the app the face sits in a button.
     <svg
       ref={ref}
       aria-hidden="true"
+      // On press, not click: the face's shapes are redrawn every frame, so
+      // the one pressed is gone by release and no click would follow.
+      onPointerDown={(event) => {
+        const rig = rigRef.current
+        if (rig && event.button === 0) {
+          playOwnMove(rig.live, performance.now() / 1000)
+        }
+      }}
       viewBox="0 0 24 24"
       width={size}
       height={size}
-      className={cn("block shrink-0 overflow-visible", className)}
+      className={cn(
+        "block shrink-0 cursor-pointer overflow-visible",
+        className
+      )}
     />
   )
 })

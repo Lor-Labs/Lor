@@ -667,6 +667,9 @@ export type Live = {
   quiet: boolean
   // No motion of its own at all (reduced motion).
   still: boolean
+  // Playing its own move because it was clicked: it performs even where it
+  // is quiet, then goes back to the act it left.
+  solo: ActId | null
   value: Record<Channel, number>
   speed: Record<Channel, number>
   eye: EyeLook
@@ -688,6 +691,7 @@ export function newLive(spec: AliveSpec, act: ActId, since: number): Live {
     since,
     quiet: false,
     still: false,
+    solo: null,
     value: {
       yaw: pose.yaw * side,
       pitch: pose.pitch,
@@ -723,8 +727,18 @@ export function newLive(spec: AliveSpec, act: ActId, since: number): Live {
 export function startAct(live: Live, act: ActId, since: number) {
   live.act = act
   live.since = since
+  live.solo = null
   live.value.yaw -= TURN * Math.round(live.value.yaw / TURN)
   live.value.roll -= 360 * Math.round(live.value.roll / 360)
+}
+
+// A click on the face: it plays its own move once, wherever it is, and
+// then returns to what it was doing. Clicks during the move are ignored.
+export function playOwnMove(live: Live, now: number) {
+  if (live.still || live.act === "special") return
+  const from = live.act
+  startAct(live, "special", now)
+  live.solo = from
 }
 
 // Stiffness and damping per channel: turns settle, squash and roll bounce.
@@ -871,17 +885,22 @@ export function advance(
   let act = actOf(creature, live.act)
   let time = now - live.since
   if (!act.loop && !act.hold && time > act.length) {
-    startAct(live, "idle", now)
-    act = ACTS.idle
-    time = 0
+    const back = live.solo ?? "idle"
+    const next = actOf(creature, back)
+    // Back in an act that holds (waiting on a person), it doesn't play
+    // its way in again: it is already there.
+    startAct(live, back, next.hold ? now - next.length : now)
+    act = next
+    time = now - live.since
   }
   if (act.loop) time %= act.length
+  // Where it holds its state's pose instead of performing.
+  const quiet = (live.quiet && live.solo === null) || live.still
 
-  let want =
-    live.quiet || live.still
-      ? quietPose(live.act)
-      : sample(scriptOf(creature, live.act), time)
-  if (act.faced || live.quiet || live.still) {
+  let want = quiet
+    ? quietPose(live.act)
+    : sample(scriptOf(creature, live.act), time)
+  if (act.faced || quiet) {
     const { side } = live.spec
     want = {
       ...want,
@@ -891,7 +910,7 @@ export function advance(
     }
   }
   const heeds =
-    live.quiet ||
+    quiet ||
     live.act === "idle" ||
     live.act === "asleep" ||
     (live.act === "needs" && time > 1)
@@ -907,10 +926,9 @@ export function advance(
     }
   }
   const calm = live.act === "idle" || live.act === "asleep"
-  const breath =
-    live.quiet || live.still
-      ? 0
-      : Math.sin((now + live.phase) * 1.6) * (calm ? 0.028 : 0.01)
+  const breath = quiet
+    ? 0
+    : Math.sin((now + live.phase) * 1.6) * (calm ? 0.028 : 0.01)
   const target: Record<Channel, number> = {
     yaw: want.yaw,
     pitch: want.pitch,
@@ -960,12 +978,7 @@ export function advance(
     approach(live.gaze[0], want.gx, frame, 0.06),
     approach(live.gaze[1], want.gy, frame, 0.06),
   ]
-  live.energy = approach(
-    live.energy,
-    live.quiet || live.still ? 0 : 1,
-    frame,
-    0.4
-  )
+  live.energy = approach(live.energy, quiet ? 0 : 1, frame, 0.4)
 }
 
 const n = (value: number) => Math.round(value * 100) / 100

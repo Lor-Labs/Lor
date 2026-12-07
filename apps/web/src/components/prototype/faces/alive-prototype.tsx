@@ -46,7 +46,7 @@ const TURN: [ActId, number][] = [
   ["step", 0.8],
   ["thinking", 3.2],
   ["computer", 4.2],
-  ["special", 3.3],
+  ["step", 0.8],
   ["writing", 5],
   ["done", 2.4],
   ["idle", 3],
@@ -343,7 +343,9 @@ export function AlivePrototype() {
             <h1 className="font-semibold text-xl">Livelier faces</h1>
             <p className="max-w-2xl text-pretty text-muted-foreground text-sm">
               A try-out, not the app's faces. Pick what the agent is doing, or
-              play a whole turn, and watch all four creatures do it.
+              play a whole turn, and watch all four creatures do it. Click any
+              face and it plays its own move, then goes back to what it was
+              doing.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
