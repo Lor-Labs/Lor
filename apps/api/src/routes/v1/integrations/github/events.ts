@@ -96,20 +96,20 @@ async function dispatchForInstallation(
 }
 
 // The agent that posted this comment as a person (comment_github), noted by
-// the worker just before it posted, when the comment is by the GitHub login
-// it posted as. Null: someone's own comment, even with the same words.
+// the worker just before it posted, when the comment is by the GitHub user it
+// posted as. Null: someone's own comment, even with the same words.
 async function agentCommentAuthor(
   repoFullName: string,
   number: number,
   body: string,
-  login: string | null | undefined
+  githubUserId: number | null | undefined
 ): Promise<string | null> {
   try {
     const redis = await getRedisClient()
     const marker = await redis.get(
       agentCommentKey({ repoFullName, number, body })
     )
-    return agentCommentEcho(marker, login)
+    return agentCommentEcho(marker, githubUserId)
   } catch {
     return null
   }
@@ -707,7 +707,7 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
         repo,
         issue.number,
         comment.body,
-        comment.user?.login
+        comment.user?.id
       )
     )
   })

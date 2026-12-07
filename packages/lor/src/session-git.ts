@@ -63,6 +63,9 @@ export type GitActor = {
   name: string
   image: string | null
   login: string
+  // A person's GitHub user id (their linked account's externalId), which
+  // stays when they rename their login.
+  githubUserId?: string
   token: string
   identity: { name: string; email: string }
   // Lor's GitHub app, not a person.
@@ -203,6 +206,7 @@ export async function resolveGitActor(
       name,
       image: person.image,
       login: token.login,
+      githubUserId: token.externalId,
       token: token.token,
       identity: commitIdentity(account),
     },
@@ -596,23 +600,29 @@ export function parseGithubRef(
 
 // A comment an agent posts as a person comes back from GitHub as that
 // person's comment (issue_comment.created). The worker notes the agent and
-// the GitHub login it posted as under this key just before posting, and the
-// webhook leaves that agent's listeners out only when the comment is by that
-// login, so an agent hearing a pull request's comments is not woken by its
-// own, and still hears someone else writing the same words.
+// the GitHub user id it posted as under this key just before posting, and
+// the webhook leaves that agent's listeners out only when the comment is by
+// that user, so an agent hearing a pull request's comments is not woken by
+// its own, and still hears someone else writing the same words. The id, not
+// the login: a login can be renamed.
 export const AGENT_COMMENT_ECHO_SECONDS = 10 * 60
 
-export function agentCommentMarker(agentId: string, login: string): string {
-  return `${agentId} ${login.toLowerCase()}`
+export function agentCommentMarker(
+  agentId: string,
+  githubUserId: string
+): string {
+  return `${agentId} ${githubUserId}`
 }
 
 // The agent whose own comment this is, or null.
 export function agentCommentEcho(
   marker: string | null,
-  login: string | null | undefined
+  githubUserId: number | string | null | undefined
 ): string | null {
   const [agentId, by] = marker?.split(" ") ?? []
-  return agentId && by && login && by === login.toLowerCase() ? agentId : null
+  return agentId && by && githubUserId != null && by === String(githubUserId)
+    ? agentId
+    : null
 }
 
 export function agentCommentKey(input: {

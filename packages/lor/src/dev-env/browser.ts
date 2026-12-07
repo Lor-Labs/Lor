@@ -932,6 +932,9 @@ export async function readBrowserPage(sessionId: string): Promise<BrowserPage> {
 const PICTURE_SCRIPT = `
 const print = (value) => console.log(JSON.stringify(value))
 const CALL_MS = 4000
+// All the looking for the visible tab together, so the layout query and the
+// screenshot still fit in the run's 20 seconds.
+const PROBE_MS = 8000
 // A CDP connection to one page target; each call gives up after CALL_MS.
 async function connect(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl)
@@ -979,17 +982,34 @@ async function connect(target) {
   return { send, close: () => ws.close() }
 }
 async function main() {
-  const targets = (await (await fetch("http://127.0.0.1:9222/json/list")).json()).filter((t) => t.type === "page")
+  const listed = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(2000) })
+  const targets = (await listed.json()).filter((t) => t.type === "page")
   // The tab people see is the one whose document is visible, the signal the
   // gateway's page agent reports too. Its address decides, not another tab's.
+  const deadline = Date.now() + PROBE_MS
+  const inTime = (promise) =>
+    new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()))
+      promise.then(
+        (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        () => {
+          clearTimeout(timer)
+          resolve(null)
+        }
+      )
+    })
   let page = null
   let conn = null
   for (const target of targets) {
-    const candidate = await connect(target).catch(() => null)
+    if (Date.now() >= deadline) break
+    const candidate = await inTime(connect(target))
     if (!candidate) continue
-    const state = await candidate
-      .send("Runtime.evaluate", { expression: "document.visibilityState", returnByValue: true })
-      .catch(() => null)
+    const state = await inTime(
+      candidate.send("Runtime.evaluate", { expression: "document.visibilityState", returnByValue: true })
+    )
     if (state && state.result && state.result.value === "visible") {
       page = target
       conn = candidate
@@ -997,11 +1017,8 @@ async function main() {
     }
     candidate.close()
   }
-  // No tab says it is visible (the window is minimized): the first web page.
-  if (!page) {
-    page = targets.find((t) => /^https?:/.test(t.url)) || null
-    if (page) conn = await connect(page)
-  }
+  // No tab said it is visible in time: no picture rather than one of a tab
+  // nobody sees.
   if (!page || !conn || !/^https?:/.test(page.url)) {
     if (conn) conn.close()
     return print({ status: "blank" })

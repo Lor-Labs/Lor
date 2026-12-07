@@ -695,7 +695,7 @@ export function sessionGitExecutors(
       const { actor } = acting
       // As a person, GitHub sends it back as their comment: noted first, so
       // this agent's own listeners are not woken by it.
-      if (turn.agentId && !actor.asLor) {
+      if (turn.agentId && actor.githubUserId) {
         await deps.redis
           .set(
             agentCommentKey({
@@ -703,7 +703,7 @@ export function sessionGitExecutors(
               number: target.number,
               body,
             }),
-            agentCommentMarker(turn.agentId, actor.login),
+            agentCommentMarker(turn.agentId, actor.githubUserId),
             { EX: AGENT_COMMENT_ECHO_SECONDS }
           )
           .catch(() => {})
