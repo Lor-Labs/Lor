@@ -18,6 +18,7 @@ import {
 import { channelAgentId } from "@repo/db/queries/agents"
 import type { AgentInboxLane } from "@repo/db/schema"
 import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
+import type { AgentWork } from "@repo/realtime-types"
 import { tool } from "ai"
 import { z } from "zod"
 import type { DbTransaction } from "./retrieval"
@@ -194,6 +195,10 @@ export type RunAgentContext = {
   ) => Promise<RunCounters & { costUsd?: number }>
   // The decisions on a paused turn's approvals, claimed for this run.
   loadDecisions?: (pausedRunId: string) => Promise<ApprovalDecision[]>
+  // What the turn is doing now, and each tool call as it finishes: the
+  // agent's face acts them out on the working line (LOR-179).
+  onWork?: (work: AgentWork) => void
+  onStep?: () => void
   sessions?: AgentSessionTools
   completeLoop?: CompleteAgentLoop
   loops?: AgentLoopExecutors

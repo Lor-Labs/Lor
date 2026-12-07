@@ -70,7 +70,10 @@ import {
   ProposalRefusedError,
   type ProposeChangeExecutor,
 } from "@repo/lor/proposals"
-import type { ServerToClientEvents } from "@repo/realtime-types/events"
+import type {
+  AgentWork,
+  ServerToClientEvents,
+} from "@repo/realtime-types/events"
 import {
   AGENT_COMPACT_JOB,
   AGENT_INBOX_FLUSH_JOB,
@@ -159,11 +162,16 @@ function showTyping(
 ) {
   let pausedUntil = 0
   let beats = 0
-  const emit = () => {
+  // What the turn is doing and how many tool calls have landed: the
+  // agent's face acts them out (LOR-179).
+  let work: AgentWork = "thinking"
+  let steps = 0
+  const emit = (beat: boolean) => {
     if (Date.now() < pausedUntil) return
     const threadRootId = place.threadRootId
     // Discord's typing lasts about 10s a call.
-    if (beats++ % 3 === 0) void showDiscordTyping(channelId, threadRootId)
+    if (beat && beats++ % 3 === 0)
+      void showDiscordTyping(channelId, threadRootId)
     deps.emitter
       .to(threadRootId ? threadRoom(threadRootId) : channelRoom(channelId))
       .emit("typing:update", {
@@ -172,16 +180,38 @@ function showTyping(
         userId: LOR_USER_ID,
         name: agent.name,
         agentId: agent.id,
+        work,
+        steps,
       })
   }
-  emit()
-  const timer = setInterval(emit, TYPING_EVERY_MS)
+  emit(true)
+  const timer = setInterval(() => emit(true), TYPING_EVERY_MS)
+  // A change is sent between beats, a burst of tool calls as one signal.
+  let soon: ReturnType<typeof setTimeout> | undefined
+  const changed = () => {
+    soon ??= setTimeout(() => {
+      soon = undefined
+      emit(false)
+    }, 200)
+  }
   return {
     // After a post the turn usually just ends; typing resumes if it goes on.
     pause: () => {
       pausedUntil = Date.now() + 2 * TYPING_EVERY_MS
     },
-    stop: () => clearInterval(timer),
+    stop: () => {
+      clearInterval(timer)
+      clearTimeout(soon)
+    },
+    work: (next: AgentWork) => {
+      if (next === work) return
+      work = next
+      changed()
+    },
+    step: () => {
+      steps += 1
+      changed()
+    },
   }
 }
 
@@ -190,15 +220,23 @@ function showTyping(
 const WORKING_EVERY_MS = 10_000
 
 function showWorking(deps: AgentDeps, channelId: string, agentId: string) {
-  const emit = (working: boolean) =>
-    deps.emitter
-      .to(channelRoom(channelId))
-      .emit("agent:working", { channelId, working, agentId })
+  const emit = (working: boolean, failed = false) =>
+    deps.emitter.to(channelRoom(channelId)).emit("agent:working", {
+      channelId,
+      working,
+      agentId,
+      ...(failed ? { failed } : {}),
+    })
   emit(true)
   const timer = setInterval(() => emit(true), WORKING_EVERY_MS)
-  return () => {
+  let ended = false
+  // `failed`: the turn gave up, so the agent's face doesn't cheer. Only the
+  // first call counts: a turn ends once.
+  return (failed = false) => {
+    if (ended) return
+    ended = true
     clearInterval(timer)
-    emit(false)
+    emit(false, failed)
   }
 }
 
@@ -1536,6 +1574,8 @@ export async function runAgentTurnJob(
     triggerMessageId: run?.triggerMessageId ?? null,
   }
   let sent = false
+  // Ends the working signal showWorking started; `true` when the turn failed.
+  let endWorking: (failed?: boolean) => void = () => {}
   // A turn about no chat has nowhere to say it.
   const notice = async (content: string) => {
     if (!channelId) return
@@ -1631,11 +1671,9 @@ export async function runAgentTurnJob(
             id: channel.agentId,
             name: channel.agentName,
           })
-        : { pause: () => {}, stop: () => {} }
+        : { pause: () => {}, stop: () => {}, work: () => {}, step: () => {} }
     // Working shows in a chat: a turn about none shows nowhere.
-    const stopWorking = channelId
-      ? showWorking(deps, channelId, channel.agentId)
-      : () => {}
+    if (channelId) endWorking = showWorking(deps, channelId, channel.agentId)
     // The memory pass reuses this context, so its tools and prompt match
     // the turn's and it reads the turn's cache.
     const turnContext = {
@@ -1665,17 +1703,21 @@ export async function runAgentTurnJob(
     const result = await respond(
       {
         ...turnContext,
-        agent: agentHooks(
-          deps,
-          execution,
-          { ...channel, workspaceId },
-          "turn",
-          () => {
-            sent = true
-            typing.pause()
-          },
-          turnPlace
-        ),
+        agent: {
+          ...agentHooks(
+            deps,
+            execution,
+            { ...channel, workspaceId },
+            "turn",
+            () => {
+              sent = true
+              typing.pause()
+            },
+            turnPlace
+          ),
+          onWork: typing.work,
+          onStep: typing.step,
+        },
       },
       {
         onDelta: () => {},
@@ -1687,10 +1729,7 @@ export async function runAgentTurnJob(
           }),
       },
       execution.handle
-    ).finally(() => {
-      typing.stop()
-      stopWorking()
-    })
+    ).finally(() => typing.stop())
     const agent = result.agent
 
     // A turn paused on approvals: the set is filed under a message that shows
@@ -1779,6 +1818,9 @@ export async function runAgentTurnJob(
     await writer.transition(stoppedByUser ? "stopped" : "complete", {
       stopReason: result.stoppedFor ?? "completed",
     })
+    // Only once the turn is settled: a failure before here still ends it as
+    // failed (the catch below).
+    endWorking()
     execution.stop()
     // A turn parked on approvals isn't the fire's end: its continuation
     // keeps the Loop and settles it.
@@ -1880,6 +1922,7 @@ export async function runAgentTurnJob(
     }
   } catch (err) {
     if (err instanceof LeaseLostError || execution.aborted()) {
+      endWorking()
       logger.warn({ runId }, "Agent turn lost its lease")
       return
     }
@@ -1891,9 +1934,11 @@ export async function runAgentTurnJob(
       err instanceof InferenceConfigError
     // A retry continues from the saved steps; only the last attempt says so.
     if (!lasting && job.attemptsMade + 1 < (job.opts.attempts ?? 1)) {
+      endWorking()
       execution.stop()
       throw err
     }
+    endWorking(true)
     // Said only to a person who asked: a Loop's or an event's turn fails
     // quietly, and its run history shows it (decision 30). So does one the
     // classifier woke for a message that named nobody.

@@ -48,6 +48,7 @@ import { useAuthorProfileSheet } from "@/hooks/use-author-profile-sheet"
 import {
   AGENT_STATE_TEXT,
   agentNeedText,
+  useChannelAgentFailed,
   useChannelAgentNeed,
   useChannelAgentState,
 } from "@/hooks/use-channel-agent"
@@ -142,6 +143,7 @@ function ChatDetails({
   const canManage = permissions.canUpdateChannel
   const agents = useAgents(workspaceSlug)
   const state = useChannelAgentState()
+  const failed = useChannelAgentFailed()
   const need = useChannelAgentNeed()
   const people = useChatPeople(workspaceSlug, channel.id)
   const peopleChanges = useChatPeopleChanges(workspaceSlug, channel.id)
@@ -448,8 +450,10 @@ function ChatDetails({
                         <AgentCreature
                           creature={agentCreature(agent)}
                           size={34}
+                          failed={here.length === 1 && failed}
                           state={here.length === 1 ? state : "asleep"}
-                          still={!(here.length === 1 && state === "working")}
+                          // Live with one agent, so a change of state plays.
+                          still={here.length !== 1}
                         />
                       }
                       first={index === 0}
