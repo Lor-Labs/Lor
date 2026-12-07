@@ -12,6 +12,7 @@ export function AgentAvatar({
   size,
   state,
   still = true,
+  perform,
   label,
   title,
   className,
@@ -21,6 +22,8 @@ export function AgentAvatar({
   size: number
   state?: CreatureState
   still?: boolean
+  // The one place that performs what the agent is doing (AgentFace).
+  perform?: boolean
   label?: string
   title?: string
   className?: string
@@ -36,6 +39,7 @@ export function AgentAvatar({
         size={Math.round(size * 1.2)}
         state={state}
         still={still}
+        perform={perform}
         label={label}
       />
     </span>

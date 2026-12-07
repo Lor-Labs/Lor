@@ -1,3 +1,4 @@
+import type { CreatureId } from "./bestiary"
 import {
   darkEyesOn,
   FACES,
@@ -6,16 +7,14 @@ import {
   faceFrame,
   tintFace,
   type V3,
-} from "@repo/utils/faces"
+} from "./faces"
 
-// Dev-only try-out of livelier agent faces (/prototype/alive): acts (a pose
-// script per thing an agent does), eye shapes, roll and squash, and soft
-// parts (strands) that swing behind the body, on the faces the app already
-// draws. Nothing here is used by the app. What would move to
-// @repo/utils/faces if this is adopted: `Pose`'s extra fields, `EyeShape`,
-// `Strand` as a FacePart, and `ACTS`.
-
-export type AliveCreature = "lor" | "ghost" | "automaton" | "kraken"
+// How an agent's face moves (LOR-179, built 2026-12-07; the web app's
+// agent-face.tsx drives it). On top of the solids in ./faces: acts (a pose
+// script per thing an agent does), eye shapes, roll and squash, soft parts
+// (strands: tentacles, an antenna, a hem) that swing behind the body, and
+// each creature's own move. No DOM here: `advance` steps a face and `draw`
+// gives its SVG, so a phone can use it too. The lab is /prototype/alive.
 
 export type EyeShape =
   | "pill"
@@ -248,7 +247,7 @@ export const ACTS: Record<SharedAct, Act> = {
 
 // Each creature's own move, thrown in now and then: the one thing only it
 // does, made from what its shape is.
-const SPECIAL: Record<AliveCreature, Act> = {
+const SPECIAL: Partial<Record<CreatureId, Act>> & { lor: Act } = {
   // The little guy tips up onto one corner and spins there.
   lor: {
     length: 2.4,
@@ -308,29 +307,35 @@ const SPECIAL: Record<AliveCreature, Act> = {
 
 type Script = { at: number; glide: boolean; pose: Pose }[]
 
-// Each act's keys as whole poses.
-function scripts<Id extends string>(acts: Record<Id, Act>) {
-  return Object.fromEntries(
-    Object.entries<Act>(acts).map(([id, act]) => {
-      let pose = REST
-      const keys = act.keys.map(({ at, glide, ...change }) => {
-        pose = { ...pose, ...change }
-        return { at, glide: Boolean(glide), pose }
-      })
-      return [id, keys]
-    })
-  ) as Record<Id, Script>
+// An act's keys as whole poses.
+function script(act: Act): Script {
+  let pose = REST
+  return act.keys.map(({ at, glide, ...change }) => {
+    pose = { ...pose, ...change }
+    return { at, glide: Boolean(glide), pose }
+  })
 }
 
-const SCRIPTS = scripts(ACTS)
-const SPECIAL_SCRIPTS = scripts(SPECIAL)
+const SCRIPTS = Object.fromEntries(
+  Object.entries(ACTS).map(([id, act]) => [id, script(act)])
+) as Record<SharedAct, Script>
+const SPECIAL_SCRIPTS = {
+  ...Object.fromEntries(
+    Object.entries(SPECIAL).map(([id, act]) => [id, script(act)])
+  ),
+  lor: script(SPECIAL.lor),
+} as Partial<Record<CreatureId, Script>> & { lor: Script }
 
-function actOf(creature: AliveCreature, id: ActId) {
-  return id === "special" ? SPECIAL[creature] : ACTS[id]
+// A creature with no move of its own (one no longer offered, a team's own
+// face) borrows the little guy's.
+function actOf(creature: CreatureId | null, id: ActId) {
+  if (id !== "special") return ACTS[id]
+  return (creature && SPECIAL[creature]) || SPECIAL.lor
 }
 
-function scriptOf(creature: AliveCreature, id: ActId) {
-  return id === "special" ? SPECIAL_SCRIPTS[creature] : SCRIPTS[id]
+function scriptOf(creature: CreatureId | null, id: ActId) {
+  if (id !== "special") return SCRIPTS[id]
+  return (creature && SPECIAL_SCRIPTS[creature]) || SPECIAL_SCRIPTS.lor
 }
 
 const CHANNELS = [
@@ -400,8 +405,9 @@ export type Strand = {
   out?: V3[]
 }
 
-export type AliveSpec = {
-  creature: AliveCreature
+export type MotionSpec = {
+  // Null for a face that isn't one of the built-in creatures'.
+  creature: CreatureId | null
   // The parts that don't bend, and the eyes.
   face: FaceSpec
   strands: Strand[]
@@ -575,12 +581,13 @@ function thrown(points: V3[]): V3[] {
   })
 }
 
-export function aliveSpec(
-  creature: AliveCreature,
+// A built-in creature in a colour, ready to move.
+export function motionSpec(
+  creature: CreatureId,
   color: string,
   tune: KrakenTune = KRAKEN_TUNE
-): AliveSpec {
-  const spec = shape(creature, color, tune)
+): MotionSpec {
+  const spec = shape(creature, tintFace(FACES[creature], color), tune)
   return {
     ...spec,
     creature,
@@ -591,14 +598,24 @@ export function aliveSpec(
   }
 }
 
+// A face that isn't a built-in creature's (a team's own): all rigid.
+export function rigidSpec(face: FaceSpec): MotionSpec {
+  return { ...shape(null, face, KRAKEN_TUNE), creature: null }
+}
+
+// Eyes are drawn larger than the still face's, so their shape reads at 16px.
+function eyeSize(face: FaceSpec): [number, number] {
+  if (face.eyes.fixed) return [2, 3.6]
+  return [Math.max(2.5, face.eyes.size[0]), Math.max(5, face.eyes.size[1])]
+}
+
 function shape(
-  creature: AliveCreature,
-  color: string,
+  creature: CreatureId | null,
+  face: FaceSpec,
   tune: KrakenTune
-): Omit<AliveSpec, "creature"> {
-  const face = tintFace(FACES[creature], color)
+): Omit<MotionSpec, "creature"> {
   const side = face.rest[0] < 0 ? -1 : 1
-  const eye: [number, number] = face.eyes.fixed ? [2, 3.6] : [2.5, 5]
+  const eye = eyeSize(face)
   if (creature === "kraken") {
     if (tune.shape !== "octopus") {
       return {
@@ -659,7 +676,7 @@ type Point = [number, number]
 
 // A face in motion: what the driver steps and draws each frame.
 export type Live = {
-  spec: AliveSpec
+  spec: MotionSpec
   act: ActId
   // When the act began, in seconds on the driver's clock.
   since: number
@@ -682,10 +699,10 @@ export type Live = {
   phase: number
 }
 
-export function newLive(spec: AliveSpec, act: ActId, since: number): Live {
+export function newLive(spec: MotionSpec, act: ActId, since: number): Live {
   const pose = quietPose(act)
   const side = spec.side
-  return {
+  const live: Live = {
     spec,
     act,
     since,
@@ -720,6 +737,10 @@ export function newLive(spec: AliveSpec, act: ActId, since: number): Live {
     blinkUntil: 0,
     phase: Math.random() * 20,
   }
+  // Its soft parts start hanging where they rest, so a face drawn once and
+  // never stepped has them.
+  swing(live, since, 0)
+  return live
 }
 
 // A new act starts from where the face is: a flip or a spin that ended
@@ -732,13 +753,28 @@ export function startAct(live: Live, act: ActId, since: number) {
   live.value.roll -= 360 * Math.round(live.value.roll / 360)
 }
 
-// A click on the face: it plays its own move once, wherever it is, and
-// then returns to what it was doing. Clicks during the move are ignored.
-export function playOwnMove(live: Live, now: number) {
-  if (live.still || live.act === "special") return
-  const from = live.act
-  startAct(live, "special", now)
+// Plays an act once, even where the face is quiet, then goes back to what
+// it was doing: a change of state (it wakes, it is done).
+export function playOnce(live: Live, act: ActId, now: number) {
+  if (live.still) return
+  const from = live.solo ?? live.act
+  startAct(live, act, now)
   live.solo = from
+}
+
+// A press on the face plays its creature's own move. Presses during the
+// move are ignored.
+export function playOwnMove(live: Live, now: number) {
+  if (live.act !== "special") playOnce(live, "special", now)
+}
+
+// Whether a face that has stopped changing can go unstepped until
+// something wakes it (a pointer, a blink, a new act): it is holding a pose,
+// with no key of its act still to come.
+export function canRest(live: Live, now: number) {
+  if (live.still || (live.quiet && live.solo === null)) return true
+  const act = actOf(live.spec.creature, live.act)
+  return Boolean(act.hold) && now - live.since > act.length
 }
 
 // Stiffness and damping per channel: turns settle, squash and roll bounce.
@@ -1055,14 +1091,15 @@ function eyePath(
 
 const OUTLINE = 'fill="#8b849b" stroke="#8b849b" stroke-width="0.8"'
 
-// The face as the inside of a 24-box SVG.
-export function draw(live: Live): string {
-  const inner = paint(live)
+// The face as the inside of a 24-box SVG. `alert` is the class of the dot
+// a face waiting on a person carries (the app's amber, pulsing).
+export function draw(live: Live, alert?: string): string {
+  const inner = paint(live, alert)
   const fade = Math.max(0, Math.min(0.9, live.value.fade))
   return fade > 0.01 ? `<g opacity="${n(1 - fade)}">${inner}</g>` : inner
 }
 
-function paint(live: Live): string {
+function paint(live: Live, alert?: string): string {
   const { spec, value, eye } = live
   const frame = faceFrame(spec.face, {
     yaw: value.yaw,
@@ -1151,9 +1188,9 @@ function paint(live: Live): string {
     soft(false, false) +
     // The eyes go on last: a tentacle joins the head just under them.
     `<g transform="${moved}" fill="${frame.eyeFill}">${eyes}</g>` +
-    // Waiting on a person: the app's amber dot stays.
-    (live.act === "needs"
-      ? '<circle cx="19.6" cy="19.6" r="3.2" stroke-width="1.4" class="fill-warning stroke-background"/>'
+    // Waiting on a person: the amber dot stays through its own move.
+    (live.act === "needs" || live.solo === "needs"
+      ? `<circle cx="19.6" cy="19.6" r="3.2" stroke-width="1.4" ${alert ? `class="${alert}"` : 'fill="#f5a524"'}/>`
       : "")
   )
 }

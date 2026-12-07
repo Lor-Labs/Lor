@@ -1,19 +1,48 @@
 import { cn } from "@repo/ui/lib/utils"
-import type { CreatureState } from "@repo/utils/bestiary"
-import { type ReactNode, useEffect, useState } from "react"
-import { AgentFace } from "@/components/agent/agent-face"
 import {
   type ActId,
-  type AliveCreature,
   KRAKEN_TUNE,
   type KrakenTune,
+  motionSpec,
   OCTOPUS,
-} from "@/components/prototype/faces/alive"
-import { AliveFace } from "@/components/prototype/faces/alive-face"
+} from "@repo/utils/face-motion"
+import { FACES, faceSvg, tintFace } from "@repo/utils/faces"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
+import { ActedFace } from "@/components/agent/agent-face"
 
-// Dev-only: the livelier faces to try before they are built. All four
-// creatures play the same acts; one place performs while the others hold
-// still; the kraken's tentacles bend. The app's own faces are untouched.
+// Dev-only: the lab for how the agents' faces move (the app draws them
+// with the same engine, @repo/utils/face-motion). Every act on all four
+// offered creatures, one place performing while the others hold still, and
+// the kraken's knobs.
+
+type AliveCreature = "lor" | "ghost" | "automaton" | "kraken"
+
+// A face playing an act picked here, not by an agent's state.
+function AliveFace({
+  creature,
+  color,
+  act,
+  since,
+  size,
+  quiet = false,
+  tune,
+}: {
+  creature: AliveCreature
+  color: string
+  act: ActId
+  since: number
+  size: number
+  quiet?: boolean
+  tune?: KrakenTune
+}) {
+  const spec = useMemo(
+    () => motionSpec(creature, color, tune),
+    [creature, color, tune]
+  )
+  return (
+    <ActedFace spec={spec} act={act} since={since} size={size} quiet={quiet} />
+  )
+}
 
 const CAST: { id: AliveCreature; label: string; color: string }[] = [
   { id: "lor", label: "Little guy", color: "#8e5bff" },
@@ -68,22 +97,10 @@ const SAYS: Record<ActId, string> = {
   failed: "Stopped: the build failed",
 }
 
-// The app's face for the same moment, for the side by side.
-const STATE: Record<ActId, CreatureState> = {
-  idle: "idle",
-  asleep: "asleep",
-  wakes: "working",
-  thinking: "working",
-  reading: "working",
-  writing: "working",
-  computer: "working",
-  step: "working",
-  special: "working",
-  needs: "needs_you",
-  done: "idle",
-  failed: "idle",
-}
-
+// The kraken before it was redrawn: the solids phones and Discord still use.
+const KRAKEN_BEFORE = `data:image/svg+xml;utf8,${encodeURIComponent(
+  faceSvg(tintFace(FACES.kraken, "#ff6a14"), { size: 144 })
+)}`
 type Show = { act: ActId; since: number }
 type Place = "line" | "sidebar" | "header" | "panel" | "all"
 
@@ -342,10 +359,9 @@ export function AlivePrototype() {
           <div className="space-y-1">
             <h1 className="font-semibold text-xl">Livelier faces</h1>
             <p className="max-w-2xl text-pretty text-muted-foreground text-sm">
-              A try-out, not the app's faces. Pick what the agent is doing, or
-              play a whole turn, and watch all four creatures do it. Click any
-              face and it plays its own move, then goes back to what it was
-              doing.
+              The lab for the app's faces. Pick what the agent is doing, or play
+              a whole turn, and watch all four creatures do it. Click any face
+              and it plays its own move, then goes back to what it was doing.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -421,16 +437,12 @@ export function AlivePrototype() {
 
         <Section
           title="The kraken: a ball on legs to an octopus"
-          note="Left is the app's kraken: a round head on eight straight legs. Right is redrawn as an octopus: a taller head that widens into a skirt, white eyes set low, and seven arms that spread out and follow the head late. Move the pointer over them, or press Step lands, Done and Failed."
+          note="Left is the kraken before: a round head on eight straight legs, which phones and Discord still draw. Right is redrawn as an octopus: a taller head that widens into a skirt, white eyes set low, and seven arms that spread out and follow the head late. Move the pointer over them, or press Step lands, Done and Failed."
         >
           <div className="flex flex-wrap items-center gap-12 rounded-xl border p-8">
             <div className="flex flex-col items-center gap-4">
-              <AgentFace
-                creature="kraken#ff6a14"
-                state={STATE[show.act]}
-                size={144}
-              />
-              <span className="text-muted-foreground text-xs">Today</span>
+              <img alt="" src={KRAKEN_BEFORE} className="size-36" />
+              <span className="text-muted-foreground text-xs">Before</span>
             </div>
             {kraken && (
               <div className="flex flex-col items-center gap-4">

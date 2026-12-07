@@ -69,6 +69,7 @@ export function TypingIndicator({
               <AgentCreature
                 creature={agent.creature}
                 state="working"
+                perform
                 size={24}
                 className="-my-1"
               />
@@ -144,6 +145,7 @@ export function DocumentTypingIndicator({
                     size={28}
                     state="working"
                     still={false}
+                    perform
                   />
                 ) : (
                   <UserAvatar

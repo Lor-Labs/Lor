@@ -1188,10 +1188,22 @@ Discord, a session the agent starts on a person's real plan). Then:
    The faces are data in `packages/utils/src/faces.ts`: `FACES` holds the
    ten creatures as solids, `faceFrame` turns one to a pose and flattens it
    into shapes, and `faceSvg` makes a still.
-   `apps/web/src/components/agent/agent-face.tsx` draws the frame and
-   drives the pose (pointer, glances, blinks, looking about while working,
-   bowed asleep); `apps/mobile/src/components/agent-creature.tsx` draws the
-   same with no pointer to follow (glances, looking about, a bob, blinks,
+   On the web the faces move by `packages/utils/src/face-motion.ts`
+   (2026-12-07, design in Paper "Agent avatars: more alive", lab at
+   `/prototype/alive`): an act per thing an agent does (a pose script the
+   springs play), eye shapes, roll and squash, soft parts that swing (the
+   kraken is redrawn as an octopus with seven arms; the ghost's hem,
+   Clanker's antenna), and one move of its own per creature.
+   `apps/web/src/components/agent/agent-face.tsx` drives it: a face holds a
+   still pose that reads as its state and looks at a pointer that comes
+   close; only the working line performs (`perform`); a change of state
+   plays once (a hop when work starts, a coin flip when it ends); a press
+   on a face plays its own move. Not built: the app only knows that an
+   agent works, not at what, so the working line alternates Thinking and
+   Reading (Writing, At its computer, Step lands and Failed have no signal
+   yet); phones and the Discord still draw the earlier kraken and motion.
+   `apps/mobile/src/components/agent-creature.tsx` draws the solids
+   with no pointer to follow (glances, looking about, a bob, blinks,
    breathing, the pop and the badge pulse). Discord's avatar is the creature's
    flat still (`packages/utils/src/face-stills.ts`, decision 42), uploaded
    by `packages/lor/src/discord.ts` and again when its `stillKey` changes.
