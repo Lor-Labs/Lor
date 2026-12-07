@@ -224,13 +224,14 @@ export function CodeTargetPicker({
   if (code.status === "unavailable") {
     return <GithubSetupNote workspaceSlug={workspaceSlug} />
   }
+  if (code.status === "error") {
+    return <ReposRetryNote workspaceSlug={workspaceSlug} />
+  }
   if (code.status !== "ready" || !code.repo) {
     const note =
       code.status === "loading"
         ? "Loading repositories…"
-        : code.status === "empty"
-          ? "No GitHub repositories connected"
-          : "Couldn't load repositories"
+        : "No GitHub repositories connected"
     return <CodeNote>{note}</CodeNote>
   }
   return (
@@ -310,12 +311,17 @@ export function SavedCodeTargetPicker({
       </div>
     )
   }
+  if (!repos.data && repos.isError) {
+    return (
+      <div className="flex min-w-0 items-center gap-2 text-xs">
+        <ReposRetryNote workspaceSlug={workspaceSlug} compact />
+      </div>
+    )
+  }
   if (!repos.data) {
     return (
       <span className="text-xs">
-        <CodeNote>
-          {repos.isError ? "Couldn't load repositories" : "Loading…"}
-        </CodeNote>
+        <CodeNote>Loading…</CodeNote>
       </span>
     )
   }
@@ -377,6 +383,34 @@ function CodeNote({ children }: { children: ReactNode }) {
   )
 }
 
+// The repo list failed to load; Retry fetches it again.
+function ReposRetryNote({
+  workspaceSlug,
+  compact,
+}: {
+  workspaceSlug: string
+  compact?: boolean
+}) {
+  const queryClient = useQueryClient()
+  return (
+    <>
+      <CodeNote>Couldn't load repositories</CodeNote>
+      <Button
+        size="xs"
+        variant="outline"
+        className={compact ? "ml-auto" : undefined}
+        onClick={() =>
+          void queryClient.invalidateQueries({
+            queryKey: ["code-repos", workspaceSlug],
+          })
+        }
+      >
+        Retry
+      </Button>
+    </>
+  )
+}
+
 // GitHub isn't connected: the only reason there is no repo list (tool
 // profiles don't gate it). An admin connects from here, and GitHub's setup
 // page comes back to this page. In the New session
@@ -433,23 +467,7 @@ function GithubSetupNote({
   if (!github) return <CodeNote>Checking GitHub…</CodeNote>
   // Connected since the repo list loaded.
   if (github.connected) {
-    return (
-      <>
-        <CodeNote>Couldn't load repositories</CodeNote>
-        <Button
-          size="xs"
-          variant="outline"
-          className={compact ? "ml-auto" : undefined}
-          onClick={() =>
-            void queryClient.invalidateQueries({
-              queryKey: ["code-repos", workspaceSlug],
-            })
-          }
-        >
-          Retry
-        </Button>
-      </>
-    )
+    return <ReposRetryNote workspaceSlug={workspaceSlug} compact={compact} />
   }
   if (!github.connectUrl) {
     return (

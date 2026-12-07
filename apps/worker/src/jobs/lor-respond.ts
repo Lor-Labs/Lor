@@ -1483,10 +1483,12 @@ export function createLorRespondProcessor(
                 // A session an agent started, or an Act session (the chat's
                 // first agent, as its repo check), uses that agent's tool
                 // profile on every turn; a person's turn there must not fall
-                // back to the workspace default. Read-only only for the
-                // agent's own turns (the tool change busts the prompt cache;
-                // rare).
-                ...(session.origin === "agent" || session.origin === "trigger"
+                // back to the workspace default. An unknown sender in an Act
+                // session keeps the default (unknown never widens tools).
+                // Read-only only for the agent's own turns (the tool change
+                // busts the prompt cache; rare).
+                ...(session.origin === "agent" ||
+                (session.origin === "trigger" && (await sender()) !== "unknown")
                   ? {
                       // From before conversations: the chat's first agent.
                       toolAgentId:
