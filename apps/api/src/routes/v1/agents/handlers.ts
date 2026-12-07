@@ -413,7 +413,9 @@ export const deleteAgent: AppRouteHandler<DeleteAgentRoute> = async (c) => {
   }
   // Its channels are left with no agent, and its conversations go with it.
   // Its bot user stays, so its messages keep their author. Its listeners go
-  // too: a listener with no agent would wake the chat's first agent.
+  // too: a listener with no agent would wake the chat's first agent. Its
+  // computer's row loses its agent, and the worker's sweep then deletes the
+  // machine with the logins on it (sweepAgentComputers).
   await db.transaction(async (tx) => {
     await tx
       .delete(schema.connectorTrigger)

@@ -1,6 +1,18 @@
 import { githubItemKey } from "@repo/connectors"
-import { and, db, desc, eq, isNotNull, isNull, ne, or, schema } from "@repo/db"
+import {
+  and,
+  db,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  schema,
+  sql,
+} from "@repo/db"
 import { resolveChannelAccess } from "@repo/db/queries/channel-access"
+import type { AgentSession } from "@repo/db/schema"
 import { AGENT_GITHUB_ACCESS_LABEL } from "@repo/utils/github"
 import { tool } from "ai"
 import { z } from "zod"
@@ -277,19 +289,36 @@ export async function recordPullRequestTouch(
 
 // The sidebar's Active view lists a code session while a pull request from
 // its branch is open (LOR-204). Null: none open. True when it changed.
+// `observed` is the session row a GitHub read started from: the write is
+// skipped when a webhook or push changed the marker since, so a read from
+// before a close never undoes it. Every write bumps the version.
 export async function markOpenPullRequest(
   session: Pick<GitSession, "id">,
-  pullRequestNumber: number | null
+  pullRequestNumber: number | null,
+  observed?: Pick<
+    AgentSession,
+    "openPullRequestNumber" | "openPullRequestVersion"
+  >
 ): Promise<boolean> {
   const column = schema.agentSession.openPullRequestNumber
+  const version = schema.agentSession.openPullRequestVersion
+  // A clear removes only the number the read saw.
+  const clears =
+    observed?.openPullRequestNumber == null
+      ? isNotNull(column)
+      : eq(column, observed.openPullRequestNumber)
   const changed = await db
     .update(schema.agentSession)
-    .set({ openPullRequestNumber: pullRequestNumber })
+    .set({
+      openPullRequestNumber: pullRequestNumber,
+      openPullRequestVersion: sql`${version} + 1`,
+    })
     .where(
       and(
         eq(schema.agentSession.id, session.id),
+        observed ? eq(version, observed.openPullRequestVersion) : undefined,
         pullRequestNumber === null
-          ? isNotNull(column)
+          ? clears
           : or(isNull(column), ne(column, pullRequestNumber))
       )
     )

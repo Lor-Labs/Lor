@@ -71,6 +71,7 @@ import {
   addSessionMessageToAgentInbox,
 } from "@/services/agent-inbox"
 import { assertUserCanAccessChannel } from "@/services/channel-access"
+import { registerComputerView } from "@/services/computer-view"
 import {
   createAgentRun,
   createLorPlaceholder,
@@ -509,6 +510,8 @@ io.on("connection", (socket) => {
   scheduleExpiry()
   socket.once("disconnect", () => clearTimeout(expiryTimer))
   let activityPending = false
+  registerComputerView(socket)
+
   socket.on("workspace:activity", async (payload, ack) => {
     if (typeof ack !== "function") return
     if (activityPending) {

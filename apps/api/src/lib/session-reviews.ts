@@ -6,6 +6,8 @@ import {
   eq,
   isNull,
   LOR_USER_ID,
+  ne,
+  or,
   schema,
   sql,
 } from "@repo/db"
@@ -286,34 +288,48 @@ export async function recordSessionPullRequest(
 }
 
 // The sidebar's Active view lists a code session while a pull request from
-// its branch is open (LOR-204). Null: none open.
+// its branch is open (LOR-204). Null: none open. `observed` is the session row
+// a GitHub read started from: the write is skipped when a webhook or push
+// changed the marker since, so a read from before a close never undoes it.
 export async function setSessionOpenPullRequest(
   session: Pick<AgentSession, "id" | "workspaceId">,
-  pullRequestNumber: number | null
+  pullRequestNumber: number | null,
+  observed?: Pick<
+    AgentSession,
+    "openPullRequestNumber" | "openPullRequestVersion"
+  >
 ): Promise<void> {
-  if (await markOpenPullRequest(session, pullRequestNumber)) {
+  if (await markOpenPullRequest(session, pullRequestNumber, observed)) {
     notifyWorkspaceActivity(session.workspaceId)
   }
 }
 
 // A pull request merged or closed: every session that lists it leaves the
-// Active view, forks on the same branch included.
+// Active view, forks on the same branch included. Every session on the branch
+// has its version bumped, so GitHub reads in flight are not written.
 export async function clearClosedPullRequest(pr: {
   repoFullName: string
   headRef: string
   number: number
 }): Promise<void> {
+  const column = schema.agentSession.openPullRequestNumber
+  const version = schema.agentSession.openPullRequestVersion
+  const onBranch = and(
+    sql`lower(${schema.agentSession.repoFullName}) = ${pr.repoFullName.toLowerCase()}`,
+    eq(schema.agentSession.newBranch, pr.headRef)
+  )
   const cleared = await db
     .update(schema.agentSession)
-    .set({ openPullRequestNumber: null })
-    .where(
-      and(
-        sql`lower(${schema.agentSession.repoFullName}) = ${pr.repoFullName.toLowerCase()}`,
-        eq(schema.agentSession.newBranch, pr.headRef),
-        eq(schema.agentSession.openPullRequestNumber, pr.number)
-      )
-    )
+    .set({
+      openPullRequestNumber: null,
+      openPullRequestVersion: sql`${version} + 1`,
+    })
+    .where(and(onBranch, eq(column, pr.number)))
     .returning({ workspaceId: schema.agentSession.workspaceId })
+  await db
+    .update(schema.agentSession)
+    .set({ openPullRequestVersion: sql`${version} + 1` })
+    .where(and(onBranch, or(isNull(column), ne(column, pr.number))))
   for (const workspaceId of new Set(cleared.map((row) => row.workspaceId))) {
     notifyWorkspaceActivity(workspaceId)
   }

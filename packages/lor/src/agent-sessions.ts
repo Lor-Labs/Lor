@@ -33,6 +33,8 @@ type OffWireSessionColumns =
   | "conversationId"
   // A chat's preview card reads it from GET /sessions/:id/preview.
   | "previewPicture"
+  // Stale GitHub read guard (session-reviews.ts) only.
+  | "openPullRequestVersion"
 const _realtimeAgentSessionMirrorsDbRow: Exact<
   Omit<SerializedDates<AgentSession>, OffWireSessionColumns>,
   RealtimeAgentSession

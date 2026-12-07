@@ -58,68 +58,24 @@ The historical sections below (parked steps, `experimental_toolApprovalSecret`
 and `LOR_TOOL_APPROVAL_SECRET`, transcript replay, `prepareStep`) describe the
 deleted engine.
 
-- **What asks:** a Lor tool whose target has an approval policy, and
-  `request_approval`. Pi's `bash`, `write` and `edit` are not policy targets:
-  the turn starter's sandbox mode decides them (manual asks every call; auto
-  asks when the rules or the classifier flag the call; bypass allows all).
-  Loop and Act runs are autonomous: a flagged call is refused, not asked.
-  Voice uses the speaker's mode; when no one in the call can approve, the
-  call is refused.
-- **Pause:** the turn stops at the gated calls. The adapter's continue state
-  (with finished sibling results) is saved as `harness_state.continuation`,
-  and one `approval` row per pending call (the set) is written in the same
-  transaction, with tool name, target, input and `inputSha256`. The run
-  settles `complete` with `awaiting_approval`; a plan moves to
-  `waiting_for_approval`.
-- **Resolve:** anyone allowed decides each row. When the whole set is
-  decided, a resume run (`resumeApprovalId`) finishes the paused turn with
-  one decision per row, then sends its own prompt if it has one.
-- **Guards at resume:** a call whose tool is gone, whose input no longer
-  matches, or whose target changed is refused. Approved rows are claimed
-  (`approval.consumed_by_run_id`), so a retried resume never runs an approved
-  call twice; a row already claimed reads as "may already have run".
-- **A new message while paused** denies the pending set (`approval.steered`,
-  so it never reads as a person's rejection) and runs next; a queued message
-  waits for the decision. **Stop** denies the set and drops the paused turn;
-  the next run is told the calls did not run.
-- **Adapter upgrades:** a continuation saved by another adapter version
-  expires its approvals; the paused turn is dropped with a note.
-- The delivered decision is checked by the patched adapter before any policy
-  (`builtinToolApproval`); no signing secret is involved.
+### The approval card (2026-12-06)
 
-### Breaking rollout
-
-Once per environment, in this order:
-
-1. Stop the API and workers.
-2. Preview, then run
-   [`migrate-tool-access.ts`](../packages/db/src/scripts/migrate-tool-access.ts):
-   `pnpm --filter @repo/db exec tsx src/scripts/migrate-tool-access.ts --dry-run`,
-   then the same command without `--dry-run`.
-3. `pnpm db:push` (it should find nothing left to change for this work).
-4. Deploy the API, web and workers together.
-5. Recreate the approval rules you want, per tool, in Settings → Approvals.
-
-The script moves each profile's old web, artifacts and API tool grants into
-`tool_access` (kept grants follow the workspace; missing ones become off or a
-custom API tool list), rewrites pending profile proposals the same way, then
-drops `capabilities`, `grants_all`, `agent_profile_custom_tool` and the enum. It
-deletes old capability and whole-MCP approval rules, expires pending approvals
-for those keys, and moves their plans to `waiting_for_input`. One transaction,
-safe to rerun. Approval rules get no automatic conversion. Historical
-approval/run records stay intact.
-
-Old parked actions start a fresh request; old target keys cannot authorize an
-approval resume. Policy rows whose key no longer parses (for example a renamed
-catalog tool) are skipped with a warning and listed under Unavailable tools for
-removal. MCP rules for temporarily disabled names remain inert and take effect
-again if those names are re-enabled.
-
-Validation is focused review, lint, and type checking/builds. No test suites,
-evals, browser harnesses, or authenticated provider mutations are run.
-
-The original rollout and implementation history below describe the earlier
-group-based model; this section supersedes those target/group details.
+Design: Paper file "Approval cards redesign", page "Round four: one card for
+any approval". One card for any gated tool call, with nothing built per tool,
+on web (`apps/web/src/components/chat/approval-card.tsx`) and mobile
+(`apps/mobile/src/components/approval-card.tsx`): the tool's own name and
+where it comes from, every argument the model sent under its own name, then
+who decides and the buttons. `GET /channels/:id/approvals` returns `source`
+("Lor database", a connector, "Session sandbox", "Claude Code") and `input`,
+the call's `approval.payload` passed through as sent and only cut for size
+(`apps/api/src/lib/approval-input.ts`). The layout rules are shared by both
+apps (`packages/utils/src/approval-values.ts`): a short value beside its
+name, long text in a block that folds after eight lines, lists and groups
+nested, and a JSON view of the exact call. Claude Code plans and questions
+keep their own cards, and Lor's own `request_approval` shows its line (no
+call). A decided card folds to one line that opens to the same details.
+Policy rows no longer file toolLabel's "Working (x)" catch-all as their
+description (`Use x` instead).
 
 ## Historical starting state (verified 2026-08-31)
 
@@ -565,3 +521,9 @@ Manual QA checklist (live, after db:push):
   `approvalResume` replay and `propose_code_change` (with its
   `authorizePublish` seam) are deleted. Sandbox asks come from the sandbox
   mode and classifier, not from policies.
+- 2026-12-06 — Approval card redesign (Jacob: the SQL write card didn't show
+  the SQL, and he wanted no SQL- or tool-specific handling). The card shows
+  any gated call's arguments as sent (see "The approval card" above); no
+  schema change, no `db:push`. Old rows render with the new card. Keyboard
+  shortcuts from the mock (⌘↵, esc) were left out: a global shortcut could
+  approve or reject by accident while typing.

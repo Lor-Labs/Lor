@@ -26,6 +26,7 @@ import Animated from "react-native-reanimated"
 import { AgentCreature } from "@/components/agent-creature"
 import { AgentFollowUps } from "@/components/agent-follow-ups"
 import { ChatAvatar } from "@/components/chat-avatar"
+import { ComputerTile } from "@/components/computer/computer-tile"
 import { useMutePrompt } from "@/components/mute-sheet"
 import { PickManySheet } from "@/components/pick-many-sheet"
 import { Avatar } from "@/components/ui/avatar"
@@ -54,6 +55,7 @@ import { useChannelDetail } from "@/hooks/use-channel-detail"
 import { useChannelDiscord } from "@/hooks/use-channel-discord"
 import { mutedUntilLabel, useChannelMutes } from "@/hooks/use-channel-mutes"
 import { useChannelPermissions } from "@/hooks/use-channel-permissions"
+import { useChatComputers } from "@/hooks/use-chat-computers"
 import {
   chatsKey,
   useChatArchive,
@@ -66,6 +68,15 @@ import type { ChannelDetail } from "@/lib/api-types"
 import { authClient } from "@/lib/auth-client"
 import { LIST_REFLOW, ROW_ENTER, ROW_EXIT } from "@/lib/motion"
 import { openExternalUrl } from "@/lib/open-url"
+
+// What an agent's row says of its computer (LOR-175). In a chat with several
+// agents the app knows what the chat's agents do together, not each one, so
+// the row says what is known of each: its computer.
+const COMPUTER_STATE_TEXT = {
+  awake: "Computer awake",
+  asleep: "Computer asleep",
+  waking: "Computer starting",
+} as const
 
 // A chat's details (reference/agents-and-chats.md, decisions 31, 35 and 52):
 // its name, the agents in it and the people in it, what it holds, and
@@ -140,6 +151,11 @@ function ChatDetails({
   const { openAuthorProfile, profileSheet } =
     useAuthorProfileSheet(workspaceSlug)
   const [adding, setAdding] = useState<"agents" | "people" | null>(null)
+  // Which agents here have a computer of their own. Asking wakes none.
+  const { data: computers = [] } = useChatComputers(
+    channel.id,
+    channel.type === "text"
+  )
 
   const here = channel.agentIds.flatMap(
     (id) => agents.find((agent) => agent.id === id) ?? []
@@ -391,62 +407,92 @@ function ChatDetails({
           <Section
             title={here.length > 0 ? `Agents · ${here.length}` : "Agents"}
           >
-            {here.map((agent, index) => (
-              <Animated.View
-                entering={ROW_ENTER}
-                exiting={ROW_EXIT}
-                key={agent.id}
-                layout={LIST_REFLOW}
-              >
-                <SwipeRow
-                  action={
-                    canChangeAgents
-                      ? {
-                          label: "Take out",
-                          icon: UserRemove01Icon,
-                          color: danger,
-                          onPress: () => removeAgent(agent.id, agent.name),
-                        }
-                      : undefined
-                  }
+            {here.map((agent, index) => {
+              const computer = computers.find(
+                (item) => item.agentId === agent.id
+              )
+              // What the one agent of a chat is doing, when it is doing it.
+              const doing =
+                here.length === 1 && state !== "asleep"
+                  ? need
+                    ? agentNeedText(need)
+                    : AGENT_STATE_TEXT[state].replace(/^is /, "")
+                  : null
+              return (
+                <Animated.View
+                  entering={ROW_ENTER}
+                  exiting={ROW_EXIT}
+                  key={agent.id}
+                  layout={LIST_REFLOW}
                 >
-                  <ListRow
-                    detail={agent.role ?? "Agent"}
-                    face={
-                      <AgentCreature
-                        creature={agentCreature(agent)}
-                        size={34}
-                        state={here.length === 1 ? state : "asleep"}
-                        still={!(here.length === 1 && state === "working")}
-                      />
-                    }
-                    first={index === 0}
-                    hint="Opens its page"
-                    onLongPress={
+                  <SwipeRow
+                    action={
                       canChangeAgents
-                        ? () => removeAgent(agent.id, agent.name)
+                        ? {
+                            label: "Take out",
+                            icon: UserRemove01Icon,
+                            color: danger,
+                            onPress: () => removeAgent(agent.id, agent.name),
+                          }
                         : undefined
                     }
-                    onPress={() =>
-                      router.push({
-                        pathname: "/agent/[agentId]",
-                        params: { agentId: agent.id, from: channel.id },
-                      } as never)
-                    }
-                    title={agent.name}
-                    trailing={
-                      here.length === 1 && state !== "asleep" ? (
-                        <Text className="text-xs text-accent">
-                          {need
-                            ? agentNeedText(need)
-                            : AGENT_STATE_TEXT[state].replace(/^is /, "")}
-                        </Text>
-                      ) : undefined
-                    }
-                  />
-                </SwipeRow>
-              </Animated.View>
-            ))}
+                  >
+                    <ListRow
+                      detail={
+                        computer
+                          ? (doing ?? COMPUTER_STATE_TEXT[computer.state])
+                          : (agent.role ?? "Agent")
+                      }
+                      detailAccent={Boolean(computer && doing)}
+                      face={
+                        <AgentCreature
+                          creature={agentCreature(agent)}
+                          size={34}
+                          state={here.length === 1 ? state : "asleep"}
+                          still={!(here.length === 1 && state === "working")}
+                        />
+                      }
+                      first={index === 0}
+                      hint="Opens its page"
+                      onLongPress={
+                        canChangeAgents
+                          ? () => removeAgent(agent.id, agent.name)
+                          : undefined
+                      }
+                      onPress={() =>
+                        router.push({
+                          pathname: "/agent/[agentId]",
+                          params: { agentId: agent.id, from: channel.id },
+                        } as never)
+                      }
+                      title={agent.name}
+                      trailing={
+                        // An agent with a computer shows it here, and what it
+                        // is doing under its name instead.
+                        computer ? (
+                          <ComputerTile
+                            agentName={agent.name}
+                            channelId={channel.id}
+                            computer={computer}
+                            onOpen={() =>
+                              router.push({
+                                pathname: "/channel/[channelId]/computer",
+                                params: {
+                                  channelId: channel.id,
+                                  agentId: agent.id,
+                                },
+                              } as never)
+                            }
+                          />
+                        ) : doing ? (
+                          <Text className="text-xs text-accent">{doing}</Text>
+                        ) : undefined
+                      }
+                    />
+                  </SwipeRow>
+                </Animated.View>
+              )
+            })}
             {canChangeAgents && here.length < MAX_CHANNEL_AGENTS ? (
               <AddRow
                 first={here.length === 0}
@@ -737,6 +783,7 @@ function ListRow({
   face,
   title,
   detail,
+  detailAccent = false,
   trailing,
   first,
   hint,
@@ -746,6 +793,8 @@ function ListRow({
   face: ReactNode
   title: string
   detail?: string | null
+  // The detail says what is happening now, not what the row is.
+  detailAccent?: boolean
   trailing?: ReactNode
   first: boolean
   hint: string
@@ -781,7 +830,10 @@ function ListRow({
             {title}
           </Text>
           {detail ? (
-            <Text className="text-xs text-muted" numberOfLines={1}>
+            <Text
+              className={`text-xs ${detailAccent ? "text-accent" : "text-muted"}`}
+              numberOfLines={1}
+            >
               {detail}
             </Text>
           ) : null}

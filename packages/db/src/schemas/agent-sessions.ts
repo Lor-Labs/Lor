@@ -134,6 +134,12 @@ export const agentSession = pgTable(
     // session in the sidebar's Active view (LOR-204). Set when one opens or
     // reopens, cleared when it merges or closes.
     openPullRequestNumber: integer("open_pull_request_number"),
+    // Bumped by every webhook, push and GitHub read that writes the marker,
+    // and by a close on the branch even when nothing was stored: a GitHub
+    // read started before it is stale and is not written.
+    openPullRequestVersion: integer("open_pull_request_version")
+      .notNull()
+      .default(0),
     // "Continue in Code": the session this one continues, whose messages are
     // its starting context.
     sourceSessionId: uuid("source_session_id").references(

@@ -1,4 +1,5 @@
 import {
+  ArrowTurnBackwardIcon,
   Cancel01Icon,
   PlusSignIcon,
   SentIcon,
@@ -89,11 +90,19 @@ import {
   whenEditorMounted,
 } from "@/lib/editor-utils"
 import type { ComposerFileReference } from "@/lib/repo-file-reference"
+import { toSearchPreviewText } from "@/lib/search-preview"
 
 const CONNECTORS_STALE_MS = 5 * 60 * 1000
 const NO_MENTION_CANDIDATES: MentionCandidate[] = []
 // Matches the scroller's edge fade (globals.css .composer-scroller).
 const CARET_SCROLL_MARGIN = { top: 8, bottom: 8, left: 0, right: 0 }
+// The composer card's surface: hairline, long soft shadow, and a focus halo
+// (the ring) whose colour the card's state picks.
+const COMPOSER_CARD =
+  "rounded-2xl border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.05),0_10px_28px_-14px_rgb(0_0_0/0.22)] ring-4 ring-transparent transition-[border-color,box-shadow] duration-150 dark:inset-shadow-[0_1px_0_rgb(255_255_255/0.05)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.4),0_12px_32px_-14px_rgb(0_0_0/0.55)]"
+// The attach menu sits on the same surface as the card it opens from.
+const ATTACH_POPUP =
+  "rounded-[14px] border-foreground/10 shadow-[0_1px_2px_rgb(0_0_0/0.06),0_18px_44px_-14px_rgb(0_0_0/0.28)] before:rounded-[13px] dark:shadow-[0_1px_2px_rgb(0_0_0/0.4),0_18px_44px_-14px_rgb(0_0_0/0.7)]"
 
 interface MessageInputProps {
   // What's typed is kept under this key (with currentUserId) on this device
@@ -138,6 +147,9 @@ interface MessageInputProps {
   leadingTools?: ReactNode
   // Floats just above the composer, e.g. the "Started … · Open" note.
   notice?: ReactNode
+  // Box only: a strip along the card's top edge (New session's repo, tools
+  // and environment).
+  header?: ReactNode
   // Session document: no box; the editor is the next line of the transcript,
   // with `gutter` (the writer's avatar) beside it. The tools render into
   // `toolbarTarget`, a bar the page keeps at the bottom of the pane.
@@ -402,6 +414,7 @@ export const MessageInput = memo(function MessageInput({
   subscribers,
   leadingTools,
   notice,
+  header,
   variant = "box",
   gutter,
   toolbarTarget,
@@ -521,6 +534,9 @@ export const MessageInput = memo(function MessageInput({
     [harnessCommands]
   )
   const isInline = variant === "inline"
+  // The editor takes its own line and the tools sit under it where the tools
+  // row carries more than attach and send: New session and a session.
+  const isStacked = destination === "new" || destination === "session"
   // The reply bar keeps its last message while it eases shut.
   const [shownReply, setShownReply] = useState(replyingTo)
   if (replyingTo && replyingTo !== shownReply) setShownReply(replyingTo)
@@ -1083,10 +1099,23 @@ export const MessageInput = memo(function MessageInput({
     [editor]
   )
 
+  // The reply line quotes the start of the message, mentions as names. Lor's
+  // own mention reads as the chat's agent, as it does in the transcript.
+  const replyPreview = shownReply
+    ? toSearchPreviewText(shownReply.content, [
+        ...(shownReply.mentions ?? []),
+        ...normalizedMentionCandidates.map((candidate) => ({
+          id: candidate.id,
+          name: candidate.label,
+        })),
+        { id: LOR_USER_ID, name: lorLabel },
+      ])
+    : ""
+
   if (disabled) {
     return (
       <div className="shrink-0 px-4 pb-3">
-        <div className="flex items-center justify-center rounded-lg border border-input bg-muted/40 px-3 py-3">
+        <div className="flex items-center justify-center rounded-2xl border border-input bg-muted/40 px-3 py-3">
           <span className="text-sm text-muted-foreground">
             {disabledReason ??
               "You do not have permission to send messages in this chat"}
@@ -1106,37 +1135,32 @@ export const MessageInput = memo(function MessageInput({
         className="hidden"
         onChange={handleFileInputChange}
       />
-      <ComposerCollapse open={Boolean(replyingTo)}>
-        {shownReply && (
-          <div
-            className={cn(
-              "flex items-center gap-2 bg-muted/60 px-3 py-1.5 text-sm",
-              isInline
-                ? "mb-1 rounded-md"
-                : "rounded-t-lg border border-b-0 border-input"
-            )}
-          >
-            <span className="truncate text-muted-foreground">
-              Replying to{" "}
-              <span className="font-semibold text-foreground">
-                {shownReply.author.name}
+      {isInline && (
+        <ComposerCollapse open={Boolean(replyingTo)}>
+          {shownReply && (
+            <div className="mb-1 flex items-center gap-2 rounded-md bg-muted/60 px-3 py-1.5 text-sm">
+              <span className="truncate text-muted-foreground">
+                Replying to{" "}
+                <span className="font-semibold text-foreground">
+                  {shownReply.author.name}
+                </span>
               </span>
-            </span>
-            <button
-              type="button"
-              onClick={onCancelReply}
-              className="ml-auto shrink-0 text-muted-foreground hover:text-foreground"
-              aria-label="Cancel reply"
-            >
-              <HugeiconsIcon
-                icon={Cancel01Icon}
-                className="size-4"
-                strokeWidth={2}
-              />
-            </button>
-          </div>
-        )}
-      </ComposerCollapse>
+              <button
+                type="button"
+                onClick={onCancelReply}
+                className="ml-auto shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label="Cancel reply"
+              >
+                <HugeiconsIcon
+                  icon={Cancel01Icon}
+                  className="size-4"
+                  strokeWidth={2}
+                />
+              </button>
+            </div>
+          )}
+        </ComposerCollapse>
+      )}
       <HintPopover
         open={lorHint.show && Boolean(lorCandidate)}
         anchor={composerRef}
@@ -1149,35 +1173,72 @@ export const MessageInput = memo(function MessageInput({
         ref={composerRef}
         className={cn(
           !isInline && [
-            "border bg-background transition-colors duration-150 dark:bg-muted/40",
+            COMPOSER_CARD,
             // New session is always Lor, so its border stays plain.
             showLorState && destination !== "new"
-              ? "border-agent/50"
-              : "border-input focus-within:border-muted-foreground/40",
-            replyingTo ? "rounded-b-lg" : "rounded-lg",
+              ? "border-agent/50 focus-within:ring-agent/12"
+              : "border-input focus-within:border-foreground/20 focus-within:ring-foreground/5",
           ]
         )}
         onPaste={handlePaste}
         onMouseDown={handleBoxMouseDown}
       >
+        {!isInline && header}
+        {/* The reply line is part of the card, so it stays one object as it
+            grows. */}
+        {!isInline && (
+          <ComposerCollapse open={Boolean(replyingTo)}>
+            {shownReply && (
+              <div className="flex items-center gap-2.5 border-border/70 border-b py-2 pr-2 pl-3.5 text-[13px]">
+                <HugeiconsIcon
+                  icon={ArrowTurnBackwardIcon}
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  strokeWidth={2}
+                />
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                  <span className="sr-only">Replying to </span>
+                  <span className="font-medium text-foreground">
+                    {shownReply.author.name}
+                  </span>{" "}
+                  {replyPreview}
+                </span>
+                <button
+                  type="button"
+                  onClick={onCancelReply}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                  aria-label="Cancel reply"
+                >
+                  <HugeiconsIcon
+                    icon={Cancel01Icon}
+                    className="size-3.5"
+                    strokeWidth={2}
+                  />
+                </button>
+              </div>
+            )}
+          </ComposerCollapse>
+        )}
         <AttachmentPreview
           attachments={pendingAttachments}
           onRemove={removeAttachment}
         />
-        {/* With a destination the editor wraps onto its own line and the
-            tools (attach, destination, send) sit on the line under it. */}
+        {/* Stacked, the editor wraps onto its own line and the tools
+            (attach, destination, send) sit on the line under it. */}
         <div
           className={cn(
-            "flex items-end gap-2",
-            isInline ? "px-0 pb-2" : "px-3 py-2",
-            destination && !isInline && "flex-wrap items-center gap-y-1 pt-2.5"
+            "flex items-end",
+            isInline ? "gap-2 px-0 pb-2" : "gap-2.5 p-2",
+            isStacked && !isInline && "flex-wrap items-center gap-y-1.5"
           )}
         >
           <div
             className={cn(
               "relative min-w-0 flex-1 text-sm leading-5",
               !isInline && "[--chat-leading:21px]",
-              destination && "order-first basis-full",
+              // One row: the single line centres on the 32px buttons.
+              !isInline && !isStacked && "py-0.5",
+              isStacked && "order-first basis-full",
+              isStacked && !isInline && "px-2 pt-1.5",
               // The editable fills the tall box, so a press anywhere in it
               // places the caret.
               destination === "new" && "[&_.composer-prose]:min-h-14",
@@ -1198,10 +1259,12 @@ export const MessageInput = memo(function MessageInput({
             {showPlaceholder && placeholder && (
               <span
                 className={cn(
-                  "pointer-events-none absolute right-0 top-1 truncate text-sm leading-normal",
+                  "pointer-events-none absolute truncate text-sm leading-normal",
                   isInline
-                    ? "left-10 text-[15px] text-muted-foreground/50 leading-6"
-                    : "left-0 text-muted-foreground"
+                    ? "top-1 right-0 left-10 text-[15px] text-muted-foreground/50 leading-6"
+                    : isStacked
+                      ? "top-2.5 right-2 left-2 text-muted-foreground"
+                      : "top-1.5 right-0 left-0 text-muted-foreground"
                 )}
               >
                 {placeholder}
@@ -1247,9 +1310,14 @@ export const MessageInput = memo(function MessageInput({
                 render={
                   <Button
                     type="button"
-                    size="icon-sm"
+                    size={isInline ? "icon-sm" : "icon"}
                     variant="ghost"
-                    className="order-first size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                    className={cn(
+                      "order-first shrink-0 text-muted-foreground hover:text-foreground",
+                      isInline
+                        ? "size-7"
+                        : "size-8 rounded-full border-foreground/10 before:rounded-full data-popup-open:bg-foreground/[0.08] data-popup-open:text-foreground"
+                    )}
                     aria-label="Open attachment menu"
                   />
                 }
@@ -1266,9 +1334,11 @@ export const MessageInput = memo(function MessageInput({
               <PopoverContent
                 side="top"
                 align="start"
-                sideOffset={10}
-                className={attachPanel === "linear" ? "w-96" : "w-72"}
-                viewportClassName="p-2"
+                // Above the card, not over the draft's upper lines.
+                anchor={isInline ? undefined : composerRef}
+                sideOffset={isInline ? 10 : 8}
+                className={ATTACH_POPUP}
+                viewportClassName="p-0"
                 initialFocus={
                   attachPanel === "linear" ? linearSearchRef : undefined
                 }
@@ -1301,7 +1371,7 @@ export const MessageInput = memo(function MessageInput({
                 )}
               </PopoverContent>
             </Popover>
-            {destination && (
+            {isStacked && destination && (
               <div className="min-w-0 flex-1">
                 <DestinationBar
                   destination={destination}
@@ -1343,9 +1413,14 @@ export const MessageInput = memo(function MessageInput({
                 size="icon"
                 variant="ghost"
                 className={cn(
-                  "size-7 transition-colors",
+                  "transition-colors",
+                  isInline
+                    ? "size-7"
+                    : "size-8 rounded-full before:rounded-full",
                   isStopMode
-                    ? "text-destructive hover:text-destructive"
+                    ? isInline
+                      ? "text-destructive hover:text-destructive"
+                      : "bg-foreground/10 text-foreground hover:bg-foreground/15 hover:text-foreground"
                     : "text-muted-foreground",
                   canSend &&
                     !isStopMode &&
@@ -1365,10 +1440,14 @@ export const MessageInput = memo(function MessageInput({
                       : "Send message"
                 }
               >
-                <HugeiconsIcon
-                  icon={isStopMode ? StopIcon : SentIcon}
-                  size={16}
-                />
+                {isStopMode && !isInline ? (
+                  <span className="size-2.5 rounded-[3px] bg-current" />
+                ) : (
+                  <HugeiconsIcon
+                    icon={isStopMode ? StopIcon : SentIcon}
+                    size={16}
+                  />
+                )}
               </Button>
             </div>
           </ToolsSlot>

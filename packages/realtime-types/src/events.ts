@@ -1,4 +1,8 @@
 import { z } from "zod"
+import type {
+  ComputerClientEvents,
+  ComputerServerEvents,
+} from "./computer-view"
 import type { LoopChange } from "./loops"
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "./uploads"
 
@@ -956,7 +960,7 @@ export type TypingIndicatorEvent = {
   agentId?: string | null
 }
 
-export interface ClientToServerEvents {
+export interface ClientToServerEvents extends ComputerClientEvents {
   "workspace:activity": (
     payload: PresenceSubscribePayload,
     ack: WorkspaceActivityAck
@@ -994,7 +998,7 @@ export interface ClientToServerEvents {
   ) => void
 }
 
-export interface ServerToClientEvents {
+export interface ServerToClientEvents extends ComputerServerEvents {
   "presence:ready": (payload: {
     userId: string
     rooms: {

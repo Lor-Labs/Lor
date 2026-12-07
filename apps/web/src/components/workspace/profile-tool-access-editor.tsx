@@ -1,6 +1,7 @@
 import {
   ApiIcon,
   CloudServerIcon,
+  ComputerIcon,
   ComputerTerminal01Icon,
   File02Icon,
 } from "@hugeicons/core-free-icons"
@@ -46,7 +47,9 @@ export function ProfileServiceIcon({
     group.kind === "builtin"
       ? group.id === "sandbox"
         ? ComputerTerminal01Icon
-        : File02Icon
+        : group.id === "computer"
+          ? ComputerIcon
+          : File02Icon
       : group.kind === "customTools"
         ? ApiIcon
         : CloudServerIcon

@@ -253,7 +253,12 @@ export async function requestAnswerThread(
         at: discordThread.createdAt,
       })
       .from(discordThread)
-      .where(inArray(discordThread.threadRootId, roots))
+      .where(
+        and(
+          eq(discordThread.channelId, conversation.channelId),
+          inArray(discordThread.threadRootId, roots)
+        )
+      )
       .orderBy(desc(discordThread.createdAt))
       .limit(1),
   ])

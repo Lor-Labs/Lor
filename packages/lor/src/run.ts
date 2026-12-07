@@ -132,6 +132,9 @@ export type RunTurnRecord = {
   // Usage in Pi's turn total beyond the recorded steps and compactions:
   // cache warming.
   extraUsage: RunStepRecord | null
+  // A turn on its starter's own plan (Claude Code, Codex): added to the run's
+  // token counters for usage reporting, never charged.
+  unbilledUsage?: RunStepRecord | null
   toolCalls: number
   toolOutputBytes: number
   approvals: PendingApproval[]

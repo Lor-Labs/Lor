@@ -50,7 +50,18 @@ export default function ChannelLayout() {
       {/* A stack of its own, so a chat's thread, details, pins, sessions and
           loops push over it and swipe back to it. A Slot swapped them in
           place: no transition, and the back swipe left the chat for Home. */}
-      <Stack screenOptions={{ headerShown: false }} />
+      <Stack screenOptions={{ headerShown: false }}>
+        {/* An agent's computer comes up over the chat and is closed by its
+            own button: a swipe from the edge belongs to its screen. */}
+        <Stack.Screen
+          name="computer"
+          options={{
+            animation: "fade",
+            gestureEnabled: false,
+            contentStyle: { backgroundColor: "#0A0909" },
+          }}
+        />
+      </Stack>
     </ChannelAgentProvider>
   )
 }
