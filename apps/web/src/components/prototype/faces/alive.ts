@@ -52,6 +52,8 @@ const EYES: Record<EyeShape, EyeLook> = {
 }
 
 // Radians for yaw and pitch, degrees for roll, `lift` in the 24 box (up).
+// `flare` throws the soft parts straight out (0 to 1, a spin's pull) and
+// `fade` thins the whole face toward see-through (0 solid to 1 gone).
 export type Pose = {
   yaw: number
   pitch: number
@@ -59,6 +61,8 @@ export type Pose = {
   sx: number
   sy: number
   lift: number
+  flare: number
+  fade: number
   gx: number
   gy: number
   eye: EyeShape
@@ -71,6 +75,8 @@ const REST: Pose = {
   sx: 1,
   sy: 1,
   lift: 0,
+  flare: 0,
+  fade: 0,
   gx: 0,
   gy: 0,
   eye: "pill",
@@ -91,6 +97,7 @@ type Act = {
   faced?: boolean
 }
 
+// "special" is each creature's own move; the rest are the same for all.
 export type ActId =
   | "idle"
   | "asleep"
@@ -100,18 +107,22 @@ export type ActId =
   | "writing"
   | "computer"
   | "step"
+  | "special"
   | "needs"
   | "done"
   | "failed"
 
+type SharedAct = Exclude<ActId, "special">
+
 const TURN = Math.PI * 2
 
-export const ACTS: Record<ActId, Act> = {
+export const ACTS: Record<SharedAct, Act> = {
+  // At rest it faces a little to one side, level.
   idle: {
     loop: true,
     faced: true,
     length: 8,
-    keys: [{ at: 0, yaw: 0.5, pitch: 0.18, roll: -10, gx: 0.4, gy: -0.5 }],
+    keys: [{ at: 0, yaw: 0.3, pitch: -0.06 }],
   },
   asleep: {
     loop: true,
@@ -186,15 +197,15 @@ export const ACTS: Record<ActId, Act> = {
       { at: 3.5, yaw: 0.9 },
     ],
   },
-  // A step of work lands: one tumble.
+  // A step of work lands: one nod.
   step: {
-    length: 0.9,
+    length: 0.7,
     keys: [
-      { at: 0, yaw: 0.2, sx: 1.1, sy: 0.86, eye: "set" },
-      { at: 0.12, sx: 0.94, sy: 1.08, lift: 2.6 },
-      { at: 0.5, roll: 360, glide: true, lift: 2.6 },
-      { at: 0.56, lift: 0, sx: 1.12, sy: 0.86 },
-      { at: 0.72, sx: 1, sy: 1, eye: "pill" },
+      { at: 0, yaw: 0.15, pitch: -0.42, sx: 1.04, sy: 0.94, eye: "shut" },
+      { at: 0, gy: 0.5 },
+      { at: 0.17, pitch: 0.14, sx: 0.98, sy: 1.04, lift: 1.2, eye: "pill" },
+      { at: 0.17, gy: 0 },
+      { at: 0.36, pitch: 0, sx: 1, sy: 1, lift: 0 },
     ],
   },
   needs: {
@@ -235,23 +246,101 @@ export const ACTS: Record<ActId, Act> = {
   },
 }
 
-// Each act's keys as whole poses.
-const SCRIPTS = Object.fromEntries(
-  Object.entries(ACTS).map(([id, act]) => {
-    let pose = REST
-    const keys = act.keys.map(({ at, glide, ...change }) => {
-      pose = { ...pose, ...change }
-      return { at, glide: Boolean(glide), pose }
-    })
-    return [id, keys]
-  })
-) as Record<ActId, { at: number; glide: boolean; pose: Pose }[]>
+// Each creature's own move, thrown in now and then: the one thing only it
+// does, made from what its shape is.
+const SPECIAL: Record<AliveCreature, Act> = {
+  // The little guy tips up onto one corner and spins there.
+  lor: {
+    length: 2.4,
+    keys: [
+      { at: 0, yaw: 0, sx: 1.08, sy: 0.9, eye: "set" },
+      { at: 0.14, sx: 1, sy: 1, roll: 45, lift: 1.4 },
+      { at: 0.3, eye: "wide" },
+      { at: 1.3, yaw: TURN * 2, glide: true },
+      { at: 1.42, roll: 0, lift: 0, sx: 1.1, sy: 0.88, eye: "happy" },
+      { at: 1.6, sx: 1, sy: 1 },
+    ],
+  },
+  // The ghost lifts off, goes see-through and drifts, then drops back in.
+  ghost: {
+    length: 2.8,
+    keys: [
+      { at: 0, yaw: 0, eye: "wide" },
+      { at: 0.2, lift: 3, fade: 0.72, sx: 0.96, sy: 1.06, eye: "shut" },
+      { at: 0.7, yaw: -0.5, roll: -8 },
+      { at: 1.2, yaw: 0.5, roll: 8 },
+      { at: 1.7, yaw: 0, roll: 0, fade: 0, lift: 0, sx: 1.08, sy: 0.92 },
+      { at: 1.7, eye: "wide" },
+      { at: 1.9, sx: 1, sy: 1, eye: "happy" },
+    ],
+  },
+  // Clanker ticks side to side like a metronome, then pops.
+  automaton: {
+    length: 2.2,
+    keys: [
+      { at: 0, yaw: 0, roll: -16, sx: 1.04, sy: 0.96, eye: "wide" },
+      { at: 0.24, roll: 16 },
+      { at: 0.48, roll: -16 },
+      { at: 0.72, roll: 16 },
+      { at: 0.96, roll: 0, sx: 0.94, sy: 1.08, lift: 2, eye: "happy" },
+      { at: 1.16, lift: 0, sx: 1.08, sy: 0.92 },
+      { at: 1.32, sx: 1, sy: 1 },
+    ],
+  },
+  // The kraken spins like a top with its arms thrown straight out.
+  kraken: {
+    length: 2.6,
+    keys: [
+      { at: 0, yaw: 0, sx: 1.1, sy: 0.86, eye: "set" },
+      { at: 0.14, sx: 0.96, sy: 1.06, lift: 2.4, flare: 1 },
+      { at: 0.3, eye: "happy" },
+      { at: 1.5, yaw: TURN * 2, glide: true },
+      { at: 1.62, flare: 0, lift: 0, sx: 1.1, sy: 0.88 },
+      { at: 1.8, sx: 1, sy: 1 },
+    ],
+  },
+}
 
-const CHANNELS = ["yaw", "pitch", "roll", "sx", "sy", "lift"] as const
+type Script = { at: number; glide: boolean; pose: Pose }[]
+
+// Each act's keys as whole poses.
+function scripts<Id extends string>(acts: Record<Id, Act>) {
+  return Object.fromEntries(
+    Object.entries<Act>(acts).map(([id, act]) => {
+      let pose = REST
+      const keys = act.keys.map(({ at, glide, ...change }) => {
+        pose = { ...pose, ...change }
+        return { at, glide: Boolean(glide), pose }
+      })
+      return [id, keys]
+    })
+  ) as Record<Id, Script>
+}
+
+const SCRIPTS = scripts(ACTS)
+const SPECIAL_SCRIPTS = scripts(SPECIAL)
+
+function actOf(creature: AliveCreature, id: ActId) {
+  return id === "special" ? SPECIAL[creature] : ACTS[id]
+}
+
+function scriptOf(creature: AliveCreature, id: ActId) {
+  return id === "special" ? SPECIAL_SCRIPTS[creature] : SCRIPTS[id]
+}
+
+const CHANNELS = [
+  "yaw",
+  "pitch",
+  "roll",
+  "sx",
+  "sy",
+  "lift",
+  "flare",
+  "fade",
+] as const
 type Channel = (typeof CHANNELS)[number]
 
-function sample(id: ActId, time: number): Pose {
-  const keys = SCRIPTS[id]
+function sample(keys: Script, time: number): Pose {
   let index = 0
   while (index + 1 < keys.length && (keys[index + 1]?.at ?? 0) <= time) {
     index += 1
@@ -271,18 +360,21 @@ function sample(id: ActId, time: number): Pose {
 // What a face holds, still, where it isn't the one performing: a pose that
 // reads as its state at a glance.
 const BUSY: Pose = { ...REST, yaw: 0.3, pitch: -0.14, eye: "dot", gy: 0.3 }
-const QUIET: Record<ActId, Pose> = {
-  idle: sample("idle", 0),
-  asleep: sample("asleep", 0),
+const QUIET: Partial<Record<ActId, Pose>> = {
   wakes: BUSY,
   thinking: BUSY,
   reading: BUSY,
   writing: BUSY,
   computer: BUSY,
   step: BUSY,
+  special: BUSY,
   needs: { ...REST, yaw: 0.3, roll: 12, eye: "wide" },
-  done: sample("idle", 0),
   failed: { ...REST, yaw: 0.1, pitch: -0.25, eye: "half", gy: 0.6 },
+}
+
+// Resting, asleep or just done, it holds that act's first pose.
+function quietPose(act: ActId): Pose {
+  return QUIET[act] ?? sample(SCRIPTS[act === "asleep" ? "asleep" : "idle"], 0)
 }
 
 // A soft part: a chain of bend points from where it joins the body to its
@@ -299,9 +391,12 @@ export type Strand = {
   // How far it curls on its own while the face performs, in radians.
   wave: number
   color?: string
+  // Where its points go when a spin throws it straight out (`flare`).
+  out?: V3[]
 }
 
 export type AliveSpec = {
+  creature: AliveCreature
   // The parts that don't bend, and the eyes.
   face: FaceSpec
   strands: Strand[]
@@ -448,11 +543,54 @@ function tentacles(tune: KrakenTune): Strand[] {
   })
 }
 
+// A strand pulled straight: out from the middle of the body, level, as
+// long as it is. One that joins on the middle (an antenna) stays as it is.
+function thrown(points: V3[]): V3[] {
+  const root = points[0]
+  if (!root) return points
+  const dx = root[0] - 12
+  const dz = root[2]
+  const away = Math.hypot(dx, dz)
+  if (away < 0.5) return points
+  let length = 0
+  return points.map((point, index): V3 => {
+    const before = points[index - 1]
+    if (before) {
+      length += Math.hypot(
+        point[0] - before[0],
+        point[1] - before[1],
+        point[2] - before[2]
+      )
+    }
+    return [
+      root[0] + (dx / away) * length,
+      root[1] + 0.14 * length,
+      root[2] + (dz / away) * length,
+    ]
+  })
+}
+
 export function aliveSpec(
   creature: AliveCreature,
   color: string,
   tune: KrakenTune = KRAKEN_TUNE
 ): AliveSpec {
+  const spec = shape(creature, color, tune)
+  return {
+    ...spec,
+    creature,
+    strands: spec.strands.map((strand) => ({
+      ...strand,
+      out: thrown(strand.points),
+    })),
+  }
+}
+
+function shape(
+  creature: AliveCreature,
+  color: string,
+  tune: KrakenTune
+): Omit<AliveSpec, "creature"> {
   const face = tintFace(FACES[creature], color)
   const side = face.rest[0] < 0 ? -1 : 1
   const eye: [number, number] = face.eyes.fixed ? [2, 3.6] : [2.5, 5]
@@ -537,7 +675,7 @@ export type Live = {
 }
 
 export function newLive(spec: AliveSpec, act: ActId, since: number): Live {
-  const pose = QUIET[act]
+  const pose = quietPose(act)
   const side = spec.side
   return {
     spec,
@@ -552,8 +690,19 @@ export function newLive(spec: AliveSpec, act: ActId, since: number): Live {
       sx: 1,
       sy: 1,
       lift: 0,
+      flare: 0,
+      fade: 0,
     },
-    speed: { yaw: 0, pitch: 0, roll: 0, sx: 0, sy: 0, lift: 0 },
+    speed: {
+      yaw: 0,
+      pitch: 0,
+      roll: 0,
+      sx: 0,
+      sy: 0,
+      lift: 0,
+      flare: 0,
+      fade: 0,
+    },
     eye: { ...EYES[pose.eye] },
     gaze: [pose.gx * side, pose.gy],
     strands: [],
@@ -564,8 +713,8 @@ export function newLive(spec: AliveSpec, act: ActId, since: number): Live {
   }
 }
 
-// A new act starts from where the face is: a flip or a tumble that ended a
-// whole turn round counts as facing front again.
+// A new act starts from where the face is: a flip or a spin that ended
+// whole turns round counts as facing front again.
 export function startAct(live: Live, act: ActId, since: number) {
   live.act = act
   live.since = since
@@ -581,6 +730,8 @@ const SPRINGS: Record<Channel, [number, number]> = {
   sx: [340, 17],
   sy: [340, 17],
   lift: [320, 23],
+  flare: [150, 20],
+  fade: [70, 15],
 }
 
 function approach(value: number, target: number, dt: number, seconds: number) {
@@ -616,8 +767,14 @@ function landed(value: Record<Channel, number>, x: number, y: number): Point {
 function swing(live: Live, now: number, dt: number) {
   const { value, spec } = live
   spec.strands.forEach((strand, index) => {
-    const rest = strand.points.map((point) => {
-      const [x, y] = turned(value.yaw, value.pitch, point)
+    const flare = Math.max(0, Math.min(1, value.flare))
+    const rest = strand.points.map((point, joint) => {
+      const out = strand.out?.[joint] ?? point
+      const [x, y] = turned(value.yaw, value.pitch, [
+        point[0] + (out[0] - point[0]) * flare,
+        point[1] + (out[1] - point[1]) * flare,
+        point[2] + (out[2] - point[2]) * flare,
+      ])
       return landed(value, x, y)
     })
     let state = live.strands[index]
@@ -628,8 +785,10 @@ function swing(live: Live, now: number, dt: number) {
       }
       live.strands[index] = state
     }
-    const base = 45 + 420 * strand.stiff ** 2
-    const droop = 26 * (1 - strand.stiff)
+    // Thrown out by a spin it is pulled taut: it holds its line instead of
+    // trailing, and doesn't hang.
+    const base = (45 + 420 * strand.stiff ** 2) * (1 + 9 * flare)
+    const droop = 26 * (1 - strand.stiff) * (1 - flare)
     const limit = 0.5 + 0.9 * (1 - strand.stiff)
     const root = rest[0]
     const first = state.at[0]
@@ -650,6 +809,7 @@ function swing(live: Live, now: number, dt: number) {
       // Its own slow curl, a wave that runs from root to tip.
       const curl =
         strand.wave *
+        (1 - flare) *
         live.energy *
         Math.sin(now * 2.4 + live.phase + index * 1.7 - joint * 0.9)
       const cos = Math.cos(curl)
@@ -696,7 +856,8 @@ export function advance(
   frame: number,
   look: Point | null
 ) {
-  let act = ACTS[live.act]
+  const { creature } = live.spec
+  let act = actOf(creature, live.act)
   let time = now - live.since
   if (!act.loop && !act.hold && time > act.length) {
     startAct(live, "idle", now)
@@ -705,7 +866,10 @@ export function advance(
   }
   if (act.loop) time %= act.length
 
-  let want = live.quiet || live.still ? QUIET[live.act] : sample(live.act, time)
+  let want =
+    live.quiet || live.still
+      ? quietPose(live.act)
+      : sample(scriptOf(creature, live.act), time)
   if (act.faced || live.quiet || live.still) {
     const { side } = live.spec
     want = {
@@ -743,6 +907,8 @@ export function advance(
     sx: want.sx * (1 - breath * 0.5),
     sy: want.sy * (1 + breath),
     lift: want.lift,
+    flare: want.flare,
+    fade: want.fade,
   }
 
   // Not in the middle of a hop or a flip.
@@ -867,6 +1033,12 @@ const OUTLINE = 'fill="#8b849b" stroke="#8b849b" stroke-width="0.8"'
 
 // The face as the inside of a 24-box SVG.
 export function draw(live: Live): string {
+  const inner = paint(live)
+  const fade = Math.max(0, Math.min(0.9, live.value.fade))
+  return fade > 0.01 ? `<g opacity="${n(1 - fade)}">${inner}</g>` : inner
+}
+
+function paint(live: Live): string {
   const { spec, value, eye } = live
   const frame = faceFrame(spec.face, {
     yaw: value.yaw,
