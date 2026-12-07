@@ -381,6 +381,13 @@ someone watches and shows its latest picture otherwise
 `session-preview-card.tsx`; a picture and a link to Lor in Discord; needs
 `db:push`). People-facing text says "preview", not "browser";
 `?side=preview` opens a session on it.
+An agent is a subscriber of the sessions it starts or joins (decision 59,
+built 2026-12-07, live run owed, no `db:push`): what happens there and does
+not name it (a person's message to the coding agent, its reply, review and
+checks lines) waits unread for it (`addSessionInboxMessage`), Jev wakes it
+when it should step in, and only a turn the agent itself sent still reports
+to the chat (`reportHelperTurn`, `turnBrief`). This is how an agent follows
+a session's pull request.
 Step 3 is built; what is left is
 "What is left" in that doc's §9. The mock of the chat list is
 `/prototype/chats`; `/prototype/agents` is the earlier design.

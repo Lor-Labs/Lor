@@ -2,6 +2,7 @@ import { and, asc, db, eq, inArray, schema } from "@repo/db"
 import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
 import {
   addInboxMessage,
+  addSessionInboxMessage,
   agentsInThread,
   soloAgentFor,
 } from "@repo/lor/channel-agent"
@@ -121,7 +122,9 @@ export async function addChatMessageToAgentInbox(args: {
 // session's followers and answers in it, in a conversation of its own for
 // the session (its thread root). The coding agent stays out of such a
 // message (sessionMessageRunsLor). A message that names nobody wakes no
-// agent. Returns the agents woken, for the typing signal.
+// agent: the agents subscribed to the session read it unwoken, with the
+// coding agent's reply (decision 59). Returns the agents woken, for the
+// typing signal.
 export async function addSessionMessageToAgentInbox(args: {
   workspaceId: string
   channelId: string
@@ -135,20 +138,32 @@ export async function addSessionMessageToAgentInbox(args: {
   const repliedTo = args.message.referencedMessage?.author.id
   if (repliedTo) wanted.add(repliedTo)
   wanted.delete(args.message.author.id)
-  if (wanted.size === 0) return []
-  const agents = await db
-    .select({ id: schema.agent.id, name: schema.agent.name })
-    .from(schema.agent)
-    .where(
-      and(
-        eq(schema.agent.workspaceId, args.workspaceId),
-        inArray(schema.agent.id, [...wanted])
-      )
+  const agents =
+    wanted.size > 0
+      ? await db
+          .select({ id: schema.agent.id, name: schema.agent.name })
+          .from(schema.agent)
+          .where(
+            and(
+              eq(schema.agent.workspaceId, args.workspaceId),
+              inArray(schema.agent.id, [...wanted])
+            )
+          )
+      : []
+  if (agents.length > 0) {
+    await subscribeToThread(
+      args.threadRootId,
+      agents.map((agent) => agent.id)
     )
-  if (agents.length === 0) return []
-  await subscribeToThread(
-    args.threadRootId,
-    agents.map((agent) => agent.id)
+  }
+  await addSessionInboxMessage({
+    workspaceId: args.workspaceId,
+    channelId: args.channelId,
+    threadRootId: args.threadRootId,
+    messageId: args.message.id,
+    except: [args.message.author.id, ...agents.map((agent) => agent.id)],
+  }).catch((err: unknown) =>
+    logger.warn({ err }, "Session message for subscribed agents failed")
   )
   const woken: { id: string; name: string }[] = []
   for (const agent of agents) {

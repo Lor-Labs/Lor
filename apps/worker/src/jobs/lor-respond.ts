@@ -93,11 +93,11 @@ import type { Job, Queue } from "bullmq"
 import type { createClient } from "redis"
 import { claimAgentRun, delayJobUntil, LeaseLostError } from "@/lib/agent-run"
 import {
-  briefingAgentId,
   type HelperOutcome,
   reportHelperRun,
   reportHelperTurn,
   sessionAgentsNote,
+  turnBrief,
   wakeSessionAgents,
 } from "@/lib/agent-session-tools"
 import {
@@ -651,6 +651,8 @@ export function createLorRespondProcessor(
           let sessionPlace: {
             threadRootId: string
             briefedBy: string | null
+            // The agent that started the session wrote this turn's brief.
+            ownBrief: boolean
           } | null = null
           const reportToAgent = async (
             outcome: HelperOutcome,
@@ -664,6 +666,7 @@ export function createLorRespondProcessor(
                 replyMessageId: lorMessageId,
                 reply,
                 briefedBy: sessionPlace.briefedBy,
+                ownBrief: sessionPlace.ownBrief,
               }).catch((err) =>
                 logger.error({ err, lorMessageId }, "Session agent wake failed")
               )
@@ -677,6 +680,7 @@ export function createLorRespondProcessor(
                   outcome,
                   reply,
                   replyMessageId: lorMessageId,
+                  ownBrief: sessionPlace?.ownBrief ?? true,
                 }).catch((err) =>
                   logger.error(
                     { err, lorMessageId },
@@ -878,11 +882,14 @@ export function createLorRespondProcessor(
               : undefined
             if (!session) throw new Error("This Lor run has no session")
             if (threadRootId) {
+              const brief = await turnBrief(triggerMessageId).catch(() => null)
               sessionPlace = {
                 threadRootId,
-                briefedBy: await briefingAgentId(triggerMessageId).catch(
-                  () => null
-                ),
+                briefedBy: brief?.joined ?? null,
+                // Unknown counts as its own: a report it may not need beats
+                // one it never gets.
+                ownBrief:
+                  session.origin === "agent" && (brief?.starter ?? true),
               }
             }
             if (session.origin === "agent") {

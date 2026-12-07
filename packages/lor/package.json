@@ -64,6 +64,7 @@
     "./model-catalog": "./src/model-catalog.ts",
     "./sources": "./src/sources.ts",
     "./touches": "./src/touches.ts",
+    "./transcript": "./src/transcript.ts",
     "./uncommitted-lines": "./src/uncommitted-lines.ts",
     "./voice-entities": "./src/voice-entities.ts",
     "./plans": "./src/plans.ts",

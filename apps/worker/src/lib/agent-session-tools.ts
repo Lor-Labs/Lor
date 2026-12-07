@@ -30,6 +30,7 @@ import {
   type AgentSessionTools,
   addInboxMessage,
   addInboxNote,
+  addSessionInboxMessage,
   type SessionPicks,
 } from "@repo/lor/channel-agent"
 import {
@@ -61,8 +62,10 @@ import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
 import type { ServerToClientEvents } from "@repo/realtime-types/events"
 import {
   AGENT_INBOX_BATCH_MS,
+  AGENT_INBOX_CLASSIFY_JOB,
   AGENT_INBOX_FLUSH_JOB,
   AGENT_RUN_STOP_CHANNEL,
+  type AgentInboxClassifyJobData,
   type AgentInboxFlushJobData,
   type LorRespondJobData,
 } from "@repo/realtime-types/queues"
@@ -598,6 +601,12 @@ export function agentSessionExecutors(
               : [],
         })
       )
+      // The agent follows the session it starts, like the person who asked
+      // (decision 59): it reads what happens there as a subscriber.
+      await subscribeToThread(session.threadRootId, [args.agentId]).catch(
+        (err: unknown) =>
+          logger.warn({ err, sessionId }, "Agent session subscription failed")
+      )
       deps.emitter
         .to(channelRoom(channelId))
         .emit("session:updated", { session: toRealtimeAgentSession(session) })
@@ -881,8 +890,12 @@ const OUTCOME_TEXT: Record<HelperOutcome, string> = {
   stopped: "was stopped",
 }
 
-// A helper session's turn ended: the agent reads a short report next turn,
-// and it wakes for it.
+// A helper session's turn ended. When the agent that started the session
+// sent that turn itself, it reads a short report in the conversation it
+// asked from and wakes for it. A turn anyone else sent (a person talking to
+// the coding agent, an agent that joined) reaches it as the session's
+// subscriber instead (decision 59, wakeSessionAgents): no report, so it does
+// not repeat the reply in the chat.
 export async function reportHelperTurn(
   // Null: no flush here; the stranded-inbox sweep wakes the agent for it.
   queue: Queue<AgentInboxFlushJobData> | null,
@@ -895,8 +908,32 @@ export async function reportHelperTurn(
     reply: string
     // The session's reply message, which read_thread reads in full.
     replyMessageId: string
+    // The starting agent wrote this turn's brief (turnBrief).
+    ownBrief: boolean
   }
 ): Promise<void> {
+  if (!args.ownBrief) {
+    // Its card in Discord still follows the session.
+    const [latest] = await db
+      .select({ id: schema.agentRun.id })
+      .from(schema.agentRun)
+      .innerJoin(
+        schema.agentSession,
+        eq(schema.agentSession.threadRootId, schema.agentRun.scopeKey)
+      )
+      .where(eq(schema.agentSession.id, args.session.id))
+      .orderBy(desc(schema.agentRun.createdAt))
+      .limit(1)
+    if (latest?.id === args.runId) {
+      void updateSessionCard(args.session.id, {
+        state: args.outcome,
+        report: args.reply.trim(),
+      }).catch((err: unknown) =>
+        logger.warn({ err, sessionId: args.session.id }, "Session card failed")
+      )
+    }
+    return
+  }
   const reply = args.reply.trim()
   const cut = reply.length > REPORT_REPLY_CHARS
   const note = `Session "${args.session.title}" (session ${args.session.id}${args.session.newBranch ? `, branch ${args.session.newBranch}` : ""}) ${OUTCOME_TEXT[args.outcome]}.${reply ? `\nIts reply${cut ? ` (cut short here; read_thread with message ${args.replyMessageId} reads it in full)` : ""}:\n${clip(reply, REPORT_REPLY_CHARS)}` : ""}`
@@ -974,6 +1011,7 @@ export async function reportHelperRun(
       state: schema.agentRun.state,
       stopReason: schema.agentRun.stopReason,
       messageId: schema.agentRun.messageId,
+      triggerMessageId: schema.agentRun.triggerMessageId,
       reply: schema.message.content,
       sessionId: schema.agentSession.id,
       title: schema.agentSession.title,
@@ -1015,6 +1053,7 @@ export async function reportHelperRun(
     outcome,
     reply: run.reply ?? "",
     replyMessageId: run.messageId,
+    ownBrief: (await turnBrief(run.triggerMessageId)).starter,
   })
 }
 
@@ -1040,6 +1079,8 @@ export async function sweepUnreportedHelperRuns(): Promise<void> {
           schema.agentRun.finishedAt,
           new Date(Date.now() - UNREPORTED_AFTER_MS)
         ),
+        // Only a turn the starting agent sent is owed a report (turnBrief).
+        sql`exists (select 1 from message m where m.id = ${schema.agentRun.triggerMessageId} and m.event_type = 'agent_task' and m.event_payload->>'agentId' is null)`,
         notExists(
           db
             .select({ id: schema.agentInbox.id })
@@ -1075,25 +1116,30 @@ export async function wakeSessionAgents(
     replyMessageId: string
     reply: string
     briefedBy: string | null
+    // The starting agent wrote this turn's brief: reportHelperTurn tells it.
+    ownBrief: boolean
   }
 ): Promise<void> {
   const wanted = new Set(extractDirectMentionUserIds(args.reply))
   if (args.briefedBy) wanted.add(args.briefedBy)
-  if (wanted.size === 0) return
-  const agents = await db
-    .select({ id: schema.agent.id })
-    .from(schema.agent)
-    .where(
-      and(
-        eq(schema.agent.workspaceId, args.workspaceId),
-        inArray(schema.agent.id, [...wanted])
-      )
+  const agents =
+    wanted.size > 0
+      ? await db
+          .select({ id: schema.agent.id })
+          .from(schema.agent)
+          .where(
+            and(
+              eq(schema.agent.workspaceId, args.workspaceId),
+              inArray(schema.agent.id, [...wanted])
+            )
+          )
+      : []
+  if (agents.length > 0) {
+    await subscribeToThread(
+      args.threadRootId,
+      agents.map((agent) => agent.id)
     )
-  if (agents.length === 0) return
-  await subscribeToThread(
-    args.threadRootId,
-    agents.map((agent) => agent.id)
-  )
+  }
   // Every inbox row before any wake is queued, so one failed enqueue can't
   // keep the others from the reply; the stranded-inbox sweep flushes it.
   const conversations: string[] = []
@@ -1122,14 +1168,44 @@ export async function wakeSessionAgents(
         logger.warn({ err, conversationId }, "Session agent wake failed")
       )
   }
+  // The session's other subscribed agents read the reply unwoken (decision
+  // 59), and the inbox classifier wakes one it needs now.
+  const starter = args.ownBrief
+    ? await db
+        .select({ agentId: schema.agentConversation.agentId })
+        .from(schema.agentSession)
+        .innerJoin(
+          schema.agentConversation,
+          eq(schema.agentConversation.id, schema.agentSession.conversationId)
+        )
+        .where(eq(schema.agentSession.threadRootId, args.threadRootId))
+        .then((rows) => rows[0]?.agentId ?? null)
+    : null
+  const waits = await addSessionInboxMessage({
+    workspaceId: args.workspaceId,
+    channelId: args.channelId,
+    threadRootId: args.threadRootId,
+    messageId: args.replyMessageId,
+    except: [...agents.map((agent) => agent.id), ...(starter ? [starter] : [])],
+  })
+  if (!waits) return
+  // Best effort: without it they read the reply on their next turn there.
+  await (queue as unknown as Queue<AgentInboxClassifyJobData>)
+    .add(
+      AGENT_INBOX_CLASSIFY_JOB,
+      { channelId: args.channelId, messageId: args.replyMessageId },
+      { removeOnComplete: true, removeOnFail: 100 }
+    )
+    .catch(() => {})
 }
 
-// The agent that wrote a turn's brief, when it joined the session rather
-// than started it (its agent_task names it).
-export async function briefingAgentId(
+// Whose brief started a session's turn: the agent that started the session
+// (`starter`), an agent that joined it (`joined`), or neither: a person
+// spoke to the coding agent themselves.
+export async function turnBrief(
   triggerMessageId: string | null | undefined
-): Promise<string | null> {
-  if (!triggerMessageId) return null
+): Promise<{ starter: boolean; joined: string | null }> {
+  if (!triggerMessageId) return { starter: false, joined: null }
   const [row] = await db
     .select({ payload: schema.message.eventPayload })
     .from(schema.message)
@@ -1139,8 +1215,11 @@ export async function briefingAgentId(
         eq(schema.message.eventType, "agent_task")
       )
     )
-  const payload = row?.payload as { agentId?: string } | null | undefined
-  return payload?.agentId ?? null
+  if (!row) return { starter: false, joined: null }
+  const payload = row.payload as { agentId?: string } | null | undefined
+  return payload?.agentId
+    ? { starter: false, joined: payload.agentId }
+    : { starter: true, joined: null }
 }
 
 const NOTED_AGENTS = 20

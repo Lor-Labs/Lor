@@ -13,12 +13,16 @@ import {
   schema,
   sql,
 } from "@repo/db"
-import { wakeForWaitingMessage } from "@repo/lor/channel-agent"
+import {
+  wakeForSessionMessage,
+  wakeForWaitingMessage,
+} from "@repo/lor/channel-agent"
 import {
   decideInboxAddress,
   type InboxAddressInput,
   type SpeakerKind,
 } from "@repo/lor/inbox-address"
+import { codingAgentName, sessionAuthorName } from "@repo/lor/transcript"
 import {
   AGENT_INBOX_BATCH_MS,
   AGENT_INBOX_FLUSH_JOB,
@@ -69,6 +73,7 @@ export async function classifyInboxMessage(
       authorIsBot: schema.user.isBot,
       agentId: schema.agent.id,
       discordFromBot: schema.discordMessage.fromBot,
+      type: schema.message.type,
       chatName: schema.channel.name,
       workspaceId: schema.channel.workspaceId,
     })
@@ -86,11 +91,21 @@ export async function classifyInboxMessage(
         eq(schema.message.channelId, data.channelId)
       )
     )
-  // A thread reply already reaches the agents in its thread and no others.
-  if (!message?.workspaceId || message.threadRootId) return
+  if (!message?.workspaceId) return
   const text = message.content?.trim()
   if (!text) return
   const workspaceId = message.workspaceId
+  // A thread reply already reaches the agents in its thread and no others;
+  // one in a code session waits for the agents subscribed to it.
+  if (message.threadRootId) {
+    await classifySessionMessage(deps, {
+      workspaceId,
+      channelId: data.channelId,
+      threadRootId: message.threadRootId,
+      message: { ...message, text },
+    })
+    return
+  }
 
   const context = await loadAddressContext({
     channelId: data.channelId,
@@ -153,6 +168,170 @@ export async function classifyInboxMessage(
       error: decision.error,
     },
     "Agent inbox message classified"
+  )
+}
+
+// Something happened in a code session and waits unread for the agents
+// subscribed to it (decision 59): the coding agent's reply to a person, a
+// review or checks card. Jev says which of them should step in now; the
+// rest read it on their next turn in the session.
+async function classifySessionMessage(
+  deps: Pick<AgentDeps, "queue">,
+  data: {
+    workspaceId: string
+    channelId: string
+    threadRootId: string
+    message: {
+      id: string
+      createdAt: Date
+      authorId: string
+      authorName: string
+      authorIsBot: boolean
+      agentId: string | null
+      discordFromBot: boolean | null
+      type: string | null
+      text: string
+    }
+  }
+): Promise<void> {
+  const [session] = await db
+    .select({
+      title: schema.agentSession.title,
+      harness: schema.agentSession.harness,
+      startedBy: schema.agentConversation.agentId,
+    })
+    .from(schema.agentSession)
+    .leftJoin(
+      schema.agentConversation,
+      eq(schema.agentConversation.id, schema.agentSession.conversationId)
+    )
+    .where(eq(schema.agentSession.threadRootId, data.threadRootId))
+  if (!session) return
+  // Only the agents it still waits for: a named one was woken already.
+  const agents = await db
+    .select({
+      id: schema.agent.id,
+      name: schema.agent.name,
+      role: schema.agent.role,
+      brief: schema.agent.brief,
+    })
+    .from(schema.agentInbox)
+    .innerJoin(
+      schema.agentConversation,
+      eq(schema.agentConversation.id, schema.agentInbox.conversationId)
+    )
+    .innerJoin(
+      schema.agent,
+      eq(schema.agent.id, schema.agentConversation.agentId)
+    )
+    .where(
+      and(
+        eq(schema.agentInbox.source, "message"),
+        eq(schema.agentInbox.sourceId, data.message.id),
+        eq(schema.agentInbox.status, "pending"),
+        eq(schema.agentInbox.lane, "wait"),
+        eq(schema.agentConversation.kind, "request")
+      )
+    )
+  if (agents.length === 0) return
+  const recent = await db
+    .select({
+      content: schema.message.content,
+      authorId: schema.message.authorId,
+      authorName: sql<string>`coalesce(${schema.agent.name}, ${schema.message.overrideName}, ${schema.user.name})`,
+      authorIsBot: schema.user.isBot,
+      agentId: schema.agent.id,
+      discordFromBot: schema.discordMessage.fromBot,
+      type: schema.message.type,
+    })
+    .from(schema.message)
+    .innerJoin(schema.user, eq(schema.user.id, schema.message.authorId))
+    .leftJoin(schema.agent, eq(schema.agent.id, schema.message.authorId))
+    .leftJoin(
+      schema.discordMessage,
+      eq(schema.discordMessage.messageId, schema.message.id)
+    )
+    .where(
+      and(
+        eq(schema.message.threadRootId, data.threadRootId),
+        lt(schema.message.createdAt, data.message.createdAt),
+        sql`btrim(coalesce(${schema.message.content}, '')) <> ''`
+      )
+    )
+    .orderBy(desc(schema.message.createdAt))
+    .limit(RECENT_MESSAGES)
+  const speaker = (line: {
+    authorId: string
+    authorName: string
+    authorIsBot: boolean
+    agentId: string | null
+    discordFromBot: boolean | null
+    type: string | null
+  }) => ({
+    author: sessionAuthorName(line, line.authorName, session.harness),
+    kind: speakerKind(line),
+  })
+  const title = session.title ?? "Session"
+  const decision = await decideInboxAddress({
+    chatName: title,
+    session: { title, codingAgent: codingAgentName(session.harness) },
+    recent: recent
+      .reverse()
+      .map((line) => ({ ...speaker(line), text: line.content ?? "" })),
+    message: { ...speaker(data.message), text: data.message.text },
+    agents: agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      role: agent.role,
+      brief: agent.brief,
+      working:
+        agent.id === session.startedBy
+          ? [`this session, which it started`]
+          : [],
+    })),
+  })
+  if (decision.responded) {
+    void recordUsage(
+      {
+        workspaceId: data.workspaceId,
+        tool: "lor.inbox.classify",
+        model: decision.model,
+        inputTokens: decision.inputTokens,
+        outputTokens: decision.outputTokens,
+        costUsd: decision.costUsd,
+        wallMs: decision.wallMs,
+      },
+      { messageId: data.message.id, channelId: data.channelId }
+    )
+  }
+  const woken: string[] = []
+  for (const agentId of decision.agentIds) {
+    const conversationId = await wakeForSessionMessage({
+      agentId,
+      messageId: data.message.id,
+    })
+    if (!conversationId) continue
+    woken.push(agentId)
+    await deps.queue
+      .add(
+        AGENT_INBOX_FLUSH_JOB,
+        { conversationId },
+        { delay: AGENT_INBOX_BATCH_MS }
+      )
+      // The stranded-inbox sweep flushes it.
+      .catch((err) =>
+        logger.warn({ err, conversationId }, "Agent inbox wake flush failed")
+      )
+  }
+  logger.info(
+    {
+      messageId: data.message.id,
+      scores: decision.scores,
+      woken,
+      wallMs: decision.wallMs,
+      error: decision.error,
+    },
+    "Session message classified for its subscribed agents"
   )
 }
 
