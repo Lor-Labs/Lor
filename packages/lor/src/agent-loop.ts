@@ -30,6 +30,7 @@ import {
 import { z } from "zod"
 import { durableMessage, repairHistory } from "./agent-history"
 import { addJournalEntry } from "./agent-memory"
+import { agentWorkOf } from "./agent-work"
 import { aiRuntimeContext, aiTelemetry } from "./ai-observability"
 import { AGENT_SECTION_HEADING, type RunAgentContext } from "./channel-agent"
 import {
@@ -959,6 +960,10 @@ async function turnLoop(
       sentMessages += sentIn([checkpoint])
     }
     const long = keepsCacheAnHour(args.model, own, promptTokens)
+    // Between tool calls the turn is thinking; with calls running side by
+    // side, it is doing whichever one is still running.
+    const running = new Map<string, string>()
+    agent.onWork?.("thinking")
     const result = await generateText({
       model: withInferenceGuard(
         args.languageModel ?? lorGatewayModel(args.model),
@@ -981,7 +986,15 @@ async function turnLoop(
         long
       ),
       abortSignal,
+      onToolExecutionStart: ({ toolCall }) => {
+        running.set(toolCall.toolCallId, toolCall.toolName)
+        agent.onWork?.(agentWorkOf(toolCall.toolName))
+      },
       onToolExecutionEnd: ({ toolCall, toolOutput }) => {
+        running.delete(toolCall.toolCallId)
+        agent.onStep?.()
+        const still = [...running.values()].at(-1)
+        agent.onWork?.(still ? agentWorkOf(still) : "thinking")
         if (!savedCalls.has(toolCall.toolCallId)) return
         ranApproved.push({
           type: "tool-result",

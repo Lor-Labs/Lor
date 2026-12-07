@@ -18,6 +18,7 @@ import {
 import { channelAgentId } from "@repo/db/queries/agents"
 import type { AgentInboxLane, Embed } from "@repo/db/schema"
 import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
+import type { AgentWork } from "@repo/realtime-types"
 import { AGENT_GITHUB_ACCESS_LABEL } from "@repo/utils/github"
 import { tool } from "ai"
 import { z } from "zod"
@@ -235,6 +236,10 @@ export type RunAgentContext = {
   ) => Promise<RunCounters & { costUsd?: number }>
   // The decisions on a paused turn's approvals, claimed for this run.
   loadDecisions?: (pausedRunId: string) => Promise<ApprovalDecision[]>
+  // What the turn is doing now, and each tool call as it finishes: the
+  // agent's face acts them out on the working line (LOR-179).
+  onWork?: (work: AgentWork) => void
+  onStep?: () => void
   sessions?: AgentSessionTools
   // GitHub as a person who opted in, for the agent's sessions, and a
   // session's preview shared in the chat (LOR-201, session-git.ts).

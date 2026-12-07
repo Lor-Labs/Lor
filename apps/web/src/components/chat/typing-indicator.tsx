@@ -1,4 +1,5 @@
 import { LOR_USER_ID } from "@repo/db/constants"
+import type { AgentWork } from "@repo/realtime-types"
 import { EASE_OUT } from "@repo/ui/lib/motion"
 import { cn } from "@repo/ui/lib/utils"
 import { AnimatePresence, motion } from "motion/react"
@@ -11,6 +12,9 @@ type TypingUser = {
   userId: string
   agentId?: string | null
   name: string
+  // What an agent's turn is doing, which its face acts out here.
+  work?: AgentWork | null
+  steps?: number
 }
 
 export type TypingPerson = TypingUser & {
@@ -67,8 +71,13 @@ export function TypingIndicator({
           >
             {agentTyping && agent && (
               <AgentCreature
+                // A new agent typing starts its own step count.
+                key={agent.id}
                 creature={agent.creature}
                 state="working"
+                perform
+                work={lorTyper?.work}
+                steps={lorTyper?.steps}
                 size={24}
                 className="-my-1"
               />
@@ -144,6 +153,9 @@ export function DocumentTypingIndicator({
                     size={28}
                     state="working"
                     still={false}
+                    perform
+                    work={first.work}
+                    steps={first.steps}
                   />
                 ) : (
                   <UserAvatar

@@ -1194,13 +1194,37 @@ Discord, a session the agent starts on a person's real plan). Then:
    The faces are data in `packages/utils/src/faces.ts`: `FACES` holds the
    ten creatures as solids, `faceFrame` turns one to a pose and flattens it
    into shapes, and `faceSvg` makes a still.
-   `apps/web/src/components/agent/agent-face.tsx` draws the frame and
-   drives the pose (pointer, glances, blinks, looking about while working,
-   bowed asleep); `apps/mobile/src/components/agent-creature.tsx` draws the
-   same with no pointer to follow (glances, looking about, a bob, blinks,
-   breathing, the pop and the badge pulse). Discord's avatar is the creature's
-   flat still (`packages/utils/src/face-stills.ts`, decision 42), uploaded
-   by `packages/lor/src/discord.ts` and again when its `stillKey` changes.
+   The faces move by `packages/utils/src/face-motion.ts`
+   (2026-12-07, design in Paper "Agent avatars: more alive", lab at
+   `/prototype/alive`): an act per thing an agent does (a pose script the
+   springs play), eye shapes, roll and squash, soft parts that swing (the
+   kraken is redrawn as an octopus with seven arms; the ghost's hem,
+   Clanker's antenna), and one move of its own per creature.
+   `apps/web/src/components/agent/agent-face.tsx` drives it: a face holds a
+   still pose that reads as its state and looks at a pointer that comes
+   close; only the working line performs (`perform`); a change of state
+   plays once (a hop when work starts, a coin flip when it ends); a press
+   on a face plays its own move. What a turn is doing comes from the
+   worker (2026-12-07): the agent loop names each tool call's kind
+   (`packages/lor/src/agent-work.ts`: reading, writing, at its computer,
+   thinking between calls) and `showTyping` sends it as `work` on
+   `typing:update`, with `steps`, the tool calls finished so far. The
+   working line plays that act and nods as a step lands. A turn that gives
+   up ends `agent:working` with `failed`, and the faces of that chat sag
+   instead of flipping. Limits: only an agent's own turns say what they do
+   (the signal rides on typing, so a turn nobody addressed performs
+   nowhere), and a face outside the open chat (settings, an agent's
+   dialog) reads the sidebar's snapshot, which has no `failed`, so it
+   flips on a failed turn too.
+   `apps/mobile/src/components/agent-creature.tsx` runs the same engine
+   (2026-12-07): it draws `faceNodes` with react-native-svg at 30 frames a
+   second with no pointer to follow, a tap plays the face's own move, and
+   the one face that performs is the chat header's (a chat with one agent)
+   and the first typer's in a session. Checked by type only: it has not
+   run on a device. Discord's avatar is the creature's flat still
+   (`packages/utils/src/face-stills.ts`, decision 42; the kraken's is the
+   octopus's head and eyes on four separate legs), uploaded by
+   `packages/lor/src/discord.ts` and again when its `stillKey` changes.
    `PixelCreature` is the unused detailed set, shown only on
    `/prototype/faces` (dev only). Creatures replaced along the way, ids
    included: the golem by the skeleton, the griffin by the alien

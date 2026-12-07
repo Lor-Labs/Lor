@@ -1,51 +1,69 @@
 import type { CreatureState } from "@repo/utils/bestiary"
 import {
+  type ActId,
+  actFor,
+  advance,
+  canRest,
+  changeAct,
+  type FaceNode,
+  faceNodes,
+  type Live,
+  type MotionSpec,
+  motionSpec,
+  moveOnChange,
+  newLive,
+  nodesMarkup,
+  playOnce,
+  playOwnMove,
+  rigidSpec,
+  type WorkAct,
+} from "@repo/utils/face-motion"
+import {
   FACE_BOX,
-  type FacePose,
   type FaceRef,
   type FaceSpec,
-  faceFrame,
-  faceOf,
-  restPose,
+  faceColor,
+  faceCreature,
 } from "@repo/utils/faces"
 import { useThemeColor } from "heroui-native/hooks"
-import { memo, useEffect, useMemo, useRef, useState } from "react"
-import { AccessibilityInfo, View } from "react-native"
+import {
+  type ComponentType,
+  createElement,
+  memo,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
+import {
+  AccessibilityInfo,
+  type GestureResponderEvent,
+  View,
+} from "react-native"
 import Animated, {
   cancelAnimation,
   Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withDelay,
   withRepeat,
-  withSequence,
   withTiming,
 } from "react-native-reanimated"
-import Svg, { Circle, Ellipse, G, Polygon, Rect } from "react-native-svg"
+import Svg, { Circle, Ellipse, G, Path, Polygon } from "react-native-svg"
 
-// The eyes' own strip of the face, so a blink scales about their centre.
-const EYE_STRIP = 6
-
-// The turning driver, as on web (apps/web agent-face.tsx) without a pointer:
-// a face glances around now and then when idle and looks about while its
-// agent works. One loop for every face, on the JS thread, since a pose is
-// redrawn from the face's solids; capped at 30 frames a second and running
-// only while something turns.
+// The driver, as on web (apps/web agent-face.tsx) without a pointer: one
+// loop for every face on the JS thread, since a pose is redrawn from the
+// face's solids, capped at 30 frames a second. A face that stops changing
+// rests until something wakes it (a blink, a new act, a press), so a screen
+// of quiet faces runs no frames.
 type Rig = {
-  rest: [number, number]
-  working: boolean
-  // So faces that look about don't move in step.
-  phase: number
-  yaw: number
-  pitch: number
-  vy: number
-  vp: number
-  glance: [number, number] | null
-  glanceUntil: number
-  nextGlance: number
-  shown: { yaw: number; pitch: number }
-  show: (pose: FacePose) => void
+  live: Live
+  shown: string
+  awake: boolean
+  // Frames it has gone without changing.
+  same: number
+  show: (nodes: FaceNode[]) => void
 }
 
 const rigs = new Set<Rig>()
@@ -53,118 +71,76 @@ let raf = 0
 let last = 0
 let clock: ReturnType<typeof setInterval> | undefined
 
-const STIFFNESS = 110
-const DAMPING = 15
 const FRAME_MS = 1000 / 30
+// It rests after this many frames without a change.
+const REST_AFTER = 15
 
-function between(min: number, max: number) {
-  return min + Math.random() * (max - min)
-}
-
-function step(rig: Rig, now: number, dt: number) {
-  let target = rig.rest
-  let busy = false
-  if (rig.working) {
-    const t = now / 1000 + rig.phase
-    target = [Math.sin(t * 2.2) * 0.5, 0.08 + Math.sin(t * 1.3) * 0.08]
-    busy = true
-  } else if (rig.glance && now < rig.glanceUntil) {
-    target = rig.glance
-  } else {
-    rig.glance = null
-  }
-  rig.vy += ((target[0] - rig.yaw) * STIFFNESS - rig.vy * DAMPING) * dt
-  rig.vp += ((target[1] - rig.pitch) * STIFFNESS - rig.vp * DAMPING) * dt
-  rig.yaw += rig.vy * dt
-  rig.pitch += rig.vp * dt
-  const moving =
-    Math.abs(rig.vy) + Math.abs(rig.vp) > 0.01 ||
-    Math.abs(target[0] - rig.yaw) + Math.abs(target[1] - rig.pitch) > 0.005
-  if (
-    Math.abs(rig.shown.yaw - rig.yaw) > 0.004 ||
-    Math.abs(rig.shown.pitch - rig.pitch) > 0.004
-  ) {
-    rig.shown = { yaw: rig.yaw, pitch: rig.pitch }
-    rig.show(rig.shown)
-  }
-  return busy || moving || rig.glance !== null
-}
-
-// Timed by performance.now(), the same clock the rigs' deadlines use.
+// Timed by performance.now(), the same clock the acts are started on.
 function frame() {
-  const now = performance.now()
-  if (now - last < FRAME_MS - 2) {
+  const ms = performance.now()
+  if (ms - last * 1000 < FRAME_MS - 2) {
     raf = requestAnimationFrame(frame)
     return
   }
-  const dt = Math.min(0.05, (now - last) / 1000)
+  const now = ms / 1000
+  // A slow frame still covers its real time (in small steps inside
+  // `advance`), so an act keeps its speed on a slow phone.
+  const dt = Math.min(0.25, Math.max(0, now - last))
   last = now
   let busy = false
-  for (const rig of rigs) busy = step(rig, now, dt) || busy
+  for (const rig of rigs) {
+    if (!rig.awake) continue
+    advance(rig.live, now, dt, null)
+    const nodes = faceNodes(rig.live)
+    const key = nodesMarkup(nodes)
+    if (key !== rig.shown) {
+      rig.shown = key
+      rig.same = 0
+      rig.show(nodes)
+    } else {
+      rig.same += 1
+      if (rig.same > REST_AFTER && canRest(rig.live, now)) {
+        rig.awake = false
+        continue
+      }
+    }
+    busy = true
+  }
   raf = busy ? requestAnimationFrame(frame) : 0
 }
 
-function wake() {
+function wake(rig: Rig) {
+  rig.awake = true
+  rig.same = 0
   if (raf) return
-  last = performance.now()
+  last = performance.now() / 1000
   raf = requestAnimationFrame(frame)
 }
 
-// Glances come due on a slow clock, which wakes the frames.
+// A resting face still blinks: a slow clock wakes it when one is due.
 function onClock() {
-  const now = performance.now()
-  let due = false
+  const now = performance.now() / 1000
   for (const rig of rigs) {
-    if (rig.working || now <= rig.nextGlance) continue
-    rig.glance = [between(-0.55, 0.55), between(-0.2, 0.25)]
-    rig.glanceUntil = now + between(800, 1_800)
-    rig.nextGlance = now + between(5_000, 14_000)
-    due = true
+    if (!rig.awake && now >= rig.live.nextBlink) wake(rig)
   }
-  if (due) wake()
 }
 
 function addRig(rig: Rig) {
-  if (rigs.size === 0) clock = setInterval(onClock, 250)
+  if (rigs.size === 0) clock = setInterval(onClock, 500)
   rigs.add(rig)
-  wake()
+  wake(rig)
   return () => {
     rigs.delete(rig)
-    if (rigs.size === 0) clearInterval(clock)
+    if (rigs.size === 0) {
+      clearInterval(clock)
+      cancelAnimationFrame(raf)
+      raf = 0
+    }
   }
 }
 
-// Where the driver has the face now; null while it holds its resting pose.
-function useTurnedPose(face: FaceSpec, driven: boolean, working: boolean) {
-  const [turned, setTurned] = useState<FacePose | null>(null)
-  const [restYaw, restPitch] = face.rest
-  useEffect(() => {
-    if (!driven) return
-    const now = performance.now()
-    const remove = addRig({
-      rest: [restYaw, restPitch],
-      working,
-      phase: Math.random() * 10,
-      yaw: restYaw,
-      pitch: restPitch,
-      vy: 0,
-      vp: 0,
-      glance: null,
-      glanceUntil: 0,
-      nextGlance: now + between(3_000, 12_000),
-      shown: { yaw: restYaw, pitch: restPitch },
-      show: setTurned,
-    })
-    return () => {
-      remove()
-      setTurned(null)
-    }
-  }, [driven, working, restYaw, restPitch])
-  return driven ? turned : null
-}
-
-// Reanimated's useReducedMotion reads the setting once at startup; the turn
-// loop must stop as soon as Reduce Motion is switched on.
+// Reanimated's useReducedMotion reads the setting once at startup; a face
+// must stop as soon as Reduce Motion is switched on.
 function useLiveReducedMotion() {
   const [reduced, setReduced] = useState(useReducedMotion())
   useEffect(() => {
@@ -184,21 +160,153 @@ function useLiveReducedMotion() {
   return reduced
 }
 
-const POP_EASE = Easing.bezier(0.3, 0.7, 0.3, 1)
+// The face in its act's pose, never stepped: a list row, or reduced motion.
+function fixedNodes(spec: MotionSpec, act: ActId) {
+  const live = newLive(spec, act, 0)
+  live.quiet = true
+  live.still = true
+  return faceNodes(live)
+}
 
-// A channel agent's face, from the same 3D definition web draws
-// (@repo/utils/faces; reference/always-on-agents.md, decision 41). Unless
-// `still`, it glances around and blinks when idle, looks about and bobs
-// while its agent works, breathes bowed with its eyes shut while it sleeps,
-// lands a change of state with a squash and stretch, and pulses its
-// needs-you badge. Lists pass `still`: a row seen all day shouldn't move for
-// decoration.
+// The face's elements now, and the rig stepping it (null while fixed).
+function useFace(
+  spec: MotionSpec,
+  act: ActId,
+  quiet: boolean,
+  fixed: boolean,
+  once: { act: ActId; key: number } | null
+) {
+  const still = useMemo(
+    () => (fixed ? fixedNodes(spec, act) : null),
+    [fixed, spec, act]
+  )
+  const [moving, setMoving] = useState<FaceNode[] | null>(null)
+  const rigRef = useRef<Rig | null>(null)
+
+  // One rig per spec, made with the act and quiet of that moment: the
+  // effects below keep it in step with them after that.
+  useEffect(() => {
+    if (fixed) return
+    const live = newLive(spec, act, performance.now() / 1000)
+    live.quiet = quiet
+    const nodes = faceNodes(live)
+    const rig: Rig = {
+      live,
+      shown: nodesMarkup(nodes),
+      awake: true,
+      same: 0,
+      show: setMoving,
+    }
+    rigRef.current = rig
+    setMoving(nodes)
+    const remove = addRig(rig)
+    return () => {
+      remove()
+      rigRef.current = null
+      setMoving(null)
+    }
+  }, [spec, fixed])
+
+  useEffect(() => {
+    const rig = rigRef.current
+    if (!rig) return
+    changeAct(rig.live, act, performance.now() / 1000)
+    wake(rig)
+  }, [act])
+
+  const onceKey = once?.key
+  const onceAct = once?.act
+  useEffect(() => {
+    const rig = rigRef.current
+    if (!rig || onceKey === undefined || !onceAct) return
+    playOnce(rig.live, onceAct, performance.now() / 1000)
+    wake(rig)
+  }, [onceKey, onceAct])
+
+  useEffect(() => {
+    const rig = rigRef.current
+    if (!rig) return
+    rig.live.quiet = quiet
+    wake(rig)
+  }, [quiet])
+
+  // A tap plays its creature's own move; a finger that drags (a scroll
+  // that began on the face) or rests doesn't.
+  const touch = useRef<{ x: number; y: number; at: number } | null>(null)
+  const onTouchStart = (event: GestureResponderEvent) => {
+    const { pageX, pageY } = event.nativeEvent
+    touch.current = { x: pageX, y: pageY, at: Date.now() }
+  }
+  const onTouchEnd = (event: GestureResponderEvent) => {
+    const began = touch.current
+    const rig = rigRef.current
+    touch.current = null
+    if (!began || !rig) return
+    const { pageX, pageY } = event.nativeEvent
+    if (Date.now() - began.at > 400) return
+    if (Math.hypot(pageX - began.x, pageY - began.y) > 10) return
+    playOwnMove(rig.live, performance.now() / 1000)
+    wake(rig)
+  }
+  return {
+    // Before a rig's first frame it holds its act's pose, so a face never
+    // arrives empty.
+    nodes: still ?? moving ?? fixedNodes(spec, act),
+    onTouchStart,
+    onTouchEnd,
+  }
+}
+
+const TAGS: Record<FaceNode["tag"], ComponentType<Record<string, unknown>>> = {
+  g: G as ComponentType<Record<string, unknown>>,
+  ellipse: Ellipse as ComponentType<Record<string, unknown>>,
+  circle: Circle as ComponentType<Record<string, unknown>>,
+  polygon: Polygon as ComponentType<Record<string, unknown>>,
+  path: Path as ComponentType<Record<string, unknown>>,
+}
+
+// SVG's attribute names (what a FaceNode carries) as react-native-svg's.
+const PROPS: Record<string, string> = {
+  "stroke-width": "strokeWidth",
+  "stroke-linejoin": "strokeLinejoin",
+  "stroke-linecap": "strokeLinecap",
+}
+
+function elements(nodes: FaceNode[]): ReactNode[] {
+  return nodes.map((node, index) => {
+    const props: Record<string, unknown> = { key: index }
+    for (const [name, value] of Object.entries(node.attrs)) {
+      props[PROPS[name] ?? name] = value
+    }
+    return createElement(
+      TAGS[node.tag],
+      props,
+      ...(node.children ? elements(node.children) : [])
+    )
+  })
+}
+
+// Room round a moving face for what leaves its box: a hop, a spin's arms.
+// The drawing is this much larger than its slot, centred on it.
+const ROOM = 8
+
+// An agent's face, on the engine web draws with (@repo/utils/face-motion;
+// reference/always-on-agents.md, decision 41). Unless `still`, it holds a
+// pose that reads as its agent's state and blinks; a change of state plays
+// once (it wakes, it is done, it failed), and a tap plays its creature's
+// own move. With `perform` it acts out what its agent is doing: the one
+// place on a screen that does. Lists pass `still`: a row seen all day
+// shouldn't move for decoration.
 export const AgentCreature = memo(function AgentCreature({
   creature,
   face: custom,
   state = "idle",
   size,
   still = false,
+  perform = false,
+  work,
+  steps = 0,
+  failed = false,
 }: {
   // The agent's creature, in its colour (agentCreature in use-agents).
   creature: FaceRef
@@ -207,82 +315,59 @@ export const AgentCreature = memo(function AgentCreature({
   state?: CreatureState
   size: number
   still?: boolean
+  // The one place that performs what the agent is doing. Everywhere else a
+  // face holds its state's pose.
+  perform?: boolean
+  // What the agent's turn is doing (typing:update `work`): the act the
+  // performing face plays. Thinking until the worker says.
+  work?: WorkAct | null
+  // Tool calls the turn has finished: the face nods as each lands.
+  steps?: number
+  // Its turn failed (agent:working `failed`): it doesn't cheer.
+  failed?: boolean
 }) {
-  const face = custom ?? faceOf(creature)
-  const asleep = state === "asleep"
-  const working = state === "working"
+  const spec = useMemo(
+    () =>
+      custom
+        ? rigidSpec(custom)
+        : motionSpec(faceCreature(creature), faceColor(creature)),
+    [custom, creature]
+  )
   const needsYou = state === "needs_you"
   const reduced = useLiveReducedMotion()
-  const moves = !still && !reduced
+  const fixed = still || reduced
   const [warning, background] = useThemeColor(["warning", "background"])
-  const turned = useTurnedPose(face, moves && !asleep, working)
-  const frame = useMemo(
-    () => faceFrame(face, turned ?? restPose(face, asleep)),
-    [face, turned, asleep]
+
+  // A change plays once, wherever the face is (moveOnChange). Not on
+  // arriving.
+  const [once, setOnce] = useState<{ act: ActId; key: number } | null>(null)
+  const before = useRef({ state, failed, steps })
+  useEffect(() => {
+    const now = { state, failed, steps }
+    const move = moveOnChange(before.current, now)
+    before.current = now
+    // Only the face that performs nods as a step lands, so one that starts
+    // performing doesn't nod for the steps it was already shown.
+    if (move && (move !== "step" || perform)) {
+      setOnce((prev) => ({ act: move, key: (prev?.key ?? 0) + 1 }))
+    }
+  }, [state, failed, steps])
+
+  const { nodes, onTouchStart, onTouchEnd } = useFace(
+    spec,
+    // A fixed face can't play the failure, so it holds the failed pose.
+    fixed && failed ? "failed" : actFor(state, work),
+    !perform && !needsYou,
+    fixed,
+    once
   )
+  const drawn = useMemo(() => elements(nodes), [nodes])
   const unit = size / FACE_BOX
-  // The middle of the eyes, which a blink closes toward.
-  const eyeLine =
-    frame.eyes.length > 0
-      ? frame.eyes.reduce((sum, eye) => sum + eye.y + eye.height / 2, 0) /
-        frame.eyes.length
-      : FACE_BOX / 2
-  const stripTop = eyeLine - EYE_STRIP / 2
+  // A fixed face stays in its box; a moving one gets room round it.
+  const room = fixed ? 0 : ROOM
 
-  const bob = useSharedValue(0)
-  const breath = useSharedValue(0)
-  const lids = useSharedValue(1)
-  const squashX = useSharedValue(1)
-  const squashY = useSharedValue(1)
   const alert = useSharedValue(0)
-  // Faces blink out of step with each other.
-  const blinkEvery = useMemo(() => 2_400 + Math.random() * 3_600, [])
-  const bobs = working && moves
-  const breathes = asleep && moves
-  const blinks = !asleep && moves
-  const pulses = needsYou && moves
-
-  useEffect(() => {
-    if (!bobs) return
-    bob.value = withRepeat(
-      withTiming(1, { duration: 450, easing: Easing.inOut(Easing.ease) }),
-      -1,
-      true
-    )
-    return () => {
-      cancelAnimation(bob)
-      bob.value = 0
-    }
-  }, [bobs, bob])
-
-  useEffect(() => {
-    if (!breathes) return
-    breath.value = withRepeat(
-      withTiming(1, { duration: 1_600, easing: Easing.inOut(Easing.ease) }),
-      -1,
-      true
-    )
-    return () => {
-      cancelAnimation(breath)
-      breath.value = 0
-    }
-  }, [breathes, breath])
-
-  useEffect(() => {
-    if (!blinks) return
-    lids.value = withRepeat(
-      withSequence(
-        withDelay(blinkEvery, withTiming(0.12, { duration: 70 })),
-        withTiming(1, { duration: 110 })
-      ),
-      -1
-    )
-    return () => {
-      cancelAnimation(lids)
-      lids.value = 1
-    }
-  }, [blinks, blinkEvery, lids])
-
+  const pulses = needsYou && !fixed
   useEffect(() => {
     if (!pulses) return
     alert.value = withRepeat(
@@ -295,118 +380,27 @@ export const AgentCreature = memo(function AgentCreature({
       alert.value = 0
     }
   }, [pulses, alert])
-
-  // The pop is for a change of state, not for arriving on screen.
-  const shownState = useRef(state)
-  useEffect(() => {
-    if (!moves) {
-      cancelAnimation(squashX)
-      cancelAnimation(squashY)
-      squashX.value = 1
-      squashY.value = 1
-    }
-    if (shownState.current === state) return
-    shownState.current = state
-    if (!moves) return
-    const to = (value: number, duration: number) =>
-      withTiming(value, { duration, easing: POP_EASE })
-    squashX.value = withSequence(
-      to(0.86, 0),
-      to(1.07, 190),
-      to(0.98, 125),
-      to(1, 105)
-    )
-    squashY.value = withSequence(
-      to(1.12, 0),
-      to(0.94, 190),
-      to(1.02, 125),
-      to(1, 105)
-    )
-  }, [state, moves, squashX, squashY])
-
-  const bodyStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: -bob.value * size * 0.04 },
-      { scaleX: squashX.value * (1 + breath.value * 0.035) },
-      { scaleY: squashY.value * (1 - breath.value * 0.025) },
-    ],
-  }))
-  const lidStyle = useAnimatedStyle(() => ({
-    transform: [{ scaleY: lids.value }],
-  }))
   const alertStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 1 + alert.value * 0.18 }],
   }))
 
   return (
-    <View style={{ height: size, width: size }}>
-      <Animated.View style={[{ transformOrigin: "50% 88%" }, bodyStyle]}>
-        <Svg height={size} viewBox={`0 0 ${FACE_BOX} ${FACE_BOX}`} width={size}>
-          {frame.shapes.map((shape) =>
-            shape.kind === "ellipse" ? (
-              <Ellipse
-                cx={shape.cx}
-                cy={shape.cy}
-                fill={shape.fill}
-                stroke={shape.stroke}
-                strokeWidth={shape.strokeWidth}
-                key={shape.key}
-                origin={`${shape.cx}, ${shape.cy}`}
-                rotation={shape.tilt}
-                rx={shape.rx}
-                ry={shape.ry}
-              />
-            ) : shape.kind === "limb" ? (
-              <G
-                fill={shape.fill}
-                key={shape.key}
-                stroke={shape.stroke}
-                strokeWidth={shape.strokeWidth}
-                strokeLinejoin="round"
-              >
-                <Circle cx={shape.ax} cy={shape.ay} r={shape.ar} />
-                <Circle cx={shape.bx} cy={shape.by} r={shape.br} />
-                {shape.quad ? <Polygon points={shape.quad} /> : null}
-              </G>
-            ) : (
-              <Polygon
-                fill={shape.fill}
-                key={shape.key}
-                points={shape.points}
-                stroke={shape.stroke ?? shape.fill}
-                strokeLinejoin="round"
-                strokeWidth={shape.soft + (shape.strokeWidth ?? 0)}
-              />
-            )
-          )}
-        </Svg>
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            {
-              height: EYE_STRIP * unit,
-              left: 0,
-              position: "absolute",
-              top: stripTop * unit,
-              width: size,
-            },
-            lidStyle,
-          ]}
-        >
-          <Svg
-            height={EYE_STRIP * unit}
-            viewBox={`0 ${stripTop} ${FACE_BOX} ${EYE_STRIP}`}
-            width={size}
-          >
-            <G fill={frame.eyeFill}>
-              {frame.eyes.map((eye, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a face has two eyes, in order
-                <Rect key={index} {...eye} />
-              ))}
-            </G>
-          </Svg>
-        </Animated.View>
-      </Animated.View>
+    // The tap is only watched, never claimed: the row or button the face
+    // sits in still gets its press.
+    <View
+      onTouchEnd={onTouchEnd}
+      onTouchStart={onTouchStart}
+      style={{ height: size, width: size }}
+    >
+      <Svg
+        height={(FACE_BOX + room * 2) * unit}
+        pointerEvents="none"
+        style={{ left: -room * unit, position: "absolute", top: -room * unit }}
+        viewBox={`${-room} ${-room} ${FACE_BOX + room * 2} ${FACE_BOX + room * 2}`}
+        width={(FACE_BOX + room * 2) * unit}
+      >
+        {drawn}
+      </Svg>
       {needsYou ? (
         <Animated.View
           className="absolute rounded-full"
