@@ -94,9 +94,8 @@ export function ChannelAgentsSection({
       </div>
       <div className="space-y-0.5">
         {here.map((agent) => {
-          const state =
-            live.find((item) => item.id === agent.id)?.state ??
-            ("asleep" as const)
+          const now = live.find((item) => item.id === agent.id)
+          const state = now?.state ?? ("asleep" as const)
           return (
             <div
               key={agent.id}
@@ -106,6 +105,7 @@ export function ChannelAgentsSection({
                 <AgentAvatar
                   creature={agentCreature(agent)}
                   state={state}
+                  failed={now?.failed}
                   still={false}
                   size={28}
                 />

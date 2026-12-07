@@ -1,3 +1,4 @@
+import type { AgentWork } from "@repo/realtime-types"
 import { getAvatarColorStyle } from "@repo/utils/avatar-colors"
 import type { FaceRef } from "@repo/utils/faces"
 import { Text, View } from "react-native"
@@ -16,8 +17,14 @@ export type ChatAvatarPerson = {
 export type ChatAvatarAgent = {
   id: string
   creature: FaceRef
-  // Its face moves while its turn runs (a chat's header, never a list row).
+  // Its face is live (a chat's header, never a list row): it acts out what
+  // its turn is doing while one runs, nods as a tool call lands, flips when
+  // the turn is done and shows one that failed.
+  live?: boolean
   working?: boolean
+  work?: AgentWork | null
+  steps?: number
+  failed?: boolean
 }
 
 // Where the faces of a chat sit inside its round avatar, by how many show.
@@ -104,9 +111,13 @@ export function ChatAvatar({
             {face.kind === "agent" ? (
               <AgentCreature
                 creature={face.agent.creature}
+                failed={face.agent.failed}
+                perform={face.agent.working}
                 size={spot.size}
                 state={face.agent.working ? "working" : "idle"}
-                still={!face.agent.working}
+                steps={face.agent.steps}
+                still={!face.agent.live}
+                work={face.agent.work}
               />
             ) : (
               <Avatar

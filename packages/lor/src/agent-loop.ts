@@ -30,6 +30,7 @@ import {
 import { z } from "zod"
 import { durableMessage, repairHistory } from "./agent-history"
 import { addJournalEntry } from "./agent-memory"
+import { agentWorkOf } from "./agent-work"
 import { aiRuntimeContext, aiTelemetry } from "./ai-observability"
 import { AGENT_SECTION_HEADING, type RunAgentContext } from "./channel-agent"
 import {
@@ -959,6 +960,9 @@ async function turnLoop(
       sentMessages += sentIn([checkpoint])
     }
     const long = keepsCacheAnHour(args.model, own, promptTokens)
+    // Between tool calls the turn is thinking.
+    let toolsRunning = 0
+    agent.onWork?.("thinking")
     const result = await generateText({
       model: withInferenceGuard(
         args.languageModel ?? lorGatewayModel(args.model),
@@ -981,7 +985,14 @@ async function turnLoop(
         long
       ),
       abortSignal,
+      onToolExecutionStart: ({ toolCall }) => {
+        toolsRunning += 1
+        agent.onWork?.(agentWorkOf(toolCall.toolName))
+      },
       onToolExecutionEnd: ({ toolCall, toolOutput }) => {
+        toolsRunning -= 1
+        agent.onStep?.()
+        if (toolsRunning <= 0) agent.onWork?.("thinking")
         if (!savedCalls.has(toolCall.toolCallId)) return
         ranApproved.push({
           type: "tool-result",

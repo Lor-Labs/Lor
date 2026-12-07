@@ -1,13 +1,16 @@
+import type { AgentWork } from "@repo/realtime-types"
 import { cn } from "@repo/ui/lib/utils"
 import type { CreatureState } from "@repo/utils/bestiary"
 import {
   type ActId,
+  actFor,
   advance,
   canRest,
   draw,
   type Live,
   type MotionSpec,
   motionSpec,
+  moveOnChange,
   newLive,
   playOnce,
   playOwnMove,
@@ -33,9 +36,10 @@ import {
 // The agents' faces, alive (LOR-179; how they move is @repo/utils/face-motion,
 // their solids @repo/utils/faces). A face holds a still pose that reads as
 // its agent's state and looks at a pointer that comes close. One place
-// performs what the agent is doing (`perform`: the working line); a change
-// of state plays once everywhere (it wakes, it is done); a press on a face
-// plays its creature's own move. The detailed pixel-art set this replaced
+// performs what the agent is doing (`perform`: the working line, told by
+// the worker's typing signal); a change of state plays once everywhere (it
+// wakes, it is done, it failed); a press on a face plays its creature's
+// own move. The detailed pixel-art set this replaced
 // is kept, unused, in components/agent/agent-creature.tsx.
 
 type Rig = {
@@ -326,32 +330,6 @@ export const ActedFace = memo(function ActedFace({
   )
 })
 
-// How long the one face that performs spends on each act while its agent
-// works. The app only knows that an agent is working, not at what, so the
-// working line alternates the two acts that fit any work.
-const WORKING: [ActId, number][] = [
-  ["thinking", 6400],
-  ["reading", 7200],
-]
-
-function useWorkingAct(on: boolean): ActId {
-  const [turn, setTurn] = useState(0)
-  const [act, ms] = WORKING[turn % WORKING.length] ?? ["thinking", 6400]
-  useEffect(() => {
-    if (!on) return
-    const timer = setTimeout(() => setTurn((value) => value + 1), ms)
-    return () => clearTimeout(timer)
-  }, [on, ms])
-  return on ? act : "thinking"
-}
-
-const ACT_OF: Record<CreatureState, ActId> = {
-  asleep: "asleep",
-  idle: "idle",
-  working: "thinking",
-  needs_you: "needs",
-}
-
 export const AgentFace = memo(function AgentFace({
   creature,
   face: custom,
@@ -359,6 +337,9 @@ export const AgentFace = memo(function AgentFace({
   size = 48,
   still = false,
   perform = false,
+  work,
+  steps = 0,
+  failed = false,
   className,
   label,
 }: {
@@ -372,6 +353,13 @@ export const AgentFace = memo(function AgentFace({
   // The one place that performs what the agent is doing (the working
   // line). Everywhere else a face holds its state's pose.
   perform?: boolean
+  // What the agent's turn is doing (typing:update `work`): the act the
+  // performing face plays. Thinking until the worker says.
+  work?: AgentWork | null
+  // Tool calls the turn has finished: the face nods as each lands.
+  steps?: number
+  // Its turn failed (agent:working `failed`): it doesn't cheer.
+  failed?: boolean
   className?: string
   label?: string
 }) {
@@ -382,25 +370,18 @@ export const AgentFace = memo(function AgentFace({
         : motionSpec(faceCreature(creature), faceColor(creature)),
     [custom, creature]
   )
-  const working = useWorkingAct(perform && !still && state === "working")
-  const act = state === "working" ? working : ACT_OF[state]
+  const act = actFor(state, work)
 
-  // A change of state plays once, wherever the face is: it wakes when its
-  // agent starts work and flips when the work is done. Not on arriving.
+  // A change plays once, wherever the face is (moveOnChange): it wakes,
+  // it is done, it failed, a step landed. Not on arriving.
   const [once, setOnce] = useState<{ act: ActId; key: number } | null>(null)
-  const before = useRef(state)
+  const before = useRef({ state, failed, steps })
   useEffect(() => {
-    const from = before.current
-    if (from === state) return
-    before.current = state
-    const move: ActId | null =
-      state === "working" && from === "asleep"
-        ? "wakes"
-        : from === "working" && state !== "needs_you"
-          ? "done"
-          : null
+    const now = { state, failed, steps }
+    const move = moveOnChange(before.current, now)
+    before.current = now
     if (move) setOnce((last) => ({ act: move, key: (last?.key ?? 0) + 1 }))
-  }, [state])
+  }, [state, failed, steps])
 
   return (
     <ActedFace

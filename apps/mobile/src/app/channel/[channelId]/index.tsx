@@ -43,6 +43,7 @@ import { useAutoMarkRead } from "@/hooks/use-auto-mark-read"
 import {
   agentNeedText,
   useChannelAgent,
+  useChannelAgentFailed,
   useChannelAgentNeed,
   useChannelAgentNeeds,
   useChannelAgentState,
@@ -119,6 +120,7 @@ function ChannelScreen() {
   const agent = useChannelAgent()
   const agents = useChannelAgents()
   const agentState = useChannelAgentState()
+  const agentFailed = useChannelAgentFailed()
   const agentNeed = useChannelAgentNeed()
   const agentNeeds = useChannelAgentNeeds()
   const queryClient = useQueryClient()
@@ -191,6 +193,11 @@ function ChannelScreen() {
     (user) => user.userId !== LOR_USER_ID && !user.agentId
   )
   const typingLine = useTypingLine(peopleTyping)
+  // What the agent's turn is doing, from its typing signal: its face in the
+  // header acts it out.
+  const agentTyping = typingUsers.find(
+    (user) => user.userId === LOR_USER_ID || user.agentId
+  )
   const mentions = useWorkspaceMentionCandidates({
     workspaceSlug: workspace?.slug ?? "",
     currentUserId: session?.user.id,
@@ -563,7 +570,11 @@ function ChannelScreen() {
                 id: item.id,
                 creature: item.creature,
                 // With several agents the state doesn't say which one.
+                live: agents.length === 1,
                 working: agents.length === 1 && agentState === "working",
+                work: agentTyping?.work,
+                steps: agentTyping?.steps,
+                failed: agents.length === 1 && agentFailed,
               }))}
               people={others.length + agents.length > 0 ? others : everyone}
               size={36}

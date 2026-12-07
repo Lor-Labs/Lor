@@ -31,36 +31,53 @@ export type ChannelAgent = {
 }
 
 const WORKING_FOR_MS = 15_000
+// How long a failed turn is remembered: long enough for the face to show it.
+const FAILED_FOR_MS = 5_000
 
 // Working while a turn runs: the worker beats "agent:working" every 10s, and
 // the agent typing counts too. As web's channel-agent.tsx. Until a live event
 // arrives, the activity snapshot says whether a turn is already running.
+// `failed` holds for a few seconds after a turn that ended in failure.
 function useAgentWorking(channelId: string, snapshotWorking: boolean) {
   const socket = useSocket()
-  // The deadline belongs to the channel that set it.
+  // The deadlines belong to the channel that set them.
   const [deadline, setDeadline] = useState<{
     channelId: string | null
     until: number
-  }>({ channelId: null, until: 0 })
+    failedUntil: number
+  }>({ channelId: null, until: 0, failedUntil: 0 })
   const heard = deadline.channelId === channelId
   const until = heard ? deadline.until : 0
+  const failedUntil = heard ? deadline.failedUntil : 0
   const [, setTick] = useState(0)
   useEffect(() => {
     if (!socket) return
     const onTyping = (payload: TypingIndicatorEvent) => {
       if (payload.channelId !== channelId || payload.userId !== LOR_USER_ID)
         return
-      setDeadline({ channelId, until: Date.now() + WORKING_FOR_MS })
-    }
-    const onWorking = (payload: { channelId: string; working: boolean }) => {
-      if (payload.channelId !== channelId) return
       setDeadline({
         channelId,
-        until: payload.working ? Date.now() + WORKING_FOR_MS : 0,
+        until: Date.now() + WORKING_FOR_MS,
+        failedUntil: 0,
+      })
+    }
+    const onWorking = (payload: {
+      channelId: string
+      working: boolean
+      failed?: boolean
+    }) => {
+      if (payload.channelId !== channelId) return
+      const now = Date.now()
+      setDeadline({
+        channelId,
+        until: payload.working ? now + WORKING_FOR_MS : 0,
+        failedUntil:
+          !payload.working && payload.failed ? now + FAILED_FOR_MS : 0,
       })
     }
     // Events missed while offline: the snapshot refreshed on connect decides.
-    const onConnect = () => setDeadline({ channelId: null, until: 0 })
+    const onConnect = () =>
+      setDeadline({ channelId: null, until: 0, failedUntil: 0 })
     socket.on("typing:update", onTyping)
     socket.on("agent:working", onWorking)
     socket.on("connect", onConnect)
@@ -70,16 +87,22 @@ function useAgentWorking(channelId: string, snapshotWorking: boolean) {
       socket.off("connect", onConnect)
     }
   }, [socket, channelId])
-  const pending = until > Date.now()
+  const now = Date.now()
+  const pending = until > now
+  const failed = failedUntil > now
+  const next = Math.min(
+    pending ? until : Number.POSITIVE_INFINITY,
+    failed ? failedUntil : Number.POSITIVE_INFINITY
+  )
   useEffect(() => {
-    if (!pending) return
+    if (!Number.isFinite(next)) return
     const timer = setTimeout(
       () => setTick((tick) => tick + 1),
-      until - Date.now() + 50
+      next - Date.now() + 50
     )
     return () => clearTimeout(timer)
-  }, [pending, until])
-  return heard ? pending : snapshotWorking
+  }, [next])
+  return { working: heard ? pending : snapshotWorking, failed }
 }
 
 // The channel's row in the workspace activity snapshot: needs you while one
@@ -99,6 +122,8 @@ const NO_AGENTS: ChannelAgent[] = []
 const ChannelAgentsContext = createContext<ChannelAgent[]>(NO_AGENTS)
 // Apart from who it is, so a change of state doesn't re-render every message.
 const ChannelAgentStateContext = createContext<CreatureState>("asleep")
+// Its turn here just failed: for a few seconds, so its face shows it.
+const ChannelAgentFailedContext = createContext(false)
 // What "waiting on you" points at: an approval first, else the newest question.
 const ChannelAgentNeedContext = createContext<AgentNeed | null>(null)
 // Every approval and question waiting on the person here, newest first.
@@ -162,7 +187,10 @@ export function ChannelAgentProvider({
     [channelId, agentsById]
   )
   const activity = useAgentActivity(workspace?.id, channelId)
-  const working = useAgentWorking(channelId, Boolean(activity?.agentWorking))
+  const { working, failed } = useAgentWorking(
+    channelId,
+    Boolean(activity?.agentWorking)
+  )
   const needs = activity?.agentNeeds ?? NO_NEEDS
   const need =
     needs.find((item) => item.kind === "approval") ?? needs[0] ?? null
@@ -175,19 +203,21 @@ export function ChannelAgentProvider({
     <ChannelAgentContext value={agent}>
       <ChannelAgentsContext value={agents}>
         <ChannelAgentStateContext value={state}>
-          <ChannelAgentNeedContext value={need}>
-            <ChannelAgentNeedsContext value={needs}>
-              <NoChannelAgentContext
-                value={
-                  channel?.type === "text" && channel.agentIds.length === 0
-                }
-              >
-                <WorkspaceAgentsContext value={workspaceAgents}>
-                  {children}
-                </WorkspaceAgentsContext>
-              </NoChannelAgentContext>
-            </ChannelAgentNeedsContext>
-          </ChannelAgentNeedContext>
+          <ChannelAgentFailedContext value={failed}>
+            <ChannelAgentNeedContext value={need}>
+              <ChannelAgentNeedsContext value={needs}>
+                <NoChannelAgentContext
+                  value={
+                    channel?.type === "text" && channel.agentIds.length === 0
+                  }
+                >
+                  <WorkspaceAgentsContext value={workspaceAgents}>
+                    {children}
+                  </WorkspaceAgentsContext>
+                </NoChannelAgentContext>
+              </ChannelAgentNeedsContext>
+            </ChannelAgentNeedContext>
+          </ChannelAgentFailedContext>
         </ChannelAgentStateContext>
       </ChannelAgentsContext>
     </ChannelAgentContext>
@@ -273,6 +303,10 @@ export function useAgentById() {
 
 export function useChannelAgentState() {
   return useContext(ChannelAgentStateContext)
+}
+
+export function useChannelAgentFailed() {
+  return useContext(ChannelAgentFailedContext)
 }
 
 export function useChannelAgentNeed() {

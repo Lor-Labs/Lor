@@ -1,4 +1,5 @@
 import { LOR_USER_ID } from "@repo/db/constants"
+import type { AgentWork } from "@repo/realtime-types"
 import { useEffect } from "react"
 import { View } from "react-native"
 import Animated, {
@@ -21,6 +22,9 @@ type TypingUser = {
   userId: string
   agentId?: string | null
   name: string
+  // What an agent's turn is doing, which its face acts out here.
+  work?: AgentWork | null
+  steps?: number
 }
 
 export type TypingPerson = TypingUser & {
@@ -75,7 +79,7 @@ export function DocumentTypingIndicator({
       accessibilityLiveRegion="polite"
       accessible={people.length > 0}
     >
-      {people.slice(0, MAX_TYPING_LINES).map((person) => (
+      {people.slice(0, MAX_TYPING_LINES).map((person, index) => (
         <Animated.View
           className="flex-row items-center gap-three px-four pb-two"
           entering={lineIn}
@@ -83,7 +87,8 @@ export function DocumentTypingIndicator({
           key={`${person.userId}:${person.agentId ?? ""}`}
           layout={lineLayout}
         >
-          <TypingFace person={person} />
+          {/* One face performs: the first typer's. */}
+          <TypingFace perform={index === 0} person={person} />
           <View className="h-6 flex-row items-center gap-one">
             {DOT_DELAYS.map((delay) => (
               <BouncingDot delay={delay} key={delay} />
@@ -96,13 +101,26 @@ export function DocumentTypingIndicator({
 }
 
 // An agent types as Lor's user with its own id: its face, not Lor's picture.
-function TypingFace({ person }: { person: TypingPerson }) {
+function TypingFace({
+  person,
+  perform,
+}: {
+  person: TypingPerson
+  perform: boolean
+}) {
   const found = useMessageAgent(person.agentId)
   const agent = person.agentId ? found : null
   if (agent) {
     return (
       <View className="size-7 items-center justify-center">
-        <AgentCreature creature={agent.creature} size={32} state="working" />
+        <AgentCreature
+          creature={agent.creature}
+          perform={perform}
+          size={32}
+          state="working"
+          steps={perform ? person.steps : undefined}
+          work={person.work}
+        />
       </View>
     )
   }

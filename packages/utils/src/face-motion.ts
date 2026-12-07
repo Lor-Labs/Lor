@@ -1,4 +1,4 @@
-import type { CreatureId } from "./bestiary"
+import type { CreatureId, CreatureState } from "./bestiary"
 import {
   darkEyesOn,
   FACES,
@@ -13,8 +13,9 @@ import {
 // agent-face.tsx drives it). On top of the solids in ./faces: acts (a pose
 // script per thing an agent does), eye shapes, roll and squash, soft parts
 // (strands: tentacles, an antenna, a hem) that swing behind the body, and
-// each creature's own move. No DOM here: `advance` steps a face and `draw`
-// gives its SVG, so a phone can use it too. The lab is /prototype/alive.
+// each creature's own move. No DOM here: `advance` steps a face, `draw`
+// gives its SVG and `faceNodes` the same as elements, which is how the
+// phone app draws it. The lab is /prototype/alive.
 
 export type EyeShape =
   | "pill"
@@ -112,6 +113,46 @@ export type ActId =
   | "failed"
 
 type SharedAct = Exclude<ActId, "special">
+
+// The acts that say what kind of work a turn is doing: the worker names one
+// on its typing signal (AgentWork in @repo/realtime-types).
+export type WorkAct = Extract<
+  ActId,
+  "thinking" | "reading" | "writing" | "computer"
+>
+
+const STATE_ACT: Record<CreatureState, ActId> = {
+  asleep: "asleep",
+  idle: "idle",
+  working: "thinking",
+  needs_you: "needs",
+}
+
+// The act a face is in for its agent's state: working, the kind of work
+// the worker last named, thinking until it has.
+export function actFor(state: CreatureState, work?: WorkAct | null): ActId {
+  return state === "working" ? (work ?? "thinking") : STATE_ACT[state]
+}
+
+// What a face is told about its agent: its state, whether its turn just
+// failed, and how many tool calls the turn has finished.
+export type FaceNow = { state: CreatureState; failed: boolean; steps: number }
+
+// The act a change plays once, wherever the face is: it wakes when its
+// agent starts work, flips when the work is done, sags when it failed and
+// nods as a step lands.
+export function moveOnChange(from: FaceNow, now: FaceNow): ActId | null {
+  if (now.failed && !from.failed) return "failed"
+  if (now.state === "working" && from.state === "asleep") return "wakes"
+  if (
+    from.state === "working" &&
+    now.state !== "working" &&
+    now.state !== "needs_you"
+  ) {
+    return now.failed ? "failed" : "done"
+  }
+  return now.steps > from.steps ? "step" : null
+}
 
 const TURN = Math.PI * 2
 
@@ -1021,7 +1062,11 @@ const n = (value: number) => Math.round(value * 100) / 100
 
 // A strand as a filled shape: its bend points smoothed into a curve that
 // thins toward the tip.
-function tube(points: Point[], strand: Strand, paint: string) {
+function tube(
+  points: Point[],
+  strand: Strand,
+  paint: FaceNode["attrs"]
+): FaceNode {
   const line: Point[] = []
   const pick = (index: number) =>
     points[Math.max(0, Math.min(points.length - 1, index))] ?? [0, 0]
@@ -1061,11 +1106,21 @@ function tube(points: Point[], strand: Strand, paint: string) {
   })
   const root = line[0] ?? [0, 0]
   const tip = line[line.length - 1] ?? [0, 0]
-  return (
-    `<g ${paint}><polygon points="${[...left, ...right].join(" ")}"/>` +
-    `<circle cx="${n(root[0])}" cy="${n(root[1])}" r="${rootRadius}"/>` +
-    `<circle cx="${n(tip[0])}" cy="${n(tip[1])}" r="${strand.knob ?? tipRadius}"/></g>`
-  )
+  return {
+    tag: "g",
+    attrs: paint,
+    children: [
+      { tag: "polygon", attrs: { points: [...left, ...right].join(" ") } },
+      {
+        tag: "circle",
+        attrs: { cx: n(root[0]), cy: n(root[1]), r: rootRadius },
+      },
+      {
+        tag: "circle",
+        attrs: { cx: n(tip[0]), cy: n(tip[1]), r: strand.knob ?? tipRadius },
+      },
+    ],
+  }
 }
 
 function eyePath(
@@ -1089,17 +1144,63 @@ function eyePath(
   )
 }
 
-const OUTLINE = 'fill="#8b849b" stroke="#8b849b" stroke-width="0.8"'
+const OUTLINE: FaceNode["attrs"] = {
+  fill: "#8b849b",
+  stroke: "#8b849b",
+  "stroke-width": 0.8,
+}
+
+// What a face is drawn with: SVG elements by name, with SVG's own attribute
+// names. The web writes them as markup (`draw`); a phone maps them onto
+// react-native-svg (apps/mobile agent-creature.tsx).
+export type FaceNode = {
+  tag: "g" | "ellipse" | "circle" | "polygon" | "path"
+  attrs: Record<string, string | number>
+  children?: FaceNode[]
+}
+
+// The elements as SVG markup: what the web draws, and what a phone compares
+// to tell whether a face changed.
+export function nodesMarkup(nodes: FaceNode[]): string {
+  return nodes
+    .map(({ tag, attrs, children }) => {
+      const set = Object.entries(attrs)
+        .map(([name, value]) => ` ${name}="${value}"`)
+        .join("")
+      return children
+        ? `<${tag}${set}>${nodesMarkup(children)}</${tag}>`
+        : `<${tag}${set}/>`
+    })
+    .join("")
+}
+
+// Whether the face carries the dot of one waiting on a person: it stays
+// through its own move.
+export function waitsOnPerson(live: Live) {
+  return live.act === "needs" || live.solo === "needs"
+}
 
 // The face as the inside of a 24-box SVG. `alert` is the class of the dot
 // a face waiting on a person carries (the app's amber, pulsing).
 export function draw(live: Live, alert?: string): string {
-  const inner = paint(live, alert)
-  const fade = Math.max(0, Math.min(0.9, live.value.fade))
-  return fade > 0.01 ? `<g opacity="${n(1 - fade)}">${inner}</g>` : inner
+  return (
+    nodesMarkup(faceNodes(live)) +
+    (waitsOnPerson(live)
+      ? `<circle cx="19.6" cy="19.6" r="3.2" stroke-width="1.4" ${alert ? `class="${alert}"` : 'fill="#f5a524"'}/>`
+      : "")
+  )
 }
 
-function paint(live: Live, alert?: string): string {
+// The face as elements in a 24 box, back to front, without the dot.
+export function faceNodes(live: Live): FaceNode[] {
+  const inner = paint(live)
+  const fade = Math.max(0, Math.min(0.9, live.value.fade))
+  return fade > 0.01
+    ? [{ tag: "g", attrs: { opacity: n(1 - fade) }, children: inner }]
+    : inner
+}
+
+function paint(live: Live): FaceNode[] {
   const { spec, value, eye } = live
   const frame = faceFrame(spec.face, {
     yaw: value.yaw,
@@ -1111,49 +1212,105 @@ function paint(live: Live, alert?: string): string {
   const body = (outline: boolean) =>
     frame.shapes
       .filter((shape) => shape.key < 0 === outline)
-      .map((shape) => {
-        const stroke = shape.stroke
-          ? ` stroke="${shape.stroke}" stroke-width="${shape.strokeWidth}"`
-          : ""
+      .map((shape): FaceNode => {
+        const stroke: FaceNode["attrs"] = shape.stroke
+          ? { stroke: shape.stroke, "stroke-width": shape.strokeWidth ?? 0 }
+          : {}
         if (shape.kind === "ellipse") {
-          return `<ellipse cx="${shape.cx}" cy="${shape.cy}" rx="${shape.rx}" ry="${shape.ry}" fill="${shape.fill}" transform="rotate(${shape.tilt} ${shape.cx} ${shape.cy})"${stroke}/>`
+          return {
+            tag: "ellipse",
+            attrs: {
+              cx: shape.cx,
+              cy: shape.cy,
+              rx: shape.rx,
+              ry: shape.ry,
+              fill: shape.fill,
+              transform: `rotate(${shape.tilt} ${shape.cx} ${shape.cy})`,
+              ...stroke,
+            },
+          }
         }
         if (shape.kind === "limb") {
-          return (
-            `<g fill="${shape.fill}"${stroke}${stroke ? ' stroke-linejoin="round"' : ""}>` +
-            `<circle cx="${shape.ax}" cy="${shape.ay}" r="${shape.ar}"/>` +
-            `<circle cx="${shape.bx}" cy="${shape.by}" r="${shape.br}"/>` +
-            `${shape.quad ? `<polygon points="${shape.quad}"/>` : ""}</g>`
-          )
+          return {
+            tag: "g",
+            attrs: {
+              fill: shape.fill,
+              ...stroke,
+              ...(shape.stroke ? { "stroke-linejoin": "round" } : {}),
+            },
+            children: [
+              {
+                tag: "circle",
+                attrs: { cx: shape.ax, cy: shape.ay, r: shape.ar },
+              },
+              {
+                tag: "circle",
+                attrs: { cx: shape.bx, cy: shape.by, r: shape.br },
+              },
+              ...(shape.quad
+                ? [{ tag: "polygon" as const, attrs: { points: shape.quad } }]
+                : []),
+            ],
+          }
         }
-        return `<polygon points="${shape.points}" fill="${shape.fill}" stroke="${shape.stroke ?? shape.fill}" stroke-width="${n(shape.soft + (shape.strokeWidth ?? 0))}" stroke-linejoin="round"/>`
+        return {
+          tag: "polygon",
+          attrs: {
+            points: shape.points,
+            fill: shape.fill,
+            stroke: shape.stroke ?? shape.fill,
+            "stroke-width": n(shape.soft + (shape.strokeWidth ?? 0)),
+            "stroke-linejoin": "round",
+          },
+        }
       })
-      .join("")
 
   const [eyeWidth, eyeHeight] = spec.eye
-  const eyes = frame.eyes
-    .map((seen, index) => {
-      if (seen.opacity <= 0.02) return ""
-      const cx = seen.x + seen.width / 2
-      const cy = seen.y + seen.height / 2
-      // How far the turn has thinned it.
-      const thin = seen.width / spec.face.eyes.size[0]
-      const width = eyeWidth * eye.w * thin
-      const height = Math.max(0.5, eyeHeight * eye.h)
-      // With one eye hidden by a turn, the one left is whichever it is.
-      const which =
-        frame.eyes.length === 2 ? (index === 0 ? -1 : 1) : Math.sign(cx - 12)
-      const fade = seen.opacity < 1 ? ` opacity="${seen.opacity}"` : ""
-      if (eye.smile > 0.5) {
-        const half = width / 2
-        return `<path d="M${n(cx - half)} ${n(cy + 1)}Q${n(cx)} ${n(cy - 2.6)} ${n(cx + half)} ${n(cy + 1)}" fill="none" stroke="${frame.eyeFill}" stroke-width="1.3" stroke-linecap="round"${fade}/>`
-      }
-      // A lowered lid takes the top of the eye, so it sits lower.
-      const drop = eye.flat * 0.22 * eyeHeight
-      const tilt = which * eye.slant
-      return `<path d="${eyePath(cx, cy + drop, width, height, eye.flat)}"${tilt ? ` transform="rotate(${n(tilt)} ${n(cx)} ${n(cy + drop)})"` : ""}${fade}/>`
-    })
-    .join("")
+  const eyes = frame.eyes.flatMap((seen, index): FaceNode[] => {
+    if (seen.opacity <= 0.02) return []
+    const cx = seen.x + seen.width / 2
+    const cy = seen.y + seen.height / 2
+    // How far the turn has thinned it.
+    const thin = seen.width / spec.face.eyes.size[0]
+    const width = eyeWidth * eye.w * thin
+    const height = Math.max(0.5, eyeHeight * eye.h)
+    // With one eye hidden by a turn, the one left is whichever it is.
+    const which =
+      frame.eyes.length === 2 ? (index === 0 ? -1 : 1) : Math.sign(cx - 12)
+    const fade: FaceNode["attrs"] =
+      seen.opacity < 1 ? { opacity: seen.opacity } : {}
+    if (eye.smile > 0.5) {
+      const half = width / 2
+      return [
+        {
+          tag: "path",
+          attrs: {
+            d: `M${n(cx - half)} ${n(cy + 1)}Q${n(cx)} ${n(cy - 2.6)} ${n(cx + half)} ${n(cy + 1)}`,
+            fill: "none",
+            stroke: frame.eyeFill,
+            "stroke-width": 1.3,
+            "stroke-linecap": "round",
+            ...fade,
+          },
+        },
+      ]
+    }
+    // A lowered lid takes the top of the eye, so it sits lower.
+    const drop = eye.flat * 0.22 * eyeHeight
+    const tilt = which * eye.slant
+    return [
+      {
+        tag: "path",
+        attrs: {
+          d: eyePath(cx, cy + drop, width, height, eye.flat),
+          ...(tilt
+            ? { transform: `rotate(${n(tilt)} ${n(cx)} ${n(cy + drop)})` }
+            : {}),
+          ...fade,
+        },
+      },
+    ]
+  })
 
   const strands = spec.strands.map((strand, index) => {
     const root = strand.points[0] ?? [12, 13, 0]
@@ -1171,26 +1328,33 @@ function paint(live: Live, alert?: string): string {
         tube(
           points,
           strand,
-          outline ? OUTLINE : `fill="${strand.color ?? spec.face.color}"`
+          outline ? OUTLINE : { fill: strand.color ?? spec.face.color }
         )
       )
-      .join("")
 
   const moved =
     `translate(0 ${n(-value.lift)}) rotate(${n(value.roll)} 12 13) ` +
     `translate(12 20) scale(${n(value.sx)} ${n(value.sy)}) translate(-12 -20)`
-  return (
-    (outlined
-      ? `${soft(true, true)}${soft(false, true)}<g transform="${moved}">${body(true)}</g>`
-      : "") +
-    soft(true, false) +
-    `<g transform="${moved}">${body(false)}</g>` +
-    soft(false, false) +
+  return [
+    ...(outlined
+      ? [
+          ...soft(true, true),
+          ...soft(false, true),
+          {
+            tag: "g" as const,
+            attrs: { transform: moved },
+            children: body(true),
+          },
+        ]
+      : []),
+    ...soft(true, false),
+    { tag: "g", attrs: { transform: moved }, children: body(false) },
+    ...soft(false, false),
     // The eyes go on last: a tentacle joins the head just under them.
-    `<g transform="${moved}" fill="${frame.eyeFill}">${eyes}</g>` +
-    // Waiting on a person: the amber dot stays through its own move.
-    (live.act === "needs" || live.solo === "needs"
-      ? `<circle cx="19.6" cy="19.6" r="3.2" stroke-width="1.4" ${alert ? `class="${alert}"` : 'fill="#f5a524"'}/>`
-      : "")
-  )
+    {
+      tag: "g",
+      attrs: { transform: moved, fill: frame.eyeFill },
+      children: eyes,
+    },
+  ]
 }

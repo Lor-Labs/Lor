@@ -904,6 +904,10 @@ export const typingStartPayloadSchema = z.object({
 
 export type TypingStartPayload = z.infer<typeof typingStartPayloadSchema>
 
+// What an agent's turn is doing right now, which its face acts out on the
+// working line (LOR-179): between tool calls it is thinking.
+export type AgentWork = "thinking" | "reading" | "writing" | "computer"
+
 export type TypingIndicatorEvent = {
   channelId: string
   threadRootId?: string | null
@@ -912,6 +916,11 @@ export type TypingIndicatorEvent = {
   // Which agent is typing in a chat: typing still comes as Lor's (`userId`)
   // with the agent beside it. Absent: the chat's first agent.
   agentId?: string | null
+  // An agent's turn: what it is doing, and how many tool calls it has
+  // finished so far (its face nods as each lands). Absent from people and
+  // from the first signal, sent before the turn starts.
+  work?: AgentWork
+  steps?: number
 }
 
 export interface ClientToServerEvents {
@@ -1111,6 +1120,8 @@ export interface ServerToClientEvents {
     working: boolean
     // Absent: the chat's first agent.
     agentId?: string | null
+    // With `working: false`: the turn failed, so its face doesn't cheer.
+    failed?: boolean
   }) => void
   "message:pin:toggled": (payload: RealtimeMessagePinToggled) => void
   "message:thread:updated": (payload: RealtimeMessageThreadUpdated) => void

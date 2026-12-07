@@ -1,3 +1,4 @@
+import type { AgentWork } from "@repo/realtime-types"
 import { cn } from "@repo/ui/lib/utils"
 import {
   type CreatureId,
@@ -104,6 +105,104 @@ function ChatMock({ draw }: { draw: Draw }) {
   )
 }
 
+const WORK: { id: AgentWork; label: string }[] = [
+  { id: "thinking", label: "Thinking" },
+  { id: "reading", label: "Reading" },
+  { id: "writing", label: "Writing" },
+  { id: "computer", label: "At its computer" },
+]
+
+// What the worker's signals do to a face: the working line performs the
+// kind of work and nods as a tool call lands; the face beside it holds its
+// state and shows how the turn ended.
+function TurnSignals() {
+  const [running, setRunning] = useState(true)
+  const [work, setWork] = useState<AgentWork>("thinking")
+  const [steps, setSteps] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const end = (fails: boolean) => {
+    setRunning(false)
+    setFailed(fails)
+  }
+  const pill =
+    "cursor-pointer rounded-md px-3 py-1 text-sm transition-colors hover:bg-muted"
+  return (
+    <section className="space-y-3">
+      <h2 className="font-medium text-muted-foreground text-sm">
+        A turn's signals
+      </h2>
+      <div className="flex flex-wrap items-center gap-1">
+        {WORK.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => {
+              setRunning(true)
+              setFailed(false)
+              setWork(item.id)
+            }}
+            className={cn(
+              pill,
+              running && work === item.id && "bg-muted font-medium"
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+        <span className="mx-2 h-4 w-px bg-border" />
+        <button
+          type="button"
+          className={pill}
+          onClick={() => setSteps((value) => value + 1)}
+        >
+          A tool call lands
+        </button>
+        <button type="button" className={pill} onClick={() => end(false)}>
+          Turn ends
+        </button>
+        <button type="button" className={pill} onClick={() => end(true)}>
+          Turn fails
+        </button>
+      </div>
+      <div className="grid grid-cols-4 gap-3">
+        {FACES_OFFERED.map((creature) => (
+          <div
+            key={creature.id}
+            className="flex items-center justify-around rounded-xl border p-6"
+          >
+            <div className="flex flex-col items-center gap-2">
+              {running ? (
+                <AgentFace
+                  creature={creature.id}
+                  state="working"
+                  perform
+                  work={work}
+                  steps={steps}
+                  size={72}
+                />
+              ) : (
+                <span className="size-[72px]" />
+              )}
+              <span className="text-muted-foreground text-xs">
+                Working line
+              </span>
+            </div>
+            <div className="flex flex-col items-center gap-2">
+              <AgentFace
+                creature={creature.id}
+                state={running ? "working" : "asleep"}
+                failed={failed}
+                size={72}
+              />
+              <span className="text-muted-foreground text-xs">Elsewhere</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 export function FacesPrototype() {
   const [state, setState] = useState<CreatureState>("idle")
 
@@ -171,6 +270,8 @@ export function FacesPrototype() {
             ))}
           </div>
         </section>
+
+        <TurnSignals />
 
         <section className="space-y-3">
           <h2 className="font-medium text-muted-foreground text-sm">

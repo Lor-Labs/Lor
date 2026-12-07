@@ -33,47 +33,76 @@ export type ChannelAgent = {
   // Its creature in its colour (agentCreature).
   creature: FaceRef
   state: CreatureState
+  // Its turn here just failed: for a few seconds, so its face shows it.
+  failed: boolean
 }
 
 const WORKING_FOR_MS = 15_000
+// How long a failed turn is remembered: long enough for the face to show it.
+const FAILED_FOR_MS = 5_000
 
 type WorkingEvent = {
   channelId: string
   working: boolean
   agentId?: string | null
+  failed?: boolean
 }
 
-const NO_DEADLINES = new Map<string, number>()
+type Deadlines = {
+  channelId: string
+  // Per agent: working until, and a failed turn shown until.
+  until: Map<string, number>
+  failed: Map<string, number>
+}
+
+const NONE = new Map<string, number>()
+
+function liveIds(deadlines: Map<string, number>, now: number) {
+  return [...deadlines]
+    .filter(([, at]) => at > now)
+    .map(([id]) => id)
+    .sort()
+    .join(",")
+}
 
 // Which of a channel's agents are working: the worker beats "agent:working"
 // every 10s while a turn runs (showWorking), and typing counts too. A chat
 // can hold several agents, so each event names its agent; one that names
-// none is the chat's first agent's.
+// none is the chat's first agent's. `failed` holds, for a few seconds, the
+// agents whose turn just ended in failure.
 function useAgentsWorking(
   channelId: string,
   firstAgentId: string | null
-): Set<string> {
+): { working: Set<string>; failed: Set<string> } {
   const socket = useSocket()
   // The deadlines belong to the channel that set them.
-  const [deadlines, setDeadlines] = useState({
+  const [deadlines, setDeadlines] = useState<Deadlines>({
     channelId,
-    until: NO_DEADLINES,
+    until: NONE,
+    failed: NONE,
   })
-  const until =
-    deadlines.channelId === channelId ? deadlines.until : NO_DEADLINES
+  const mine = deadlines.channelId === channelId
+  const until = mine ? deadlines.until : NONE
+  const failedUntil = mine ? deadlines.failed : NONE
   const [, setTick] = useState(0)
   useEffect(() => {
     if (!socket) return
-    const set = (agentId: string | null | undefined, at: number) => {
+    const set = (
+      agentId: string | null | undefined,
+      at: number,
+      failedAt = 0
+    ) => {
       const id = agentId ?? firstAgentId
       if (!id) return
       setDeadlines((current) => {
-        const next = new Map(
-          current.channelId === channelId ? current.until : NO_DEADLINES
-        )
+        const same = current.channelId === channelId
+        const next = new Map(same ? current.until : NONE)
+        const failed = new Map(same ? current.failed : NONE)
         if (at > 0) next.set(id, at)
         else next.delete(id)
-        return { channelId, until: next }
+        if (failedAt > 0) failed.set(id, failedAt)
+        else failed.delete(id)
+        return { channelId, until: next, failed }
       })
     }
     const onTyping = (payload: TypingIndicatorEvent) => {
@@ -83,7 +112,12 @@ function useAgentsWorking(
     }
     const onWorking = (payload: WorkingEvent) => {
       if (payload.channelId !== channelId) return
-      set(payload.agentId, payload.working ? Date.now() + WORKING_FOR_MS : 0)
+      const now = Date.now()
+      set(
+        payload.agentId,
+        payload.working ? now + WORKING_FOR_MS : 0,
+        !payload.working && payload.failed ? now + FAILED_FOR_MS : 0
+      )
     }
     socket.on("typing:update", onTyping)
     socket.on("agent:working", onWorking)
@@ -93,8 +127,10 @@ function useAgentsWorking(
     }
   }, [socket, channelId, firstAgentId])
   const now = Date.now()
-  const live = [...until].filter(([, at]) => at > now)
-  const soonest = live.length > 0 ? Math.min(...live.map(([, at]) => at)) : 0
+  const pending = [...until.values(), ...failedUntil.values()].filter(
+    (at) => at > now
+  )
+  const soonest = pending.length > 0 ? Math.min(...pending) : 0
   useEffect(() => {
     if (soonest === 0) return
     const timer = setTimeout(
@@ -103,11 +139,15 @@ function useAgentsWorking(
     )
     return () => clearTimeout(timer)
   }, [soonest])
-  const key = live
-    .map(([id]) => id)
-    .sort()
-    .join(",")
-  return useMemo(() => new Set(key ? key.split(",") : []), [key])
+  const workingKey = liveIds(until, now)
+  const failedKey = liveIds(failedUntil, now)
+  return useMemo(
+    () => ({
+      working: new Set(workingKey ? workingKey.split(",") : []),
+      failed: new Set(failedKey ? failedKey.split(",") : []),
+    }),
+    [workingKey, failedKey]
+  )
 }
 
 // The agents in a channel, in the order they were added: each one's name
@@ -144,7 +184,7 @@ export function useChannelAgents(
   const { channel, row } = useChannelActivityRow(workspaceSlug, channelId)
   const agents = useAgentsById(workspaceSlug)
   const agentIds = channel?.agentIds
-  const working = useAgentsWorking(channelId, agentIds?.[0] ?? null)
+  const { working, failed } = useAgentsWorking(channelId, agentIds?.[0] ?? null)
   // What waits on a person is the channel's, not one agent's: the first
   // agent shows it.
   const needsYou = Boolean(row?.agentNeeds.length)
@@ -164,9 +204,10 @@ export function useChannelAgents(
               : working.has(id)
                 ? ("working" as const)
                 : ("asleep" as const),
+          failed: failed.has(id),
         }
       }),
-    [agents, agentIds, channelId, needsYou, working]
+    [agents, agentIds, channelId, needsYou, working, failed]
   )
 }
 
@@ -211,6 +252,7 @@ function restingAgent(agent: WorkspaceAgent, channelId: string): ChannelAgent {
     name: agent.name,
     creature: agentCreature(agent),
     state: "asleep",
+    failed: false,
   }
 }
 
