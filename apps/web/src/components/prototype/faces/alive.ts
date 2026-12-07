@@ -287,16 +287,21 @@ const SPECIAL: Record<AliveCreature, Act> = {
       { at: 1.32, sx: 1, sy: 1 },
     ],
   },
-  // The kraken spins like a top with its arms thrown straight out.
+  // The kraken flips onto its head and spins there, its arms thrown
+  // straight out above it like a rotor, then flips back onto them.
   kraken: {
-    length: 2.6,
+    length: 3.2,
     keys: [
       { at: 0, yaw: 0, sx: 1.1, sy: 0.86, eye: "set" },
-      { at: 0.14, sx: 0.96, sy: 1.06, lift: 2.4, flare: 1 },
-      { at: 0.3, eye: "happy" },
-      { at: 1.5, yaw: TURN * 2, glide: true },
-      { at: 1.62, flare: 0, lift: 0, sx: 1.1, sy: 0.88 },
-      { at: 1.8, sx: 1, sy: 1 },
+      { at: 0.14, sx: 0.96, sy: 1.06, lift: 3 },
+      // Tipped a little toward the viewer, so the arms show as a wheel
+      // and not one flat bar.
+      { at: 0.44, roll: 180, pitch: 0.34, flare: 1, glide: true },
+      { at: 0.5, eye: "wide" },
+      { at: 1.8, yaw: TURN * 2, lift: 4, glide: true },
+      { at: 2.1, roll: 360, pitch: 0, flare: 0, lift: 3, glide: true },
+      { at: 2.2, lift: 0, sx: 1.12, sy: 0.86, eye: "happy" },
+      { at: 2.4, sx: 1, sy: 1 },
     ],
   },
 }
@@ -785,9 +790,7 @@ function swing(live: Live, now: number, dt: number) {
       }
       live.strands[index] = state
     }
-    // Thrown out by a spin it is pulled taut: it holds its line instead of
-    // trailing, and doesn't hang.
-    const base = (45 + 420 * strand.stiff ** 2) * (1 + 9 * flare)
+    const base = 45 + 420 * strand.stiff ** 2
     const droop = 26 * (1 - strand.stiff) * (1 - flare)
     const limit = 0.5 + 0.9 * (1 - strand.stiff)
     const root = rest[0]
@@ -843,6 +846,14 @@ function swing(live: Live, now: number, dt: number) {
         at[1] = parent[1] + Math.sin(angle) * length
         speed[0] *= 0.6
         speed[1] *= 0.6
+      }
+      // Thrown out by a spin it is held on its line with no lag, so it is
+      // straight to the tip; as the pull eases it falls back to swinging.
+      if (flare > 0) {
+        at[0] += (to[0] - at[0]) * flare
+        at[1] += (to[1] - at[1]) * flare
+        speed[0] *= 1 - flare
+        speed[1] *= 1 - flare
       }
     }
   })

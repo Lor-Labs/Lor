@@ -46,7 +46,7 @@ const TURN: [ActId, number][] = [
   ["step", 0.8],
   ["thinking", 3.2],
   ["computer", 4.2],
-  ["special", 2.8],
+  ["special", 3.3],
   ["writing", 5],
   ["done", 2.4],
   ["idle", 3],
