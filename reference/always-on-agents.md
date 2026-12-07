@@ -1217,8 +1217,8 @@ Discord, a session the agent starts on a person's real plan). Then:
    and the first typer's in a session. Checked by type only: it has not
    run on a device. Discord's avatar is the creature's flat still
    (`packages/utils/src/face-stills.ts`, decision 42; the kraken's is the
-   octopus), uploaded by `packages/lor/src/discord.ts` and again when its
-   `stillKey` changes.
+   octopus's head and eyes on four separate legs), uploaded by
+   `packages/lor/src/discord.ts` and again when its `stillKey` changes.
    `PixelCreature` is the unused detailed set, shown only on
    `/prototype/faces` (dev only). Creatures replaced along the way, ids
    included: the golem by the skeleton, the griffin by the alien

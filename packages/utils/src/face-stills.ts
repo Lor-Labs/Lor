@@ -15,7 +15,7 @@ import {
 // angle reads worse than a drawing made to be seen from the front: the
 // kraken's back arms sit behind its front ones and they merge into one
 // mass. So each creature also has this hand-drawn front view, kept for the
-// long run. A face with no still here (a team's own, later) falls
+// long run, which need not match the 3D face part for part. A face with no still here (a team's own, later) falls
 // back to its 3D face seen from the front.
 //
 // What makes the set read as one: each creature is one silhouette in one
@@ -269,24 +269,26 @@ export const STILLS: Record<CreatureId, StillSpec> = {
       },
     ],
   },
-  // An octopus, as the app draws it (./face-motion OCTOPUS): a tall mantle
-  // over a skirt, wide white eyes set low, and the four arms that show from
-  // the front, the outer two swept out with their tips lifted.
+  // Between the earlier still and the app's octopus (./face-motion
+  // OCTOPUS): the octopus's round mantle and its wide white eyes set low,
+  // on the earlier still's four separate legs, the outer two swept out. A
+  // full skirt of arms, as the app draws, merges into a blob at avatar
+  // size, and curled tips read as hooks (both tried 2026-12-07).
   kraken: {
     color: "#8e5bff",
     soft: 2,
-    eyes: [12, 10],
+    eyes: [12, 10.4],
     eyeGap: 5,
     eyeSize: [2.5, 5],
-    rest: [-0.5, -0.3],
+    rest: [-0.6, -0.4],
     shapes: [
       {
-        path: "M6 9.2a6 6.2 0 0 1 12 0c0 1.5-.3 2.8-.9 3.9.6.4.9.8.9 1.3 0 1.1-2.4 2-6 2s-6-.9-6-2c0-.5.3-.9.9-1.3-.6-1.1-.9-2.4-.9-3.9Z",
+        path: "M5.4 9.6a6.6 6.4 0 0 1 13.2 0c0 1.9-.4 3.5-1.1 4.8H6.5c-.7-1.3-1.1-2.9-1.1-4.8Z",
       },
       {
-        path: "M7.4 15.4c-1.7.5-3.2 1.7-3.9 3.3-.3.8-1.1 1-1.6.5M10 16.4c-.8 1.2-1.1 2.5-1 3.9M14 16.4c.8 1.2 1.1 2.5 1 3.9M16.6 15.4c1.7.5 3.2 1.7 3.9 3.3.3.8 1.1 1 1.6.5",
+        path: "M7.2 14.2c-.2 2.1-1 3.9-2.4 5.3M10.2 14.6c0 1.9-.2 3.7-.7 5.4M13.8 14.6c0 1.9.2 3.7.7 5.4M16.8 14.2c.2 2.1 1 3.9 2.4 5.3",
         fill: "none",
-        strokeWidth: 2.7,
+        strokeWidth: 3,
       },
     ],
   },
