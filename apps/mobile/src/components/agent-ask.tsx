@@ -2,15 +2,20 @@ import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
 import type { AgentNeed, ChannelActivity } from "@repo/realtime-types"
 import { useQueryClient } from "@tanstack/react-query"
+import { router } from "expo-router"
 import { useThemeColor } from "heroui-native/hooks"
-import { useCallback } from "react"
+import { useToast } from "heroui-native/toast"
+import { useCallback, useState } from "react"
 import { Text, View } from "react-native"
 import { AgentCreature } from "@/components/agent-creature"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { PressableScale } from "@/components/ui/pressable-scale"
 import { useSocket } from "@/context/socket-context"
 import { useWorkspace } from "@/context/workspace-context"
-import type { ChannelAgent } from "@/hooks/use-channel-agent"
+import {
+  type ChannelAgent,
+  useChannelAgentNeeds,
+} from "@/hooks/use-channel-agent"
 import { workspaceActivityKey } from "@/hooks/use-workspace-activity"
 
 // The X on an agent's question (LOR-180): gone from this person's activity
@@ -64,16 +69,111 @@ function DismissButton({ onPress }: { onPress: () => void }) {
   )
 }
 
+// An agent's ask for something only a person can do on its computer (a
+// sign-in, a 2FA code, a CAPTCHA; LOR-175): its computer is a tap away, and
+// "I'm done" answers the question, which wakes the agent. As web's.
+function AgentComputerAskMarker({
+  messageId,
+  channelId,
+  agentId,
+}: {
+  messageId: string
+  channelId: string
+  agentId: string
+}) {
+  const socket = useSocket()
+  const { toast } = useToast()
+  const dismiss = useDismissQuestion()
+  const [sending, setSending] = useState(false)
+  const done = async () => {
+    if (!socket?.connected || sending) return
+    triggerHaptic("light")
+    setSending(true)
+    try {
+      const result = await socket.timeout(12_000).emitWithAck("message:send", {
+        channelId,
+        content: `<@${agentId}> I'm done on your computer.`,
+        referencedMessageId: messageId,
+      })
+      if (!result.ok) throw new Error(result.error)
+      // Answered: gone from this person's activity now.
+      dismiss(messageId)
+    } catch (error) {
+      toast.show({
+        variant: "danger",
+        label:
+          error instanceof Error ? error.message : "Couldn't tell the agent",
+      })
+    } finally {
+      setSending(false)
+    }
+  }
+  return (
+    <View className="mt-two self-start rounded-lor-md border border-accent/25 bg-accent/5 py-one pl-three pr-one">
+      <View className="flex-row items-center">
+        <View className="size-1.5 rounded-full bg-accent" />
+        <Text className="ml-two flex-1 text-[13px] text-muted">
+          Needs you on its computer
+        </Text>
+        <DismissButton onPress={() => dismiss(messageId)} />
+      </View>
+      <View className="flex-row items-center gap-one">
+        <PressableScale
+          accessibilityRole="button"
+          className="rounded-full px-two py-one"
+          feedback="dim"
+          onPress={() => {
+            triggerHaptic("light")
+            router.push({
+              pathname: "/channel/[channelId]/computer",
+              params: { channelId, agentId },
+            } as never)
+          }}
+        >
+          <Text className="text-[13px] font-semibold text-accent">
+            Open computer
+          </Text>
+        </PressableScale>
+        <PressableScale
+          accessibilityRole="button"
+          className="rounded-full px-two py-one"
+          disabled={sending}
+          feedback="dim"
+          onPress={() => void done()}
+        >
+          <Text className="text-[13px] font-semibold text-accent">
+            I'm done
+          </Text>
+        </PressableScale>
+      </View>
+    </View>
+  )
+}
+
 // Under an agent's post that waits on this person's answer. Only they see
 // it; it goes once they reply there or dismiss it.
 export function AgentAskMarker({
   messageId,
+  channelId,
   onReply,
 }: {
   messageId: string
+  channelId: string
   onReply: () => void
 }) {
   const dismiss = useDismissQuestion()
+  const computerAgentId = useChannelAgentNeeds().find(
+    (need) => need.messageId === messageId
+  )?.computerAgentId
+  if (computerAgentId) {
+    return (
+      <AgentComputerAskMarker
+        agentId={computerAgentId}
+        channelId={channelId}
+        messageId={messageId}
+      />
+    )
+  }
   return (
     <View className="mt-two flex-row items-center self-start rounded-full border border-accent/25 bg-accent/5 py-px pl-three pr-px">
       <View className="size-1.5 rounded-full bg-accent" />

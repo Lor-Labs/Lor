@@ -5,8 +5,11 @@ import type {
   ChannelActivity,
   RealtimeMessage,
 } from "@repo/realtime-types"
+import { toast } from "@repo/ui/components/toast"
 import { formatTime } from "@repo/utils/date"
 import { useQueryClient } from "@tanstack/react-query"
+import { useParams } from "@tanstack/react-router"
+import { AnimatePresence } from "motion/react"
 import { useCallback, useEffect, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
@@ -14,7 +17,9 @@ import {
   useChannelAgentNeeds,
   useChannelAgentNeedsWorkspaceId,
 } from "@/components/agent/channel-agent"
+import { ComputerOverlay } from "@/components/computer/computer-overlay"
 import { useSocket } from "@/context/socket-context"
+import { useAgents } from "@/hooks/use-agents"
 import { workspaceActivityKey } from "@/hooks/use-workspace-activity"
 
 // The X on an agent's question (LOR-180): gone from this person's activity
@@ -45,16 +50,121 @@ export function useDismissQuestion() {
   )
 }
 
+const askButton =
+  "ml-1 cursor-pointer rounded-full px-2 py-0.5 font-medium text-agent transition-colors duration-150 ease-out hover:bg-agent/10 disabled:opacity-50"
+
+// An agent's ask for something only a person can do on its computer (a
+// sign-in, a 2FA code, a CAPTCHA; LOR-175): its computer is a click away,
+// and "I'm done" answers the question, which wakes the agent.
+function AgentComputerAskMarker({
+  messageId,
+  channelId,
+  agentId,
+}: {
+  messageId: string
+  channelId: string
+  agentId: string
+}) {
+  const socket = useSocket()
+  const dismiss = useDismissQuestion()
+  const { workspaceSlug } = useParams({ strict: false })
+  const agent = useAgents(workspaceSlug).find((item) => item.id === agentId)
+  const [open, setOpen] = useState(false)
+  const [sending, setSending] = useState(false)
+  const done = async () => {
+    if (!socket?.connected || sending) return
+    setSending(true)
+    try {
+      const result = await socket.timeout(12_000).emitWithAck("message:send", {
+        channelId,
+        content: `<@${agentId}> I'm done on your computer.`,
+        referencedMessageId: messageId,
+        nonce: crypto.randomUUID(),
+      })
+      if (!result.ok) throw new Error(result.error)
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Couldn't tell the agent"
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+  return (
+    <div className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-full border border-agent/25 bg-agent/[0.06] pr-0.5 pl-2.5 text-[12.5px]">
+      <span className="size-1.5 shrink-0 rounded-full bg-agent" />
+      <span className="ml-1 text-muted-foreground">
+        Needs you on its computer
+      </span>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        disabled={!agent}
+        className={askButton}
+      >
+        Open computer
+      </button>
+      <button
+        type="button"
+        onClick={() => void done()}
+        disabled={sending}
+        className={askButton}
+      >
+        I'm done
+      </button>
+      <button
+        type="button"
+        onClick={() => dismiss(messageId)}
+        aria-label="Dismiss: nothing to do"
+        title="Nothing to do"
+        className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.06] hover:text-foreground"
+      >
+        <HugeiconsIcon
+          icon={Cancel01Icon}
+          className="size-3.5"
+          strokeWidth={2}
+        />
+      </button>
+      <AnimatePresence>
+        {open && agent && (
+          <ComputerOverlay
+            channelId={channelId}
+            agents={[agent]}
+            agentId={agent.id}
+            onAgentChange={() => undefined}
+            onClose={() => setOpen(false)}
+            origin={null}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
 // Under an agent's post that waits on this person's answer. Only they see
 // it; it goes once they reply there or dismiss it.
 export function AgentAskMarker({
   messageId,
+  channelId,
   onReply,
 }: {
   messageId: string
+  channelId: string
   onReply: () => void
 }) {
   const dismiss = useDismissQuestion()
+  const computerAgentId = useChannelAgentNeeds().find(
+    (need) => need.messageId === messageId
+  )?.computerAgentId
+  if (computerAgentId) {
+    return (
+      <AgentComputerAskMarker
+        agentId={computerAgentId}
+        channelId={channelId}
+        messageId={messageId}
+      />
+    )
+  }
   return (
     <div className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-full border border-agent/25 bg-agent/[0.06] pr-0.5 pl-2.5 text-[12.5px]">
       <span className="size-1.5 shrink-0 rounded-full bg-agent" />

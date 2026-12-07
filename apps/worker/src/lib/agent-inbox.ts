@@ -1270,6 +1270,7 @@ function agentHooks(
       channel: named,
       files,
       awaitsReply,
+      onComputer,
     }) => {
       const attached = files?.length
         ? await resolveAgentFiles(channel.workspaceId, files)
@@ -1395,6 +1396,7 @@ function agentHooks(
           ? { attachments: attached.attachments }
           : {}),
         ...(awaitsReply ? { awaitsReply } : {}),
+        ...(onComputer ? { awaitsComputer: true } : {}),
       })
       onSent()
       // A question shows as waiting on its people now, not at the turn's end.

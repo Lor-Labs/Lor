@@ -441,6 +441,23 @@ mouse button stays down on the computer until the next click (the relay
 drops the release with the rest of that person's input; web has the same
 gap).
 
+### Asking a person to sign in, as built (2026-12-07)
+
+Jacob asked how a person learns the agent needs a login. Before this the
+agent only said so in a sentence. Now it asks with `send_message`'s
+`awaitsReply` and a new `onComputer` (`message.awaits_computer`, needs
+`db:push`), so the ask rides on the question plumbing of LOR-180: the
+people it mentions get the notification and see the agent as waiting on
+them. Under the post, in place of "Waiting for your answer", they see
+"Needs you on its computer" with **Open computer** (the live view) and
+**I'm done**, which posts a reply that mentions the agent and so wakes it
+(`AgentNeed.computerAgentId`; `agent-ask.tsx` on web and mobile). The
+agent still never types or asks for a password.
+
+Checked: type check and lint. Not run. Not built: a private form for
+passwords, saved logins or a password manager (Grok Bot and Dots have
+both), and the ask in a thread, which shows as a plain question.
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |

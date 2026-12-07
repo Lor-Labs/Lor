@@ -55,6 +55,8 @@ export type SendMessageExecutor = (input: {
   files?: string[]
   // The post asks the people it mentions for an answer the agent waits on.
   awaitsReply?: boolean
+  // What it waits on is done by a person on the agent's computer.
+  onComputer?: boolean
 }) => Promise<
   // discordError: the chat lives in Discord and the post there failed.
   { messageId: string; discordError?: string } | { error: string }
@@ -243,10 +245,16 @@ export const sendMessageTool = {
         .describe(
           "true when you ask the people you mention for an answer or decision you are waiting on: the app shows them you are waiting on them until they reply. Leave it out for reports, updates and offers that need no answer"
         ),
+      onComputer: z
+        .boolean()
+        .optional()
+        .describe(
+          "true, with awaitsReply, when what you wait on is something only a person can do on your computer: a sign-in, a 2FA code, a CAPTCHA. They get a button that opens your computer and one that tells you they are done. Name the site or command in the message"
+        ),
     }),
     contextSchema: sendMessageContext,
     execute: async (
-      { content, startThread, channel, files, awaitsReply },
+      { content, startThread, channel, files, awaitsReply, onComputer },
       { context }
     ) => {
       const sent = await context.sendMessage({
@@ -254,7 +262,8 @@ export const sendMessageTool = {
         ...(startThread ? { startThread } : {}),
         ...(channel ? { channel } : {}),
         ...(files?.length ? { files } : {}),
-        ...(awaitsReply ? { awaitsReply } : {}),
+        ...(awaitsReply || onComputer ? { awaitsReply: true } : {}),
+        ...(onComputer ? { onComputer } : {}),
       })
       if ("error" in sent) return { ok: false as const, error: sent.error }
       const { messageId, discordError } = sent

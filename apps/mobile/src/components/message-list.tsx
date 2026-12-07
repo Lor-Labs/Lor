@@ -407,6 +407,7 @@ export function MessageList({
                     footer={
                       onReply && asked ? (
                         <AgentAskMarker
+                          channelId={item.channelId}
                           messageId={item.id}
                           onReply={() => onReply(item)}
                         />
