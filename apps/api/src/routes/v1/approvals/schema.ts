@@ -91,6 +91,18 @@ export const channelApprovalSchema = approvalSchema.extend({
   onlyUserId: z.string().uuid().nullable(),
   // A sandbox or Claude Code shell call: the full command, shown as code.
   command: z.string().nullable(),
+  // Where the gated tool comes from, shown after its name on the card: an MCP
+  // server's name, a connector, "Session sandbox". Null for Lor's own requests.
+  source: z.string().nullable(),
+  // The call's arguments as the model sent them (lib/approval-input.ts), for
+  // any tool; `truncated` when very long values were cut. Null for Claude
+  // Code plans and questions and for Lor's own requests.
+  input: z
+    .object({
+      arguments: z.record(z.string(), z.unknown()),
+      truncated: z.boolean(),
+    })
+    .nullable(),
   // Why the sandbox policy flagged the call, a verb phrase ("runs a command
   // whose name is computed").
   reason: z.string().nullable(),
