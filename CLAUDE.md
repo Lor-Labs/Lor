@@ -101,6 +101,21 @@ with a link sweep.
 
 When adding a new integration (Linear, Notion, Datadog, …), follow the runbook at `reference/adding-a-connector.md`. Connectors are declared in the `@repo/connectors` registry (typed, exhaustive over the DB enums) — adding an enum value cascades compile errors that walk you through wiring the descriptor, provider, tools, capabilities, and icon. The runbook flags which steps are compiler-enforced vs. still hand-edited. Shared tool selections, MCP read-only labels, and the Better Stack connector are documented in `reference/connector-tools.md`.
 
+**Events agents can listen to.** What agents (their own listeners, decision
+60 in `reference/agents-and-chats.md`) and people (the connector's page) can
+hear is one list: `CONNECTOR_EVENTS` in `packages/connectors/src/registry.ts`,
+with its keys in `ConnectorEventKey` (`types.ts`). `list_listeners` reads it,
+so an event exists for them only when it is listed there and its webhook
+handler calls `dispatchConnectorEvent` with that key. Whenever you add a
+connector, add or change a webhook handler, or start receiving a new webhook
+type, ask what an agent might be waiting on from that service (something
+finished, failed, was answered, changed state or owner) and add it as an
+event in the same change: a webhook that arrives without one can't be heard
+by anyone. Write the event's text so it names the thing in plain words (repo
+and number, issue key, service, person): a listener's `about` is checked by
+Jev against that text, not against ids. Say which events you added, and which
+you left out and why, when you report the work.
+
 ### Self-configuration roadmap (custom roles → approvals → change proposals)
 
 The next-phase product vision (Lor proposes changes to its own configuration;
