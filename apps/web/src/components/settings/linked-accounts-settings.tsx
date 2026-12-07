@@ -159,8 +159,9 @@ function AgentAccess({ on }: { on: boolean }) {
             {AGENT_GITHUB_ACCESS_LABEL}
           </span>
           <span className="block text-muted-foreground text-xs leading-relaxed">
-            When you ask, they push a code session's own branch, open its pull
-            request and comment, under your name.
+            For work you ask for and the sessions started for you, they push a
+            code session's own branch, open its pull request and comment, under
+            your name.
           </span>
         </span>
         <Switch

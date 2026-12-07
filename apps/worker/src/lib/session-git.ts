@@ -30,7 +30,9 @@ import { resolveWorkspaceGithub } from "@repo/lor/github"
 import { branchUrl } from "@repo/lor/github-push"
 import { takePreviewPicture } from "@repo/lor/preview-picture"
 import {
+  AGENT_COMMENT_ECHO_SECONDS,
   type AgentGitExecutors,
+  agentCommentKey,
   commentAs,
   commitAndPushAs,
   type GitActor,
@@ -161,7 +163,8 @@ async function postGitEvent(
   content: string,
   // Makes the line once-only (the message clientKey index).
   clientKey?: string
-) {
+  // False: a line with this clientKey was there already.
+): Promise<boolean> {
   const [row] = await db
     .insert(schema.message)
     .values({
@@ -176,7 +179,7 @@ async function postGitEvent(
     })
     .onConflictDoNothing()
     .returning({ id: schema.message.id, createdAt: schema.message.createdAt })
-  if (!row) return
+  if (!row) return false
   const message: RealtimeMessage = {
     id: row.id,
     channelId: place.channelId,
@@ -208,6 +211,7 @@ async function postGitEvent(
     )
     .emit("message:created", message)
   notifyWorkspaceActivity(place.workspaceId)
+  return true
 }
 
 // An asking card for this person and this wake, recent enough to still be
@@ -368,24 +372,25 @@ export function sessionGitExecutors(
       baseBranch: string
     }
   ) => {
-    const [posted] = await db
-      .select({ id: schema.message.id })
-      .from(schema.message)
-      .where(
-        and(
-          eq(schema.message.threadRootId, session.threadRootId),
-          eq(schema.message.eventType, "session_pr_opened"),
-          sql`${schema.message.eventPayload}->>'pullRequestUrl' = ${opened.url}`
-        )
-      )
-      .limit(1)
-    if (posted) {
-      await db
+    const theLine = and(
+      eq(schema.message.threadRootId, session.threadRootId),
+      eq(schema.message.eventType, "session_pr_opened"),
+      sql`${schema.message.eventPayload}->>'pullRequestUrl' = ${opened.url}`
+    )
+    const addAgent = () =>
+      db
         .update(schema.message)
         .set({
           eventPayload: sql`${schema.message.eventPayload} || ${JSON.stringify(byAgent(actor))}::jsonb`,
         })
-        .where(eq(schema.message.id, posted.id))
+        .where(theLine)
+    const [posted] = await db
+      .select({ id: schema.message.id })
+      .from(schema.message)
+      .where(theLine)
+      .limit(1)
+    if (posted) {
+      await addAgent()
       return
     }
     const eventPayload = {
@@ -399,7 +404,7 @@ export function sessionGitExecutors(
       githubLogin: actor.login.replace(/\[bot\]$/, ""),
       ...byAgent(actor),
     }
-    await postGitEvent(
+    const written = await postGitEvent(
       deps,
       git,
       actor,
@@ -413,6 +418,8 @@ export function sessionGitExecutors(
       // person at the same moment, only one line lands.
       `session_pr_opened:${session.threadRootId}:${opened.url}`
     )
+    // The webhook's line landed in between: it gains the agent too.
+    if (!written) await addAgent()
   }
 
   return {
@@ -573,7 +580,7 @@ export function sessionGitExecutors(
           : {
               note: "Nothing was committed or pushed: there are no uncommitted changes and no commits GitHub lacks.",
             }),
-        ...(result.files.length > 0
+        ...(result.files && result.files.length > 0
           ? { stillUncommittedFiles: result.files.length }
           : {}),
         ...(result.pullRequest
@@ -685,6 +692,21 @@ export function sessionGitExecutors(
       const acting = await actorFor(own, repo.fullName)
       if (!("actor" in acting)) return acting
       const { actor } = acting
+      // As a person, GitHub sends it back as their comment: noted first, so
+      // this agent's own listeners are not woken by it.
+      if (turn.agentId && !actor.asLor) {
+        await deps.redis
+          .set(
+            agentCommentKey({
+              repoFullName: repo.fullName,
+              number: target.number,
+              body,
+            }),
+            turn.agentId,
+            { EX: AGENT_COMMENT_ECHO_SECONDS }
+          )
+          .catch(() => {})
+      }
       const posted = await commentAs(actor, {
         repoFullName: repo.fullName,
         number: target.number,

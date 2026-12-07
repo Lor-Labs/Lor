@@ -6,6 +6,7 @@ import {
 } from "@repo/connectors"
 import { and, db, eq, schema } from "@repo/db"
 import { reviewStartsThreads } from "@repo/lor/pr-reviews"
+import { agentCommentKey } from "@repo/lor/session-git"
 import { tombstoneSource, tombstoneSourcesWithPrefix } from "@repo/lor/sources"
 import { githubNotificationEmbed } from "@/lib/connector-notification-embeds"
 import {
@@ -14,6 +15,7 @@ import {
 } from "@/lib/connector-triggers"
 import { invalidateGithubRepoCache } from "@/lib/github-repo-cache"
 import { logger } from "@/lib/logger"
+import { getRedisClient } from "@/lib/redis"
 import {
   announceChecks,
   announcePullRequest,
@@ -75,7 +77,9 @@ async function dispatchForInstallation(
   text: string,
   embed: ReturnType<typeof githubNotificationEmbed>,
   item: EventItem,
-  ingested: boolean
+  ingested: boolean,
+  // The agent whose own action this event is; its listeners don't hear it.
+  exceptAgentId?: string | null
 ): Promise<void> {
   if (installationId === undefined) return
   await dispatchConnectorEvent({
@@ -87,7 +91,23 @@ async function dispatchForInstallation(
     embeds: [embed],
     item,
     ingested,
+    ...(exceptAgentId ? { exceptAgentId } : {}),
   })
+}
+
+// The agent that posted this comment as a person (comment_github), noted by
+// the worker just before it posted. Null: a person's own comment.
+async function agentCommentAuthor(
+  repoFullName: string,
+  number: number,
+  body: string
+): Promise<string | null> {
+  try {
+    const redis = await getRedisClient()
+    return await redis.get(agentCommentKey({ repoFullName, number, body }))
+  } catch {
+    return null
+  }
 }
 
 // Best-effort: a failed mark must not fail the webhook delivery.
@@ -562,7 +582,15 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
         repo,
         pr.number,
         review.id
-      ).catch(() => false)
+      ).catch((err: unknown) => {
+        // Most bodyless reviews are thread replies, so a failed lookup stays
+        // quiet rather than sending each reply to listeners as a review.
+        logger.warn(
+          { err, repo, pullRequest: pr.number, reviewId: review.id },
+          "Review thread lookup failed; pr_reviewed not sent"
+        )
+        return false
+      })
       if (!starts) return
     }
     const by = review.user?.login ?? "ghost"
@@ -669,7 +697,8 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
         author: by,
         content: `${by} commented on ${kind} ${repo}#${issue.number} "${issue.title}".\n\n${comment.body}`,
       },
-      true
+      true,
+      await agentCommentAuthor(repo, issue.number, comment.body)
     )
   })
 }

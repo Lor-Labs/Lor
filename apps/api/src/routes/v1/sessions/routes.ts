@@ -37,6 +37,7 @@ import {
   listWorkspaceSessionsResponseSchema,
   openBrowserPageRequestSchema,
   openBrowserPageResponseSchema,
+  openBrowserQuerySchema,
   openBrowserResponseSchema,
   openPortResponseSchema,
   openTerminalQuerySchema,
@@ -894,7 +895,7 @@ export const openSessionBrowser = createRoute({
     "Starts the sandbox's browser if needed and returns a WebSocket URL to its live view with a one-time token, and who has control. The view takes input only for the person in control. Anyone who can write in the channel can do this.",
   tags: ["Sessions"],
   middleware: [sessionAuthMiddleware] as const,
-  request: { params: sessionParamsSchema },
+  request: { params: sessionParamsSchema, query: openBrowserQuerySchema },
   hide: true,
   responses: {
     [HttpStatusCodes.OK]: jsonContent({

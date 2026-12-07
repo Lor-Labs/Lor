@@ -89,10 +89,11 @@ function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
             {login ? (
               <>
                 As <span className="font-mono text-foreground">@{login}</span>{" "}
-                on GitHub, only when you ask.
+                on GitHub, for work you ask for and the sessions started for
+                you.
               </>
             ) : (
-              "As you on GitHub, once your account is linked. Only when you ask."
+              "As you on GitHub, once your account is linked. For work you ask for and the sessions started for you."
             )}
           </p>
         </div>

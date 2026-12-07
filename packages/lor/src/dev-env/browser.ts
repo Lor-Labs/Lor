@@ -148,8 +148,11 @@ async function startBrowser(
 // (the page asks again): opening without them would let the gateway's next
 // list erase the stored ones.
 // `control: false`: this viewer may not drive; control they still hold (they
-// lost write access) goes back. `expiresAt`: the preview link's expiry, past
-// which the gateway refuses the grant.
+// lost write access) goes back. `watchOnly`: this view never drives (a chat's
+// preview card), while control the person holds in another view stays theirs:
+// the gateway counts it neither as a controlling page nor as the controller
+// being there. `expiresAt`: the preview link's expiry, past which the gateway
+// refuses the grant.
 export async function openBrowserView(
   sessionId: string,
   viewer: BrowserViewer,
@@ -157,6 +160,7 @@ export async function openBrowserView(
     preview?: boolean
     stored?: () => Promise<BrowserAnnotation[]>
     control?: boolean
+    watchOnly?: boolean
     expiresAt?: Date
   } = {}
 ): Promise<BrowserView> {
@@ -173,7 +177,9 @@ export async function openBrowserView(
           ...(viewer.annotate ? ["annotate"] : []),
           ...(viewer.send ? ["send"] : []),
         ],
-        ...(options.control === false ? { control: false } : {}),
+        ...(options.control === false || options.watchOnly
+          ? { control: false }
+          : {}),
       }
   const json = JSON.stringify(
     options.preview ? { ...record, via: "preview" } : record
@@ -220,7 +226,9 @@ export async function openBrowserView(
     status: "ready",
     url: `${exposed.url}/v/${grant}/`,
     role:
-      !anonymous && controller?.userId === viewer.userId ? "control" : "watch",
+      !anonymous && !options.watchOnly && controller?.userId === viewer.userId
+        ? "control"
+        : "watch",
     controller,
   }
 }

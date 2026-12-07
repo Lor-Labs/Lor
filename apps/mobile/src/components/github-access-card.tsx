@@ -68,7 +68,7 @@ export function GithubAccessCard({
         </Text>
         <Text className="text-[13px] leading-[18px] text-muted">
           {card.login
-            ? `As @${card.login} on GitHub, only when you ask. An agent commits and pushes a session's own branch, opens its pull request and comments. It never pushes to main, force-pushes or merges.`
+            ? `As @${card.login} on GitHub, for work you ask for and the sessions started for you. An agent commits and pushes a session's own branch, opens its pull request and comments. It never pushes to main, force-pushes or merges.`
             : "Your GitHub account isn't linked yet. Link it in Lor on the web or desktop, under Settings → Linked accounts, then allow it here."}
         </Text>
       </View>

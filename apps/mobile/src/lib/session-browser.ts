@@ -26,12 +26,15 @@ export async function openSessionBrowser(
     }
     const res = await api.v1.sessions[":sessionId"].browser.$post({
       param: { sessionId },
+      // Watching is a watch-only view: it never counts as the controller.
+      query: drive ? {} : { watch: "true" },
     })
     if (!res.ok) {
       throw new Error(await responseMessage(res, "The preview didn't start"))
     }
     const view = await res.json()
     if (view.status === "unavailable") {
+      if (otherwise) return otherwise()
       Alert.alert(
         "No preview in this session",
         "This session's sandbox predates the preview. Start a new session to use it."

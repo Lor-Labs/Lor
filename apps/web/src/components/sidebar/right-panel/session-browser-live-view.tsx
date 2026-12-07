@@ -135,12 +135,13 @@ export type BrowserViewSource = {
   canControl: boolean
 }
 
-function sessionSource(sessionId: string): BrowserViewSource {
+function sessionSource(sessionId: string, watch = false): BrowserViewSource {
   return {
-    canControl: true,
+    canControl: !watch,
     open: async () => {
       const res = await apiClient.v1.sessions[":sessionId"].browser.$post({
         param: { sessionId },
+        query: watch ? { watch: "true" } : {},
       })
       if (!res.ok) {
         throw new Error(await errorMessage(res, "Couldn't open the preview"))
@@ -158,9 +159,10 @@ function sessionSource(sessionId: string): BrowserViewSource {
 }
 
 // A chat's preview card (LOR-201) only watches: it never takes the mouse
-// and keyboard.
+// and keyboard, and its view is opened as watch-only, so it is never the
+// controlling page, even for the person who has control in another view.
 export function watchOnlySource(sessionId: string): BrowserViewSource {
-  return { ...sessionSource(sessionId), canControl: false }
+  return sessionSource(sessionId, true)
 }
 
 async function errorMessage(res: Response, fallback: string) {

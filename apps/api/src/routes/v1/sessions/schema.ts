@@ -252,6 +252,12 @@ const browserControllerSchema = z
 // keeps the port preview. `url`: the live view's page under this caller's
 // grant, for an iframe or the phone's in-app browser; `role` says whether
 // this caller's view takes input.
+// `watch`: a view that only watches (a chat's preview card). Its grant never
+// drives and never counts as the controller being there.
+export const openBrowserQuerySchema = z.object({
+  watch: z.enum(["true"]).optional(),
+})
+
 export const openBrowserResponseSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("ready"),

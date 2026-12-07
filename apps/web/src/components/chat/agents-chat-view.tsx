@@ -168,6 +168,8 @@ export function AgentsChatView({
   const scroller = useRef<HTMLDivElement>(null)
   const rows = useRef(new Map<string, HTMLDivElement>())
   const count = messages?.length ?? 0
+  // A refetch can replace the list with as many posts: the newest one tells.
+  const newestId = messages?.at(-1)?.id
   const opened = useRef(false)
   // Follows new posts only while the reader is at the bottom.
   const atBottom = useRef(true)
@@ -186,7 +188,7 @@ export function AgentsChatView({
       scroller.current.scrollTop = scroller.current.scrollHeight
     }
     opened.current = true
-  }, [count, around])
+  }, [count, newestId, around])
   // The post a feed line points at is gone.
   const focusMissing =
     around !== null &&

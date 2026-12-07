@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { githubItemKey } from "@repo/connectors"
 import {
   and,
@@ -362,7 +363,7 @@ type Committed = {
 
 export type AgentPushResult =
   // `commit`: made before the push was refused; it waits in the session,
-  // and `files` is what is still uncommitted after it.
+  // and `files` is what is still uncommitted after it, when that was read.
   | { ok: false; error: string; commit?: Committed; files?: ChangedFile[] }
   | {
       ok: true
@@ -371,8 +372,9 @@ export type AgentPushResult =
       pushed: { commitCount: number; headSha: string } | null
       // A pull request already open from the branch.
       pullRequest: { url: string; number: number } | null
-      // What is still uncommitted, for the sidebar's line counts.
-      files: ChangedFile[]
+      // What is still uncommitted, for the sidebar's line counts. Null: a
+      // commit was made and the folder couldn't be read after it.
+      files: ChangedFile[] | null
     }
 
 const OWN_BRANCH_ONLY = (base: string) =>
@@ -443,11 +445,14 @@ export async function commitAndPushAs(
     )
   }
   // Read once after the commit: what is still uncommitted, whether or not
-  // the push then goes through.
+  // the push then goes through. A failed read leaves it unknown: what was
+  // uncommitted before the commit is not what is uncommitted now.
   const after = commit
-    ? await readChanges(sandbox, session.baseBranch).catch(() => before)
-    : before
-  const committed = commit ? { commit, files: after.files } : {}
+    ? await readChanges(sandbox, session.baseBranch)
+        .then((changes) => changes.files)
+        .catch(() => null)
+    : before.files
+  const committed = commit ? { commit, ...(after ? { files: after } : {}) } : {}
 
   // From here the commit exists: a failure reports it instead of losing it.
   let pushed: { commitCount: number; headSha: string } | null = null
@@ -520,7 +525,7 @@ export async function commitAndPushAs(
     commit,
     pushed,
     pullRequest,
-    files: after.files,
+    files: after,
   }
 }
 
@@ -587,6 +592,25 @@ export function parseGithubRef(
   return match?.[1] && match[2]
     ? { repoFullName: match[1], number: Number(match[2]) }
     : null
+}
+
+// A comment an agent posts as a person comes back from GitHub as that
+// person's comment (issue_comment.created). The worker notes whose it is
+// under this key just before posting, and the webhook leaves that agent's
+// listeners out, so an agent hearing a pull request's comments is not woken
+// by its own.
+export const AGENT_COMMENT_ECHO_SECONDS = 10 * 60
+
+export function agentCommentKey(input: {
+  repoFullName: string
+  number: number
+  body: string
+}): string {
+  const body = input.body.replace(/\r\n/g, "\n").trim()
+  const hash = createHash("sha256")
+    .update(`${input.repoFullName.toLowerCase()}#${input.number}\n${body}`)
+    .digest("hex")
+  return `lor:github:agent-comment:${hash}`
 }
 
 export function commentAs(

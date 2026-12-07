@@ -1942,6 +1942,7 @@ export const openSessionBrowser: AppRouteHandler<
   OpenSessionBrowserRoute
 > = async (c) => {
   const { sessionId } = c.req.valid("param")
+  const { watch } = c.req.valid("query")
   const access = await browserSession(sessionId, c.var.user.id)
   if (!access.ok) {
     return c.json(
@@ -1958,7 +1959,10 @@ export const openSessionBrowser: AppRouteHandler<
       annotate: true,
       send: true,
     },
-    { stored: () => storedAnnotations(sessionId) }
+    {
+      stored: () => storedAnnotations(sessionId),
+      ...(watch ? { watchOnly: true } : {}),
+    }
   )
   switch (result.status) {
     case "ready": {

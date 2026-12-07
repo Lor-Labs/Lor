@@ -398,7 +398,9 @@ someone watches and shows its latest picture otherwise
 `db:push`). People-facing text says "preview", not "browser";
 `?side=preview` opens a session on it.
 An agent is a subscriber of the sessions it starts or joins (decision 59,
-built 2026-12-07, live run owed, no `db:push`): what happens there and does
+built 2026-12-07, live run owed; `db:push` runs
+`agent-session-subscriptions.ts` once, which subscribes starting agents to
+the sessions already open): what happens there and does
 not name it (a person's message to the coding agent, its reply, review and
 checks lines) waits unread for it (`addSessionInboxMessage`), Jev wakes it
 when it should step in, and only a turn the agent itself sent still reports
@@ -411,7 +413,8 @@ owed; `db:push` for the `listener_updated` event type): `list_listeners`,
 agent, each with a plain-language `about` Jev checks and a note to itself,
 free unless gated (`AGENT_LISTENER_GATE_TOOLS`), shown by a line in the
 chat and on the agent's Events tab. GitHub also sends listeners reviews,
-failed checks and comments. Better Stack sends them incidents (started,
+failed checks and comments; a comment an agent posted as a person does not
+wake that agent's own listeners (`agentCommentKey`). Better Stack sends them incidents (started,
 acknowledged, resolved; built 2026-12-07, live run owed, no `db:push`):
 connecting registers Lor's incident webhook, so a workspace connected
 before reconnects once (`reference/connector-tools.md`, "Incident events").
