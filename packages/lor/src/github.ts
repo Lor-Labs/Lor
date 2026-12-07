@@ -58,8 +58,9 @@ export async function activeGithubInstallation(
 export async function agentGithubInstallation(
   workspaceId: string
 ): Promise<string | null> {
+  // One read: the installation returned is one that has the switch on.
   const [allowed] = await db
-    .select({ id: schema.integrationConnection.id })
+    .select({ externalId: schema.integrationConnection.externalId })
     .from(schema.integrationConnection)
     .where(
       and(
@@ -69,8 +70,9 @@ export async function agentGithubInstallation(
         eq(schema.integrationConnection.agentAccess, true)
       )
     )
+    .orderBy(asc(schema.integrationConnection.createdAt))
     .limit(1)
-  return allowed ? activeGithubInstallation(workspaceId) : null
+  return allowed?.externalId ?? null
 }
 
 // Injected by the worker so Lor keeps no Redis dependency.

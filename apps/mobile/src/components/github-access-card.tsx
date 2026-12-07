@@ -64,7 +64,7 @@ export function GithubAccessCard({
     <View className="mt-one max-w-[480px] overflow-hidden rounded-lor-sm border border-border bg-surface-secondary">
       <View className="gap-one p-three">
         <Text className="text-sm font-semibold text-foreground">
-          Let agents push and open pull requests as you?
+          Let agents push, open pull requests and comment as you?
         </Text>
         <Text className="text-[13px] leading-[18px] text-muted">
           {card.login
@@ -81,11 +81,7 @@ export function GithubAccessCard({
         >
           <Button.Label>Not now</Button.Label>
         </Button>
-        <Button
-          isDisabled={busy || !card.login}
-          onPress={() => void answer(true)}
-          size="sm"
-        >
+        <Button isDisabled={busy} onPress={() => void answer(true)} size="sm">
           <Button.Label>Allow</Button.Label>
         </Button>
       </View>

@@ -5,6 +5,7 @@ import {
   githubRepoKey,
 } from "@repo/connectors"
 import { and, db, eq, schema } from "@repo/db"
+import { reviewStartsThreads } from "@repo/lor/pr-reviews"
 import { tombstoneSource, tombstoneSourcesWithPrefix } from "@repo/lor/sources"
 import { githubNotificationEmbed } from "@/lib/connector-notification-embeds"
 import {
@@ -550,9 +551,20 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
     const review = payload.review
     const state = review.state.toLowerCase()
     if (!["approved", "changes_requested", "commented"].includes(state)) return
-    // A reply in a thread is a bodyless "commented" review: not a review.
-    if (state === "commented" && !review.body?.trim()) return
     const repo = payload.repository.full_name
+    // A reply in a thread is a bodyless "commented" review: not a review.
+    // One with only inline comments is, as the session's card treats it.
+    if (state === "commented" && !review.body?.trim()) {
+      const installationId = payload.installation?.id
+      if (!installationId) return
+      const starts = await reviewStartsThreads(
+        String(installationId),
+        repo,
+        pr.number,
+        review.id
+      ).catch(() => false)
+      if (!starts) return
+    }
     const by = review.user?.login ?? "ghost"
     const what =
       state === "approved"

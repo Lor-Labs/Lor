@@ -719,7 +719,7 @@ function eventText(
       const p = payload as GithubAccessAllowedPayload
       return (
         <>
-          {actor} allowed agents to push and open pull requests as{" "}
+          {actor} allowed agents to push, open pull requests and comment as{" "}
           <span className="font-mono text-foreground/80">@{p.login}</span>
         </>
       )

@@ -92,7 +92,9 @@ acknowledged** and **Incident resolved**.
   or a plan without outgoing webhooks still connects for the investigation
   tools. The connect answer carries a warning, the connector's Events section
   says the events won't arrive (`eventsNote`), and `list_listeners` tells an
-  agent the same. Reconnecting with a token that can write fixes it; so does
+  agent the same. Reconnecting with a token that can write fixes it (the
+  connector's Reconnect button replaces the token in place; disconnecting
+  would delete its listeners); so does
   reconnecting a workspace that connected before this was built.
 - **Reconnect and disconnect.** Every connect registers a fresh webhook with
   a new secret and then removes the connection's earlier ones; a reconnect

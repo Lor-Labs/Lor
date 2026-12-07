@@ -269,6 +269,44 @@ export async function listRepoBranches(
   }
 }
 
+// Whether the repository has exactly this branch; null when GitHub couldn't
+// be asked. listRepoBranches is a filtered page for the picker, so a branch
+// can exist and not be on it.
+export async function repoBranchExists(
+  installationId: string,
+  repoFullName: string,
+  branch: string
+): Promise<boolean | null> {
+  const app = getApp()
+  if (!app) return null
+  const id = parseGithubInstallationId(installationId)
+  if (id === null) return null
+  const [owner, name] = repoFullName.split("/")
+  if (!(owner && name)) return null
+  try {
+    const octokit = await app.getInstallationOctokit(id)
+    const { repository } = await octokit.graphql<{
+      repository: { ref: { name: string } | null } | null
+    }>(
+      `query ($owner: String!, $name: String!, $ref: String!) {
+        repository(owner: $owner, name: $name) {
+          ref(qualifiedName: $ref) { name }
+        }
+      }`,
+      {
+        owner,
+        name,
+        ref: `refs/heads/${branch}`,
+        request: { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      }
+    )
+    return repository ? repository.ref !== null : null
+  } catch (err) {
+    logger.error({ err, repoFullName }, "GitHub branch lookup failed")
+    return null
+  }
+}
+
 export async function getInstallationOverview(
   installationId: string
 ): Promise<{ repos: InstallationRepo[]; manageUrl: string | null } | null> {

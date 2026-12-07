@@ -135,7 +135,12 @@ export function MessageEmbed({ embed }: { embed: Message["embeds"][number] }) {
       onPress={() => {
         // A session preview an agent shared (share_preview): watch it here.
         if (embed.preview) {
-          void openSessionBrowser(embed.preview.sessionId, false)
+          const url = embed.url
+          void openSessionBrowser(
+            embed.preview.sessionId,
+            false,
+            url ? () => openExternalUrl(url) : undefined
+          )
         } else if (embed.url) openExternalUrl(embed.url)
       }}
     >

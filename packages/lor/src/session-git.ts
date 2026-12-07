@@ -328,6 +328,14 @@ export async function markOpenPullRequest(
       )
     )
     .returning({ id: schema.agentSession.id })
+  // A webhook or a pull request made here outdates every GitHub read in
+  // flight, even when the number it sets is the one already there.
+  if (changed.length === 0 && !observed) {
+    await db
+      .update(schema.agentSession)
+      .set({ openPullRequestVersion: sql`${version} + 1` })
+      .where(eq(schema.agentSession.id, session.id))
+  }
   return changed.length > 0
 }
 
@@ -353,8 +361,9 @@ type Committed = {
 }
 
 export type AgentPushResult =
-  // `commit`: made before the push was refused; it waits in the session.
-  | { ok: false; error: string; commit?: Committed }
+  // `commit`: made before the push was refused; it waits in the session,
+  // and `files` is what is still uncommitted after it.
+  | { ok: false; error: string; commit?: Committed; files?: ChangedFile[] }
   | {
       ok: true
       branch: string
@@ -405,9 +414,14 @@ export async function commitAndPushAs(
       })
     } catch (err) {
       if (err instanceof CodeSandboxMissingError) throw err
+      const detail = err instanceof Error ? err.message : ""
       // A path git doesn't know fails the whole add.
+      if (input.paths?.length && /pathspec .+ did not match/i.test(detail)) {
+        return refuse(NO_SUCH_PATHS)
+      }
+      logger.warn({ err, sessionId: session.id }, "Agent staging failed")
       return refuse(
-        input.paths?.length ? NO_SUCH_PATHS : "Couldn't stage the changes."
+        `Couldn't stage the changes${detail ? `: ${detail.slice(0, 200)}` : "."}`
       )
     }
     const made = await commitStaged(sandbox, { message, ...actor.identity })
@@ -428,7 +442,12 @@ export async function commitAndPushAs(
       )
     )
   }
-  const committed = commit ? { commit } : {}
+  // Read once after the commit: what is still uncommitted, whether or not
+  // the push then goes through.
+  const after = commit
+    ? await readChanges(sandbox, session.baseBranch).catch(() => before)
+    : before
+  const committed = commit ? { commit, files: after.files } : {}
 
   // From here the commit exists: a failure reports it instead of losing it.
   let pushed: { commitCount: number; headSha: string } | null = null
@@ -471,7 +490,7 @@ export async function commitAndPushAs(
       }
       pushed = { commitCount: unpushed.commits.length, headSha: result.headSha }
       // GitHub has it either way; a failure here only shows it as unpushed
-      // until the next push finds it there.
+      // until the next push finds GitHub's branch at one of its commits.
       await markPushed(sandbox, session.newBranch, result.headSha).catch(
         (err) =>
           logger.warn({ err, sessionId: session.id }, "Mark pushed failed")
@@ -487,17 +506,12 @@ export async function commitAndPushAs(
       ...committed,
     }
   }
-  const [link, after] = await Promise.all([
-    pullRequestLink({
-      token: actor.token,
-      repoFullName: session.repoFullName,
-      branch: session.newBranch,
-      baseBranch: session.baseBranch,
-    }),
-    commit
-      ? readChanges(sandbox, session.baseBranch).catch(() => before)
-      : before,
-  ])
+  const link = await pullRequestLink({
+    token: actor.token,
+    repoFullName: session.repoFullName,
+    branch: session.newBranch,
+    baseBranch: session.baseBranch,
+  })
   const pullRequest = link?.open ? { url: link.url, number: link.number } : null
   if (pullRequest) await linkPullRequest(session, pullRequest.number)
   return {

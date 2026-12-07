@@ -98,7 +98,7 @@ export function PersonalHarnessSettings() {
           >
             <SelectTrigger
               aria-label="Workspace"
-              className="h-8 w-auto min-w-28 shrink-0 gap-2 text-xs"
+              className="h-8 w-auto min-w-28 gap-2 text-xs"
             >
               <SelectValue placeholder="Workspace" />
             </SelectTrigger>

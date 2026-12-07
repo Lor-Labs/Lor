@@ -110,9 +110,11 @@ export async function pushCommits(input: {
       if (err instanceof GithubError && err.status === 404) return null
       throw err
     })
-    // An earlier push landed but the sandbox didn't record it.
+    // An earlier push landed but the sandbox didn't record it: GitHub's
+    // branch is at one of these commits, and the later ones fast-forward it.
     if (remote?.object.sha === last.sha) return { ok: true, headSha: last.sha }
-    if (remote && remote.object.sha !== input.upstreamSha) {
+    const landed = commits.some((commit) => commit.sha === remote?.object.sha)
+    if (remote && remote.object.sha !== input.upstreamSha && !landed) {
       return {
         ok: false,
         behind: true,

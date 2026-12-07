@@ -270,6 +270,12 @@ export function ConnectorsSection({
               void openPosthogConnect(workspaceSlug)
               return
             }
+            // A new token replaces the connection in place and registers
+            // Lor's incident webhook; disconnecting would drop its listeners.
+            if (selected.id === "betterstack") {
+              setKeyConnect("betterstack")
+              return
+            }
             if (!selected.connectUrl) return
             if (selected.id === "notion") {
               setNotionConnect({ url: selected.connectUrl, replacing: true })
@@ -650,7 +656,7 @@ function ConnectorDetail({
   const manageActions = p.canManage ? (
     <>
       {(((p.id === "notion" || p.id === "railway") && p.connectUrl) ||
-        (startsOnClick(p) && p.available)) && (
+        ((startsOnClick(p) || p.id === "betterstack") && p.available)) && (
         <Button
           variant="secondary"
           className={PILL_BUTTON}

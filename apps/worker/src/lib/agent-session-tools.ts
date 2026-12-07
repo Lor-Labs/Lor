@@ -36,7 +36,7 @@ import {
 import {
   allowedCodeRepo,
   isSafeBranch,
-  listRepoBranches,
+  repoBranchExists,
 } from "@repo/lor/code-repo"
 import {
   type CodeSessionRoute,
@@ -531,17 +531,17 @@ export function agentSessionExecutors(
       // A session's branch is its own: an agent may push it for a person
       // (LOR-201), so it must not be a branch the repository already has.
       if (named) {
-        const existing = await listRepoBranches(
+        const exists = await repoBranchExists(
           allowed.installationId,
           allowed.repo.fullName,
           named
         ).catch(() => null)
-        if (!existing) {
+        if (exists === null) {
           return {
             error: `Couldn't check whether ${named} already exists on GitHub. Leave newBranch out for a new name, or try again.`,
           }
         }
-        if (existing.branches.includes(named)) {
+        if (exists) {
           return {
             error: `${allowed.repo.fullName} already has a branch named ${named}. Pick another name, or leave newBranch out.`,
           }
@@ -577,8 +577,8 @@ export function agentSessionExecutors(
         : []
       const sessionId = randomUUID()
       const newBranch = named || lorBranchName(sessionId)
-      const session = await db.transaction((tx) =>
-        createSession(tx, {
+      const session = await db.transaction(async (tx) => {
+        const created = await createSession(tx, {
           id: sessionId,
           workspaceId,
           channelId,
@@ -600,13 +600,12 @@ export function agentSessionExecutors(
               ? [args.askerId]
               : [],
         })
-      )
-      // The agent follows the session it starts, like the person who asked
-      // (decision 59): it reads what happens there as a subscriber.
-      await subscribeToThread(session.threadRootId, [args.agentId]).catch(
-        (err: unknown) =>
-          logger.warn({ err, sessionId }, "Agent session subscription failed")
-      )
+        // The agent follows the session it starts, like the person who asked
+        // (decision 59): it reads what happens there as a subscriber. Written
+        // with the session, so a start never succeeds without it.
+        await subscribeToThread(created.threadRootId, [args.agentId], tx)
+        return created
+      })
       deps.emitter
         .to(channelRoom(channelId))
         .emit("session:updated", { session: toRealtimeAgentSession(session) })
@@ -930,6 +929,17 @@ export async function reportHelperTurn(
         report: args.reply.trim(),
       }).catch((err: unknown) =>
         logger.warn({ err, sessionId: args.session.id }, "Session card failed")
+      )
+    }
+    // It still asks in Discord for what it waits on. Only the turn itself
+    // reports an approval (a rebuilt report is a failure), so this is once.
+    if (args.outcome === "approval") {
+      void postSessionApprovals(args.session.id, args.runId).catch(
+        (err: unknown) =>
+          logger.warn(
+            { err, sessionId: args.session.id },
+            "Session approvals failed"
+          )
       )
     }
     return

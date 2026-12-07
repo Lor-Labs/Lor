@@ -539,7 +539,9 @@ export function useSessionBrowserLive(
   // Lor asked: hand back after the controller has been idle 15 s, counting
   // from at least 5 s after the request so the notice is seen.
   useEffect(() => {
-    if (!youControl || !lorWants || held) {
+    // A watch-only view (a chat's preview card) never hands back: it sees no
+    // input, so it would end the control the person is using elsewhere.
+    if (!canControl || !youControl || !lorWants || held) {
       setHandBackIn(null)
       return
     }
@@ -560,7 +562,7 @@ export function useSessionBrowserLive(
     tick()
     const timer = setInterval(tick, 500)
     return () => clearInterval(timer)
-  }, [youControl, lorWants, held])
+  }, [canControl, youControl, lorWants, held])
 
   return {
     frame,

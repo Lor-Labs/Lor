@@ -263,7 +263,7 @@ export function sessionGitExecutors(
         content,
         embed: {
           type: "rich",
-          title: "Let agents push and open pull requests as you?",
+          title: "Let agents push, open pull requests and comment as you?",
           githubAccess: {
             userId: consent.userId,
             name: consent.name,
@@ -353,6 +353,67 @@ export function sessionGitExecutors(
     ...(turn.agentId ? { agentId: turn.agentId } : {}),
     ...(actor.asLor ? { asLor: true } : {}),
   })
+  // One "opened a pull request" line per pull request. GitHub's
+  // pull_request.opened webhook posts the same line when it gets here first
+  // (announcePullRequest): that line then gains which agent opened it.
+  const announceOpened = async (
+    session: AgentSession,
+    git: GitSession,
+    actor: GitActor,
+    opened: {
+      url: string
+      number: number
+      title: string
+      headBranch: string
+      baseBranch: string
+    }
+  ) => {
+    const [posted] = await db
+      .select({ id: schema.message.id })
+      .from(schema.message)
+      .where(
+        and(
+          eq(schema.message.threadRootId, session.threadRootId),
+          eq(schema.message.eventType, "session_pr_opened"),
+          sql`${schema.message.eventPayload}->>'pullRequestUrl' = ${opened.url}`
+        )
+      )
+      .limit(1)
+    if (posted) {
+      await db
+        .update(schema.message)
+        .set({
+          eventPayload: sql`${schema.message.eventPayload} || ${JSON.stringify(byAgent(actor))}::jsonb`,
+        })
+        .where(eq(schema.message.id, posted.id))
+      return
+    }
+    const eventPayload = {
+      sessionId: session.id,
+      repoFullName: git.repoFullName,
+      pullRequestNumber: opened.number,
+      pullRequestUrl: opened.url,
+      title: opened.title,
+      headBranch: opened.headBranch,
+      baseBranch: opened.baseBranch,
+      githubLogin: actor.login.replace(/\[bot\]$/, ""),
+      ...byAgent(actor),
+    }
+    await postGitEvent(
+      deps,
+      git,
+      actor,
+      { eventType: "session_pr_opened", eventPayload },
+      channelEventContent({
+        eventType: "session_pr_opened",
+        actorName: actor.name,
+        ...eventPayload,
+      }),
+      // The webhook's key (announcePullRequest): when it posts as the same
+      // person at the same moment, only one line lands.
+      `session_pr_opened:${session.threadRootId}:${opened.url}`
+    )
+  }
 
   return {
     push: async ({ sessionId, message, paths }) => {
@@ -437,6 +498,19 @@ export function sessionGitExecutors(
             byUserId: actor.userId,
           })
       }
+      // What is still uncommitted, for the sidebar's counts and overlap
+      // notes: a commit whose push was refused changed it too.
+      if (result.files) {
+        const files = result.files
+        void recordUncommittedLines(session.id, files)
+          .then((update) => {
+            if (update) notifyUncommittedLines(update)
+          })
+          .catch(logFailure("Uncommitted lines save failed", session.id))
+        void recordUncommittedPaths(session.id, files).catch(
+          logFailure("Uncommitted paths save failed", session.id)
+        )
+      }
       if (!result.ok) {
         return {
           error: commit
@@ -444,14 +518,6 @@ export function sessionGitExecutors(
             : result.error,
         }
       }
-      void recordUncommittedLines(session.id, result.files)
-        .then((update) => {
-          if (update) notifyUncommittedLines(update)
-        })
-        .catch(logFailure("Uncommitted lines save failed", session.id))
-      void recordUncommittedPaths(session.id, result.files).catch(
-        logFailure("Uncommitted paths save failed", session.id)
-      )
       const onGithub = branchUrl(git.repoFullName, result.branch)
       if (result.pushed) {
         const eventPayload = {
@@ -557,46 +623,11 @@ export function sessionGitExecutors(
         pullRequestUrl: opened.url,
       }).catch(logFailure("Session card failed", session.id))
       if (!opened.existing) {
-        // GitHub's pull_request.opened webhook posts the same line when it
-        // gets here first (announcePullRequest): one line per pull request.
-        const [posted] = await db
-          .select({ id: schema.message.id })
-          .from(schema.message)
-          .where(
-            and(
-              eq(schema.message.threadRootId, session.threadRootId),
-              eq(schema.message.eventType, "session_pr_opened"),
-              sql`${schema.message.eventPayload}->>'pullRequestUrl' = ${opened.url}`
-            )
-          )
-          .limit(1)
-        if (!posted) {
-          const eventPayload = {
-            sessionId: session.id,
-            repoFullName: git.repoFullName,
-            pullRequestNumber: opened.number,
-            pullRequestUrl: opened.url,
-            title: opened.title,
-            headBranch: opened.headBranch,
-            baseBranch: opened.baseBranch,
-            githubLogin: actor.login.replace(/\[bot\]$/, ""),
-            ...byAgent(actor),
-          }
-          await postGitEvent(
-            deps,
-            git,
-            actor,
-            { eventType: "session_pr_opened", eventPayload },
-            channelEventContent({
-              eventType: "session_pr_opened",
-              actorName: actor.name,
-              ...eventPayload,
-            }),
-            // The webhook's key (announcePullRequest): when it posts as the
-            // same person at the same moment, only one line lands.
-            `session_pr_opened:${session.threadRootId}:${opened.url}`
-          ).catch(logFailure("Pull request event failed", session.id))
-        }
+        // The pull request exists by now: its line in the session is best
+        // effort and never fails the call.
+        await announceOpened(session, git, actor, opened).catch(
+          logFailure("Pull request event failed", session.id)
+        )
       }
       return {
         ok: true,
@@ -645,7 +676,13 @@ export function sessionGitExecutors(
               : "Lor can't list the connected repositories right now, so it can't check that one. Try again shortly.",
         }
       }
-      const acting = await actorFor(null, repo.fullName)
+      // A coding agent's own turn comments for its session: with nobody
+      // asking, that is whoever the session was started for. A chat's agent
+      // comments about no session.
+      const own = turn.own
+        ? await turn.findSession(undefined).catch(() => null)
+        : null
+      const acting = await actorFor(own, repo.fullName)
       if (!("actor" in acting)) return acting
       const { actor } = acting
       const posted = await commentAs(actor, {

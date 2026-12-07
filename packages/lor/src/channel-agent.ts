@@ -23,6 +23,7 @@ import { AGENT_GITHUB_ACCESS_LABEL } from "@repo/utils/github"
 import { tool } from "ai"
 import { z } from "zod"
 import type { DiscordFile } from "./discord"
+import { logger } from "./logger"
 import type { DbTransaction } from "./retrieval"
 import type { ApprovalDecision, RunCounters, RunStepRecord } from "./run"
 import type { AgentGitExecutors } from "./session-git"
@@ -1017,27 +1018,35 @@ export async function addSessionInboxMessage(input: {
     .where(eq(schema.message.id, input.messageId))
   if (!message) return false
   let waits = false
+  // One agent's failure leaves the others' rows to be classified.
   for (const agent of readers) {
-    const conversation = await conversationForMessage({
-      workspaceId: input.workspaceId,
-      agentId: agent.id,
-      channelId: input.channelId,
-      message,
-    })
-    const rows = await db
-      .insert(schema.agentInbox)
-      .values({
+    try {
+      const conversation = await conversationForMessage({
         workspaceId: input.workspaceId,
-        conversationId: conversation.id,
+        agentId: agent.id,
         channelId: input.channelId,
-        source: "message",
-        sourceId: input.messageId,
-        messageId: input.messageId,
-        lane: "wait",
+        message,
       })
-      .onConflictDoNothing()
-      .returning({ id: schema.agentInbox.id })
-    if (rows.length > 0) waits = true
+      const rows = await db
+        .insert(schema.agentInbox)
+        .values({
+          workspaceId: input.workspaceId,
+          conversationId: conversation.id,
+          channelId: input.channelId,
+          source: "message",
+          sourceId: input.messageId,
+          messageId: input.messageId,
+          lane: "wait",
+        })
+        .onConflictDoNothing()
+        .returning({ id: schema.agentInbox.id })
+      if (rows.length > 0) waits = true
+    } catch (err) {
+      logger.warn(
+        { err, agentId: agent.id, messageId: input.messageId },
+        "Session message not added to a subscribed agent's inbox"
+      )
+    }
   }
   return waits
 }

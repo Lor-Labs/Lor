@@ -83,7 +83,7 @@ function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
         </span>
         <div className="min-w-0">
           <p className="font-medium text-sm">
-            Let agents push and open pull requests as you?
+            Let agents push, open pull requests and comment as you?
           </p>
           <p className="text-muted-foreground text-xs">
             {login ? (

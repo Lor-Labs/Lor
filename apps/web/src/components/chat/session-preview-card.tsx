@@ -22,6 +22,9 @@ type LiveState = {
   connected: boolean
   people: BrowserPerson[]
   failed: boolean
+  // The stream stopped after the tab was hidden a while; it stays stopped
+  // until the card is woken again.
+  paused: boolean
 }
 
 // A code session's live preview an agent shared in a chat (share_preview,
@@ -48,19 +51,24 @@ function pictureTime(at: string) {
   })
 }
 
-function useOnScreen(ref: React.RefObject<HTMLElement | null>) {
+// The node is state, not a ref: the card swaps its tree when a session is
+// archived and back, and the observer must follow the node on screen.
+function useOnScreen() {
+  const [node, setNode] = useState<HTMLElement | null>(null)
   const [onScreen, setOnScreen] = useState(false)
   useEffect(() => {
-    const node = ref.current
-    if (!node) return
+    if (!node) {
+      setOnScreen(false)
+      return
+    }
     const observer = new IntersectionObserver(
       ([entry]) => setOnScreen(Boolean(entry?.isIntersecting)),
       { threshold: 0.35 }
     )
     observer.observe(node)
     return () => observer.disconnect()
-  }, [ref])
-  return onScreen
+  }, [node])
+  return [setNode, onScreen] as const
 }
 
 function watchingLabel(people: BrowserPerson[]) {
@@ -88,18 +96,21 @@ export function SessionPreviewCard({
     enabled: Boolean(preview),
     retry: false,
   })
+  const [ref, onScreen] = useOnScreen()
   const state = useQuery({
     ...sessionPreviewQueryOptions(sessionId),
     enabled: Boolean(preview),
+    // A card on screen learns that someone started watching, or of a newer
+    // picture. Reading this never wakes the sandbox.
+    refetchInterval: onScreen ? 60_000 : false,
   })
-  const ref = useRef<HTMLDivElement>(null)
-  const onScreen = useOnScreen(ref)
   const [woken, setWoken] = useState(false)
   const [slept, setSlept] = useState(false)
   const [live, setLive] = useState<LiveState>({
     connected: false,
     people: [],
     failed: false,
+    paused: false,
   })
   const lastTouch = useRef(Date.now())
 
@@ -116,6 +127,7 @@ export function SessionPreviewCard({
     onScreen &&
     !slept &&
     !live.failed &&
+    !live.paused &&
     (woken || state.data?.watched === true || fresh)
 
   // Back to the picture after a while nobody touched the card.
@@ -241,7 +253,11 @@ export function SessionPreviewCard({
                 onClick={() => {
                   setSlept(false)
                   setWoken(true)
-                  setLive((current) => ({ ...current, failed: false }))
+                  setLive((current) => ({
+                    ...current,
+                    failed: false,
+                    paused: false,
+                  }))
                 }}
                 className="flex items-center gap-1.5 rounded-full bg-background/90 px-4 py-2 font-medium text-foreground text-sm shadow-md ring-1 ring-border backdrop-blur transition-transform hover:scale-[1.03] active:scale-[0.98]"
               >
@@ -349,9 +365,15 @@ function LiveScreen({
   const peopleKey = others.map((person) => person.userId).join(",")
   const failed = Boolean(live.failed || live.unavailable)
   useEffect(() => {
-    onChange({ connected: live.connected, people: others, failed })
-  }, [live.connected, peopleKey, failed, onChange])
-  // A failure stays, so the card shows the picture instead of retrying.
+    onChange({
+      connected: live.connected,
+      people: others,
+      failed,
+      paused: live.paused,
+    })
+  }, [live.connected, peopleKey, failed, live.paused, onChange])
+  // A failure or a pause stays, so the card shows the picture instead of
+  // retrying; waking it mounts this again.
   useEffect(
     () => () =>
       onChange((current) => ({ ...current, connected: false, people: [] })),

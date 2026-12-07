@@ -166,6 +166,8 @@ function AgentAccess({ on }: { on: boolean }) {
         <Switch
           id={id}
           checked={on}
+          // One save at a time: two in flight could land out of order.
+          disabled={setAgentAccess.isPending}
           onCheckedChange={(checked) => setAgentAccess.mutate(checked)}
         />
       </label>

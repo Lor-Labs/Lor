@@ -154,6 +154,8 @@ export function AgentsChatView({
   // The post a feed line was pressed for is opened at, until the reader
   // asks for the latest.
   const [left, setLeft] = useState<string | null>(null)
+  // Another post was asked for since: the one left opens again when asked.
+  useEffect(() => setLeft(null), [focusId])
   const around =
     focusId && focusId !== "all" && focusId !== left ? focusId : null
   const { data, isPending, isError, refetch, isRefetching } = useAgentMessages(
@@ -191,10 +193,16 @@ export function AgentsChatView({
     messages !== undefined &&
     messages.length > 0 &&
     !messages.some((item) => item.id === around)
+  const queryClient = useQueryClient()
   const showLatest = () => {
     opened.current = false
     atBottom.current = true
     setLeft(focusId ?? null)
+    // The newest posts may be cached from before this stretch was opened,
+    // and no event reached them meanwhile.
+    void queryClient.invalidateQueries({
+      queryKey: agentMessagesKey(workspaceSlug, channelId, null),
+    })
   }
 
   // A reply's line jumps to the post it answers and marks it for a moment.
