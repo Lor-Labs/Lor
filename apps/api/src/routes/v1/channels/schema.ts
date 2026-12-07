@@ -347,6 +347,11 @@ export const connectorFilesQuerySchema = connectorSearchQuerySchema.extend({
   scope: z.string().min(1),
 })
 
+export const codeReposResponseSchema = z.object({
+  connected: z.boolean(),
+  repos: z.array(z.string()),
+})
+
 export const codeBranchesQuerySchema = z.object({
   repo: z.string().min(3).max(200),
   q: z.string().max(200).optional(),
