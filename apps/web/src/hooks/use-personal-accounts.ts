@@ -40,21 +40,33 @@ export function usePersonalAccounts() {
   return accounts
 }
 
+// `allowCard` is the agent's card "Connect and allow" was pressed on: it is
+// kept with this link attempt's OAuth state, so only this attempt's return
+// allows it. A plain link forgets any card an abandoned attempt left behind.
 export function useConnectGithubAccount() {
   return useMutation({
-    mutationFn: async () => {
+    mutationFn: async (allowCard?: string) => {
       const res =
         await apiClient.v1["personal-accounts"].github["connect-url"].$post()
       if (!res.ok) throw new Error("Couldn't start connecting GitHub")
       const { url } = await res.json()
-      return url
+      return { url, allowCard }
     },
-    onSuccess: (url) => {
+    onSuccess: ({ url, allowCard }) => {
       try {
         localStorage.setItem(
           GITHUB_CONNECT_RETURN_KEY,
           window.location.pathname + window.location.search
         )
+        const state = new URL(url).searchParams.get("state")
+        if (allowCard && state) {
+          localStorage.setItem(
+            GITHUB_ALLOW_CARD_KEY,
+            JSON.stringify({ messageId: allowCard, state })
+          )
+        } else {
+          localStorage.removeItem(GITHUB_ALLOW_CARD_KEY)
+        }
       } catch {}
       openExternal(url)
     },
@@ -258,6 +270,26 @@ export function useSetGithubAgentAccess() {
 // The card an agent posted asking to act on GitHub as you (LOR-201), kept
 // across the GitHub link so "Connect and allow" allows it when linking ends.
 export const GITHUB_ALLOW_CARD_KEY = "lor:github-allow-card"
+
+// The card to allow on return from GitHub, when this return is the link
+// attempt "Connect and allow" started (its OAuth state matches).
+export function takeGithubAllowCard(state: string | undefined): string | null {
+  try {
+    const raw = localStorage.getItem(GITHUB_ALLOW_CARD_KEY)
+    localStorage.removeItem(GITHUB_ALLOW_CARD_KEY)
+    const kept = raw
+      ? (JSON.parse(raw) as { messageId?: unknown; state?: unknown } | null)
+      : null
+    return kept &&
+      typeof kept.messageId === "string" &&
+      typeof state === "string" &&
+      kept.state === state
+      ? kept.messageId
+      : null
+  } catch {
+    return null
+  }
+}
 
 export async function answerGithubAccess(messageId: string, allow: boolean) {
   const res = await apiClient.v1["personal-accounts"].github[

@@ -362,17 +362,24 @@ export function sessionGitExecutors(
       if (!git) return { error: NOT_CODE }
       // A commit changes the folder a running turn is editing. A coding
       // agent's own call is that turn.
-      if (!turn.own && (await turnRunning(session.threadRootId))) {
-        return {
-          error:
-            "The session is working. Wait for its report, then push what it made.",
-        }
+      const working = async () =>
+        !turn.own && (await turnRunning(session.threadRootId))
+      const WORKING = {
+        error:
+          "The session is working. Wait for its report, then push what it made.",
       }
+      if (await working()) return WORKING
       const acting = await actorFor(session, git.repoFullName)
       if (!("actor" in acting)) return acting
       const { actor } = acting
       const sandbox = await attachCodeSandbox(session.id)
       if (!sandbox) return { error: FILES_AWAY }
+      // Asked again: a turn can have started while the actor and the sandbox
+      // were being found.
+      if (await working()) {
+        sandbox.close()
+        return WORKING
+      }
       let result: Awaited<ReturnType<typeof commitAndPushAs>>
       try {
         result = await commitAndPushAs(sandbox, git, actor, {

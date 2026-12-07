@@ -3,7 +3,6 @@ import { Button } from "@repo/ui/components/button"
 import { GitHubLogo } from "@repo/ui/components/logos/github"
 import { Spinner } from "@repo/ui/components/spinner"
 import {
-  GITHUB_ALLOW_CARD_KEY,
   useAnswerGithubAccess,
   useConnectGithubAccount,
   usePersonalAccounts,
@@ -157,12 +156,7 @@ function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
           <Button
             size="sm"
             disabled={busy || !available}
-            onClick={() => {
-              try {
-                localStorage.setItem(GITHUB_ALLOW_CARD_KEY, messageId)
-              } catch {}
-              connect.mutate()
-            }}
+            onClick={() => connect.mutate(messageId)}
           >
             Connect and allow
           </Button>

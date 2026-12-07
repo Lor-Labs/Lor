@@ -1,4 +1,5 @@
 import { and, db, eq, schema } from "@repo/db"
+import { resolveChannelAccess } from "@repo/db/queries/channel-access"
 import type { Embed, GithubAccessCard } from "@repo/db/schema"
 import { channelEventContent, loadThreadSummary } from "@repo/messaging"
 import type { RealtimeMessage } from "@repo/realtime-types"
@@ -49,6 +50,12 @@ export async function answerGithubAccessCard(
     const workspaceId = row?.workspaceId
     if (!row || !card || !workspaceId) return { status: "not_found" as const }
     if (card.userId !== person.id) return { status: "not_yours" as const }
+    // Someone who has left the chat since can't answer into it, or wake its
+    // agent to act as them.
+    const access = await resolveChannelAccess(person.id, row.channelId)
+    if (!(access.ok && access.access.canWrite)) {
+      return { status: "not_found" as const }
+    }
     if (card.state !== "asking") {
       return { status: "ok" as const, state: card.state, changed: null }
     }
@@ -103,12 +110,18 @@ export async function answerGithubAccessCard(
   const room = row.threadRootId
     ? threadRoom(row.threadRootId)
     : channelRoom(row.channelId)
-  const io = await getEmitter()
-  io.to(room).emit("message:embeds:updated", {
-    channelId: row.channelId,
-    messageId,
-    embeds,
-  })
+  // The answer is saved: a failed broadcast must not keep the agent waiting.
+  await getEmitter()
+    .then((io) =>
+      io.to(room).emit("message:embeds:updated", {
+        channelId: row.channelId,
+        messageId,
+        embeds,
+      })
+    )
+    .catch((err) =>
+      logger.warn({ err, messageId }, "GitHub access card broadcast failed")
+    )
   if (card.state === "allowed" && login) {
     await goAhead(person, { ...row, login }, card, messageId).catch((err) =>
       logger.error({ err, messageId }, "GitHub access go-ahead failed")

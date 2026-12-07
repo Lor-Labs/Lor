@@ -7,9 +7,9 @@ import { createFileRoute, useRouter } from "@tanstack/react-router"
 import { useEffect, useRef } from "react"
 import {
   answerGithubAccess,
-  GITHUB_ALLOW_CARD_KEY,
   GITHUB_CONNECT_RETURN_KEY,
   personalAccountsKey,
+  takeGithubAllowCard,
 } from "@/hooks/use-personal-accounts"
 import { apiClient } from "@/lib/api-client"
 import { continueGithubConnect } from "@/lib/github-connect"
@@ -47,14 +47,12 @@ function GithubAccountCallback() {
 
     void (async () => {
       let back: string | null = null
-      // "Connect and allow" on an agent's card (LOR-201).
-      let allowCard: string | null = null
       try {
         back = localStorage.getItem(GITHUB_CONNECT_RETURN_KEY)
         localStorage.removeItem(GITHUB_CONNECT_RETURN_KEY)
-        allowCard = localStorage.getItem(GITHUB_ALLOW_CARD_KEY)
-        localStorage.removeItem(GITHUB_ALLOW_CARD_KEY)
       } catch {}
+      // "Connect and allow" on an agent's card (LOR-201).
+      const allowCard = takeGithubAllowCard(state)
       if (error || !code || !state) {
         toast.error(
           error ? "GitHub connection cancelled" : "Missing GitHub authorization"

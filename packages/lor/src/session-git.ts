@@ -174,14 +174,13 @@ export async function resolveGitActor(
       consent: { userId, name, login: null },
     }
   }
-  if (!account.agentAccess) {
-    return {
-      ok: false,
-      error: `${name} hasn't allowed agents to act on GitHub as them. Tell them how to allow it: ${WHERE_TO_OPT_IN}. Then they ask again. ${MEANWHILE}`,
-      why: `${name} hasn't allowed agents to use their own GitHub account.`,
-      consent: { userId, name, login: account.login },
-    }
-  }
+  const notAllowed = (login: string): GitActorResult => ({
+    ok: false,
+    error: `${name} hasn't allowed agents to act on GitHub as them. Tell them how to allow it: ${WHERE_TO_OPT_IN}. Then they ask again. ${MEANWHILE}`,
+    why: `${name} hasn't allowed agents to use their own GitHub account.`,
+    consent: { userId, name, login },
+  })
+  if (!account.agentAccess) return notAllowed(account.login)
   const token = await githubAccountToken(userId)
   if (token.status !== "ok") {
     return {
@@ -189,6 +188,12 @@ export async function resolveGitActor(
       error: `${name}'s GitHub link in Lor ${token.status === "expired" ? "expired" : "is missing"}. They link GitHub again in Settings → Linked accounts, then ask again.`,
       why: `${name}'s GitHub link in Lor ${token.status === "expired" ? "expired" : "is missing"}: they link it again in Settings → Linked accounts.`,
     }
+  }
+  // The token's row is read under its lock, after the opt-in above: when the
+  // person linked another GitHub account in between, the token is for an
+  // account they have not allowed.
+  if (token.externalId !== account.externalId || !token.agentAccess) {
+    return notAllowed(token.login)
   }
   return {
     ok: true,

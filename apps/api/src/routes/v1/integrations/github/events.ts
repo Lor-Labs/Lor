@@ -534,9 +534,10 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
         return
       }
       if (payload.action === "unsuspend") return
+      // A retired installation gives up the "agents work as Lor" grant too.
       await db
         .update(schema.integrationConnection)
-        .set({ status: "revoked" })
+        .set({ status: "revoked", agentAccess: false })
         .where(where)
     }
   )

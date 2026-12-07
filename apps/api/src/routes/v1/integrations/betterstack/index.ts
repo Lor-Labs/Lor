@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto"
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto"
 import type { ConnectorEventKey } from "@repo/connectors"
 import { and, db, eq, schema } from "@repo/db"
 import { env } from "@repo/env/server"
@@ -297,10 +297,19 @@ betterstackRouter.post(
     // as one even when only "started" has a listener.
     const prior = await swapState(stateKey, state)
     if (prior === state) return c.json({ ok: true })
-    // No listener = event off.
-    if (!(await hasEnabledListener(connection.id, event))) {
-      return c.json({ ok: true })
+    const retry = async () => {
+      await restoreState(stateKey, prior)
+      return c.json({ ok: false, retry: true }, 503)
     }
+    let listening: boolean
+    try {
+      listening = await hasEnabledListener(connection.id, event)
+    } catch (err) {
+      logger.error({ err }, "Better Stack listener lookup failed")
+      return retry()
+    }
+    // No listener = event off.
+    if (!listening) return c.json({ ok: true })
 
     const again =
       event === "incident_started" &&
@@ -308,6 +317,18 @@ betterstackRouter.post(
       prior.startsWith("incident_resolved|")
     const info = describe(incident, event, again)
     const subject = `betterstack:incident:${connection.id}:${incident.incident_id}`
+    // A reopened incident keeps its start time, so "started" needs more to
+    // name the change: what Lor heard before, else the day (the saved state
+    // may have expired). Without Redis nothing tells a reopening from a
+    // repeat, and a duplicate beats a dropped incident.
+    const cycle =
+      event !== "incident_started"
+        ? ""
+        : again
+          ? `:after:${prior}`
+          : prior === undefined
+            ? `:${randomUUID()}`
+            : `:${new Date().toISOString().slice(0, 10)}`
     let outcome: DispatchOutcome | null
     try {
       outcome = await dispatchConnectorEvent({
@@ -338,21 +359,19 @@ betterstackRouter.post(
         retry: {
           delivered: new Set(),
           cards: new Map(),
-          eventId: `${subject}:${state}${again ? `:after:${prior}` : ""}`,
+          eventId: `${subject}:${state}${cycle}`,
         },
       })
     } catch (err) {
       logger.error({ err }, "Better Stack webhook dispatch failed")
-      await restoreState(stateKey, prior)
-      return c.json({ ok: false, retry: true }, 503)
+      return retry()
     }
     if (outcome?.failed.length) {
       logger.warn(
         { failed: outcome.failed.length },
         "Better Stack incident not delivered to every listener; asking for a retry"
       )
-      await restoreState(stateKey, prior)
-      return c.json({ ok: false, retry: true }, 503)
+      return retry()
     }
     return c.json({ ok: true })
   }

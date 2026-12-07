@@ -86,7 +86,8 @@ acknowledged** and **Incident resolved**.
   `packages/lor/src/providers/betterstack.ts`). A token that covers several
   teams must name one, so Lor registers one webhook per team (`GET
   https://betterstack.com/api/v3/teams`, up to 20);
-  `integration_connection.webhook_id` holds `id` or `team:id,team:id`.
+  `integration_connection.webhook_id` holds `id` or `team:id,team:id`. Teams
+  left without a webhook are named in the connect warning.
 - **A token that can't.** A read-only token, one without access to Incidents,
   or a plan without outgoing webhooks still connects for the investigation
   tools. The connect answer carries a warning, the connector's Events section
@@ -95,7 +96,9 @@ acknowledged** and **Incident resolved**.
   reconnecting a workspace that connected before this was built.
 - **Reconnect and disconnect.** Every connect registers a fresh webhook with
   a new secret and then removes the connection's earlier ones; a reconnect
-  with the same token that fails to register keeps the working one.
+  with the same token that fails to register keeps the working one. The save
+  runs under the connect lock and is refused when another connect changed the
+  connection meanwhile.
   Disconnecting removes them (best effort).
 - **Receiver.** `apps/api/src/routes/v1/integrations/betterstack/index.ts`
   (`POST /v1/integrations/betterstack/webhook/:externalId`, the token's

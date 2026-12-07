@@ -167,37 +167,60 @@ async function createIncidentWebhook(
   return { ok: false, status: res.status }
 }
 
-// Only a global token can list teams; a team token gets none.
-async function listTeamIds(token: string): Promise<string[]> {
+// Only a global token can list teams; a team token gets none. `beyond` is
+// how many teams the token has past the first MAX_TEAMS.
+async function listTeams(
+  token: string
+): Promise<{ teams: { id: string; name: string }[]; beyond: number }> {
   const res = await betterstackApi(token, `${TEAMS_API}?per_page=${MAX_TEAMS}`)
-  const rows = (res.data as { data?: unknown } | null)?.data
-  if (res.status !== 200 || !Array.isArray(rows)) return []
-  return rows
-    .map((row) => (row as { id?: unknown } | null)?.id)
-    .filter((id): id is string => typeof id === "string" && /^t\d+$/.test(id))
+  const body = res.data as {
+    data?: unknown
+    pagination?: { total_count?: unknown }
+  } | null
+  if (res.status !== 200 || !Array.isArray(body?.data)) {
+    return { teams: [], beyond: 0 }
+  }
+  const teams = body.data.flatMap((row) => {
+    const team = row as { id?: unknown; attributes?: { name?: unknown } } | null
+    const id = team?.id
+    if (typeof id !== "string" || !/^t\d+$/.test(id)) return []
+    const name = team?.attributes?.name
+    return [{ id, name: typeof name === "string" && name ? name : id }]
+  })
+  const total = body.pagination?.total_count
+  return {
+    teams,
+    beyond:
+      typeof total === "number" ? Math.max(0, total - body.data.length) : 0,
+  }
 }
 
 // Lor's incident webhook (an outgoing webhook integration in Better Stack's
 // Incidents API): started, acknowledged, resolved and reopened incidents. A
 // token for one team registers one; a token for several must name the team,
 // so it registers one per team. The stored id is "id" or "team:id,team:id".
+// `missing` names the teams left without one, whose incidents won't arrive.
 // "forbidden": a read-only token, one without access to Incidents, or a plan
 // without outgoing webhooks.
 export async function registerBetterstackWebhooks(
   token: string,
   input: { url: string; secret: string }
 ): Promise<
-  | { ok: true; webhookId: string }
+  | { ok: true; webhookId: string; missing: string[] }
   | { ok: false; reason: "forbidden" | "failed" }
 > {
   const first = await createIncidentWebhook(token, input, null)
-  if (first.ok) return { ok: true, webhookId: first.id }
+  if (first.ok) return { ok: true, webhookId: first.id, missing: [] }
   const made: string[] = []
-  for (const team of await listTeamIds(token)) {
-    const res = await createIncidentWebhook(token, input, team)
-    if (res.ok) made.push(`${team}:${res.id}`)
+  const missing: string[] = []
+  const { teams, beyond } = await listTeams(token)
+  for (const team of teams) {
+    const res = await createIncidentWebhook(token, input, team.id)
+    if (res.ok) made.push(`${team.id}:${res.id}`)
+    else missing.push(team.name)
   }
-  if (made.length > 0) return { ok: true, webhookId: made.join(",") }
+  if (beyond > 0) missing.push(`${beyond} more`)
+  if (made.length > 0) return { ok: true, webhookId: made.join(","), missing }
   logger.warn(
     { status: first.status },
     "Better Stack incident webhook not registered"

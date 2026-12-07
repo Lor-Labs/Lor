@@ -77,7 +77,15 @@ export function refreshGithubToken(refreshToken: string) {
 const REFRESH_MARGIN_MS = 5 * 60 * 1000
 
 export type GithubAccountToken =
-  | { status: "ok"; token: string; login: string }
+  | {
+      status: "ok"
+      token: string
+      login: string
+      // The account the token is for and its opt-in, from the same locked
+      // row: an agent's action checks them against what it read earlier.
+      externalId: string
+      agentAccess: boolean
+    }
   | { status: "missing" }
   // The refresh token expired or was revoked: the person links GitHub again.
   | { status: "expired" }
@@ -112,6 +120,8 @@ export async function githubAccountToken(
         status: "ok" as const,
         token: decryptSecret(account.accessToken, key),
         login: account.login,
+        externalId: account.externalId,
+        agentAccess: account.agentAccess,
       }
     }
     if (
@@ -134,6 +144,8 @@ export async function githubAccountToken(
       status: "ok" as const,
       token: plainAccessToken,
       login: account.login,
+      externalId: account.externalId,
+      agentAccess: account.agentAccess,
     }
   })
 }

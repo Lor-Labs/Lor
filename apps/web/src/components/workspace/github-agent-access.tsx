@@ -67,7 +67,9 @@ export function GithubAgentAccess({
         <Switch
           id={id}
           checked={on}
-          disabled={!provider.canManage}
+          // One save at a time: two in flight could land out of order and
+          // leave the switch on after it was turned off.
+          disabled={!provider.canManage || save.isPending}
           onCheckedChange={(checked) => save.mutate(checked)}
         />
       </label>

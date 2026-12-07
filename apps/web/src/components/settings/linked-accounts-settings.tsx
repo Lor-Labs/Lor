@@ -92,7 +92,7 @@ function GithubGroup({ github }: { github: Github }) {
         <Button
           size="sm"
           disabled={!available || connect.isPending}
-          onClick={() => connect.mutate()}
+          onClick={() => connect.mutate(undefined)}
         >
           Connect
         </Button>

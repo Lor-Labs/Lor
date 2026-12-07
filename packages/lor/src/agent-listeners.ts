@@ -300,6 +300,14 @@ export function agentListenerExecutors(
     update: async (input) => {
       const row = await ownListener(turn, input.listenerId)
       if (!row) return { ok: false, error: NOT_YOURS }
+      // Where a custom webhook posts and what it is told to do were set by
+      // a person, with their access to that chat checked.
+      if (
+        row.provider === "webhook" &&
+        (input.chat !== undefined || input.note !== undefined)
+      ) {
+        return { ok: false, error: WEBHOOK_IS_PEOPLES }
+      }
       const values: Partial<typeof schema.connectorTrigger.$inferInsert> = {}
       if (input.about !== undefined) {
         const about = input.about?.trim() || null

@@ -312,21 +312,20 @@ export const connectGithubAccount: AppRouteHandler<
     )
   }
   const values = { ...connected.profile, ...connected.tokens }
-  // The opt-in to agents acting as the person is for the GitHub account it
-  // was given for: linking a different one starts with it off.
-  const [linked] = await db
-    .select({ externalId: schema.personalAccount.externalId })
-    .from(schema.personalAccount)
-    .where(isGithubAccount(c.var.user.id))
-    .limit(1)
-  const sameAccount = linked?.externalId === connected.profile.externalId
   const [account] = await db
     .insert(schema.personalAccount)
     .values({ userId: c.var.user.id, provider: "github", ...values })
     .onConflictDoUpdate({
       target: [schema.personalAccount.userId, schema.personalAccount.provider],
       targetWhere: sql`${schema.personalAccount.provider} = 'github'`,
-      set: sameAccount ? values : { ...values, agentAccess: false },
+      set: {
+        ...values,
+        // The opt-in to agents acting as the person is for the GitHub account
+        // it was given for: linking a different one starts with it off.
+        // Decided from the row being replaced, so two links at once can't
+        // carry one account's opt-in over to the other.
+        agentAccess: sql`case when ${schema.personalAccount.externalId} = ${connected.profile.externalId} then ${schema.personalAccount.agentAccess} else false end`,
+      },
     })
     .returning(accountColumns)
   if (!account) throw new Error("GitHub account upsert returned no row")

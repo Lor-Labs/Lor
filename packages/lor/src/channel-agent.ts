@@ -180,12 +180,12 @@ export type AgentListenerExecutors = {
   create: (input: {
     connectionId: string
     event: string
-    // What it should be woken for, in plain words; null: every such event.
-    about: string | null
+    // What it should be woken for, in plain words; left out: every such event.
+    about?: string | null
     // Its note to itself: why it listens and what to do.
     note: string
-    // A chat the agent is in, by name or id; null: the turn's chat.
-    chat: string | null
+    // A chat the agent is in, by name or id; left out: the turn's chat.
+    chat?: string | null
   }) => Promise<
     | { ok: true; listenerId: string; note: string }
     | { ok: false; error: string }
@@ -536,9 +536,9 @@ export const agentListenerTools = {
     inputSchema: z.object({
       connectionId: z.string().uuid(),
       event: z.string().min(1).max(100).describe("the event's key"),
-      about: z.string().min(1).max(500).nullable(),
+      about: z.string().min(1).max(500).nullish(),
       note: z.string().min(1).max(3_000),
-      chat: z.string().min(1).max(120).nullable(),
+      chat: z.string().min(1).max(120).nullish(),
     }),
     contextSchema: listenerContext,
     execute: async (input, { context }) => context.listeners.create(input),
