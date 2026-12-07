@@ -19,21 +19,44 @@ export function isSafeBranch(branch: string): boolean {
   )
 }
 
-// A code session's repo must be one its agent may read: the agent's tools
-// (else the workspace default, for a session a person starts) include
-// clone_repo, and the workspace's GitHub installation lists the repo.
-export async function allowedCodeRepo(
+type CodeRepo = { installationId: string; repo: InstallationRepo }
+
+// Repos a person may start a code session on: every repo the workspace's
+// GitHub installation lists. Tool profiles don't gate the repo picker; null:
+// GitHub isn't connected.
+export async function listCodeRepos(
+  workspaceId: string
+): Promise<string[] | null> {
+  const github = await resolveWorkspaceGithub(workspaceId)
+  if (!github) return null
+  return github.repos
+    .map((repo) => repo.fullName)
+    .filter((name) => REPO_FULL_NAME.test(name))
+}
+
+// A code session a person starts: the workspace's GitHub installation lists
+// the repo, whichever tool profile the session works with.
+export async function githubCodeRepo(
   workspaceId: string,
-  agentId: string | null,
   requested: string
-): Promise<{ installationId: string; repo: InstallationRepo } | null> {
-  const grants = await resolveAgentCapabilities(agentId, workspaceId).catch(
-    () => null
-  )
-  if (!grants?.connectorTools.includes("clone_repo")) return null
+): Promise<CodeRepo | null> {
   const github = await resolveWorkspaceGithub(workspaceId).catch(() => null)
   const want = requested.trim().toLowerCase()
   const repo = github?.repos.find((r) => r.fullName.toLowerCase() === want)
   if (!(github && repo && REPO_FULL_NAME.test(repo.fullName))) return null
   return { installationId: github.installationId, repo }
+}
+
+// A code session an agent starts (its tools, Act automations): the agent's
+// tools, else the workspace default, must include clone_repo too.
+export async function allowedCodeRepo(
+  workspaceId: string,
+  agentId: string | null,
+  requested: string
+): Promise<CodeRepo | null> {
+  const grants = await resolveAgentCapabilities(agentId, workspaceId).catch(
+    () => null
+  )
+  if (!grants?.connectorTools.includes("clone_repo")) return null
+  return githubCodeRepo(workspaceId, requested)
 }

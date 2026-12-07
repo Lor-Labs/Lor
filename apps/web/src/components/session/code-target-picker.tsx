@@ -85,14 +85,11 @@ function useCodeRepos(
     queryFn: async (): Promise<CodeRepos> => {
       const res = await apiClient.v1.workspaces[":workspaceSlug"].channels[
         ":channelId"
-      ].connectors[":provider"].scopes.$get({
-        param: { workspaceSlug, channelId, provider: "github" },
-      })
-      // GitHub isn't connected, or this channel's tools leave out clone_repo.
-      if (res.status === 403) return { available: false }
+      ].code.repos.$get({ param: { workspaceSlug, channelId } })
       if (!res.ok) throw new Error("Failed to load repositories")
-      const { scopes } = await res.json()
-      return { available: true, repos: scopes.map((scope) => scope.id) }
+      const { connected, repos } = await res.json()
+      // Only GitHub being connected decides; tool profiles don't apply.
+      return connected ? { available: true, repos } : { available: false }
     },
     enabled,
     staleTime: REPOS_STALE_MS,
@@ -380,9 +377,9 @@ function CodeNote({ children }: { children: ReactNode }) {
   )
 }
 
-// The repo list is refused when GitHub isn't connected or Clone repository is
-// off here; the workspace's connectors tell which. An admin connects from
-// here, and GitHub's setup page comes back to this page. In the New session
+// GitHub isn't connected: the only reason there is no repo list (tool
+// profiles don't gate it). An admin connects from here, and GitHub's setup
+// page comes back to this page. In the New session
 // strip the Connect button leads, where the repository picker will be.
 // Compact (a settings row whose label already says Repository): the Connect
 // button alone, at the row's end.
@@ -434,8 +431,25 @@ function GithubSetupNote({
       </>
     )
   if (!github) return <CodeNote>Checking GitHub…</CodeNote>
+  // Connected since the repo list loaded.
   if (github.connected) {
-    return <CodeNote>Clone repository is off in this chat</CodeNote>
+    return (
+      <>
+        <CodeNote>Couldn't load repositories</CodeNote>
+        <Button
+          size="xs"
+          variant="outline"
+          className={compact ? "ml-auto" : undefined}
+          onClick={() =>
+            void queryClient.invalidateQueries({
+              queryKey: ["code-repos", workspaceSlug],
+            })
+          }
+        >
+          Retry
+        </Button>
+      </>
+    )
   }
   if (!github.connectUrl) {
     return (

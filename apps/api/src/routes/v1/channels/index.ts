@@ -29,6 +29,7 @@ const channelsRouter = createRouter()
   .openapi(routes.searchConnectorFiles, handlers.searchConnectorFiles)
   .openapi(routes.listLinearIssues, handlers.listLinearIssues)
   .openapi(routes.getLinearIssuePrompt, handlers.getLinearIssuePrompt)
+  .openapi(routes.listCodeRepos, handlers.listCodeRepos)
   .openapi(routes.listCodeBranches, handlers.listCodeBranches)
 
 export default channelsRouter

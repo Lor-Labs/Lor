@@ -24,6 +24,7 @@ import {
   channelResponseSchema,
   codeBranchesQuerySchema,
   codeBranchesResponseSchema,
+  codeReposResponseSchema,
   connectorFilesQuerySchema,
   connectorSearchQuerySchema,
   connectorSearchResponseSchema,
@@ -656,12 +657,33 @@ export const getLinearIssuePrompt = createRoute({
   },
 })
 
+export const listCodeRepos = createRoute({
+  path: "/workspaces/{workspaceSlug}/channels/{channelId}/code/repos",
+  method: "get",
+  summary: "List the repositories a code session can use",
+  description:
+    "Repository names for the New session repo picker: every repository the workspace's GitHub installation lists. Tool profiles don't apply.",
+  tags: ["Channels"],
+  middleware: [workspaceAuthMiddleware, connectorLookupRateLimit] as const,
+  hide: true,
+  request: { params: channelParamsSchema },
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: codeReposResponseSchema,
+      description: "Whether GitHub is connected, and its repositories",
+    }),
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.INTERNAL_SERVER_ERROR]: internalServerErrorSchema,
+  },
+})
+
 export const listCodeBranches = createRoute({
   path: "/workspaces/{workspaceSlug}/channels/{channelId}/code/branches",
   method: "get",
   summary: "Search a repository's branches for a code session",
   description:
-    "Branch names for the New session base branch picker, filtered by name on GitHub. The repo must be one code sessions in this channel may use.",
+    "Branch names for the New session base branch picker, filtered by name on GitHub. The repo must be one the workspace's GitHub installation lists.",
   tags: ["Channels"],
   middleware: [workspaceAuthMiddleware, connectorLookupRateLimit] as const,
   hide: true,
@@ -704,4 +726,5 @@ export type CancelAgentWakeUpRoute = typeof cancelAgentWakeUp
 export type SearchConnectorFilesRoute = typeof searchConnectorFiles
 export type ListLinearIssuesRoute = typeof listLinearIssues
 export type GetLinearIssuePromptRoute = typeof getLinearIssuePrompt
+export type ListCodeReposRoute = typeof listCodeRepos
 export type ListCodeBranchesRoute = typeof listCodeBranches
