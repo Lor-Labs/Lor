@@ -6,7 +6,7 @@ import {
 } from "@repo/connectors"
 import { and, db, eq, schema } from "@repo/db"
 import { reviewStartsThreads } from "@repo/lor/pr-reviews"
-import { agentCommentKey } from "@repo/lor/session-git"
+import { agentCommentEcho, agentCommentKey } from "@repo/lor/session-git"
 import { tombstoneSource, tombstoneSourcesWithPrefix } from "@repo/lor/sources"
 import { githubNotificationEmbed } from "@/lib/connector-notification-embeds"
 import {
@@ -96,15 +96,20 @@ async function dispatchForInstallation(
 }
 
 // The agent that posted this comment as a person (comment_github), noted by
-// the worker just before it posted. Null: a person's own comment.
+// the worker just before it posted, when the comment is by the GitHub login
+// it posted as. Null: someone's own comment, even with the same words.
 async function agentCommentAuthor(
   repoFullName: string,
   number: number,
-  body: string
+  body: string,
+  login: string | null | undefined
 ): Promise<string | null> {
   try {
     const redis = await getRedisClient()
-    return await redis.get(agentCommentKey({ repoFullName, number, body }))
+    const marker = await redis.get(
+      agentCommentKey({ repoFullName, number, body })
+    )
+    return agentCommentEcho(marker, login)
   } catch {
     return null
   }
@@ -698,7 +703,12 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
         content: `${by} commented on ${kind} ${repo}#${issue.number} "${issue.title}".\n\n${comment.body}`,
       },
       true,
-      await agentCommentAuthor(repo, issue.number, comment.body)
+      await agentCommentAuthor(
+        repo,
+        issue.number,
+        comment.body,
+        comment.user?.login
+      )
     )
   })
 }

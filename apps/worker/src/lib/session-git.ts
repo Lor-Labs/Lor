@@ -33,6 +33,7 @@ import {
   AGENT_COMMENT_ECHO_SECONDS,
   type AgentGitExecutors,
   agentCommentKey,
+  agentCommentMarker,
   commentAs,
   commitAndPushAs,
   type GitActor,
@@ -702,7 +703,7 @@ export function sessionGitExecutors(
               number: target.number,
               body,
             }),
-            turn.agentId,
+            agentCommentMarker(turn.agentId, actor.login),
             { EX: AGENT_COMMENT_ECHO_SECONDS }
           )
           .catch(() => {})

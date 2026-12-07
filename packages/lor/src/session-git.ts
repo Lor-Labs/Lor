@@ -595,11 +595,25 @@ export function parseGithubRef(
 }
 
 // A comment an agent posts as a person comes back from GitHub as that
-// person's comment (issue_comment.created). The worker notes whose it is
-// under this key just before posting, and the webhook leaves that agent's
-// listeners out, so an agent hearing a pull request's comments is not woken
-// by its own.
+// person's comment (issue_comment.created). The worker notes the agent and
+// the GitHub login it posted as under this key just before posting, and the
+// webhook leaves that agent's listeners out only when the comment is by that
+// login, so an agent hearing a pull request's comments is not woken by its
+// own, and still hears someone else writing the same words.
 export const AGENT_COMMENT_ECHO_SECONDS = 10 * 60
+
+export function agentCommentMarker(agentId: string, login: string): string {
+  return `${agentId} ${login.toLowerCase()}`
+}
+
+// The agent whose own comment this is, or null.
+export function agentCommentEcho(
+  marker: string | null,
+  login: string | null | undefined
+): string | null {
+  const [agentId, by] = marker?.split(" ") ?? []
+  return agentId && by && login && by === login.toLowerCase() ? agentId : null
+}
 
 export function agentCommentKey(input: {
   repoFullName: string

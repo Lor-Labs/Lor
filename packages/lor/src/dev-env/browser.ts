@@ -931,14 +931,20 @@ export async function readBrowserPage(sessionId: string): Promise<BrowserPage> {
 // readBrowserPage it never starts the browser.
 const PICTURE_SCRIPT = `
 const print = (value) => console.log(JSON.stringify(value))
-async function main() {
-  const targets = await (await fetch("http://127.0.0.1:9222/json/list")).json()
-  const page = targets.find((t) => t.type === "page" && /^https?:/.test(t.url))
-  if (!page) return print({ status: "blank" })
-  const ws = new WebSocket(page.webSocketDebuggerUrl)
+const CALL_MS = 4000
+// A CDP connection to one page target; each call gives up after CALL_MS.
+async function connect(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
-    ws.onopen = resolve
-    ws.onerror = () => reject(new Error("couldn't reach the page"))
+    const timer = setTimeout(() => reject(new Error("timeout")), CALL_MS)
+    ws.onopen = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    ws.onerror = () => {
+      clearTimeout(timer)
+      reject(new Error("couldn't reach the page"))
+    }
   })
   let next = 0
   const calls = new Map()
@@ -953,14 +959,58 @@ async function main() {
   const send = (method, params) =>
     new Promise((resolve, reject) => {
       next += 1
-      calls.set(next, { resolve, reject })
-      ws.send(JSON.stringify({ id: next, method, params: params || {} }))
+      const id = next
+      const timer = setTimeout(() => {
+        calls.delete(id)
+        reject(new Error("timeout"))
+      }, CALL_MS)
+      calls.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        reject: (err) => {
+          clearTimeout(timer)
+          reject(err)
+        },
+      })
+      ws.send(JSON.stringify({ id, method, params: params || {} }))
     })
-  const metrics = await send("Page.getLayoutMetrics")
+  return { send, close: () => ws.close() }
+}
+async function main() {
+  const targets = (await (await fetch("http://127.0.0.1:9222/json/list")).json()).filter((t) => t.type === "page")
+  // The tab people see is the one whose document is visible, the signal the
+  // gateway's page agent reports too. Its address decides, not another tab's.
+  let page = null
+  let conn = null
+  for (const target of targets) {
+    const candidate = await connect(target).catch(() => null)
+    if (!candidate) continue
+    const state = await candidate
+      .send("Runtime.evaluate", { expression: "document.visibilityState", returnByValue: true })
+      .catch(() => null)
+    if (state && state.result && state.result.value === "visible") {
+      page = target
+      conn = candidate
+      break
+    }
+    candidate.close()
+  }
+  // No tab says it is visible (the window is minimized): the first web page.
+  if (!page) {
+    page = targets.find((t) => /^https?:/.test(t.url)) || null
+    if (page) conn = await connect(page)
+  }
+  if (!page || !conn || !/^https?:/.test(page.url)) {
+    if (conn) conn.close()
+    return print({ status: "blank" })
+  }
+  const metrics = await conn.send("Page.getLayoutMetrics")
   const view = metrics.cssLayoutViewport || metrics.layoutViewport
-  const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 72 })
+  const shot = await conn.send("Page.captureScreenshot", { format: "jpeg", quality: 72 })
   print({ status: "ok", url: page.url, width: Math.round(view.clientWidth), height: Math.round(view.clientHeight), data: shot.data })
-  ws.close()
+  conn.close()
 }
 main().then(
   () => process.exit(0),
