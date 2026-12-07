@@ -116,8 +116,9 @@ export const integrationStatusSchema = z.object({
       receivedAt: z.string().nullable(),
     })
     .nullable(),
-  // Why this connection hears no events (PostHog without its alert webhook),
-  // or null. Listeners can still be set up; they stay quiet until it is fixed.
+  // Why this connection hears no events (PostHog or Better Stack without its
+  // webhook), or null. Listeners can still be set up; they stay quiet until it
+  // is fixed.
   eventsNote: z.string().nullable(),
 })
 
@@ -309,6 +310,10 @@ export const connectBetterstackRequestSchema = z.object({
 export const connectBetterstackResponseSchema = z.object({
   success: z.literal(true),
   accountLogin: z.string().nullable(),
+  // False when Lor's incident webhook isn't set up in Better Stack; `warning`
+  // says why (absent in local development, where it can't be reached).
+  events: z.boolean(),
+  warning: z.string().optional(),
 })
 
 export const connectGranolaRequestSchema = z.object({

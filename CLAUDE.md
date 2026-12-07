@@ -411,7 +411,10 @@ owed; `db:push` for the `listener_updated` event type): `list_listeners`,
 agent, each with a plain-language `about` Jev checks and a note to itself,
 free unless gated (`AGENT_LISTENER_GATE_TOOLS`), shown by a line in the
 chat and on the agent's Events tab. GitHub also sends listeners reviews,
-failed checks and comments.
+failed checks and comments. Better Stack sends them incidents (started,
+acknowledged, resolved; built 2026-12-07, live run owed, no `db:push`):
+connecting registers Lor's incident webhook, so a workspace connected
+before reconnects once (`reference/connector-tools.md`, "Incident events").
 Step 3 is built; what is left is
 "What is left" in that doc's §9. The mock of the chat list is
 `/prototype/chats`; `/prototype/agents` is the earlier design.

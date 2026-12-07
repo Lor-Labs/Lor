@@ -42,6 +42,9 @@ export type ConnectorEventKey =
   | "error_issue_reopened"
   | "error_issue_spiking"
   | "insight_alert_fired"
+  | "incident_started"
+  | "incident_acknowledged"
+  | "incident_resolved"
   | "data_received"
 
 export type ConnectorEventDescriptor = {

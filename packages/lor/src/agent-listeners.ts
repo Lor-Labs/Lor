@@ -4,7 +4,7 @@ import {
   isConnectorEvent,
 } from "@repo/connectors"
 import { and, asc, db, eq, isNull, ne, schema } from "@repo/db"
-import type { ListenerEventPayload } from "@repo/db/schema"
+import type { IntegrationProvider, ListenerEventPayload } from "@repo/db/schema"
 import type { AgentListenerExecutors } from "./channel-agent"
 
 // An agent's own listeners (reference/agents-and-chats.md, decision 60): it
@@ -30,6 +30,14 @@ export type AgentListenerTurn = {
     payload: ListenerEventPayload
   }) => Promise<void>
 }
+
+// Connections whose events come through a webhook Lor registers at connect
+// time (`integration_connection.webhook_id`); the connector's page shows the
+// same gap as its events note.
+const NEEDS_OWN_WEBHOOK: ReadonlySet<IntegrationProvider> = new Set([
+  "posthog",
+  "betterstack",
+])
 
 const WEBHOOK_IS_PEOPLES =
   "A custom webhook is made and removed by a person, from a chat's Webhooks tab: its address holds a secret. You can pause one you hear, or change what it is about."
@@ -116,6 +124,7 @@ export function agentListenerExecutors(
             id: schema.integrationConnection.id,
             provider: schema.integrationConnection.provider,
             accountLogin: schema.integrationConnection.accountLogin,
+            webhookId: schema.integrationConnection.webhookId,
           })
           .from(schema.integrationConnection)
           .where(
@@ -165,6 +174,14 @@ export function agentListenerExecutors(
             event: event.key,
             what: event.label,
           })),
+          // These services send events through a webhook Lor registers when
+          // a person connects them; without it a listener stays silent.
+          ...(NEEDS_OWN_WEBHOOK.has(connection.provider) &&
+          !connection.webhookId
+            ? {
+                quiet: `Nothing arrives from ${CONNECTORS[connection.provider].label} yet: Lor's webhook isn't set up there. A person fixes it by reconnecting ${CONNECTORS[connection.provider].label} in Workspace settings → Connectors (with access that can write). A listener made now starts hearing once they do; tell them if you are waiting on it.`,
+              }
+            : {}),
         }))
       return {
         canHear,

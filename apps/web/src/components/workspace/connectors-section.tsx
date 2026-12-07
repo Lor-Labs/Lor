@@ -1395,13 +1395,16 @@ function BetterstackConnectDialog({
         } | null
         throw new Error(body?.message ?? "Couldn't connect Better Stack")
       }
+      return res.json()
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setApiToken("")
       await queryClient.invalidateQueries({
         queryKey: ["integrations", workspaceSlug],
       })
-      toast.success("Better Stack connected")
+      // Connected without Lor's incident webhook: the warning says why.
+      if (result.warning) toast.warning(result.warning)
+      else toast.success("Better Stack connected")
       onOpenChange(false)
       onConnected()
     },
@@ -1420,9 +1423,10 @@ function BetterstackConnectDialog({
         <DialogHeader>
           <DialogTitle>Connect Better Stack</DialogTitle>
           <DialogDescription>
-            Investigate errors, logs, and incidents from Lor. Investigation
-            tools are enabled by default; state changes can be enabled in tool
-            settings.
+            Investigate errors, logs, and incidents from Lor, and let agents
+            hear when an incident starts, is acknowledged or is resolved.
+            Investigation tools are enabled by default; state changes can be
+            enabled in tool settings.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-4">
@@ -1439,6 +1443,10 @@ function BetterstackConnectDialog({
             with access to the products you want to investigate. Use a dedicated
             account for your workspace. This is separate from your
             error-reporting DSN and source ingestion tokens.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            For incident events, Lor adds an outgoing webhook named Lor to your
+            Better Stack team, which a read-only token can't do.
           </p>
           <div className="space-y-1.5">
             <Label htmlFor="betterstack-api-token">API token</Label>

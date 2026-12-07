@@ -1,5 +1,6 @@
 import { createRouter } from "@/lib/helpers/app/create-app"
 import attioRouter from "@/routes/v1/integrations/attio/index"
+import betterstackRouter from "@/routes/v1/integrations/betterstack/index"
 import circlebackRouter from "@/routes/v1/integrations/circleback/index"
 import githubRouter from "@/routes/v1/integrations/github/index"
 import granolaRouter from "@/routes/v1/integrations/granola/index"
@@ -10,7 +11,7 @@ import railwayRouter from "@/routes/v1/integrations/railway/index"
 import * as routes from "@/routes/v1/integrations/routes"
 
 // Webhook receivers live in per-provider subfolders (./github, ./linear,
-// ./attio, ./granola, ./circleback, ./railway, ./posthog). The
+// ./attio, ./granola, ./circleback, ./railway, ./posthog, ./betterstack). The
 // workspace-scoped management endpoints (list/connect/disconnect) are here.
 const integrationsRouter = createRouter()
   .route("/", githubRouter)
@@ -20,6 +21,7 @@ const integrationsRouter = createRouter()
   .route("/", circlebackRouter)
   .route("/", railwayRouter)
   .route("/", posthogRouter)
+  .route("/", betterstackRouter)
   .openapi(routes.listIntegrations, handlers.listIntegrations)
   .openapi(routes.startGithubConnect, handlers.startGithubConnect)
   .openapi(routes.completeGithubSetup, handlers.completeGithubSetup)
