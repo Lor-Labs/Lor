@@ -10,6 +10,7 @@ import {
   schema,
   sql,
 } from "@repo/db"
+import { channelAgentId } from "@repo/db/queries/agents"
 import type { AgentSession } from "@repo/db/schema"
 import { createSession } from "./agent-sessions"
 import {
@@ -154,6 +155,29 @@ function forkCodexLog(saved: SavedHarnessState, endOffset: number) {
   return { ...branched, formatVersion: saved.binding.formatVersion }
 }
 
+// A fork of a session an agent started, or an Act session, keeps that agent's
+// tool profile instead of falling back to the workspace default.
+async function forkProfileId(source: AgentSession): Promise<string | null> {
+  if (source.agentProfileId) return source.agentProfileId
+  if (source.origin !== "agent" && source.origin !== "trigger") return null
+  const [starter] =
+    source.origin === "agent" && source.conversationId
+      ? await db
+          .select({ agentId: schema.agentConversation.agentId })
+          .from(schema.agentConversation)
+          .where(eq(schema.agentConversation.id, source.conversationId))
+          .limit(1)
+      : []
+  const agentId = starter?.agentId ?? (await channelAgentId(source.channelId))
+  if (!agentId) return null
+  const [row] = await db
+    .select({ profileId: schema.agent.agentProfileId })
+    .from(schema.agent)
+    .where(eq(schema.agent.id, agentId))
+    .limit(1)
+  return row?.profileId ?? null
+}
+
 // A new session from that turn; the source session is unchanged, and Lor may
 // keep working there: only saved state is read.
 export async function forkSession(input: {
@@ -206,6 +230,7 @@ export async function forkSession(input: {
       : null,
     sandboxMemoryMb: source.sandboxMemoryMb,
   }
+  const profileId = await forkProfileId(source)
   // Before the rows: a failed transaction leaves only a branch, which the
   // daily checkpoint sweep deletes.
   if (checkpoint) await branchCheckpoint(checkpoint, id)
@@ -220,7 +245,7 @@ export async function forkSession(input: {
       origin: "new",
       ...(forkCode ? { code: forkCode } : {}),
       harness: source.harness,
-      agentProfileId: source.agentProfileId,
+      agentProfileId: profileId,
       sourceSessionId: source.id,
       forkedFromMessageId: input.messageId,
       title,

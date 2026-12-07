@@ -1505,26 +1505,30 @@ export function createLorRespondProcessor(
                 conversation,
                 backgroundConversation,
                 channelId,
-                // Read-only only for the agent's own turns: a person writing
-                // in an agent's session gets full tools, like a session they
-                // start (the tool change busts the prompt cache; rare).
-                ...(session.origin === "agent" && (await sender()) !== "person"
+                // A session an agent started, or an Act session (the chat's
+                // first agent, as its repo check), uses that agent's tool
+                // profile on every turn; a person's turn there must not fall
+                // back to the workspace default. An unknown sender in an Act
+                // session keeps the default (unknown never widens tools).
+                // Read-only only for the agent's own turns (the tool change
+                // busts the prompt cache; rare).
+                ...(session.origin === "agent" ||
+                (session.origin === "trigger" && (await sender()) !== "unknown")
                   ? {
-                      helper: true,
                       // From before conversations: the chat's first agent.
                       toolAgentId:
-                        session.starterAgentId ??
-                        (await channelAgentId(channelId)),
+                        (session.origin === "agent"
+                          ? session.starterAgentId
+                          : null) ?? (await channelAgentId(channelId)),
+                      ...(session.origin === "agent" &&
+                      (await sender()) !== "person"
+                        ? { helper: true }
+                        : {}),
                     }
-                  : // An Act session works as the chat's first agent, with
-                    // its tools (as its repo check, allowedCodeRepo); a
-                    // person's or an unknown sender's turn, the default.
-                    session.origin === "trigger" && (await sender()) === "other"
-                    ? { toolAgentId: await channelAgentId(channelId) }
-                    : // The profile picked in New session (decision 56).
-                      session.agentProfileId
-                      ? { toolProfileId: session.agentProfileId }
-                      : {}),
+                  : // The profile picked in New session (decision 56).
+                    session.agentProfileId
+                    ? { toolProfileId: session.agentProfileId }
+                    : {}),
                 ...(threadRootId ? { threadRootId } : {}),
                 triggerMessageId,
                 ...(triggerUserId ? { userId: triggerUserId } : {}),

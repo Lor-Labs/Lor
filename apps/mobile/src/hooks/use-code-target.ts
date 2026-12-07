@@ -158,14 +158,11 @@ export function useCodeTarget({
     queryFn: async (): Promise<CodeRepos> => {
       const res = await api.v1.workspaces[":workspaceSlug"].channels[
         ":channelId"
-      ].connectors[":provider"].scopes.$get({
-        param: { workspaceSlug, channelId, provider: "github" },
-      })
-      // GitHub isn't connected, or this channel's tools leave out clone_repo.
-      if (res.status === 403) return { available: false }
+      ].code.repos.$get({ param: { workspaceSlug, channelId } })
       if (!res.ok) throw new Error("Failed to load repositories")
-      const { scopes } = await res.json()
-      return { available: true, repos: scopes.map((scope) => scope.id) }
+      const { connected, repos } = await res.json()
+      // Only GitHub being connected decides; tool profiles don't apply.
+      return connected ? { available: true, repos } : { available: false }
     },
     enabled: enabled && Boolean(workspaceSlug),
     staleTime: REPOS_STALE_MS,
@@ -272,7 +269,7 @@ export function codeTargetNote(status: CodeTargetState["status"]): string {
   return status === "loading"
     ? "Loading repositories…"
     : status === "unavailable"
-      ? "Code needs GitHub, with Clone repository on in this channel"
+      ? "Connect GitHub to work on code"
       : status === "empty"
         ? "No GitHub repositories connected"
         : "Couldn't load repositories"

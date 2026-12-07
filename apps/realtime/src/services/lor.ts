@@ -14,7 +14,7 @@ import { hasPersonalAccount } from "@repo/db/queries/personal-accounts"
 import { env } from "@repo/env/server"
 import { harnessKeyPickPays } from "@repo/lor/byok"
 import {
-  allowedCodeRepo,
+  githubCodeRepo,
   isSafeBranch,
   repoBranchExists,
 } from "@repo/lor/code-repo"
@@ -79,9 +79,9 @@ async function codeSessionStart(
   if (newBranch && !isValidNewBranchName(newBranch)) {
     throw new Error(`"${newBranch}" can't be used as a branch name`)
   }
-  // Whether a person may start a session on a repo is the workspace
-  // default's call, whichever tool profile the session then works with.
-  const allowed = await allowedCodeRepo(workspaceId, null, code.repo)
+  // A person may start a session on any repo the workspace's GitHub lists;
+  // tool profiles don't gate it.
+  const allowed = await githubCodeRepo(workspaceId, code.repo)
   if (!allowed) {
     throw new Error(`${code.repo} isn't available for code sessions`)
   }
