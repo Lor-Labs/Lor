@@ -12,6 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core"
 import { agent } from "./agents"
+import { user } from "./users"
 import { workspace } from "./workspaces"
 
 export const computerStatusEnum = pgEnum("computer_status", [
@@ -24,12 +25,14 @@ export const computerStatusEnum = pgEnum("computer_status", [
   "stopped",
 ])
 
-// One of a computer's screens and the agent conversation whose desktop apps
-// are on it. `display` is its X display number (99 for Orgo's boot screen).
+// One of a computer's screens and whose desktop apps are on it. `display` is
+// its X display number (99 for Orgo's boot screen, which is Chrome's alone).
 export type ComputerScreen = {
   id: string
   display: number
-  conversationId: string | null
+  // The chat's channel id, or the agent conversation's id for work outside
+  // a chat. Null: free.
+  chatKey: string | null
   usedAt: string | null
 }
 
@@ -62,8 +65,8 @@ export const computer = pgTable(
     setupVersion: integer("setup_version").notNull().default(0),
     memoryGb: integer("memory_gb").notNull(),
     screens: jsonb("screens").$type<ComputerScreen[]>().notNull().default([]),
-    // When each conversation last used the browser (ISO time by conversation
-    // id): a conversation idle past the limit has its tab group closed.
+    // When each chat last used the browser (ISO time by ComputerScreen's
+    // chatKey): a chat idle past the limit has its tab group closed.
     browserUsedAt: jsonb("browser_used_at")
       .$type<Record<string, string>>()
       .notNull()
@@ -78,6 +81,13 @@ export const computer = pgTable(
     // A new machine that replaces a lost one: the backup (computer_backup.id)
     // still to be put on it before its first use.
     restoreBackupId: uuid("restore_backup_id"),
+    // The person driving it from the live view, and their last input: the
+    // agent's screen actions wait meanwhile, and control lapses when they
+    // go quiet (COMPUTER_CONTROL_IDLE_MS).
+    controllerId: uuid("controller_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    controlAt: timestamp("control_at"),
   },
   (table) => [
     uniqueIndex("computer_agentId_unique").on(table.agentId),

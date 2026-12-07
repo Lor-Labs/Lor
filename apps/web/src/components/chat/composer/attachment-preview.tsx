@@ -34,7 +34,7 @@ export function AttachmentPreview({
   return (
     <>
       <ComposerCollapse open={attachments.length > 0}>
-        <AttachmentList className="justify-start px-4 pt-3 pb-2">
+        <AttachmentList className="justify-start px-2.5 pt-2.5 pb-1">
           {shown.map((attachment, index) => {
             const isImage = attachment.contentType.startsWith("image/")
             const previewable = isImage ? attachment.previewUrl : undefined

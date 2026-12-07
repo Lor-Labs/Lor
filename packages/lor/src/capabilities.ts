@@ -1,5 +1,4 @@
 import {
-  builtinGroupSelection,
   CONNECTOR_TOOLS,
   enabledConnectorTools,
   profileSelectedTools,
@@ -48,7 +47,7 @@ async function profileGrants(
       STANDALONE_TOOLS.filter((tool) => tool.group === group).map(
         (tool) => tool.name
       ),
-      builtinGroupSelection(access, group)
+      access.builtins[group]
     )
   )
   const [connections, mcpServers] = await Promise.all([

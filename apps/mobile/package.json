@@ -23,6 +23,7 @@
     "@livekit/react-native": "^3.0.0",
     "@livekit/react-native-expo-plugin": "^1.0.3",
     "@livekit/react-native-webrtc": "^144.2.0",
+    "@novnc/novnc": "1.5.0",
     "@repo/api-client": "workspace:*",
     "@repo/auth": "workspace:*",
     "@repo/connectors": "workspace:*",

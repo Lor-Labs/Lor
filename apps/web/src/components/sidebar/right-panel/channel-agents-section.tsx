@@ -11,9 +11,12 @@ import {
 import { toast } from "@repo/ui/components/toast"
 import { cn } from "@repo/ui/lib/utils"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { AnimatePresence } from "motion/react"
 import { type ReactElement, useState } from "react"
 import { AgentAvatar } from "@/components/agent/agent-avatar"
 import { useChannelAgentsContext } from "@/components/agent/channel-agent"
+import { ComputerOverlay } from "@/components/computer/computer-overlay"
+import { ComputerTile } from "@/components/computer/computer-tile"
 import { useAgentDialog } from "@/hooks/use-agent-dialog"
 import {
   agentCreature,
@@ -21,6 +24,7 @@ import {
   type WorkspaceAgent,
 } from "@/hooks/use-agents"
 import { useCanManageChannels } from "@/hooks/use-can-manage-channels"
+import { useChatComputers } from "@/hooks/use-chat-computers"
 import { refreshAgents, setChannelAgents } from "@/lib/agent-api"
 import { channelQueryOptions } from "@/lib/channel-query"
 
@@ -59,6 +63,16 @@ export function ChannelAgentsSection({
   // Add and remove both send the full roster: one change at a time, so the
   // second isn't built from the list before the first landed.
   const [changing, setChanging] = useState(false)
+  // Which agents here have a computer of their own (LOR-175), and the one
+  // open across the window.
+  const { data: computers = [] } = useChatComputers(
+    channelId,
+    channel?.type === "text"
+  )
+  const [computerOpen, setComputerOpen] = useState<{
+    agentId: string
+    origin: { x: number; y: number } | null
+  } | null>(null)
   if (!channel || channel.type !== "text") return null
 
   const here = channel.agentIds.flatMap(
@@ -96,6 +110,7 @@ export function ChannelAgentsSection({
         {here.map((agent) => {
           const now = live.find((item) => item.id === agent.id)
           const state = now?.state ?? ("asleep" as const)
+          const computer = computers.find((item) => item.agentId === agent.id)
           return (
             <div
               key={agent.id}
@@ -122,12 +137,25 @@ export function ChannelAgentsSection({
                   {agent.name}
                 </span>
                 <span className="block truncate text-[11px] text-muted-foreground">
-                  {agent.role ?? "Agent"}
+                  {computer ? STATE_LABELS[state] : (agent.role ?? "Agent")}
                 </span>
               </button>
-              <span className="max-w-16 shrink-0 truncate pl-2 text-[11px] text-muted-foreground">
-                {STATE_LABELS[state]}
-              </span>
+              {/* An agent with a computer shows it here, and what it is
+                  doing under its name instead. */}
+              {computer ? (
+                <ComputerTile
+                  channelId={channelId}
+                  agentName={agent.name}
+                  computer={computer}
+                  onOpen={(origin) =>
+                    setComputerOpen({ agentId: agent.id, origin })
+                  }
+                />
+              ) : (
+                <span className="max-w-16 shrink-0 truncate pl-2 text-[11px] text-muted-foreground">
+                  {STATE_LABELS[state]}
+                </span>
+              )}
               {canChange && (
                 <button
                   type="button"
@@ -178,6 +206,22 @@ export function ChannelAgentsSection({
           />
         )}
       </div>
+      <AnimatePresence>
+        {computerOpen && (
+          <ComputerOverlay
+            channelId={channelId}
+            agents={here.filter((agent) =>
+              computers.some((item) => item.agentId === agent.id)
+            )}
+            agentId={computerOpen.agentId}
+            onAgentChange={(agentId) =>
+              setComputerOpen({ agentId, origin: computerOpen.origin })
+            }
+            onClose={() => setComputerOpen(null)}
+            origin={computerOpen.origin}
+          />
+        )}
+      </AnimatePresence>
     </section>
   )
 }

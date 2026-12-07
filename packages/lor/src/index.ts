@@ -2129,6 +2129,13 @@ export function toolLabel(toolName: string, input: unknown): string {
   }
 }
 
+// A policy-gated call's approval line. toolLabel's catch-all is a progress
+// line ("Working (x)"), which reads wrong on an approval card or notification.
+function gatedToolDescription(toolName: string, input: unknown): string {
+  const label = toolLabel(toolName, input)
+  return label === `Working (${toolName})` ? `Use ${toolName}` : label
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
@@ -3382,7 +3389,7 @@ async function respondImpl(
         sandboxBuiltins.some((name) => name === "read" || name === "bash")
     )
     // The agent's own computer (LOR-175): the Computer group in its tool
-    // profile, off unless a person turned it on.
+    // profile, on unless a person turned it off.
     const computerShell = Boolean(
       ctx.agent &&
         agentComputerAvailable() &&
@@ -4079,7 +4086,7 @@ async function respondImpl(
           toolsContext,
           approval: agentApproval,
           targetFor: (name) => toolTargets.targetFor(name),
-          describe: toolLabel,
+          describe: gatedToolDescription,
           ...(agentUsage ? { onUsage: agentUsage } : {}),
         })
         return {
@@ -5606,7 +5613,7 @@ async function respondImpl(
             description:
               typeof asked?.description === "string"
                 ? asked.description
-                : toolLabel(pending.toolName, payload),
+                : gatedToolDescription(pending.toolName, payload),
             reason: null,
             payload,
             inputSha256: sha256(pending.input),

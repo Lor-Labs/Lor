@@ -21,15 +21,10 @@ export const BUILTIN_TOOL_GROUPS = [
 ] as const
 export type BuiltinToolGroup = (typeof BUILTIN_TOOL_GROUPS)[number]
 
-// Off until a profile turns it on, unlike every other source (a missing
-// entry there means all tools): an agent's own computer acts on real sites
-// with the team's logins, and its running time is billed (LOR-175).
-export const OPT_IN_BUILTIN_TOOL_GROUPS: ReadonlySet<BuiltinToolGroup> =
-  new Set(["computer"])
-
 // Every tool source uses the same selection: a missing entry follows the
-// workspace (all available tools, including ones added later), except the
-// opt-in groups above.
+// workspace (all available tools, including ones added later). That holds
+// for an agent's own computer too: on unless a profile turns it off (Jacob,
+// 2026-12-06; it was opt-in before).
 export const profileToolAccessSchema = z
   .object({
     connectors: z

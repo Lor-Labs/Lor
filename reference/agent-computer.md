@@ -59,13 +59,17 @@ or Boat), which was never built.
 - **A computer is its own row** (`computer`), which one agent points to, so
   a computer can be handed to another agent later. Two agents never share
   one: they would share every login. A new computer starts empty.
-- **Several conversations at once.** The agent's conversations share the one
-  Chrome (one login profile is one Chrome window), each with its tabs in a
-  named, coloured tab group of its own (2026-12-04), and each gets a screen
-  of its own for desktop apps. Orgo allows four screens, so a
-  fifth conversation using desktop apps is told the computer is busy.
-- **Off by default.** The Computer group in the agent's tool profile turns
-  it on; it is the one opt-in group (`OPT_IN_BUILTIN_TOOL_GROUPS`).
+- **Several chats at once.** The agent's chats share the one Chrome (one
+  login profile is one Chrome window), each with its tabs in a named,
+  coloured tab group of its own (2026-12-04), and each gets a screen of its
+  own for desktop apps. Screens and tab groups belong to the chat, not to
+  the conversation, and the first screen is Chrome's alone (2026-12-05, see
+  "Screens per chat"). Orgo allows four screens, so a fourth chat using
+  desktop apps is told the computer is busy.
+- **On by default** (Jacob, 2026-12-06; opt-in until then). The Computer
+  group in a tool profile follows the workspace like every other group, so
+  an agent has a computer unless its profile turns the group off. A
+  deployment with no `ORGO_API_KEY` has no group and no computers.
 - **Charging:** 10 credits an hour for 8 GB while it runs, the sandbox rate
   (1.25 credits per GB-hour); a stopped computer costs the team nothing.
   Built 2026-12-04. No usage limits for now (Jacob, 2026-12-04).
@@ -259,6 +263,184 @@ stopped computer's backup waits for it, up to a few minutes. After a
 restore that failed, the nightly backups of the empty computer push the
 old ones out within 7 nights.
 
+### The live view, as built (2026-12-05)
+
+Designed with Jacob in Paper ("Agent computer view (LOR-175)"). His calls:
+anyone in a chat with the agent may watch and take control; opening the
+view wakes a sleeping computer, opening the chat's panel does not; a
+teammate's control can be taken over at once; no Stop button; backups are
+not shown anywhere.
+
+- **In a chat's panel:** an agent with a computer has a small picture of
+  its screen at the right of its row (`computer-tile.tsx`): a recent
+  screenshot while awake, dimmed with a moon while asleep. Which agents
+  have one is `computer:list`; the picture is `computer:preview`, one Orgo
+  screenshot per computer per 15 seconds whoever asks.
+- **The overlay** (`computer-overlay.tsx`): the screen across the window in
+  a frame, the control on a tab hanging from it ("Verse is driving / Take
+  control", "You have control / Hand back", "Jacob has control / Take
+  over"). Frame and tab take the agent's colour while you drive. The chat's
+  other agents with computers are a click away at the top. It grows out of
+  the picture that was clicked. Escape closes it unless you drive.
+- **The screen is VNC, relayed by Lor.** Orgo streams RFB over a WebSocket
+  whose password also opens a root shell on the machine, and Orgo has no
+  view-only password. So the browser never gets it: noVNC in the browser
+  (pinned to 1.5.0's `lib` build; later ones use top-level await, which the
+  app's build targets refuse) talks over the app's own socket
+  (`computer:view:data`, `computer-channel.ts`) to the realtime server,
+  where `RfbRelay` (`packages/lor/src/computer/rfb.ts`) signs in to Orgo
+  itself, tells the browser no password is needed, passes the picture down
+  and reads every message going up: mouse, keyboard and clipboard only from
+  the person in control, a resize or power-off from nobody.
+- **Control** is on the row (`computer.controller_id`, `control_at`), so it
+  holds across realtime servers. While a person has it, the agent's
+  `computer_action` calls are refused with who has it and told to wait
+  (`AgentComputerHeldError`); `use_computer` still runs. It lapses after 3
+  minutes without input, and ends when its holder closes the view. Their
+  input counts as use, so the idle stop waits for them; watching does not.
+- **Waking:** `computer:view:open` starts a stopped computer exactly as a
+  use by the agent does (charged, beta guard included).
+- **The wallpaper** (`packages/lor/src/computer/wallpaper.jpg`, setup
+  version 3): put on the machine after setup and set where Orgo's default
+  still is, so one picked since is kept. It is sent as a command of its
+  own and kept to 1280x720: Orgo passes a command as one argument, which
+  Linux caps at 128 KB.
+
+Checked on a local stack with real Orgo: the picture in the panel; the
+overlay showing the live desktop with the wallpaper and the agent's tab
+group; take control, a click and typing into Chrome's address bar on the
+computer, hand back; typing as a watcher changed nothing; with a person
+marked in control the agent's `open_tab` was refused and it said it would
+wait; opening a sleeping computer from its picture woke it in about 40
+seconds and showed its screen. Not exercised: two people at once (take
+over, the "is watching" line), several agents' computers in one chat, a
+view open for half an hour (Orgo ends it; the overlay opens it again
+once), and mobile, which has no view.
+
+Limits: each viewer is a connection through the realtime server, about 1
+to 4 MB for a full repaint. Clipboard goes only from the person in control.
+A paused tab keeps its view open. Control held when the realtime server
+restarts stays until it lapses (3 minutes).
+
+### Screens per chat, as built (2026-12-05)
+
+Jacob asked what two conversations at once look like. Run on a real
+computer (one agent asked in two chats at the same moment, each for a tab
+and a desktop app): nothing collided, each saw the other's tab in the tab
+list marked not its own, and the driver typed into an app that was not in
+front. Two things were wrong, and he agreed to both fixes:
+
+- **The first conversation's app shared Chrome's screen,** so the other
+  chat's tab covered it. Now the boot screen is Chrome's alone and
+  `claimScreen` never hands it out: three chats can have desktop apps open
+  at once, the fourth is told the computer is busy.
+- **A follow-up message was a new conversation** (each top-level message to
+  the agent is one), so it got a new screen and a second tab group of the
+  same name. Now both belong to the chat: `chatKeyOf` is the chat's channel
+  id, or the conversation's id outside a chat (the agent's own work, a
+  session). `ComputerScreen.chatKey` and the keys of
+  `computer.browser_used_at` hold it, and the extension's groups are kept
+  by it. The driver session stays per conversation, so two requests in one
+  chat at the same moment keep their own snapshots; they share the screen.
+- **The view shows every screen.** Beside the agents, the overlay lists
+  "Browser" and one screen per chat with desktop apps open, named after the
+  chat when the viewer can see that chat and "Other work" otherwise
+  (`computerScreenChoices`). Control is of the whole computer and stays
+  through a change of screen: a closed view hands it back after 5 seconds
+  unless that person has opened the computer again.
+- **A chat's screen has the wallpaper too** (setup version 4): Orgo's extra
+  screens have a window manager and no desktop, so `lor-computer-up` paints
+  it with `feh`.
+
+Checked the same way: `general` and `product` got screens 100 and 101 with
+the boot screen left free; a follow-up in `general` typed into the editor
+its first request had left open and its tab joined the same group; the
+view switched between Browser and both chats' screens, and typing while in
+control landed in the chat's app. Two bugs found and fixed on the way: two
+opens arriving together could finish in the wrong order (the order is now
+taken on arrival), and picture data of the screen just left reached the
+next screen's client (it now drops everything before its open is answered).
+
+Limits: a second request in a chat does not know which tabs the first one
+left (the tab list marks only the tab just opened as its own). Two chats'
+tab groups can get the same colour (it comes from the chat's id). A shell
+command from a chat with no screen yet runs on Chrome's display.
+
+### The view on a phone, as built (2026-12-06)
+
+Jacob asked for the view on mobile and approved the design in the same
+Paper file, page "Mobile" (M1 to M9). Built; compiled, not yet run on a
+phone.
+
+- **Where it is.** In a chat's details an agent with a computer shows its
+  screen at the right of its row (`computer-tile.tsx`); the picture opens
+  the computer, the rest of the row still opens the agent's page. Under
+  the name the row says the computer's own state: mobile knows one working
+  state for a chat, not one per agent, so it does not say what each agent
+  is doing. The view is a screen of the chat's stack
+  (`apps/mobile/src/app/channel/[channelId]/computer.tsx`,
+  `components/computer/computer-view.tsx`), always dark, closed by its X
+  or, while watching, a drag down. The swipe back from the screen's edge
+  is off while it is open, for the chat's screen too: it belongs to the
+  computer.
+- **The server did not change.** The phone's own socket opens the view
+  and carries its bytes, with the same events and the same rules: anyone
+  in the chat watches and takes control, the agent waits, control lapses
+  after 3 minutes.
+- **The screen is noVNC in a page inside the app**
+  (`computer-screen.tsx`, an Expo DOM component in `@expo/dom-webview`,
+  already a dependency; `@novnc/novnc` pinned to 1.5.0 as on web). The
+  app holds the connection, so the bytes cross to the page and back as
+  base64 text: down by `push(session, data)`, up by `onSend`. `session`
+  is a number raised for every view opened; the page starts a new client
+  for each and drops bytes for any other.
+- **Touch is read by the page, not by noVNC**, which is view-only here.
+  A phone shows no pointer; a tap leaves a mark where it landed. In
+  control one finger works the computer: a tap clicks, a
+  drag turns the wheel where it started, a hold is a right click, a hold
+  and then a drag is a mouse drag. A finger beside the picture does
+  nothing. Two fingers zoom and move the person's own view. Watching,
+  every touch moves the view. The page writes the
+  pointer messages to the stream noVNC writes to
+  (`apps/mobile/src/lib/rfb-input.ts`).
+- **Typing is the phone's keyboard.** A hidden field takes it; what it
+  did to the field goes up as keys (backspaces for what went, then what
+  came), written by the app straight to the socket. While it is up the
+  control tab is a row of the keys a phone lacks (esc, tab, ctrl, the
+  arrows; ctrl holds for the next key) and Paste, which types the phone's
+  clipboard. The curly quotes and long dashes a phone's keyboard swaps in
+  are typed as the plain ones.
+- **Only this view turns with the phone**, as the call screen share
+  viewer does; sideways the controls are a rail at the left.
+- **Leaving.** Leaving the app or losing the connection closes the view,
+  which hands control back; it opens again on return.
+- **Smaller things.** Picture quality 4 over mobile data, 6 otherwise.
+  The touch hint shows the first time on a device
+  (`lor.computer-touch-hint`). The page has its own copy of web's channel
+  (`apps/mobile/src/lib/rfb-channel.ts`), so the web view, which was run
+  for real, did not change, apart from one fix found while porting it:
+  a dropped view was opened again quietly every time, not once.
+
+Checked: the type check, lint, and `expo export --platform ios`, which
+builds the app and the screen's page with noVNC in it; and a second,
+independent read of the code against noVNC's, Expo's and the relay's
+source, whose findings are fixed. The mobile app does not start in a
+browser (its push notification code throws there), so none of this was
+seen running. Owed on an iPhone and an Android phone: how smoothly the
+picture arrives through the page; touch (tap, scroll, hold, drag,
+pinch); the keyboard, the key row and Paste, and that a tap on the screen
+while typing keeps the keyboard up; turning the phone; that no swipe
+from the edge leaves the view; coming back from the background; a narrow
+phone (360 points); two people. If the picture stutters, the fallback is
+a socket opened from inside the page with the session token
+(`socket.handshake.auth.token`), which needs the realtime server to
+allow the page's origin.
+
+Limits: when a teammate takes over while a person is dragging, the
+mouse button stays down on the computer until the next click (the relay
+drops the release with the rest of that person's input; web has the same
+gap).
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |
@@ -311,12 +493,11 @@ old ones out within 7 nights.
 
 ### What is left
 
-1. **The Computer view**, under the agent in the chat's right sidebar (not
-   in its settings): watch it live, take control to sign in, start and stop
-   it. The live view is a VNC connection whose password gives full control,
-   so it has to go through Lor's server. Jacob is sending screenshots.
-2. **A restore a person starts** (pick one of the 7 backups), with the
-   Computer view.
+1. **The view's second pass:** live QA with two people; the phone's view
+   run on real phones; each agent's own state on mobile; opening a
+   computer from a notification.
+2. **A restore a person starts:** on hold; Jacob does not want backups in
+   the UI.
 3. **Later:** usage limits, a person's own machine through the Cua driver, a residential
    IP (Orgo sells the data), a Git repository of the agent's own, sizes
    above 8 GB (they need an Orgo plan).

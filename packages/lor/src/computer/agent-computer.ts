@@ -53,6 +53,7 @@ import {
   COMPUTER_TRIM_COMMAND,
   COMPUTER_UP_COMMAND,
   closeTabGroupCommand,
+  computerWallpaperCommand,
   cuaCallCommand,
   newTabCommand,
   tabMarker,
@@ -64,9 +65,9 @@ import { closeComputerUsage, openComputerUsage } from "./usage"
 // never a turn; it stops LOR_AGENT_COMPUTER_IDLE_MINUTES after its last use
 // with its disk kept (files, installed apps, browser logins), and the next
 // call boots it again in 30 to 60 seconds. Its running time is charged to
-// the team's credits like a sandbox's (./usage.ts). Several of the agent's
-// conversations use it at once: each gets tabs in the one Chrome, in a tab
-// group of its own, and a screen of its own for desktop apps.
+// the team's credits like a sandbox's (./usage.ts). The agent's chats use it
+// at once: each has a tab group of its own in the one Chrome, which has the
+// boot screen to itself, and a screen of its own for desktop apps.
 
 export function agentComputerAvailable(): boolean {
   return orgoConfigured()
@@ -88,6 +89,31 @@ export class AgentComputerBusyError extends Error {
   }
 }
 
+// A person took control of the screen from the live view (./view.ts) less
+// than this ago: the agent's own clicks and typing would fight theirs.
+export const COMPUTER_CONTROL_IDLE_MS = 3 * 60_000
+
+export class AgentComputerHeldError extends Error {
+  constructor(name: string) {
+    super(
+      `${name} has control of your computer's screen right now (signing in, or working by hand), so you can't click or type on it. Don't retry in a loop: say in the chat that you are waiting, and carry on once they tell you or hand it back. Shell commands with use_computer still work.`
+    )
+    this.name = "AgentComputerHeldError"
+  }
+}
+
+async function assertNotHeld(computer: Computer): Promise<void> {
+  const { controllerId, controlAt } = computer
+  if (!controllerId || !controlAt) return
+  if (controlAt.getTime() < Date.now() - COMPUTER_CONTROL_IDLE_MS) return
+  const [person] = await db
+    .select({ name: schema.user.name })
+    .from(schema.user)
+    .where(eq(schema.user.id, controllerId))
+    .limit(1)
+  throw new AgentComputerHeldError(person?.name ?? "A person")
+}
+
 export type AgentComputerOwner = { agentId: string; workspaceId: string }
 
 // "first": just created, nothing on it. "restarted": booted from its disk,
@@ -101,14 +127,45 @@ export type ComputerStart =
   | { rebuilt: ComputerRestore }
   | null
 
+// Chrome's alone: a chat's desktop apps there would sit under Chrome's
+// window and under whatever tab another chat has in front (seen 2026-12-05).
 const BOOT_SCREEN: ComputerScreen = {
   id: "default",
   display: BOOT_DISPLAY,
-  conversationId: null,
+  chatKey: null,
   usedAt: null,
 }
-// Orgo's limit for a Linux computer, the boot screen included.
+// Orgo's limit for a Linux computer, the boot screen included: three chats
+// can have desktop apps open at once.
 const MAX_SCREENS = 4
+
+// What a screen and a tab group belong to: the chat, so every request made
+// there shares them (each top-level message to the agent is a conversation
+// of its own). Outside a chat (the agent's own work, a session) it is the
+// conversation. A conversation never changes chat, so the answer is kept.
+const chatKeys = new Map<string, string>()
+
+async function chatKeyOf(conversationId: string): Promise<string> {
+  const known = chatKeys.get(conversationId)
+  if (known) return known
+  const [row] = await db
+    .select({
+      channelId: schema.agentConversation.channelId,
+      kind: schema.channel.kind,
+    })
+    .from(schema.agentConversation)
+    .leftJoin(
+      schema.channel,
+      eq(schema.channel.id, schema.agentConversation.channelId)
+    )
+    .where(eq(schema.agentConversation.id, conversationId))
+    .limit(1)
+  const key =
+    row?.channelId && row.kind !== "sessions" ? row.channelId : conversationId
+  if (chatKeys.size > 5_000) chatKeys.clear()
+  chatKeys.set(conversationId, key)
+  return key
+}
 
 const idleMs = () => env.LOR_AGENT_COMPUTER_IDLE_MINUTES * 60_000
 
@@ -224,10 +281,10 @@ async function guardComputer(workspaceId: string): Promise<void> {
 
 // One statement, so two conversations noting their use at the same moment
 // both stay.
-const browserUsedNow = (conversationId: string) =>
+const browserUsedNow = (chatKey: string) =>
   sql<
     Record<string, string>
-  >`${schema.computer.browserUsedAt} || jsonb_build_object(${conversationId}::text, ${new Date().toISOString()}::text)`
+  >`${schema.computer.browserUsedAt} || jsonb_build_object(${chatKey}::text, ${new Date().toISOString()}::text)`
 
 // The agent's computer, running: created on the agent's first use, booted
 // when it had stopped. `verify`: a call just found the machine not running
@@ -237,7 +294,7 @@ async function openAgentComputer(
   owner: AgentComputerOwner,
   options: {
     verify?: boolean
-    // The conversation, when the call uses the browser.
+    // The chat (chatKeyOf), when the call uses the browser.
     browser?: string
     abortSignal?: AbortSignal
   } = {}
@@ -360,6 +417,16 @@ async function openAgentComputer(
         "Setting up the computer",
         abortSignal
       )
+      // Not worth failing a start over.
+      const wallpaper = computerWallpaperCommand()
+      if (wallpaper) {
+        await runOrgoCommand(machineId, {
+          command: wallpaper,
+          timeoutSec: 60,
+        }).catch((err: unknown) =>
+          logger.warn({ err, computerId: row.id }, "Agent computer: wallpaper")
+        )
+      }
     }
     // Nothing starts by itself after a boot; a no-op when all of it is up.
     await runOrThrow(
@@ -377,14 +444,16 @@ async function openAgentComputer(
         ? {
             startedAt: now,
             stoppedAt: null,
-            // A boot closed every app, so no conversation holds a screen
-            // or a tab.
+            // A boot closed every app, so no chat holds a screen or a tab.
             screens: row.screens.map((screen) => ({
-              ...screen,
-              conversationId: null,
+              id: screen.id,
+              display: screen.display,
+              chatKey: null,
               usedAt: null,
             })),
             browserUsedAt: {},
+            controllerId: null,
+            controlAt: null,
           }
         : {}),
     })
@@ -407,13 +476,34 @@ async function openAgentComputer(
   })
 }
 
+// For a person's live view (./view.ts): the agent's computer, started when it
+// was asleep, as a use by the agent would. Null: the agent has none yet, and
+// a person looking does not make one.
+export async function wakeAgentComputer(agentId: string): Promise<{
+  computerId: string
+  machineId: string
+  screens: ComputerScreen[]
+} | null> {
+  const row = await computerOf(agentId)
+  if (!row?.workspaceId || !row.providerComputerId) return null
+  const opened = await openAgentComputer({
+    agentId,
+    workspaceId: row.workspaceId,
+  })
+  return {
+    computerId: opened.computer.id,
+    machineId: opened.machineId,
+    screens: opened.computer.screens,
+  }
+}
+
 // Runs `fn` on the running computer, once more after a boot when the machine
 // turned out not to be running.
 async function onComputer<T>(
   owner: AgentComputerOwner,
   abortSignal: AbortSignal | undefined,
   fn: (opened: Opened) => Promise<T>,
-  // The conversation, when the call uses the browser.
+  // The chat (chatKeyOf), when the call uses the browser.
   browser?: string
 ): Promise<T> {
   const use = {
@@ -430,18 +520,16 @@ async function onComputer<T>(
   }
 }
 
-// The screen a conversation's desktop apps are on: the one it already has,
-// else a free one, a new one, or one another conversation left idle. Chrome
-// needs none (see callComputerDriver).
+// The screen a chat's desktop apps are on: the one it already has, else a
+// free one, a new one, or one another chat left idle. Never the boot screen,
+// which is Chrome's (see callComputerDriver).
 async function claimScreen(
   opened: Opened,
   owner: AgentComputerOwner,
-  conversationId: string
+  chatKey: string
 ): Promise<{ screen: ComputerScreen; inherited: boolean }> {
   // Its own screen, used a moment ago: no lock and no write for each click.
-  const held = opened.computer.screens.find(
-    (s) => s.conversationId === conversationId
-  )
+  const held = opened.computer.screens.find((s) => s.chatKey === chatKey)
   if (held?.usedAt && Date.parse(held.usedAt) > Date.now() - 60_000) {
     return { screen: held, inherited: false }
   }
@@ -452,17 +540,18 @@ async function claimScreen(
       await update(row.id, { screens })
     }
     const claim = async (target: ComputerScreen) => {
-      const screen = { ...target, conversationId, usedAt }
+      const screen = { ...target, chatKey, usedAt }
       await save(row.screens.map((s) => (s.id === target.id ? screen : s)))
       return screen
     }
-    const mine = row.screens.find((s) => s.conversationId === conversationId)
+    const mine = row.screens.find((s) => s.chatKey === chatKey)
     if (mine) return { screen: await claim(mine), inherited: false }
-    const free = row.screens.find((s) => s.conversationId === null)
+    const forApps = row.screens.filter((s) => s.id !== BOOT_SCREEN.id)
+    const free = forApps.find((s) => !s.chatKey)
     if (free) return { screen: await claim(free), inherited: false }
     if (row.screens.length < MAX_SCREENS) {
       const added = await addOrgoScreen(opened.machineId)
-      const screen = { ...added, conversationId, usedAt }
+      const screen = { ...added, chatKey, usedAt }
       await save([...row.screens, screen])
       // Its driver.
       await runOrThrow(
@@ -473,7 +562,7 @@ async function claimScreen(
       return { screen, inherited: false }
     }
     const idleBefore = new Date(Date.now() - idleMs()).toISOString()
-    const idle = row.screens
+    const idle = forApps
       .filter((s) => (s.usedAt ?? "") < idleBefore)
       .sort((a, b) => (a.usedAt ?? "").localeCompare(b.usedAt ?? ""))[0]
     if (!idle) throw new AgentComputerBusyError()
@@ -510,12 +599,11 @@ export async function runOnAgentComputer(
     abortSignal?: AbortSignal
   }
 ): Promise<ComputerCommandResult> {
+  const chatKey = await chatKeyOf(input.conversationId)
   return onComputer(owner, input.abortSignal, async (opened) => {
-    // On the conversation's own screen when it has one, so a program it
-    // starts from the shell shows up where its other apps are.
-    const screen = opened.computer.screens.find(
-      (s) => s.conversationId === input.conversationId
-    )
+    // On the chat's own screen when it has one, so a program it starts from
+    // the shell shows up where its other apps are.
+    const screen = opened.computer.screens.find((s) => s.chatKey === chatKey)
     const result = await runOrgoCommand(opened.machineId, {
       command: `cd /root\n${input.command}`,
       timeoutSec: input.timeoutSec,
@@ -552,8 +640,8 @@ const isBrowserTool = (tool: string) =>
   tool.startsWith("browser_") || tool === "get_browser_state" || tool === "page"
 
 // A second launch of Chrome opens a second window, which the driver's
-// browser tools can't attach to, and one on a conversation's own screen
-// would be out of the other conversations' reach: tabs come from open_tab.
+// browser tools can't attach to, and one on a chat's own screen would be
+// out of the other chats' reach: tabs come from open_tab.
 const launchesChrome = (tool: string, args: Record<string, unknown>) =>
   tool === "launch_app" && /chrom(e|ium)/i.test(JSON.stringify(args))
 
@@ -642,8 +730,8 @@ async function driverCall(
 }
 
 // One Cua driver call (cua-driver's tools, as its MCP server gives them).
-// `on`: "browser" for the shared Chrome's screen, "desktop" for the
-// conversation's own.
+// `on`: "browser" for the shared Chrome's screen, "desktop" for the chat's
+// own.
 export async function callComputerDriver(
   owner: AgentComputerOwner,
   input: {
@@ -666,11 +754,11 @@ export async function callComputerDriver(
     )
   }
   const on = input.on ?? (isBrowserTool(input.tool) ? "browser" : "desktop")
+  const chatKey = await chatKeyOf(input.conversationId)
   const use = async (opened: Opened) => {
+    await assertNotHeld(opened.computer)
     const claimed =
-      on === "desktop"
-        ? await claimScreen(opened, owner, input.conversationId)
-        : null
+      on === "desktop" ? await claimScreen(opened, owner, chatKey) : null
     const answer = await driverCall(opened.machineId, {
       display: claimed?.screen.display ?? BOOT_DISPLAY,
       tool: input.tool,
@@ -695,7 +783,7 @@ export async function callComputerDriver(
     owner,
     input.abortSignal,
     use,
-    on === "browser" ? input.conversationId : undefined
+    on === "browser" ? chatKey : undefined
   )
 }
 
@@ -756,7 +844,9 @@ export async function openComputerBrowserTab(
   input: { url: string; conversationId: string; abortSignal?: AbortSignal }
 ): Promise<ComputerBrowserTab> {
   const title = await tabGroupTitle(input.conversationId)
+  const chatKey = await chatKeyOf(input.conversationId)
   const open = async (opened: Opened): Promise<ComputerBrowserTab> => {
+    await assertNotHeld(opened.computer)
     const signal = input.abortSignal ? { abortSignal: input.abortSignal } : {}
     const call = async (tool: string, args: Record<string, unknown>) => {
       const answer = await driverCall(opened.machineId, {
@@ -769,7 +859,7 @@ export async function openComputerBrowserTab(
       if ("text" in answer) throw new Error(answer.text.slice(0, 400))
       return answer.json
     }
-    const marker = tabMarker(input.conversationId, title)
+    const marker = tabMarker(chatKey, title)
     // Chrome's window with the new tab, attached for this conversation. A
     // window is only approved again (browser_prepare) when none is attached:
     // approving cancels the tab handles the conversation already holds.
@@ -871,7 +961,7 @@ export async function openComputerBrowserTab(
       started: opened.started,
     }
   }
-  return onComputer(owner, input.abortSignal, open, input.conversationId)
+  return onComputer(owner, input.abortSignal, open, chatKey)
 }
 
 // The driver's own catalog and per-tool help, as plain text.
@@ -994,7 +1084,7 @@ async function deleteOrphan(row: Computer): Promise<void> {
   logger.info({ computerId: row.id }, "Agent computer: deleted with its agent")
 }
 
-// Closes the tab groups of conversations that have not used the browser for
+// Closes the tab groups of chats where nothing has used the browser for
 // the idle limit, on computers other conversations keep running.
 async function closeIdleTabGroups(): Promise<void> {
   const rows = await db
@@ -1012,26 +1102,26 @@ async function closeIdleTabGroups(): Promise<void> {
     )
   const idleBefore = new Date(Date.now() - idleMs()).toISOString()
   for (const row of rows) {
-    for (const [conversationId, usedAt] of Object.entries(row.browserUsedAt)) {
+    for (const [chatKey, usedAt] of Object.entries(row.browserUsedAt)) {
       if (usedAt >= idleBefore || !row.machineId) continue
       // Forgotten first, and only when it has not used the browser since: a
       // conversation that just came back keeps its tabs.
       const [forgotten] = await db
         .update(schema.computer)
         .set({
-          browserUsedAt: sql`${schema.computer.browserUsedAt} - ${conversationId}::text`,
+          browserUsedAt: sql`${schema.computer.browserUsedAt} - ${chatKey}::text`,
         })
         .where(
           and(
             eq(schema.computer.id, row.id),
             eq(schema.computer.status, "running"),
-            sql`${schema.computer.browserUsedAt} ->> ${conversationId}::text = ${usedAt}`
+            sql`${schema.computer.browserUsedAt} ->> ${chatKey}::text = ${usedAt}`
           )
         )
         .returning({ id: schema.computer.id })
       if (!forgotten) continue
       await runOrgoCommand(row.machineId, {
-        command: closeTabGroupCommand(conversationId),
+        command: closeTabGroupCommand(chatKey),
         timeoutSec: 30,
       }).catch((err: unknown) =>
         logger.warn(

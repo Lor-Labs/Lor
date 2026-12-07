@@ -1,4 +1,5 @@
 export * from "./active-bands"
+export * from "./computer-view"
 export * from "./events"
 export * from "./loops"
 export * from "./notifications"

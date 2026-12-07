@@ -370,13 +370,15 @@ can have one computer of its own: an Orgo machine (orgo.ai, `ORGO_API_KEY`)
 with a desktop, kept in the `computer` table and started by a tool call,
 never a turn. It stops 15 minutes after its last use with its disk kept
 (files, installed apps, browser logins) and boots again on the next call in
-30 to 60 seconds (`packages/lor/src/computer/`). It is off until the Computer
-group is turned on in the agent's tool profile (the one opt-in group) and
+30 to 60 seconds (`packages/lor/src/computer/`). It is on unless the Computer
+group is turned off in the agent's tool profile (2026-12-06; opt-in before) and
 runs through two tools (`packages/lor/src/agent-computer-tool.ts`):
 `use_computer` for shell commands and `computer_action` for websites and
-desktop apps through the Cua driver on the machine. Each conversation's
-tabs sit in a Chrome tab group of its own, made by a small extension Lor
-puts on the computer (2026-12-04). The worker's minute sweep stops idle
+desktop apps through the Cua driver on the machine. Each chat's tabs sit
+in a Chrome tab group of its own, made by a small extension Lor puts on the
+computer (2026-12-04), and its desktop apps on a screen of its own; the
+first screen is Chrome's alone, and both belong to the chat, not to the
+conversation (`chatKeyOf`, 2026-12-05). The worker's minute sweep stops idle
 computers, closes idle conversations' tab groups and deletes a deleted
 agent's computer. Its running time is charged like sandbox time (10 credits
 an hour at 8 GB, from `computer_usage`, by the sandbox charging jobs), and
@@ -387,9 +389,19 @@ last backup (home folder, apps, the list of packages) to a private bucket,
 gone is rebuilt from the newest on its next use (2026-12-05,
 `packages/lor/src/computer/backup.ts`); with the bucket unset there are no
 backups. It needs `db:push` (again for `computer.browser_used_at`,
-`computer_usage`, `computer_backup` and two `computer` columns). Not built
-yet: the live view under the agent in the right sidebar (people sign in
-from Orgo's dashboard until then).
+`computer_usage`, `computer_backup` and four `computer` columns). People
+watch and drive it from the chat's panel (2026-12-05): a picture of its
+screen at the right of the agent's row opens it across the window, where
+anyone in the chat can take control, which makes the agent wait, and
+switch between the browser's screen and each chat's
+(`apps/web/src/components/computer/`). The screen is VNC relayed by the
+realtime server (`packages/lor/src/computer/rfb.ts`,
+`apps/realtime/src/services/computer-view.ts`), so the computer's
+password, which is also a root shell, never reaches a browser. Mobile
+has the same view (2026-12-06, built, not yet run on a phone): the
+picture in a chat's details opens it, noVNC runs in a page inside the app
+fed from the app's socket, and touches and the phone's keyboard are sent
+as mouse and keys (`apps/mobile/src/components/computer/`).
 
 ### Conventions
 

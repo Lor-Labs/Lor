@@ -190,7 +190,7 @@ function DestinationPill({
 }) {
   const muted = useThemeColor("muted")
   const className =
-    "min-h-7 shrink flex-row items-center gap-[6px] rounded-lor-sm px-two"
+    "min-h-8 shrink flex-row items-center gap-[6px] rounded-full border border-foreground/10 pl-[10px] pr-three"
   if (!onSwitch) {
     return (
       <View
