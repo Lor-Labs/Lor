@@ -143,7 +143,12 @@ export type FaceNow = { state: CreatureState; failed: boolean; steps: number }
 // nods as a step lands.
 export function moveOnChange(from: FaceNow, now: FaceNow): ActId | null {
   if (now.failed && !from.failed) return "failed"
-  if (now.state === "working" && from.state === "asleep") return "wakes"
+  if (
+    now.state === "working" &&
+    (from.state === "asleep" || from.state === "idle")
+  ) {
+    return "wakes"
+  }
   if (
     from.state === "working" &&
     now.state !== "working" &&
@@ -792,6 +797,14 @@ export function startAct(live: Live, act: ActId, since: number) {
   live.solo = null
   live.value.yaw -= TURN * Math.round(live.value.yaw / TURN)
   live.value.roll -= 360 * Math.round(live.value.roll / 360)
+}
+
+// The face's act changed (a new kind of work, a new state). A one-shot
+// playing (a nod, a wake, its own move) isn't cut off: it goes back to the
+// new act when it ends. A later playOnce (it is done) still replaces it.
+export function changeAct(live: Live, act: ActId, since: number) {
+  if (live.solo !== null) live.solo = act
+  else startAct(live, act, since)
 }
 
 // Plays an act once, even where the face is quiet, then goes back to what

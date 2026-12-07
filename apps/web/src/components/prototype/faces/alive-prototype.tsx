@@ -137,6 +137,7 @@ function Tabs<T extends string>({
         <button
           key={item.id}
           type="button"
+          aria-pressed={value === item.id}
           onClick={() => onChange(item.id)}
           className={cn(
             "cursor-pointer rounded-md px-3 py-1 transition-colors",
@@ -468,19 +469,23 @@ export function AlivePrototype() {
                   }
                 />
               </div>
-              <div className="flex items-center gap-3 text-sm">
-                <span className="w-28 text-muted-foreground">Eyes</span>
-                <Tabs
-                  items={EYE_COLORS}
-                  value={(tune.look ?? OCTOPUS).darkEyes ? "dark" : "white"}
-                  onChange={(eyes) =>
-                    setTune((value) => ({
-                      ...value,
-                      look: { ...OCTOPUS, darkEyes: eyes === "dark" },
-                    }))
-                  }
-                />
-              </div>
+              {/* The round head keeps the app's eye colour: only the
+                  octopus's can be picked. */}
+              {tune.shape === "octopus" && (
+                <div className="flex items-center gap-3 text-sm">
+                  <span className="w-28 text-muted-foreground">Eyes</span>
+                  <Tabs
+                    items={EYE_COLORS}
+                    value={(tune.look ?? OCTOPUS).darkEyes ? "dark" : "white"}
+                    onChange={(eyes) =>
+                      setTune((value) => ({
+                        ...value,
+                        look: { ...OCTOPUS, darkEyes: eyes === "dark" },
+                      }))
+                    }
+                  />
+                </div>
+              )}
               <Slider
                 label="Legs"
                 value={tune.legs}

@@ -1730,7 +1730,6 @@ export async function runAgentTurnJob(
       },
       execution.handle
     ).finally(() => typing.stop())
-    endWorking()
     const agent = result.agent
 
     // A turn paused on approvals: the set is filed under a message that shows
@@ -1819,6 +1818,9 @@ export async function runAgentTurnJob(
     await writer.transition(stoppedByUser ? "stopped" : "complete", {
       stopReason: result.stoppedFor ?? "completed",
     })
+    // Only once the turn is settled: a failure before here still ends it as
+    // failed (the catch below).
+    endWorking()
     execution.stop()
     // A turn parked on approvals isn't the fire's end: its continuation
     // keeps the Loop and settles it.

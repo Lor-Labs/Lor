@@ -118,7 +118,7 @@ function TypingFace({
           perform={perform}
           size={32}
           state="working"
-          steps={perform ? person.steps : undefined}
+          steps={person.steps}
           work={person.work}
         />
       </View>

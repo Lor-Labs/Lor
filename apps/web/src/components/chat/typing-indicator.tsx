@@ -71,6 +71,8 @@ export function TypingIndicator({
           >
             {agentTyping && agent && (
               <AgentCreature
+                // A new agent typing starts its own step count.
+                key={agent.id}
                 creature={agent.creature}
                 state="working"
                 perform

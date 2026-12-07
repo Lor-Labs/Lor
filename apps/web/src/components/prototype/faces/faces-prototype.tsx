@@ -136,6 +136,7 @@ function TurnSignals() {
           <button
             key={item.id}
             type="button"
+            aria-pressed={running && work === item.id}
             onClick={() => {
               setRunning(true)
               setFailed(false)
@@ -224,6 +225,7 @@ export function FacesPrototype() {
             <button
               key={item.id}
               type="button"
+              aria-pressed={state === item.id}
               onClick={() => setState(item.id)}
               className={cn(
                 "cursor-pointer rounded-md px-3 py-1 transition-colors",

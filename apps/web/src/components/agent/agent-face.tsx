@@ -6,6 +6,7 @@ import {
   actFor,
   advance,
   canRest,
+  changeAct,
   draw,
   type Live,
   type MotionSpec,
@@ -15,7 +16,6 @@ import {
   playOnce,
   playOwnMove,
   rigidSpec,
-  startAct,
 } from "@repo/utils/face-motion"
 import {
   type FaceRef,
@@ -221,6 +221,7 @@ export const ActedFace = memo(function ActedFace({
   once,
   quiet = true,
   still = false,
+  failed = false,
   size = 48,
   className,
   label,
@@ -235,6 +236,9 @@ export const ActedFace = memo(function ActedFace({
   // Holds its act's pose and only follows a pointer that is very close.
   quiet?: boolean
   still?: boolean
+  // Its turn just failed. A moving face plays that once (AgentFace); a
+  // fixed one holds the failed pose so it still reads differently.
+  failed?: boolean
   size?: number
   className?: string
   label?: string
@@ -253,7 +257,11 @@ export const ActedFace = memo(function ActedFace({
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const live = newLive(spec, act, (since ?? performance.now()) / 1000)
+    const live = newLive(
+      spec,
+      fixed && failed ? "failed" : act,
+      (since ?? performance.now()) / 1000
+    )
     live.quiet = quiet
     live.still = fixed
     const shown = draw(live, fixed ? undefined : ALERT)
@@ -275,12 +283,12 @@ export const ActedFace = memo(function ActedFace({
       remove()
       rigRef.current = null
     }
-  }, [spec, fixed, fixed ? act : null])
+  }, [spec, fixed, fixed ? act : null, fixed && failed])
 
   useEffect(() => {
     const rig = rigRef.current
     if (!rig) return
-    startAct(rig.live, act, (since ?? performance.now()) / 1000)
+    changeAct(rig.live, act, (since ?? performance.now()) / 1000)
     wake(rig)
   }, [act, since])
 
@@ -391,6 +399,7 @@ export const AgentFace = memo(function AgentFace({
       // Waiting on a person, it watches the pointer from anywhere.
       quiet={!perform && state !== "needs_you"}
       still={still}
+      failed={failed}
       size={size}
       className={className}
       label={label}

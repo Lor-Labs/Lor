@@ -1,5 +1,6 @@
 import type { AgentWork } from "@repo/realtime-types"
 import { getAvatarColorStyle } from "@repo/utils/avatar-colors"
+import type { CreatureState } from "@repo/utils/bestiary"
 import type { FaceRef } from "@repo/utils/faces"
 import { Text, View } from "react-native"
 import Animated, { ZoomIn, ZoomOut } from "react-native-reanimated"
@@ -21,6 +22,9 @@ export type ChatAvatarAgent = {
   // its turn is doing while one runs, nods as a tool call lands, flips when
   // the turn is done and shows one that failed.
   live?: boolean
+  // Its agent's state, so waiting on you and waking show; without it the
+  // face is working or idle.
+  state?: CreatureState
   working?: boolean
   work?: AgentWork | null
   steps?: number
@@ -114,7 +118,9 @@ export function ChatAvatar({
                 failed={face.agent.failed}
                 perform={face.agent.working}
                 size={spot.size}
-                state={face.agent.working ? "working" : "idle"}
+                state={
+                  face.agent.state ?? (face.agent.working ? "working" : "idle")
+                }
                 steps={face.agent.steps}
                 still={!face.agent.live}
                 work={face.agent.work}

@@ -4,6 +4,7 @@ import {
   actFor,
   advance,
   canRest,
+  changeAct,
   type FaceNode,
   faceNodes,
   type Live,
@@ -15,7 +16,6 @@ import {
   playOnce,
   playOwnMove,
   rigidSpec,
-  startAct,
   type WorkAct,
 } from "@repo/utils/face-motion"
 import {
@@ -210,7 +210,7 @@ function useFace(
   useEffect(() => {
     const rig = rigRef.current
     if (!rig) return
-    startAct(rig.live, act, performance.now() / 1000)
+    changeAct(rig.live, act, performance.now() / 1000)
     wake(rig)
   }, [act])
 
@@ -346,12 +346,17 @@ export const AgentCreature = memo(function AgentCreature({
     const now = { state, failed, steps }
     const move = moveOnChange(before.current, now)
     before.current = now
-    if (move) setOnce((prev) => ({ act: move, key: (prev?.key ?? 0) + 1 }))
+    // Only the face that performs nods as a step lands, so one that starts
+    // performing doesn't nod for the steps it was already shown.
+    if (move && (move !== "step" || perform)) {
+      setOnce((prev) => ({ act: move, key: (prev?.key ?? 0) + 1 }))
+    }
   }, [state, failed, steps])
 
   const { nodes, onTouchStart, onTouchEnd } = useFace(
     spec,
-    actFor(state, work),
+    // A fixed face can't play the failure, so it holds the failed pose.
+    fixed && failed ? "failed" : actFor(state, work),
     !perform && !needsYou,
     fixed,
     once
