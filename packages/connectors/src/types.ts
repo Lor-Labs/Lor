@@ -23,6 +23,9 @@ export type ConnectorDescriptor = {
 export type ConnectorEventKey =
   | "pr_opened"
   | "pr_merged"
+  | "pr_reviewed"
+  | "pr_checks_failed"
+  | "comment_added"
   | "issue_opened"
   | "issue_closed"
   | "release_published"

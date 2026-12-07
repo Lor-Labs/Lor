@@ -21,6 +21,8 @@ import type { TriggerRunPayload } from "@repo/db/schema"
 import {
   describeLoopChanges,
   describeLoopSchedule,
+  LISTENER_CHANGE_WORDS,
+  type ListenerChange,
   type LoopChange,
 } from "@repo/realtime-types/loops"
 import { Avatar, AvatarFallback, AvatarImage } from "@repo/ui/components/avatar"
@@ -79,6 +81,13 @@ type LoopPayload = {
   changes?: LoopChange[]
   reason?: "failures" | "out_of_credits" | "agent_left"
   via?: "proposal"
+}
+// listener_updated: an agent changed which connector event it hears.
+type ListenerPayload = {
+  source: string
+  event: string
+  change: ListenerChange
+  about?: string | null
 }
 type AgentSessionStartedPayload = {
   sessionId: string
@@ -541,6 +550,16 @@ function eventText(
             {p.loopName}
           </LoopName>
           {p.via === "proposal" ? " from an approved change proposal" : null}
+        </>
+      )
+    }
+    case "listener_updated": {
+      if (!payload) break
+      const p = payload as ListenerPayload
+      return (
+        <>
+          {actor} {LISTENER_CHANGE_WORDS[p.change]} {p.source}: {p.event}
+          {p.about && p.change !== "removed" ? ` (${p.about})` : null}
         </>
       )
     }

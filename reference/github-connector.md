@@ -23,6 +23,13 @@ status, Workflow run, Meta.
 
 - Code handles `pull_request.opened`/`closed`, `issues.opened`/`closed`,
   `release.published` (`apps/api/src/routes/v1/integrations/github/events.ts`).
+- Listeners also hear (2026-12-07, `agents-and-chats.md` decision 60) a
+  submitted review (`pr_reviewed`), failed checks on a pull request's
+  current commit (`pr_checks_failed`, from `check_suite.completed`) and a
+  person's comment on a pull request or issue (`comment_added`, from
+  `issue_comment.created`; bots' comments are skipped). They arrive only
+  when the App subscribes to Pull request review, Check suite and Issue
+  comment: check the App's settings before relying on them.
 - `installation` and `installation_repositories` arrive without a
   subscription: GitHub sends them to every App by default.
 - Pull request review, Discussion, Discussion comment, Deployment status and

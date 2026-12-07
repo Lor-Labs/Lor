@@ -77,6 +77,9 @@ export const channelEventTypeEnum = pgEnum("channel_event_type", [
   "loop_completed",
   // An agent changed one of its own Loops.
   "loop_updated",
+  // An agent added, changed or removed a listener of its own: a connector
+  // event it hears (decision 60).
+  "listener_updated",
   // One fire of a loop, the first line of its turn in the loop's session.
   "loop_run",
   // The connector event that started an Act session. Content is the event
@@ -346,6 +349,17 @@ export type LoopEventPayload = {
   changes?: LoopChange[]
 }
 
+// listener_updated: which event of which connected service, and what the
+// agent did. `about` is its plain-language condition, when it set one.
+export type ListenerEventPayload = {
+  listenerId: string
+  // "GitHub", and the event's label: "Pull request merged".
+  source: string
+  event: string
+  change: "added" | "changed" | "paused" | "resumed" | "removed"
+  about?: string | null
+}
+
 export type LoopChange =
   | "name"
   | "instructions"
@@ -555,6 +569,7 @@ export type ChannelEventPayload =
   | MemberAddedPayload
   | MemberRemovedPayload
   | LoopEventPayload
+  | ListenerEventPayload
   | TriggerRunPayload
   | SessionContinuedPayload
   | SessionCommittedPayload

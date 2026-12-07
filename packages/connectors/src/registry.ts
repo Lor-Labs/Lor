@@ -203,6 +203,9 @@ export const CONNECTOR_EVENTS: Record<
   github: [
     { key: "pr_opened", label: "Pull request opened" },
     { key: "pr_merged", label: "Pull request merged" },
+    { key: "pr_reviewed", label: "Pull request reviewed" },
+    { key: "pr_checks_failed", label: "Checks failed on a pull request" },
+    { key: "comment_added", label: "Comment on a pull request or issue" },
     { key: "issue_opened", label: "Issue opened" },
     { key: "issue_closed", label: "Issue closed" },
     { key: "release_published", label: "Release published" },

@@ -36,6 +36,7 @@ import { env } from "@repo/env/server"
 import { InferenceConfigError, type ModelMessage, respond } from "@repo/lor"
 import { saveHandoffNote } from "@repo/lor/act-runs"
 import { checkSessionLinks, resolveAgentFiles } from "@repo/lor/agent-files"
+import { agentListenerExecutors } from "@repo/lor/agent-listeners"
 import {
   AGENT_DEFAULT_MODEL,
   appendSteps,
@@ -71,6 +72,7 @@ import {
   ProposalRefusedError,
   type ProposeChangeExecutor,
 } from "@repo/lor/proposals"
+import { channelEventContent } from "@repo/messaging"
 import type { ServerToClientEvents } from "@repo/realtime-types/events"
 import {
   AGENT_COMPACT_JOB,
@@ -1194,64 +1196,13 @@ async function turnBatchRun(conversationId: string): Promise<string | null> {
   return last?.runId ?? null
 }
 
-// Someone else's message woke this turn as well (LOR-201): GitHub is then
-// not done under one person's name, which could be the wrong one's.
-async function wokenByAnother(
-  conversationId: string,
-  userId: string
-): Promise<boolean> {
-  const runId = await turnBatchRun(conversationId)
-  if (!runId) return false
-  const [other] = await db
-    .select({ id: schema.agentInbox.id })
-    .from(schema.agentInbox)
-    .innerJoin(
-      schema.message,
-      eq(schema.message.id, schema.agentInbox.messageId)
-    )
-    .where(
-      and(
-        eq(schema.agentInbox.runId, runId),
-        eq(schema.agentInbox.lane, "wake"),
-        eq(schema.agentInbox.source, "message"),
-        ne(schema.message.authorId, userId)
-      )
-    )
-    .limit(1)
-  return Boolean(other)
-}
-
-// A connector event or webhook woke this turn (LOR-201): what it carries
-// came from outside the team.
-async function wokenByTrigger(conversationId: string): Promise<boolean> {
-  const runId = await turnBatchRun(conversationId)
-  if (!runId) return false
-  const [row] = await db
-    .select({ id: schema.agentInbox.id })
-    .from(schema.agentInbox)
-    .where(
-      and(
-        eq(schema.agentInbox.runId, runId),
-        eq(schema.agentInbox.lane, "wake"),
-        eq(schema.agentInbox.source, "trigger")
-      )
-    )
-    .limit(1)
-  return Boolean(row)
-}
-
-// Who the notes that woke a turn lead back to (LOR-201), so GitHub can be
-// done as a person on a turn no message woke. A session report leads to
+// Who the notes that woke a turn lead back to (LOR-201), so a turn no
+// message woke still knows who its work is for. A session report leads to
 // whoever the agent wrote that turn's brief for, a wake-up to whoever asked
-// in the turn that set it. `unknown`: some other note woke it too (an event,
-// a Loop, another agent's post, a follow-up someone sent from Discord, a
-// turn another person started in the session), which is nobody's.
-async function wakeNotePeople(
-  conversationId: string
-): Promise<{ people: Set<string>; unknown: boolean }> {
-  const people = new Set<string>()
+// in the turn that set it. Oldest first.
+async function wakeNotePeople(conversationId: string): Promise<string[]> {
   const runId = await turnBatchRun(conversationId)
-  if (!runId) return { people, unknown: false }
+  if (!runId) return []
   const notes = await db
     .select({
       source: schema.agentInbox.source,
@@ -1262,10 +1213,11 @@ async function wakeNotePeople(
       and(
         eq(schema.agentInbox.runId, runId),
         eq(schema.agentInbox.lane, "wake"),
-        ne(schema.agentInbox.source, "message")
+        inArray(schema.agentInbox.source, ["session", "wake_up"])
       )
     )
-  let unknown = false
+    .orderBy(asc(schema.agentInbox.createdAt))
+  const people: string[] = []
   for (const note of notes) {
     let userId: string | null = null
     if (note.source === "session") {
@@ -1284,17 +1236,16 @@ async function wakeNotePeople(
         )
       const payload = brief?.payload as { askedById?: string } | null
       userId = payload?.askedById ?? null
-    } else if (note.source === "wake_up") {
+    } else {
       const [wakeUp] = await db
         .select({ userId: schema.agentWakeUp.askedById })
         .from(schema.agentWakeUp)
         .where(sql`${schema.agentWakeUp.id}::text = ${note.sourceId}`)
       userId = wakeUp?.userId ?? null
     }
-    if (userId) people.add(userId)
-    else unknown = true
+    if (userId) people.push(userId)
   }
-  return { people, unknown }
+  return people
 }
 
 function agentHooks(
@@ -1328,20 +1279,19 @@ function agentHooks(
   }
 ): RunAgentContext {
   const conversation = channel.conversation
-  // The person this turn is for: whoever's message woke it, else the one
-  // person its wake leads back to. Null: nobody, or more than one (a report
-  // briefed for someone else arrived with the message).
+  // The person this turn is for: whoever's message woke it, else whoever
+  // its wake leads back to (a session report's brief, a wake-up). Null:
+  // nobody (a Loop, an event).
   let person: Promise<string | null> | undefined
   const turnPerson = () => {
     person ??= (async () => {
       const asker = await personAsking(turn.askerId)
-      if (turn.askerId && !asker) return null
-      const { people, unknown } = await wakeNotePeople(conversation.id)
-      if (asker) {
-        return [...people].every((other) => other === asker) ? asker : null
+      if (asker) return asker
+      for (const userId of await wakeNotePeople(conversation.id)) {
+        const found = await personAsking(userId)
+        if (found) return found
       }
-      const [only] = people
-      return people.size === 1 && only && !unknown ? personAsking(only) : null
+      return null
     })()
     return person
   }
@@ -1550,11 +1500,10 @@ function agentHooks(
           }),
         }
       : {}),
-    // GitHub as a person who opted in (LOR-201): whoever's message woke the
-    // turn, else whoever its wake leads back to, and only when nobody else's
-    // message woke it too. A turn with no one person behind it (a Loop, an
-    // unclear ask) goes out as Lor's app when the workspace allows that;
-    // one an event woke writes nothing (it read text from outside the team).
+    // GitHub as the person the work is for, when they opted in (LOR-201):
+    // whoever's message woke the turn, else whoever its wake leads back to,
+    // else whoever the session was started for; otherwise as Lor's app when
+    // the workspace allows that (session-git.ts actorFor).
     git: sessionGitExecutors(deps, {
       workspaceId: channel.workspaceId,
       agentName: channel.agentName,
@@ -1562,24 +1511,13 @@ function agentHooks(
       own: false,
       findSession: async (sessionId) =>
         sessionId ? agentSession(channel.agentId, sessionId) : null,
-      actorId: async () => {
-        const forPerson = await turnPerson()
-        if (forPerson) {
-          if (!(await wokenByAnother(conversation.id, forPerson))) {
-            return forPerson
-          }
-          return {
-            error:
-              "More than one person's messages woke this turn, so it isn't clear whose GitHub account this would use. When one of them asks in a message of their own, it is done as them.",
-          }
-        }
-        return {
+      actorId: async () =>
+        (await turnPerson()) ?? {
           error:
             turn.askerId === APP_USER_ID
               ? "Whoever asked has no Lor account, so nothing can be done on GitHub as them. Someone writing from Discord links theirs with /lor connect-account, then allows it in Lor under Settings → Linked accounts, and asks again."
-              : "Nobody asked for this in a way that can be done as them: no person's message woke this turn, and what woke it doesn't lead back to one person. When a person asks you here, it is done as them.",
-        }
-      },
+              : "No person asked for this, so there is nobody to do it as. When a person asks you here, it is done as them.",
+        },
       // Where this turn posts, and only a session of that chat: a card
       // elsewhere would name a session its readers may not see.
       postPreview: async ({
@@ -1602,9 +1540,36 @@ function agentHooks(
       postCard: ({ content, embed, discordContent }) =>
         send({ content, embeds: [embed], discordContent }),
       wake: { kind: "conversation", conversationId: conversation.id },
-      outside: () => wokenByTrigger(conversation.id),
     }),
     completeLoop: agentCompleteLoop(deps, channel.agentId),
+    listeners: agentListenerExecutors({
+      workspaceId: channel.workspaceId,
+      agentId: channel.agentId,
+      agentName: channel.agentName,
+      channelId: channel.id,
+      personId: turn.askerId ?? turn.planUserId,
+      // The quiet line that says what the agent did to a listener.
+      postLine: async ({ channelId, payload }) => {
+        await postLorMessage(deps, {
+          channelId,
+          agentId: channel.agentId,
+          content: channelEventContent({
+            eventType: "listener_updated",
+            actorName: channel.agentName,
+            ...payload,
+          }),
+          type: "event",
+          eventType: "listener_updated",
+          eventPayload: payload,
+          silent: true,
+        }).catch((err) =>
+          logger.error(
+            { err, listenerId: payload.listenerId },
+            "Agent listener line failed"
+          )
+        )
+      },
+    }),
     loops: agentLoopExecutors(deps, {
       workspaceId: channel.workspaceId,
       agentId: channel.agentId,

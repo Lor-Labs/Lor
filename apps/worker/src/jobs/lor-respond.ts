@@ -1581,8 +1581,7 @@ export function createLorRespondProcessor(
                           own: true,
                           findSession: () =>
                             findAgentSessionByThreadRoot(threadRootId),
-                          actorId: () =>
-                            sessionTurnActor(gitUserId, job.data.runId ?? null),
+                          actorId: async () => sessionTurnActor(gitUserId),
                           postPreview: sessionPreviewPoster({ emitter, redis }),
                           ...sessionCardPoster({ emitter, redis }, () =>
                             findAgentSessionByThreadRoot(threadRootId)
@@ -1592,7 +1591,6 @@ export function createLorRespondProcessor(
                             sessionId: session.id,
                             threadRootId,
                           },
-                          outside: async () => Boolean(triggerRun?.isEvent),
                         }
                       ),
                     }

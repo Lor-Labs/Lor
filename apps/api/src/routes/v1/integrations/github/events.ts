@@ -540,4 +540,123 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
         .where(where)
     }
   )
+
+  // Events agents and people can listen to beyond a pull request's opening
+  // and merge (decision 60): a review, failed checks, a comment. The
+  // session cards above are separate; these reach listeners only.
+  webhooks.on("pull_request_review.submitted", async ({ payload }) => {
+    const pr = payload.pull_request
+    const review = payload.review
+    const state = review.state.toLowerCase()
+    if (!["approved", "changes_requested", "commented"].includes(state)) return
+    // A reply in a thread is a bodyless "commented" review: not a review.
+    if (state === "commented" && !review.body?.trim()) return
+    const repo = payload.repository.full_name
+    const by = review.user?.login ?? "ghost"
+    const what =
+      state === "approved"
+        ? "approved"
+        : state === "changes_requested"
+          ? "requested changes on"
+          : "reviewed"
+    await dispatchForInstallation(
+      payload.installation?.id,
+      "pr_reviewed",
+      `**${by} ${what}** [${repo}#${pr.number}](${review.html_url}) ${pr.title}`,
+      githubNotificationEmbed({
+        event: `Pull request ${state === "changes_requested" ? "changes requested" : state}`,
+        title: pr.title,
+        url: review.html_url,
+        repository: repo,
+        reference: String(pr.number),
+        body: review.body,
+        actor: review.user
+          ? {
+              name: review.user.login,
+              url: review.user.html_url,
+              avatarUrl: review.user.avatar_url,
+            }
+          : null,
+      }),
+      {
+        title: pr.title,
+        url: pr.html_url,
+        author: by,
+        content: `${by} ${what} pull request ${repo}#${pr.number} "${pr.title}" (branch ${pr.head.ref}).\n\n${review.body ?? ""}`,
+      },
+      true
+    )
+  })
+
+  webhooks.on("check_suite.completed", async ({ payload }) => {
+    const suite = payload.check_suite
+    if (suite.conclusion !== "failure" && suite.conclusion !== "timed_out") {
+      return
+    }
+    const pr = suite.pull_requests.find(
+      (item) => item.head.repo.id === payload.repository.id
+    )
+    // Only the pull request's current commit: an older one's result is stale.
+    if (!pr || pr.head.sha !== suite.head_sha) return
+    const repo = payload.repository.full_name
+    const url = `${payload.repository.html_url}/pull/${pr.number}`
+    const app = suite.app?.name ?? "Checks"
+    const title = `${app} failed on ${repo}#${pr.number}`
+    await dispatchForInstallation(
+      payload.installation?.id,
+      "pr_checks_failed",
+      `**Checks failed** [${repo}#${pr.number}](${url}) ${app}${suite.head_branch ? ` on ${suite.head_branch}` : ""}`,
+      githubNotificationEmbed({
+        event: "Checks failed",
+        title,
+        url,
+        repository: repo,
+        reference: String(pr.number),
+      }),
+      {
+        title,
+        url,
+        author: null,
+        content: `${title}${suite.head_branch ? ` (branch ${suite.head_branch})` : ""}, commit ${suite.head_sha.slice(0, 7)}. fetch_github on the pull request lists the failed checks.`,
+      },
+      false
+    )
+  })
+
+  webhooks.on("issue_comment.created", async ({ payload }) => {
+    const issue = payload.issue
+    const comment = payload.comment
+    // A bot's comment (CI, review bots) is not a person's: too noisy to offer.
+    if (comment.user?.type === "Bot") return
+    const repo = payload.repository.full_name
+    const by = comment.user?.login ?? "ghost"
+    const kind = issue.pull_request ? "pull request" : "issue"
+    await dispatchForInstallation(
+      payload.installation?.id,
+      "comment_added",
+      `**${by} commented** on [${repo}#${issue.number}](${comment.html_url}) ${issue.title}`,
+      githubNotificationEmbed({
+        event: `Comment on ${kind === "issue" ? "an issue" : "a pull request"}`,
+        title: issue.title,
+        url: comment.html_url,
+        repository: repo,
+        reference: String(issue.number),
+        body: comment.body,
+        actor: comment.user
+          ? {
+              name: comment.user.login,
+              url: comment.user.html_url,
+              avatarUrl: comment.user.avatar_url,
+            }
+          : null,
+      }),
+      {
+        title: issue.title,
+        url: issue.html_url,
+        author: by,
+        content: `${by} commented on ${kind} ${repo}#${issue.number} "${issue.title}".\n\n${comment.body}`,
+      },
+      true
+    )
+  })
 }

@@ -977,6 +977,34 @@ export const AGENT_LOOP_GATE_TOOLS = [
   },
 ] as const
 
+// An agent's own listeners (decision 60): free unless the workspace gates
+// them, like its Loops.
+export const AGENT_LISTENER_GATE_GROUP = {
+  key: "listeners",
+  label: "Listeners",
+} as const
+export const AGENT_LISTENER_GATE_TOOLS = [
+  {
+    name: "create_listener",
+    label: "Start hearing an event",
+    description:
+      "An agent starts hearing an event from a connected service, which then wakes it.",
+    readOnlyHint: false,
+  },
+  {
+    name: "update_listener",
+    label: "Change a listener",
+    description: "An agent changes, pauses or resumes one of its listeners.",
+    readOnlyHint: false,
+  },
+  {
+    name: "remove_listener",
+    label: "Remove a listener",
+    description: "An agent stops hearing an event.",
+    readOnlyHint: false,
+  },
+] as const
+
 // GitHub done by an agent (LOR-201): a code session's push and pull request,
 // and comments, as a person who opted in or as Lor's own app. The person's
 // switch (Settings → Linked accounts) or the workspace's (the GitHub
@@ -1025,9 +1053,14 @@ const BUILTIN_TOOLS_BY_NAME: ReadonlyMap<string, BuiltinTool> = new Map<
   ...STANDALONE_TOOLS.filter((tool) => tool.group !== "sandbox").map(
     (tool): [string, BuiltinTool] => [tool.name, { ...tool, provider: null }]
   ),
-  ...[...AGENT_LOOP_GATE_TOOLS, ...AGENT_GITHUB_GATE_TOOLS].map(
-    (tool): [string, BuiltinTool] => [tool.name, { ...tool, provider: null }]
-  ),
+  ...[
+    ...AGENT_LOOP_GATE_TOOLS,
+    ...AGENT_LISTENER_GATE_TOOLS,
+    ...AGENT_GITHUB_GATE_TOOLS,
+  ].map((tool): [string, BuiltinTool] => [
+    tool.name,
+    { ...tool, provider: null },
+  ]),
 ])
 
 // Every connector catalog tool name: profile selection filters these, and

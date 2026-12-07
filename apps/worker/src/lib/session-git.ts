@@ -5,7 +5,6 @@ import {
   eq,
   inArray,
   LOR_USER_ID,
-  ne,
   schema,
   sql,
 } from "@repo/db"
@@ -60,8 +59,8 @@ import {
 } from "@/lib/workspace-activity"
 
 // The worker's side of agents acting on GitHub (LOR-201,
-// @repo/lor/session-git): who an agent acts as (the one person behind the
-// turn who allowed it, else Lor's GitHub app when the workspace allows
+// @repo/lor/session-git): who an agent acts as (the person the work is for,
+// when they allowed it, else Lor's GitHub app when the workspace allows
 // that), the lines people read in the session, and a session's preview
 // shared in a chat.
 
@@ -77,8 +76,8 @@ export type GitTurn = {
   // working in. The chat's agent names a session it started or follows.
   own: boolean
   findSession: (sessionId: string | undefined) => Promise<AgentSession | null>
-  // The one person behind the turn, or why there isn't one (nobody, or more
-  // than one): a person's name is never guessed.
+  // The person who asked in this turn, or why nobody did. With nobody, a
+  // session's work is for the person it was started for.
   actorId: () => Promise<string | { error: string }>
   // Posts the preview's message where this turn speaks.
   postPreview: (input: {
@@ -104,9 +103,6 @@ export type GitTurn = {
   // Who goes on after the person allows it: this conversation, or the code
   // session whose own agent asked. Null: nobody can be woken.
   wake: GithubAccessCard["wake"] | null
-  // An event or webhook woke this turn: what it reads came from outside the
-  // team, so with no person behind it nothing is written to GitHub.
-  outside?: () => Promise<boolean>
 }
 
 const NO_SESSION = "No session you started or were brought into has that id."
@@ -298,10 +294,12 @@ export function sessionGitExecutors(
       logger.warn({ err, repoFullName }, "Lor GitHub actor failed")
       return null
     })
-  // Whose name it goes out under. The one person behind the turn, with
-  // their own account, when they allowed it. Anything else (they haven't,
-  // or it isn't clear who asked) goes out as Lor's app when the workspace
-  // allows that, and otherwise asks the person or refuses.
+  // Whose name it goes out under (decision 58, simplified 12-07): the
+  // person the work is for, with their own account, when they allowed it;
+  // otherwise Lor's app when the workspace allows that; otherwise the
+  // person is asked. The person is whoever asked in this turn, else whoever
+  // the session was started for (a Loop, an event or its pull request's
+  // checks woke the turn).
   const actorFor = async (
     session: AgentSession | null,
     repoFullName: string
@@ -310,23 +308,28 @@ export function sessionGitExecutors(
     | { error: string }
     | { waitingFor: string; note: string }
   > => {
-    const userId = await turn.actorId()
-    if (typeof userId !== "string") {
-      if (await turn.outside?.().catch(() => true)) {
-        return {
-          error:
-            "An event from outside the team woke this turn, and nothing is pushed or commented on GitHub for one. When a person asks you here, it is done.",
-        }
-      }
+    const asked = await turn.actorId()
+    const startedFor =
+      session?.creatorId &&
+      session.creatorId !== LOR_USER_ID &&
+      session.creatorId !== APP_USER_ID
+        ? session.creatorId
+        : null
+    const userId = typeof asked === "string" ? asked : startedFor
+    if (typeof asked !== "string" && !userId) {
       const lor = await lorActor(repoFullName)
-      return lor ? { actor: lor } : userId
+      return lor ? { actor: lor } : asked
     }
+    if (!userId) return { error: "Nobody asked for this." }
     const resolved = await resolveGitActor(userId, {
       workspaceId: turn.workspaceId,
       channelId: session?.channelId ?? null,
     })
     if (resolved.ok) return { actor: resolved.actor }
-    if (resolved.denied) return { error: resolved.error }
+    // Someone who may not have it done at all is refused when they asked.
+    if (resolved.denied && typeof asked === "string") {
+      return { error: resolved.error }
+    }
     const lor = await lorActor(repoFullName)
     if (lor) {
       return {
@@ -778,41 +781,16 @@ export async function sessionLink(
     : null
 }
 
-// The person a code session's own turn acts as: whoever's message started
-// it. A turn an automation or an agent's brief started has nobody, and one
-// that took someone else's message while it ran (steered in) has more than
-// one: neither is done under a person's name.
-export async function sessionTurnActor(
-  directUserId: string | null,
-  runId: string | null
-): Promise<string | { error: string }> {
+// The person who asked in a code session's own turn: whoever's message
+// started it. A turn an automation or an agent's brief started has nobody,
+// and is done for whoever the session was started for (actorFor).
+export function sessionTurnActor(
+  directUserId: string | null
+): string | { error: string } {
   if (!directUserId || directUserId === APP_USER_ID) {
     return {
       error:
         "No person's message started this turn, so there is nobody to do this as. Say what is ready; when a person asks here, it is done as them.",
-    }
-  }
-  if (runId) {
-    const [other] = await db
-      .select({ id: schema.message.id })
-      .from(schema.agentRunQueue)
-      .innerJoin(
-        schema.message,
-        eq(schema.message.id, schema.agentRunQueue.messageId)
-      )
-      .where(
-        and(
-          eq(schema.agentRunQueue.runId, runId),
-          inArray(schema.agentRunQueue.state, ["steered", "consumed"]),
-          ne(schema.message.authorId, directUserId)
-        )
-      )
-      .limit(1)
-    if (other) {
-      return {
-        error:
-          "More than one person's messages are behind this turn, so it isn't clear whose GitHub account this would use. Say what is ready; when one of them asks in a message of their own, it is done as them.",
-      }
     }
   }
   return directUserId

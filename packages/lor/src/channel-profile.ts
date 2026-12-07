@@ -708,12 +708,14 @@ export async function agentLog(agentId: string): Promise<string | null> {
   ].join("\n")
 }
 
+const OPEN_LISTENERS_MAX = 30
+
 // What is open right now, computed at each wake, across the agent's
 // conversations: its sessions still working, approvals people haven't
 // decided, its own Loops and the wake-ups it set. It is the same
 // in every conversation, so two requests don't start the same work.
 export async function openBlock(agentId: string): Promise<string | null> {
-  const [working, waiting, loops, wakeUps] = await Promise.all([
+  const [working, waiting, loops, wakeUps, listeners] = await Promise.all([
     db
       .select({
         id: schema.agentSession.id,
@@ -801,6 +803,37 @@ export async function openBlock(agentId: string): Promise<string | null> {
         )
       )
       .orderBy(asc(schema.agentWakeUp.dueAt)),
+    // The events it hears by name (decision 60): its own listeners and the
+    // ones people set up for it.
+    db
+      .select({
+        id: schema.connectorTrigger.id,
+        event: schema.connectorTrigger.event,
+        about: schema.connectorTrigger.filter,
+        enabled: schema.connectorTrigger.enabled,
+        provider: schema.integrationConnection.provider,
+        channelName: schema.channel.name,
+      })
+      .from(schema.connectorTrigger)
+      .innerJoin(
+        schema.integrationConnection,
+        eq(
+          schema.integrationConnection.id,
+          schema.connectorTrigger.connectionId
+        )
+      )
+      .innerJoin(
+        schema.channel,
+        eq(schema.channel.id, schema.connectorTrigger.channelId)
+      )
+      .where(
+        and(
+          eq(schema.connectorTrigger.agentId, agentId),
+          eq(schema.integrationConnection.status, "active")
+        )
+      )
+      .orderBy(asc(schema.connectorTrigger.createdAt))
+      .limit(OPEN_LISTENERS_MAX),
   ])
   const lines = [
     ...working.map(
@@ -818,6 +851,10 @@ export async function openBlock(agentId: string): Promise<string | null> {
     ...wakeUps.map(
       (wakeUp) =>
         `- Your wake-up at ${minute(wakeUp.dueAt)} UTC (wake-up ${wakeUp.id}): ${firstLine(wakeUp.note)}`
+    ),
+    ...listeners.map(
+      (listener) =>
+        `- You hear ${listener.provider}: ${listener.event} in ${hash(listener.channelName)} (listener ${listener.id})${listener.about ? `, when: ${firstLine(listener.about)}` : ""}${listener.enabled ? "" : ", paused"}`
     ),
   ]
   return lines.length > 0 ? `Open right now:\n${lines.join("\n")}` : null

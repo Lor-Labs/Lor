@@ -4,6 +4,8 @@
 
 import {
   describeLoopChanges,
+  LISTENER_CHANGE_WORDS,
+  type ListenerChange,
   type LoopChange,
 } from "@repo/realtime-types/loops"
 
@@ -42,6 +44,14 @@ export type ChannelEventContentInput =
       actorName: string
       loopName: string
       changes: LoopChange[]
+    }
+  | {
+      eventType: "listener_updated"
+      actorName: string
+      source: string
+      event: string
+      change: ListenerChange
+      about?: string | null
     }
   | { eventType: "loop_run"; loopName: string }
   | {
@@ -189,6 +199,8 @@ export function channelEventContent(input: ChannelEventContentInput): string {
       const { verb, detail } = describeLoopChanges(input.changes)
       return `${input.actorName} ${verb} the loop "${input.loopName}"${detail ? ` (${detail})` : ""}`
     }
+    case "listener_updated":
+      return `${input.actorName} ${LISTENER_CHANGE_WORDS[input.change]} ${input.source}: ${input.event}${input.about && input.change !== "removed" ? ` (${input.about})` : ""}`
     case "loop_run":
       return `The loop "${input.loopName}" ran on schedule`
     case "session_continued":

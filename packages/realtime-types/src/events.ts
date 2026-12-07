@@ -355,6 +355,7 @@ export type RealtimeChannelEventType =
   | "loop_paused"
   | "loop_completed"
   | "loop_updated"
+  | "listener_updated"
   | "loop_run"
   | "trigger_run"
   | "session_continued"
@@ -396,6 +397,13 @@ export type RealtimeChannelEventPayload =
       reason?: "failures" | "out_of_credits" | "agent_left"
       via?: "proposal"
       changes?: LoopChange[]
+    }
+  | {
+      listenerId: string
+      source: string
+      event: string
+      change: "added" | "changed" | "paused" | "resumed" | "removed"
+      about?: string | null
     }
   | {
       triggerId: string

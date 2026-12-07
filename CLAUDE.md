@@ -373,8 +373,9 @@ switches it on and wakes the agent to go on. A workspace can instead let
 what isn't done under one person's own account go out as Lor's GitHub app
 (the GitHub connector's "Agents can work on GitHub as Lor",
 `integration_connection.agent_access`, `resolveLorActor`; needs
-`db:push`): a person's name is used only when exactly one person is
-behind the turn, and a turn only an event woke writes nothing. `share_preview` posts a
+`db:push`). It goes out as the person the work is for (whoever asked, else
+whoever the session was started for) when they allowed it, otherwise as
+Lor's app (`actorFor`, simplified 2026-12-07). `share_preview` posts a
 session's live preview in a chat as a card that plays the app live while
 someone watches and shows its latest picture otherwise
 (`Embed.preview`, `agent_session.preview_picture`,
@@ -388,6 +389,14 @@ checks lines) waits unread for it (`addSessionInboxMessage`), Jev wakes it
 when it should step in, and only a turn the agent itself sent still reports
 to the chat (`reportHelperTurn`, `turnBrief`). This is how an agent follows
 a session's pull request.
+Agents make their own listeners (decision 60, built 2026-12-07, live run
+owed; `db:push` for the `listener_updated` event type): `list_listeners`,
+`create_listener`, `update_listener` and `remove_listener`
+(`packages/lor/src/agent-listeners.ts`) set which connector events wake an
+agent, each with a plain-language `about` Jev checks and a note to itself,
+free unless gated (`AGENT_LISTENER_GATE_TOOLS`), shown by a line in the
+chat and on the agent's Events tab. GitHub also sends listeners reviews,
+failed checks and comments.
 Step 3 is built; what is left is
 "What is left" in that doc's §9. The mock of the chat list is
 `/prototype/chats`; `/prototype/agents` is the earlier design.

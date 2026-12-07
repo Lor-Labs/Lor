@@ -131,6 +131,7 @@ import {
   resolveProfileCapabilities,
 } from "./capabilities"
 import {
+  agentListenerTools,
   agentLoopTools,
   agentSessionTools,
   agentWakeUpTools,
@@ -1917,6 +1918,18 @@ export function toolLabel(toolName: string, input: unknown): string {
       }
       return `Changing one of its loops${changed.length > 0 ? ` (${changed.join(", ")})` : ""}`
     }
+    // Shown on the approval card when a workspace gates an agent's own
+    // listeners.
+    case "list_listeners":
+      return "Looking at what it can hear"
+    case "create_listener": {
+      const about = field("about")
+      return `Starting to hear ${field("event") ?? "an event"}${about ? ` (${about})` : ""}`
+    }
+    case "update_listener":
+      return "Changing one of its listeners"
+    case "remove_listener":
+      return "Removing one of its listeners"
     case "suggest_session_setup":
       return "Suggesting a session setup"
     // Also what an approval card says when a workspace gates these.
@@ -3530,6 +3543,7 @@ async function respondImpl(
             ...(ctx.agent.sessions ? agentSessionTools : {}),
             ...(ctx.agent.completeLoop ? agentLoopTools : {}),
             ...(ctx.agent.loops ? agentOwnLoopTools : {}),
+            ...(ctx.agent.listeners ? agentListenerTools : {}),
             ...(ctx.agent.wakeUps ? agentWakeUpTools : {}),
           }
         : {}),
@@ -3779,6 +3793,14 @@ async function respondImpl(
               ? {
                   create_loop: { loops: ctx.agent.loops },
                   update_loop: { loops: ctx.agent.loops },
+                }
+              : {}),
+            ...(ctx.agent.listeners
+              ? {
+                  list_listeners: { listeners: ctx.agent.listeners },
+                  create_listener: { listeners: ctx.agent.listeners },
+                  update_listener: { listeners: ctx.agent.listeners },
+                  remove_listener: { listeners: ctx.agent.listeners },
                 }
               : {}),
             ...(ctx.agent.wakeUps

@@ -57,6 +57,11 @@ export const SIDE_EFFECT_TOOLS = new Set([
   // the same "changed" line twice.
   "create_loop",
   "update_loop",
+  // The agent's own listeners: a retried step must not post the same line
+  // twice.
+  "create_listener",
+  "update_listener",
+  "remove_listener",
   "propose_workspace_change",
   // The channel agent's post in the chat; a retried step must not repeat it.
   "send_message",
