@@ -1083,7 +1083,11 @@ export const MessageItem = memo(function MessageItem({
             />
           )}
           {asked && onReply && !readOnly && (
-            <AgentAskMarker messageId={message.id} onReply={handleReply} />
+            <AgentAskMarker
+              messageId={message.id}
+              channelId={message.channelId}
+              onReply={handleReply}
+            />
           )}
           {message.reactions.length > 0 && (
             <ReactionPills

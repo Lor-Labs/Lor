@@ -12,6 +12,7 @@ import {
   schema,
   sql,
 } from "@repo/db"
+import { findAgentSessionByThreadRoot } from "@repo/db/queries/agent-sessions"
 import { channelAgentId } from "@repo/db/queries/agents"
 import {
   assertHostedHarness,
@@ -81,7 +82,9 @@ import {
 } from "@repo/realtime-types/rooms"
 import {
   assertHarnessEnabled,
+  HARNESS_LABELS,
   HarnessDisabledError,
+  isCodeSessionHarness,
 } from "@repo/utils/features"
 import { harnessKeyPick } from "@repo/utils/inference"
 import { LOR_STOPPED_EMPTY_TEXT } from "@repo/utils/lor"
@@ -90,11 +93,11 @@ import type { Job, Queue } from "bullmq"
 import type { createClient } from "redis"
 import { claimAgentRun, delayJobUntil, LeaseLostError } from "@/lib/agent-run"
 import {
-  briefingAgentId,
   type HelperOutcome,
   reportHelperRun,
   reportHelperTurn,
   sessionAgentsNote,
+  turnBrief,
   wakeSessionAgents,
 } from "@/lib/agent-session-tools"
 import {
@@ -120,6 +123,13 @@ import { noopRunEventWriter } from "@/lib/run-events"
 import { drainScopeQueue } from "@/lib/run-queue"
 import { turnSandboxMode } from "@/lib/sandbox-mode"
 import { saveSessionCommands } from "@/lib/session-commands"
+import {
+  sessionCardPoster,
+  sessionGitExecutors,
+  sessionLink,
+  sessionPreviewPoster,
+  sessionTurnActor,
+} from "@/lib/session-git"
 import { titleSessionOnFirstRun } from "@/lib/session-title"
 import { updateStreamMentionState } from "@/lib/stream-mentions"
 import { briefActEvent, loadTriggerRun } from "@/lib/trigger-session"
@@ -641,6 +651,8 @@ export function createLorRespondProcessor(
           let sessionPlace: {
             threadRootId: string
             briefedBy: string | null
+            // The agent that started the session wrote this turn's brief.
+            ownBrief: boolean
           } | null = null
           const reportToAgent = async (
             outcome: HelperOutcome,
@@ -654,6 +666,7 @@ export function createLorRespondProcessor(
                 replyMessageId: lorMessageId,
                 reply,
                 briefedBy: sessionPlace.briefedBy,
+                ownBrief: sessionPlace.ownBrief,
               }).catch((err) =>
                 logger.error({ err, lorMessageId }, "Session agent wake failed")
               )
@@ -667,6 +680,7 @@ export function createLorRespondProcessor(
                   outcome,
                   reply,
                   replyMessageId: lorMessageId,
+                  ownBrief: sessionPlace?.ownBrief ?? true,
                 }).catch((err) =>
                   logger.error(
                     { err, lorMessageId },
@@ -868,11 +882,14 @@ export function createLorRespondProcessor(
               : undefined
             if (!session) throw new Error("This Lor run has no session")
             if (threadRootId) {
+              const brief = await turnBrief(triggerMessageId).catch(() => null)
               sessionPlace = {
                 threadRootId,
-                briefedBy: await briefingAgentId(triggerMessageId).catch(
-                  () => null
-                ),
+                briefedBy: brief?.joined ?? null,
+                // Unknown counts as its own: a report it may not need beats
+                // one it never gets.
+                ownBrief:
+                  session.origin === "agent" && (brief?.starter ?? true),
               }
             }
             if (session.origin === "agent") {
@@ -1143,6 +1160,20 @@ export function createLorRespondProcessor(
             const accountUserId = pinnedAccount
               ? pinnedAccount.userId
               : (legacyUserId ?? directUserId)
+            // Whom the turn's GitHub tools act as (LOR-201). A run that only
+            // finishes a paused turn is triggered by Lor's own message: the
+            // person is the paused turn's.
+            // Only a person counts as whom it is for: an agent's brief is
+            // not, and goes on to the fallbacks (the session's starter).
+            const directGitUserId =
+              directUserId && (await sender()) === "person"
+                ? directUserId
+                : null
+            const gitUserId =
+              directGitUserId ??
+              (continueOnly && !automated
+                ? (previousContext?.gitUserId ?? null)
+                : null)
             const stillAuthorized = accountUserId
               ? await resolveChannelAccess(accountUserId, channelId)
                   .then((access) => access.ok)
@@ -1480,26 +1511,30 @@ export function createLorRespondProcessor(
                 conversation,
                 backgroundConversation,
                 channelId,
-                // Read-only only for the agent's own turns: a person writing
-                // in an agent's session gets full tools, like a session they
-                // start (the tool change busts the prompt cache; rare).
-                ...(session.origin === "agent" && (await sender()) !== "person"
+                // A session an agent started, or an Act session (the chat's
+                // first agent, as its repo check), uses that agent's tool
+                // profile on every turn; a person's turn there must not fall
+                // back to the workspace default. An unknown sender in an Act
+                // session keeps the default (unknown never widens tools).
+                // Read-only only for the agent's own turns (the tool change
+                // busts the prompt cache; rare).
+                ...(session.origin === "agent" ||
+                (session.origin === "trigger" && (await sender()) !== "unknown")
                   ? {
-                      helper: true,
                       // From before conversations: the chat's first agent.
                       toolAgentId:
-                        session.starterAgentId ??
-                        (await channelAgentId(channelId)),
+                        (session.origin === "agent"
+                          ? session.starterAgentId
+                          : null) ?? (await channelAgentId(channelId)),
+                      ...(session.origin === "agent" &&
+                      (await sender()) !== "person"
+                        ? { helper: true }
+                        : {}),
                     }
-                  : // An Act session works as the chat's first agent, with
-                    // its tools (as its repo check, allowedCodeRepo); a
-                    // person's or an unknown sender's turn, the default.
-                    session.origin === "trigger" && (await sender()) === "other"
-                    ? { toolAgentId: await channelAgentId(channelId) }
-                    : // The profile picked in New session (decision 56).
-                      session.agentProfileId
-                      ? { toolProfileId: session.agentProfileId }
-                      : {}),
+                  : // The profile picked in New session (decision 56).
+                    session.agentProfileId
+                    ? { toolProfileId: session.agentProfileId }
+                    : {}),
                 ...(threadRootId ? { threadRootId } : {}),
                 triggerMessageId,
                 ...(triggerUserId ? { userId: triggerUserId } : {}),
@@ -1531,7 +1566,43 @@ export function createLorRespondProcessor(
                         baseBranch: session.baseBranch,
                         newBranch: session.newBranch,
                         environmentId: session.environmentId,
+                        previewUrl: await sessionLink({
+                          id: session.id,
+                          workspaceId,
+                        }).then(
+                          (link) => (link ? `${link}?side=preview` : null),
+                          () => null
+                        ),
                       },
+                    }
+                  : {}),
+                // GitHub as the person whose message started this turn, when
+                // they opted in (LOR-201). A helper's turn never binds it.
+                ...(gitUserId ? { gitUserId } : {}),
+                ...(threadRootId
+                  ? {
+                      git: sessionGitExecutors(
+                        { emitter, redis },
+                        {
+                          workspaceId,
+                          agentName: isCodeSessionHarness(session.harness)
+                            ? HARNESS_LABELS[session.harness]
+                            : "Lor",
+                          own: true,
+                          findSession: () =>
+                            findAgentSessionByThreadRoot(threadRootId),
+                          actorId: async () => sessionTurnActor(gitUserId),
+                          postPreview: sessionPreviewPoster({ emitter, redis }),
+                          ...sessionCardPoster({ emitter, redis }, () =>
+                            findAgentSessionByThreadRoot(threadRootId)
+                          ),
+                          wake: {
+                            kind: "session",
+                            sessionId: session.id,
+                            threadRootId,
+                          },
+                        }
+                      ),
                     }
                   : {}),
                 ...(harnessAccount ? { harnessAccount } : {}),

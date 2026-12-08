@@ -109,7 +109,7 @@ export function SessionView({
   sessionId: string
   targetMessageId?: string
   targetFolder?: string
-  targetPanel?: "browser"
+  targetPanel?: "preview"
 }) {
   const { data, isPending, isError } = useAgentSession(sessionId)
   // Opened without a row hover (⌘K, a link, a notification): the sidebar row
@@ -167,7 +167,7 @@ function SessionConversation({
   detail: AgentSessionDetail
   targetMessageId?: string
   targetFolder?: string
-  targetPanel?: "browser"
+  targetPanel?: "preview"
 }) {
   // Approval and proposal cards render inline in the session; keep them live.
   useChannelApprovals(session.channelId, session.threadRootId)
@@ -288,7 +288,7 @@ function SessionConversation({
     writeSessionPanel(userId, session.id, { collapsed: isCollapsed })
   }, [isCollapsed, isMobile, session.id, userId])
 
-  // Lor showed people the browser: open its tab when the panel is closed.
+  // Lor showed people the preview: open its tab when the panel is closed.
   // An open panel on another tab stays put; the chat's card has View.
   useLorBrowserShow(session.threadRootId, code && isMobile === false, () => {
     if (isCollapsed) openView({ ...workView, type: "session-browser" })
@@ -340,9 +340,10 @@ function SessionConversation({
       replace: true,
     })
   }, [targetFolder, code, isHydrated, isMobile, workView, openView, navigate])
-  // A link a teammate shared from the Browser tab (?side=browser).
+  // A link to the session's live preview (?side=preview): a teammate's, or
+  // an agent's share_preview card.
   useEffect(() => {
-    if (targetPanel !== "browser" || !code || !isHydrated) return
+    if (targetPanel !== "preview" || !code || !isHydrated) return
     if (isMobile !== false) return
     openView({ ...workView, type: "session-browser" })
     void navigate({

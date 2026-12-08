@@ -19,11 +19,18 @@ function isRecord(value: unknown): value is Part {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-// Tool results carry image bytes from toModelOutput (view_image). jsonb turns
-// a Uint8Array into {"0":137,...}, which no longer validates, and bytes do not
-// belong in the durable history anyway, so they are kept as a note.
-function durableOutputPart(part: unknown): unknown {
+// Tool results carry image bytes from toModelOutput (view_image, and
+// computer_action's screenshots). jsonb turns a Uint8Array into
+// {"0":137,...}, which no longer validates, and bytes do not belong in the
+// durable history anyway, so they are kept as a note.
+function durableOutputPart(part: unknown, toolName: unknown): unknown {
   if (!isRecord(part) || !INLINE_FILE_PARTS.has(String(part.type))) return part
+  if (toolName === "computer_action") {
+    return {
+      type: "text",
+      text: "[A picture of the computer's screen was shown here; it is not kept. Look again to see what is there now.]",
+    }
+  }
   const name = typeof part.filename === "string" ? ` ${part.filename}` : ""
   return {
     type: "text",
@@ -43,7 +50,12 @@ function durablePart(part: unknown): unknown {
   }
   return {
     ...part,
-    output: { ...part.output, value: part.output.value.map(durableOutputPart) },
+    output: {
+      ...part.output,
+      value: part.output.value.map((item) =>
+        durableOutputPart(item, part.toolName)
+      ),
+    },
   }
 }
 

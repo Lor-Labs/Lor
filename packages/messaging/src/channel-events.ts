@@ -4,6 +4,8 @@
 
 import {
   describeLoopChanges,
+  LISTENER_CHANGE_WORDS,
+  type ListenerChange,
   type LoopChange,
 } from "@repo/realtime-types/loops"
 
@@ -43,6 +45,14 @@ export type ChannelEventContentInput =
       loopName: string
       changes: LoopChange[]
     }
+  | {
+      eventType: "listener_updated"
+      actorName: string
+      source: string
+      event: string
+      change: ListenerChange
+      about?: string | null
+    }
   | { eventType: "loop_run"; loopName: string }
   | {
       eventType: "session_continued"
@@ -58,6 +68,10 @@ export type ChannelEventContentInput =
       subject: string
       branch: string | null
       fileCount: number
+      // Set when an agent did it as the person (LOR-201); asLor, as Lor's
+      // GitHub app instead.
+      agentName?: string
+      asLor?: boolean
     }
   | {
       eventType: "session_pushed"
@@ -66,6 +80,8 @@ export type ChannelEventContentInput =
       branch: string
       commitCount: number
       headSha: string
+      agentName?: string
+      asLor?: boolean
     }
   | {
       eventType: "session_forked"
@@ -114,6 +130,18 @@ export type ChannelEventContentInput =
       headBranch: string
       baseBranch: string
       repoFullName: string
+      agentName?: string
+      asLor?: boolean
+    }
+  | { eventType: "github_access_allowed"; actorName: string; login: string }
+  | {
+      eventType: "github_commented"
+      actorName: string
+      agentName: string
+      asLor?: boolean
+      repoFullName: string
+      number: number
+      url: string
     }
 
 export function joinNames(names: string[]): string {
@@ -121,6 +149,17 @@ export function joinNames(names: string[]): string {
   if (names.length === 2) return `${names[0]} and ${names[1]}`
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
 }
+
+// "Jacob" or, when an agent did it as them, "Claude Code, as Jacob,"; as
+// Lor's GitHub app when it used no person's account.
+const doer = (input: {
+  actorName: string
+  agentName?: string
+  asLor?: boolean
+}) =>
+  input.agentName
+    ? `${input.agentName}, as ${input.asLor ? "Lor's GitHub app" : input.actorName},`
+    : input.actorName
 
 export function channelEventContent(input: ChannelEventContentInput): string {
   switch (input.eventType) {
@@ -160,14 +199,16 @@ export function channelEventContent(input: ChannelEventContentInput): string {
       const { verb, detail } = describeLoopChanges(input.changes)
       return `${input.actorName} ${verb} the loop "${input.loopName}"${detail ? ` (${detail})` : ""}`
     }
+    case "listener_updated":
+      return `${input.actorName} ${LISTENER_CHANGE_WORDS[input.change]} ${input.source}: ${input.event}${input.about && input.change !== "removed" ? ` (${input.about})` : ""}`
     case "loop_run":
       return `The loop "${input.loopName}" ran on schedule`
     case "session_continued":
       return `${input.actorName} continued this session in a new code session${input.repoFullName ? ` on ${input.repoFullName}` : ""} (message ${input.threadRootId})`
     case "session_committed":
-      return `${input.actorName} committed ${input.fileCount} ${input.fileCount === 1 ? "file" : "files"}${input.branch ? ` to ${input.branch}` : ""}: "${input.subject}" (${input.sha.slice(0, 7)})`
+      return `${doer(input)} committed ${input.fileCount} ${input.fileCount === 1 ? "file" : "files"}${input.branch ? ` to ${input.branch}` : ""}: "${input.subject}" (${input.sha.slice(0, 7)})`
     case "session_pushed":
-      return `${input.actorName} pushed ${input.commitCount} ${input.commitCount === 1 ? "commit" : "commits"} to ${input.branch} on ${input.repoFullName} (${input.headSha.slice(0, 7)})`
+      return `${doer(input)} pushed ${input.commitCount} ${input.commitCount === 1 ? "commit" : "commits"} to ${input.branch} on ${input.repoFullName} (${input.headSha.slice(0, 7)})`
     case "session_forked":
       return `${input.actorName} forked this session at Lor's reply ${input.fromMessageId} into a new session (message ${input.threadRootId})`
     // Posted as Lor, so Lor's own conversation leaves it out; review text is
@@ -186,9 +227,14 @@ export function channelEventContent(input: ChannelEventContentInput): string {
     }
     // Lor reads these. The PR title is left out: it is untrusted text.
     case "session_pr_opened":
-      return `${input.actorName} opened pull request #${input.pullRequestNumber} from ${input.headBranch} into ${input.baseBranch} on ${input.repoFullName} (${input.pullRequestUrl})`
+      return `${doer(input)} opened pull request #${input.pullRequestNumber} from ${input.headBranch} into ${input.baseBranch} on ${input.repoFullName} (${input.pullRequestUrl})`
     case "session_pr_merged":
       return `${input.actorName} merged pull request #${input.pullRequestNumber} from ${input.headBranch} into ${input.baseBranch} on ${input.repoFullName} (${input.pullRequestUrl})`
+    // The agent that asked reads it as the person's go-ahead (LOR-201).
+    case "github_access_allowed":
+      return `${input.actorName} allowed agents to push, open pull requests and comment on GitHub as @${input.login}. Go ahead with what they asked.`
+    case "github_commented":
+      return `${doer(input)} commented on ${input.repoFullName}#${input.number} (${input.url})`
     // Lor reads it: a replaced sandbox lost everything outside the restore.
     case "session_setup_changed": {
       const parts: string[] = []

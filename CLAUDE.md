@@ -101,6 +101,21 @@ with a link sweep.
 
 When adding a new integration (Linear, Notion, Datadog, …), follow the runbook at `reference/adding-a-connector.md`. Connectors are declared in the `@repo/connectors` registry (typed, exhaustive over the DB enums) — adding an enum value cascades compile errors that walk you through wiring the descriptor, provider, tools, capabilities, and icon. The runbook flags which steps are compiler-enforced vs. still hand-edited. Shared tool selections, MCP read-only labels, and the Better Stack connector are documented in `reference/connector-tools.md`.
 
+**Events agents can listen to.** What agents (their own listeners, decision
+60 in `reference/agents-and-chats.md`) and people (the connector's page) can
+hear is one list: `CONNECTOR_EVENTS` in `packages/connectors/src/registry.ts`,
+with its keys in `ConnectorEventKey` (`types.ts`). `list_listeners` reads it,
+so an event exists for them only when it is listed there and its webhook
+handler calls `dispatchConnectorEvent` with that key. Whenever you add a
+connector, add or change a webhook handler, or start receiving a new webhook
+type, ask what an agent might be waiting on from that service (something
+finished, failed, was answered, changed state or owner) and add it as an
+event in the same change: a webhook that arrives without one can't be heard
+by anyone. Write the event's text so it names the thing in plain words (repo
+and number, issue key, service, person): a listener's `about` is checked by
+Jev against that text, not against ids. Say which events you added, and which
+you left out and why, when you report the work.
+
 ### Self-configuration roadmap (custom roles → approvals → change proposals)
 
 The next-phase product vision (Lor proposes changes to its own configuration;
@@ -221,7 +236,8 @@ subagents, commands and monitors are due to report back (LOR-137, built
 2026-11-29, live QA owed: `reference/planned/code-sessions-runbook.md` 7h).
 Lor reads code with `clone_repo` in its
 session sandbox; the coding child agent is deleted and Lor never commits or
-opens PRs itself. Update its slices and gates as
+opens PRs on its own (an agent does for a person who opted in: decision 58,
+below). Update its slices and gates as
 they land. Official provider adapters, Git checkpoints and fork/rewind remain
 in later phases.
 
@@ -358,9 +374,94 @@ An agent's face is one of four in a colour of its own (decision 55,
 LOR-179): Lor's little guy from the logo (the default), ghost, Clanker or
 kraken (`creaturesOffered`, `agent.color`). It needs `db:push`, which then
 runs `agent-faces.ts` (agents on a dropped creature become the little guy).
+Agents act on GitHub as a person who opted in (decision 58, LOR-201, built
+2026-12-04, live run owed): the person's own switch on their linked GitHub
+account (`personal_account.agent_access`, Settings → Linked accounts; needs
+`db:push`) lets a coding agent in its session, or the chat's agent for a
+session it runs, commit and push the session's own branch, open its pull
+request and comment (`push_changes`, `open_pull_request`, `comment_github`:
+`packages/lor/src/session-git.ts`, `apps/worker/src/lib/session-git.ts`),
+with the person's token on the server and never in the sandbox. Without
+it the worker asks the person with an Allow card in the chat
+(`Embed.githubAccess`, `apps/api/src/lib/github-access-card.ts`); Allow
+switches it on and wakes the agent to go on. A workspace can instead let
+what isn't done under one person's own account go out as Lor's GitHub app
+(the GitHub connector's "Agents can work on GitHub as Lor",
+`integration_connection.agent_access`, `resolveLorActor`; needs
+`db:push`). It goes out as the person the work is for (whoever asked, else
+whoever the session was started for) when they allowed it, otherwise as
+Lor's app (`actorFor`, simplified 2026-12-07). `share_preview` posts a
+session's live preview in a chat as a card that plays the app live while
+someone watches and shows its latest picture otherwise
+(`Embed.preview`, `agent_session.preview_picture`,
+`session-preview-card.tsx`; a picture and a link to Lor in Discord; needs
+`db:push`). People-facing text says "preview", not "browser";
+`?side=preview` opens a session on it.
+An agent is a subscriber of the sessions it starts or joins (decision 59,
+built 2026-12-07, live run owed; `db:push` runs
+`agent-session-subscriptions.ts` once, which subscribes starting agents to
+the sessions already open): what happens there and does
+not name it (a person's message to the coding agent, its reply, review and
+checks lines) waits unread for it (`addSessionInboxMessage`), Jev wakes it
+when it should step in, and only a turn the agent itself sent still reports
+to the chat (`reportHelperTurn`, `turnBrief`). This is how an agent follows
+a session's pull request.
+Agents make their own listeners (decision 60, built 2026-12-07, live run
+owed; `db:push` for the `listener_updated` event type): `list_listeners`,
+`create_listener`, `update_listener` and `remove_listener`
+(`packages/lor/src/agent-listeners.ts`) set which connector events wake an
+agent, each with a plain-language `about` Jev checks and a note to itself,
+free unless gated (`AGENT_LISTENER_GATE_TOOLS`), shown by a line in the
+chat and on the agent's Events tab. GitHub also sends listeners reviews,
+failed checks and comments; a comment an agent posted as a person does not
+wake that agent's own listeners (`agentCommentKey`). Better Stack sends them incidents (started,
+acknowledged, resolved; built 2026-12-07, live run owed, no `db:push`):
+connecting registers Lor's incident webhook, so a workspace connected
+before reconnects once (`reference/connector-tools.md`, "Incident events").
 Step 3 is built; what is left is
 "What is left" in that doc's §9. The mock of the chat list is
 `/prototype/chats`; `/prototype/agents` is the earlier design.
+
+### An agent's own computer
+
+LOR-175, slice 1 built 2026-12-03, not deployed; decisions, what is built,
+measurements and what is left are in `reference/agent-computer.md`. An agent
+can have one computer of its own: an Orgo machine (orgo.ai, `ORGO_API_KEY`)
+with a desktop, kept in the `computer` table and started by a tool call,
+never a turn. It stops 15 minutes after its last use with its disk kept
+(files, installed apps, browser logins) and boots again on the next call in
+30 to 60 seconds (`packages/lor/src/computer/`). It is on unless the Computer
+group is turned off in the agent's tool profile (2026-12-06; opt-in before) and
+runs through two tools (`packages/lor/src/agent-computer-tool.ts`):
+`use_computer` for shell commands and `computer_action` for websites and
+desktop apps through the Cua driver on the machine. Each chat's tabs sit
+in a Chrome tab group of its own, made by a small extension Lor puts on the
+computer (2026-12-04), and its desktop apps on a screen of its own; the
+first screen is Chrome's alone, and both belong to the chat, not to the
+conversation (`chatKeyOf`, 2026-12-05). The worker's minute sweep stops idle
+computers, closes idle conversations' tab groups and deletes a deleted
+agent's computer. Its running time is charged like sandbox time (10 credits
+an hour at 8 GB, from `computer_usage`, by the sandbox charging jobs), and
+in hosted beta a team out of credits has it refused and stopped
+(2026-12-04). Every night the worker backs up each computer used since its
+last backup (home folder, apps, the list of packages) to a private bucket,
+`LOR_COMPUTER_BACKUP_BUCKET`, keeping 7, and a computer whose machine is
+gone is rebuilt from the newest on its next use (2026-12-05,
+`packages/lor/src/computer/backup.ts`); with the bucket unset there are no
+backups. It needs `db:push` (again for `computer.browser_used_at`,
+`computer_usage`, `computer_backup` and four `computer` columns). People
+watch and drive it from the chat's panel (2026-12-05): a picture of its
+screen at the right of the agent's row opens it across the window, where
+anyone in the chat can take control, which makes the agent wait, and
+switch between the browser's screen and each chat's
+(`apps/web/src/components/computer/`). The screen is VNC relayed by the
+realtime server (`packages/lor/src/computer/rfb.ts`,
+`apps/realtime/src/services/computer-view.ts`), so the computer's
+password, which is also a root shell, never reaches a browser. Mobile
+has the same view (2026-12-06, built, not yet run on a phone): the
+picture in a chat's details opens it, noVNC runs in a page inside the app
+fed from the app's socket, and touches and the phone's keyboard are sent
+as mouse and keys (`apps/mobile/src/components/computer/`).
 
 ### Conventions
 

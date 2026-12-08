@@ -4,6 +4,7 @@ import type {
   ChannelEventPayload,
   ChannelEventType,
   ClaudeCodeMode,
+  Embed,
 } from "@repo/db/schema"
 import {
   buildMessageFanout,
@@ -183,8 +184,12 @@ export async function postLorMessage(
     // The agent speaking, in a chat: the message's author is its bot user.
     agentId?: string
     attachments?: Attachment[]
+    // Cards under the message: a shared session preview (share_preview).
+    embeds?: Embed[]
     // An agent post waiting on an answer from the people it mentions.
     awaitsReply?: boolean
+    // And the answer is something done on the agent's computer.
+    awaitsComputer?: boolean
     // A session turn's picks, as a person's composer sends them: read by
     // the run this message triggers (an agent's brief to its session).
     turn?: {
@@ -214,7 +219,9 @@ export async function postLorMessage(
       threadRootId: input.threadRootId ?? null,
       excludedFromMemory: input.type === "event",
       attachments: input.attachments ?? [],
+      ...(input.embeds?.length ? { embeds: input.embeds } : {}),
       ...(input.awaitsReply ? { awaitsReply: true } : {}),
+      ...(input.awaitsComputer ? { awaitsComputer: true } : {}),
       ...(input.turn
         ? {
             turnModel: input.turn.model ?? null,
@@ -254,7 +261,7 @@ export async function postLorMessage(
     mentions,
     reactions: [],
     attachments: input.attachments ?? [],
-    embeds: [],
+    embeds: input.embeds ?? [],
     referencedMessage: input.referencedMessageId
       ? {
           // Minimal stub — clients only need the id to resolve the loop; the

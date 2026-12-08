@@ -1,4 +1,8 @@
 import { z } from "zod"
+import type {
+  ComputerClientEvents,
+  ComputerServerEvents,
+} from "./computer-view"
 import type { LoopChange } from "./loops"
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "./uploads"
 
@@ -54,6 +58,9 @@ export type AgentNeed = {
   threadRootId: string | null
   text: string
   createdAt: string
+  // A question answered on the asking agent's computer (a sign-in, a 2FA
+  // code, a CAPTCHA): the agent whose computer to open.
+  computerAgentId?: string
 }
 
 export type ChannelActivity = {
@@ -355,6 +362,7 @@ export type RealtimeChannelEventType =
   | "loop_paused"
   | "loop_completed"
   | "loop_updated"
+  | "listener_updated"
   | "loop_run"
   | "trigger_run"
   | "session_continued"
@@ -370,6 +378,8 @@ export type RealtimeChannelEventType =
   | "agent_task"
   | "agent_session_started"
   | "agent_messaged"
+  | "github_access_allowed"
+  | "github_commented"
 
 export type RealtimeChannelEventPayload =
   | { channelName: string | null }
@@ -394,6 +404,13 @@ export type RealtimeChannelEventPayload =
       reason?: "failures" | "out_of_credits" | "agent_left"
       via?: "proposal"
       changes?: LoopChange[]
+    }
+  | {
+      listenerId: string
+      source: string
+      event: string
+      change: "added" | "changed" | "paused" | "resumed" | "removed"
+      about?: string | null
     }
   | {
       triggerId: string
@@ -453,6 +470,8 @@ export type RealtimeChannelEventPayload =
       environmentName?: string | null
       sandboxMemoryMb?: number
     }
+  | { login: string; cardMessageId: string }
+  | { repoFullName: string; number: number; url: string; agentName: string }
   | null
 
 export type RealtimeAuthor = {
@@ -506,6 +525,36 @@ export type RealtimeEmbed = {
   footer?: string
   timestamp?: string
   color?: string
+  // A code session's live preview an agent shared (Embed.preview in @repo/db).
+  preview?: {
+    sessionId: string
+    channelId: string
+    threadRootId: string
+    repoFullName: string | null
+    branch: string | null
+    page: string | null
+    picture?: RealtimePreviewPicture
+  }
+  // An agent asking a person to let agents act on GitHub as them
+  // (GithubAccessCard in @repo/db).
+  githubAccess?: {
+    userId: string
+    name: string
+    login: string | null
+    state: "asking" | "allowed" | "declined"
+    decidedAt?: string
+    wake:
+      | { kind: "conversation"; conversationId: string }
+      | { kind: "session"; sessionId: string; threadRootId: string }
+  }
+}
+
+export type RealtimePreviewPicture = {
+  url: string
+  width: number
+  height: number
+  capturedAt: string
+  page: string | null
 }
 
 // Mirrors ForwardedMessage in @repo/db (messages.ts), hand-copied so clients
@@ -904,6 +953,10 @@ export const typingStartPayloadSchema = z.object({
 
 export type TypingStartPayload = z.infer<typeof typingStartPayloadSchema>
 
+// What an agent's turn is doing right now, which its face acts out on the
+// working line (LOR-179): between tool calls it is thinking.
+export type AgentWork = "thinking" | "reading" | "writing" | "computer"
+
 export type TypingIndicatorEvent = {
   channelId: string
   threadRootId?: string | null
@@ -912,9 +965,14 @@ export type TypingIndicatorEvent = {
   // Which agent is typing in a chat: typing still comes as Lor's (`userId`)
   // with the agent beside it. Absent: the chat's first agent.
   agentId?: string | null
+  // An agent's turn: what it is doing, and how many tool calls it has
+  // finished so far (its face nods as each lands). Absent from people and
+  // from the first signal, sent before the turn starts.
+  work?: AgentWork
+  steps?: number
 }
 
-export interface ClientToServerEvents {
+export interface ClientToServerEvents extends ComputerClientEvents {
   "workspace:activity": (
     payload: PresenceSubscribePayload,
     ack: WorkspaceActivityAck
@@ -952,7 +1010,7 @@ export interface ClientToServerEvents {
   ) => void
 }
 
-export interface ServerToClientEvents {
+export interface ServerToClientEvents extends ComputerServerEvents {
   "presence:ready": (payload: {
     userId: string
     rooms: {
@@ -1111,6 +1169,8 @@ export interface ServerToClientEvents {
     working: boolean
     // Absent: the chat's first agent.
     agentId?: string | null
+    // With `working: false`: the turn failed, so its face doesn't cheer.
+    failed?: boolean
   }) => void
   "message:pin:toggled": (payload: RealtimeMessagePinToggled) => void
   "message:thread:updated": (payload: RealtimeMessageThreadUpdated) => void

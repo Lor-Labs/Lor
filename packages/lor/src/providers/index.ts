@@ -68,7 +68,15 @@ export {
   getAttioAccessToken,
 } from "./attio"
 export { attioNoteKey, attioRecordingKey } from "./attio-ingest"
-export { connectBetterstack } from "./betterstack"
+export {
+  BETTERSTACK_WEBHOOK_HEADER,
+  connectBetterstack,
+  decryptBetterstackWebhookSecret,
+  deleteBetterstackWebhooks,
+  getBetterstackApiToken,
+  newBetterstackWebhookSecret,
+  registerBetterstackWebhooks,
+} from "./betterstack"
 export {
   CIRCLEBACK_MEETING_KIND,
   type CirclebackMeeting,

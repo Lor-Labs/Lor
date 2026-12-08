@@ -916,6 +916,24 @@ export const STANDALONE_TOOLS = [
     description: "Publish a sandbox file to the session's Files panel.",
     readOnlyHint: false,
   },
+  // An agent's own computer (reference/agent-computer.md). Unlike the
+  // session sandbox's tools they are workspace approval targets.
+  {
+    name: "use_computer",
+    group: "computer",
+    label: "Run commands on its computer",
+    description:
+      "Run shell commands on the agent's own computer: install things, run scripts, make files.",
+    readOnlyHint: false,
+  },
+  {
+    name: "computer_action",
+    group: "computer",
+    label: "Use its computer's screen",
+    description:
+      "Use websites and desktop apps on the agent's own computer, with the logins people gave it.",
+    readOnlyHint: false,
+  },
 ] as const satisfies readonly {
   name: string
   group: BuiltinToolGroup
@@ -941,6 +959,11 @@ export const BUILTIN_GROUPS: Record<
     label: "Sandbox",
     description:
       "A private computer for each session: run code, work with files and share them.",
+  },
+  computer: {
+    label: "Computer",
+    description:
+      "A computer of the agent's own: it installs what it needs and uses websites and apps with its own logins. Its running time uses credits. On unless you turn it off.",
   },
 }
 
@@ -977,6 +1000,69 @@ export const AGENT_LOOP_GATE_TOOLS = [
   },
 ] as const
 
+// An agent's own listeners (decision 60): free unless the workspace gates
+// them, like its Loops.
+export const AGENT_LISTENER_GATE_GROUP = {
+  key: "listeners",
+  label: "Listeners",
+} as const
+export const AGENT_LISTENER_GATE_TOOLS = [
+  {
+    name: "create_listener",
+    label: "Start hearing an event",
+    description:
+      "An agent starts hearing an event from a connected service, which then wakes it.",
+    readOnlyHint: false,
+  },
+  {
+    name: "update_listener",
+    label: "Change a listener",
+    description: "An agent changes, pauses or resumes one of its listeners.",
+    readOnlyHint: false,
+  },
+  {
+    name: "remove_listener",
+    label: "Remove a listener",
+    description: "An agent stops hearing an event.",
+    readOnlyHint: false,
+  },
+] as const
+
+// GitHub done by an agent (LOR-201): a code session's push and pull request,
+// and comments, as a person who opted in or as Lor's own app. The person's
+// switch (Settings → Linked accounts) or the workspace's (the GitHub
+// connector) is what allows them; they are in no profile tool group, so they
+// are listed here only as gate targets for a workspace that also wants an
+// approval each time.
+export const AGENT_GITHUB_GATE_GROUP = {
+  key: "github-as-person",
+  label: "GitHub, as a person or as Lor",
+} as const
+
+export const AGENT_GITHUB_GATE_TOOLS = [
+  {
+    name: "push_changes",
+    label: "Commit and push",
+    description:
+      "An agent commits a code session's changes and pushes its branch, as a person who allowed it or as Lor's GitHub app.",
+    readOnlyHint: false,
+  },
+  {
+    name: "open_pull_request",
+    label: "Open a pull request",
+    description:
+      "An agent opens the pull request from a code session's branch, as a person who allowed it or as Lor's GitHub app.",
+    readOnlyHint: false,
+  },
+  {
+    name: "comment_github",
+    label: "Comment on GitHub",
+    description:
+      "An agent comments on a pull request or issue, as a person who allowed it or as Lor's GitHub app.",
+    readOnlyHint: false,
+  },
+] as const
+
 const BUILTIN_TOOLS_BY_NAME: ReadonlyMap<string, BuiltinTool> = new Map<
   string,
   BuiltinTool
@@ -990,7 +1076,11 @@ const BUILTIN_TOOLS_BY_NAME: ReadonlyMap<string, BuiltinTool> = new Map<
   ...STANDALONE_TOOLS.filter((tool) => tool.group !== "sandbox").map(
     (tool): [string, BuiltinTool] => [tool.name, { ...tool, provider: null }]
   ),
-  ...AGENT_LOOP_GATE_TOOLS.map((tool): [string, BuiltinTool] => [
+  ...[
+    ...AGENT_LOOP_GATE_TOOLS,
+    ...AGENT_LISTENER_GATE_TOOLS,
+    ...AGENT_GITHUB_GATE_TOOLS,
+  ].map((tool): [string, BuiltinTool] => [
     tool.name,
     { ...tool, provider: null },
   ]),

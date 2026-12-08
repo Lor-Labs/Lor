@@ -1,6 +1,8 @@
 import {
   ArrowRight01Icon,
   ArrowUp02Icon,
+  CheckmarkCircle02Icon,
+  Comment01Icon,
   GitCommitIcon,
   GitForkIcon,
   GitMergeIcon,
@@ -19,6 +21,8 @@ import type { TriggerRunPayload } from "@repo/db/schema"
 import {
   describeLoopChanges,
   describeLoopSchedule,
+  LISTENER_CHANGE_WORDS,
+  type ListenerChange,
   type LoopChange,
 } from "@repo/realtime-types/loops"
 import { Avatar, AvatarFallback, AvatarImage } from "@repo/ui/components/avatar"
@@ -78,6 +82,13 @@ type LoopPayload = {
   reason?: "failures" | "out_of_credits" | "agent_left"
   via?: "proposal"
 }
+// listener_updated: an agent changed which connector event it hears.
+type ListenerPayload = {
+  source: string
+  event: string
+  change: ListenerChange
+  about?: string | null
+}
 type AgentSessionStartedPayload = {
   sessionId: string
   title: string
@@ -93,12 +104,16 @@ type SessionCommittedPayload = {
   subject: string
   branch: string | null
   fileCount: number
+  agentName?: string
+  asLor?: boolean
 }
 type SessionPushedPayload = {
   repoFullName: string
   branch: string
   commitCount: number
   headSha: string
+  agentName?: string
+  asLor?: boolean
 }
 type SessionForkedPayload = { sessionId: string; fromMessageId: string }
 type SessionPullRequestPayload = {
@@ -108,10 +123,20 @@ type SessionPullRequestPayload = {
   headBranch: string
   baseBranch: string
   githubLogin: string
+  agentName?: string
+  asLor?: boolean
 }
 type SessionSetupChangedPayload = {
   environmentName?: string | null
   sandboxMemoryMb?: number
+}
+type GithubAccessAllowedPayload = { login: string; cardMessageId: string }
+type GithubCommentedPayload = {
+  repoFullName: string
+  number: number
+  url: string
+  agentName: string
+  asLor?: boolean
 }
 
 export type ResolveUserName = (userId: string) => string | undefined
@@ -425,18 +450,35 @@ function eventText(
   // Session rows: the event's icon, between the person and the verb.
   afterActor?: ReactNode
 ): ReactNode {
+  const person = (
+    <UserName
+      userId={message.authorId}
+      avatarColor={message.author.avatarColor}
+    >
+      {message.author.name}
+    </UserName>
+  )
   const actor = (
     <>
-      <UserName
-        userId={message.authorId}
-        avatarColor={message.author.avatarColor}
-      >
-        {message.author.name}
-      </UserName>
+      {person}
       {afterActor}
     </>
   )
   const payload = message.eventPayload
+  // A commit, push or pull request an agent made as the person (LOR-201):
+  // "Claude Code pushed … as Jacob"; "as Lor" when it used Lor's GitHub app
+  // and no person's account.
+  const doneBy = (agentName: string | undefined) =>
+    agentName ? (
+      <>
+        <Name>{agentName}</Name>
+        {afterActor}
+      </>
+    ) : (
+      actor
+    )
+  const doneAs = (p: { agentName?: string; asLor?: boolean }) =>
+    p.agentName ? <> as {p.asLor ? <Name>Lor</Name> : person}</> : null
 
   switch (message.eventType) {
     case "channel_created": {
@@ -508,6 +550,16 @@ function eventText(
             {p.loopName}
           </LoopName>
           {p.via === "proposal" ? " from an approved change proposal" : null}
+        </>
+      )
+    }
+    case "listener_updated": {
+      if (!payload) break
+      const p = payload as ListenerPayload
+      return (
+        <>
+          {actor} {LISTENER_CHANGE_WORDS[p.change]} {p.source}: {p.event}
+          {p.about && p.change !== "removed" ? ` (${p.about})` : null}
         </>
       )
     }
@@ -602,14 +654,15 @@ function eventText(
       const p = payload as SessionCommittedPayload
       return (
         <>
-          {actor} committed {p.fileCount} {p.fileCount === 1 ? "file" : "files"}
+          {doneBy(p.agentName)} committed {p.fileCount}{" "}
+          {p.fileCount === 1 ? "file" : "files"}
           {p.branch ? (
             <>
               {" "}
               to <Name>{p.branch}</Name>
             </>
           ) : null}
-          : {p.subject}{" "}
+          {doneAs(p)}: {p.subject}{" "}
           <span className="font-mono text-xs">{p.sha.slice(0, 7)}</span>
         </>
       )
@@ -619,9 +672,10 @@ function eventText(
       const p = payload as SessionPushedPayload
       return (
         <>
-          {actor} pushed {p.commitCount}{" "}
+          {doneBy(p.agentName)} pushed {p.commitCount}{" "}
           {p.commitCount === 1 ? "commit" : "commits"} to{" "}
-          <Name>{p.branch}</Name>{" "}
+          <Name>{p.branch}</Name>
+          {doneAs(p)}{" "}
           <a
             href={`https://github.com/${p.repoFullName}/commit/${p.headSha}`}
             target="_blank"
@@ -641,10 +695,10 @@ function eventText(
       const merged = message.eventType === "session_pr_merged"
       return (
         <>
-          {message.authorId === APP_USER_ID ? (
+          {message.authorId === APP_USER_ID && !p.agentName ? (
             <Name>{p.githubLogin}</Name>
           ) : (
-            actor
+            doneBy(p.agentName)
           )}{" "}
           {merged ? "merged" : "opened"}{" "}
           <a
@@ -656,6 +710,35 @@ function eventText(
             #{p.pullRequestNumber} {p.title}
           </a>{" "}
           into <Name>{p.baseBranch}</Name>
+          {doneAs(p)}
+        </>
+      )
+    }
+    case "github_access_allowed": {
+      if (!payload) break
+      const p = payload as GithubAccessAllowedPayload
+      return (
+        <>
+          {actor} allowed agents to push, open pull requests and comment as{" "}
+          <span className="font-mono text-foreground/80">@{p.login}</span>
+        </>
+      )
+    }
+    case "github_commented": {
+      if (!payload) break
+      const p = payload as GithubCommentedPayload
+      return (
+        <>
+          {doneBy(p.agentName)} commented on{" "}
+          <a
+            href={p.url}
+            target="_blank"
+            rel="noreferrer"
+            className={HOVER_NAME_CLASS}
+          >
+            {p.repoFullName}#{p.number}
+          </a>
+          {doneAs(p)}
         </>
       )
     }
@@ -806,6 +889,7 @@ const SESSION_EVENT_ICONS: Partial<
   session_pr_opened: GitPullRequestIcon,
   session_pr_merged: GitMergeIcon,
   session_setup_changed: Settings02Icon,
+  github_commented: Comment01Icon,
   loop_run: Infinity01Icon,
   trigger_run: ZapIcon,
 }
@@ -906,6 +990,15 @@ export function ChannelEventRow({
   if (first.eventType === "agent_messaged") {
     return <AgentMessagedLine message={first} />
   }
+  if (first.eventType === "github_access_allowed") {
+    return (
+      <GithubAllowedLine
+        message={first}
+        resolveUserName={resolveUserName}
+        layout={layout}
+      />
+    )
+  }
 
   if (layout === "document" && events.length === 1 && isReviewedEvent(first)) {
     return <ReviewCard message={first} />
@@ -972,6 +1065,38 @@ export function ChannelEventRow({
         )
       })}
     </HeightTransition>
+  )
+}
+
+// Where an agent's GitHub card was: the person allowed it, and the agent
+// goes on (LOR-201).
+function GithubAllowedLine({
+  message,
+  resolveUserName,
+  layout,
+}: {
+  message: Message
+  resolveUserName?: ResolveUserName
+  layout: ChannelEventRowProps["layout"]
+}) {
+  return (
+    <div className="group/event flex items-center gap-3 px-4 py-1">
+      <div className={cn("shrink-0", layout === "document" ? "w-7" : "w-10")} />
+      <div className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground">
+        <HugeiconsIcon
+          icon={CheckmarkCircle02Icon}
+          size={16}
+          strokeWidth={2}
+          className="shrink-0 text-emerald-500"
+        />
+        <span className="min-w-0">
+          {eventText(message, resolveUserName)}
+          <span className="ml-1.5 text-[11px] text-muted-foreground/50 opacity-0 transition-opacity group-hover/event:opacity-100">
+            {formatTime(message.createdAt)}
+          </span>
+        </span>
+      </div>
+    </div>
   )
 }
 

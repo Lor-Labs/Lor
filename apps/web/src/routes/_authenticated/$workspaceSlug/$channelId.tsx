@@ -29,6 +29,7 @@ import {
   scrollToMessage,
 } from "@/components/chat/message-list"
 import { TypingIndicator } from "@/components/chat/typing-indicator"
+import { AskedComputerProvider } from "@/components/computer/asked-computer"
 import { JoinChatBar } from "@/components/sidebar/right-panel/chat-details-panel"
 import { useRightSidebar } from "@/components/sidebar/right-panel/right-sidebar-context"
 import { VoiceChannelView } from "@/components/voice/voice-channel-view"
@@ -777,142 +778,149 @@ function ChannelView() {
       className="relative flex h-full flex-col overflow-hidden"
     >
       <ChannelAgentProvider workspaceSlug={workspaceSlug} channelId={channelId}>
-        <DropZoneOverlay isDragActive={isDragActive} />
-        <ChatHeader context={context} channelId={channelId} />
-        <MessageList
-          key={channelId}
-          context={context}
-          messages={messages}
-          hasOlder={hasOlder}
-          onLoadOlder={() => fetchOlder()}
-          isFetchingOlder={isFetchingOlder}
-          hasNewer={hasNewer}
-          onLoadNewer={() => fetchNewer()}
-          isFetchingNewer={isFetchingNewer}
-          pendingCount={pendingCount}
-          onJumpToPresent={isAtPresent ? undefined : handleJumpToPresent}
-          scrollTargetId={msgId ?? entry.anchor}
-          firstUnreadMessageId={entry.firstUnreadMessageId}
-          highlightScrollTarget={Boolean(msgId)}
-          onJumpToMessage={handleJumpToMessage}
-          onReplyInThread={handleReplyInThread}
-          onNewSession={
-            data.type === "text" && !data.archivedAt
-              ? openNewSession
-              : undefined
-          }
-          onOpenThread={handleOpenThread}
-          threadActivities={threadActivities}
-          onOpenThreadActivity={handleOpenThreadActivity}
-          onDismissThreadActivity={handleDismissThreadActivity}
-          replyingToId={replyingTo?.id ?? null}
-          currentUserId={currentUserId}
-          onReact={handleReact}
-          onReply={selectReply}
-          onDelete={handleDelete}
-          onEdit={handleEdit}
-          onTogglePin={handleTogglePin}
-          canPin={canPin}
-          mentionCandidates={mentionCandidates}
-          isLoading={messagesLoading}
-        />
-        <TypingIndicator users={typingUsers} />
-        {data.archivedAt ? (
-          <ArchivedChatBar
-            workspaceSlug={workspaceSlug}
-            channelId={channelId}
-            archivedAt={data.archivedAt}
+        <AskedComputerProvider
+          workspaceSlug={workspaceSlug}
+          channelId={channelId}
+        >
+          <DropZoneOverlay isDragActive={isDragActive} />
+          <ChatHeader context={context} channelId={channelId} />
+          <MessageList
+            key={channelId}
+            context={context}
+            messages={messages}
+            hasOlder={hasOlder}
+            onLoadOlder={() => fetchOlder()}
+            isFetchingOlder={isFetchingOlder}
+            hasNewer={hasNewer}
+            onLoadNewer={() => fetchNewer()}
+            isFetchingNewer={isFetchingNewer}
+            pendingCount={pendingCount}
+            onJumpToPresent={isAtPresent ? undefined : handleJumpToPresent}
+            scrollTargetId={msgId ?? entry.anchor}
+            firstUnreadMessageId={entry.firstUnreadMessageId}
+            highlightScrollTarget={Boolean(msgId)}
+            onJumpToMessage={handleJumpToMessage}
+            onReplyInThread={handleReplyInThread}
+            onNewSession={
+              data.type === "text" && !data.archivedAt
+                ? openNewSession
+                : undefined
+            }
+            onOpenThread={handleOpenThread}
+            threadActivities={threadActivities}
+            onOpenThreadActivity={handleOpenThreadActivity}
+            onDismissThreadActivity={handleDismissThreadActivity}
+            replyingToId={replyingTo?.id ?? null}
+            currentUserId={currentUserId}
+            onReact={handleReact}
+            onReply={selectReply}
+            onDelete={handleDelete}
+            onEdit={handleEdit}
+            onTogglePin={handleTogglePin}
+            canPin={canPin}
+            mentionCandidates={mentionCandidates}
+            isLoading={messagesLoading}
           />
-        ) : discordUnknown ? (
-          discordQuery.isError ? (
+          <TypingIndicator users={typingUsers} />
+          {data.archivedAt ? (
+            <ArchivedChatBar
+              workspaceSlug={workspaceSlug}
+              channelId={channelId}
+              archivedAt={data.archivedAt}
+            />
+          ) : discordUnknown ? (
+            discordQuery.isError ? (
+              <div className="px-4 pt-1 pb-5">
+                <div className="flex items-center gap-3 rounded-xl border bg-muted/40 px-4 py-3 text-muted-foreground text-sm">
+                  <span className="min-w-0 flex-1">
+                    Couldn't check whether this chat lives in Discord.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={discordQuery.isFetching}
+                    onClick={() => void discordQuery.refetch()}
+                    className="shrink-0 cursor-pointer font-medium text-primary underline-offset-2 hover:underline disabled:cursor-default disabled:opacity-60"
+                  >
+                    Try again
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="h-[72px]" />
+            )
+          ) : discord?.link ? (
             <div className="px-4 pt-1 pb-5">
-              <div className="flex items-center gap-3 rounded-xl border bg-muted/40 px-4 py-3 text-muted-foreground text-sm">
-                <span className="min-w-0 flex-1">
-                  Couldn't check whether this chat lives in Discord.
+              {/* Wraps the link under the text when the chat is narrow. */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border bg-muted/40 px-4 py-3 text-sm">
+                <HugeiconsIcon
+                  icon={DiscordIcon}
+                  className="size-5 shrink-0 text-[#5865F2]"
+                  strokeWidth={2}
+                />
+                <span className="min-w-[10rem] flex-1 text-muted-foreground">
+                  This chat lives in Discord, in #
+                  {discord.link.channelName ?? "channel"}
+                  {discord.link.guildName
+                    ? ` on ${discord.link.guildName}`
+                    : ""}
+                  . Write there.
                 </span>
-                <button
-                  type="button"
-                  disabled={discordQuery.isFetching}
-                  onClick={() => void discordQuery.refetch()}
-                  className="shrink-0 cursor-pointer font-medium text-primary underline-offset-2 hover:underline disabled:cursor-default disabled:opacity-60"
+                <a
+                  href={discord.link.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 whitespace-nowrap font-medium text-primary underline-offset-2 hover:underline"
                 >
-                  Try again
-                </button>
+                  Open in Discord
+                </a>
               </div>
             </div>
           ) : (
-            <div className="h-[72px]" />
-          )
-        ) : discord?.link ? (
-          <div className="px-4 pt-1 pb-5">
-            {/* Wraps the link under the text when the chat is narrow. */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border bg-muted/40 px-4 py-3 text-sm">
-              <HugeiconsIcon
-                icon={DiscordIcon}
-                className="size-5 shrink-0 text-[#5865F2]"
-                strokeWidth={2}
-              />
-              <span className="min-w-[10rem] flex-1 text-muted-foreground">
-                This chat lives in Discord, in #
-                {discord.link.channelName ?? "channel"}
-                {discord.link.guildName ? ` on ${discord.link.guildName}` : ""}.
-                Write there.
-              </span>
-              <a
-                href={discord.link.url}
-                target="_blank"
-                rel="noreferrer"
-                className="shrink-0 whitespace-nowrap font-medium text-primary underline-offset-2 hover:underline"
-              >
-                Open in Discord
-              </a>
-            </div>
-          </div>
-        ) : (
-          <>
-            {data.type === "text" && (
-              <JoinChatBar
-                workspaceSlug={workspaceSlug}
+            <>
+              {data.type === "text" && (
+                <JoinChatBar
+                  workspaceSlug={workspaceSlug}
+                  channelId={channelId}
+                  me={currentUserId}
+                />
+              )}
+              <AgentAskBar
                 channelId={channelId}
-                me={currentUserId}
+                currentUserId={currentUserId}
+                messagesVersion={`${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}`}
+                replyingToId={replyingTo?.id ?? null}
+                onOpen={openAsk}
+                onReply={replyToAsk}
               />
-            )}
-            <AgentAskBar
-              channelId={channelId}
-              currentUserId={currentUserId}
-              messagesVersion={`${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}`}
-              replyingToId={replyingTo?.id ?? null}
-              onOpen={openAsk}
-              onReply={replyToAsk}
-            />
-            <MessageInput
-              // One editor, draft and undo history per channel. Prefixed: the
-              // sibling MessageList is keyed by the same id, and duplicate keys
-              // leave every visited channel's message list mounted.
-              key={`composer:${channelId}`}
-              draftKey={`channel:${channelId}`}
-              composerDraft={composerDraft}
-              onComposerDraftConsumed={consumeComposerDraft}
-              lorIntro
-              destination="channel"
-              context={context}
-              channelId={channelId}
-              onSend={onComposerSend}
-              currentUserId={currentUserId}
-              mentionCandidates={mentionCandidates}
-              replyingTo={replyingTo}
-              onCancelReply={clearReply}
-              pendingAttachments={fileUpload.attachments}
-              addFiles={fileUpload.addFiles}
-              removeAttachment={fileUpload.removeAttachment}
-              clearAttachments={fileUpload.clearAttachments}
-              getUploadedAttachments={fileUpload.getUploadedAttachments}
-              isUploading={fileUpload.isUploading}
-              onTyping={emitTyping}
-              onEditLast={editLastOwnMessage}
-            />
-          </>
-        )}
+              <MessageInput
+                // One editor, draft and undo history per channel. Prefixed: the
+                // sibling MessageList is keyed by the same id, and duplicate keys
+                // leave every visited channel's message list mounted.
+                key={`composer:${channelId}`}
+                draftKey={`channel:${channelId}`}
+                composerDraft={composerDraft}
+                onComposerDraftConsumed={consumeComposerDraft}
+                lorIntro
+                destination="channel"
+                context={context}
+                channelId={channelId}
+                onSend={onComposerSend}
+                currentUserId={currentUserId}
+                mentionCandidates={mentionCandidates}
+                replyingTo={replyingTo}
+                onCancelReply={clearReply}
+                pendingAttachments={fileUpload.attachments}
+                addFiles={fileUpload.addFiles}
+                removeAttachment={fileUpload.removeAttachment}
+                clearAttachments={fileUpload.clearAttachments}
+                getUploadedAttachments={fileUpload.getUploadedAttachments}
+                isUploading={fileUpload.isUploading}
+                onTyping={emitTyping}
+                onEditLast={editLastOwnMessage}
+              />
+            </>
+          )}
+        </AskedComputerProvider>
       </ChannelAgentProvider>
     </div>
   )

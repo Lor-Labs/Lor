@@ -52,6 +52,29 @@ export async function activeGithubInstallation(
   return connection?.externalId ?? null
 }
 
+// The installation agents may write through as Lor's own app, when the
+// workspace switched that on (integration_connection.agent_access, LOR-201).
+// The switch is the workspace's: on for any of its GitHub connections.
+export async function agentGithubInstallation(
+  workspaceId: string
+): Promise<string | null> {
+  // One read: the installation returned is one that has the switch on.
+  const [allowed] = await db
+    .select({ externalId: schema.integrationConnection.externalId })
+    .from(schema.integrationConnection)
+    .where(
+      and(
+        eq(schema.integrationConnection.workspaceId, workspaceId),
+        eq(schema.integrationConnection.provider, "github"),
+        eq(schema.integrationConnection.status, "active"),
+        eq(schema.integrationConnection.agentAccess, true)
+      )
+    )
+    .orderBy(asc(schema.integrationConnection.createdAt))
+    .limit(1)
+  return allowed?.externalId ?? null
+}
+
 // Injected by the worker so Lor keeps no Redis dependency.
 export type RepoCacheStore = {
   get(key: string): Promise<string | null>

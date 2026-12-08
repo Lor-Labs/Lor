@@ -7,7 +7,13 @@ import { api, responseMessage } from "@/lib/api"
 // control first and hands it back when the browser closes. iOS reports the
 // close; elsewhere the sandbox's gateway hands control back 2 minutes after
 // the view goes away.
-export async function openSessionBrowser(sessionId: string, drive: boolean) {
+export async function openSessionBrowser(
+  sessionId: string,
+  drive: boolean,
+  // What to do instead of an alert when the preview can't be opened (no
+  // access to drive it, an archived session): a shared card opens its link.
+  otherwise?: () => void
+) {
   try {
     if (drive) {
       const taken = await api.v1.sessions[":sessionId"].browser.control.$post({
@@ -20,15 +26,18 @@ export async function openSessionBrowser(sessionId: string, drive: boolean) {
     }
     const res = await api.v1.sessions[":sessionId"].browser.$post({
       param: { sessionId },
+      // Watching is a watch-only view: it never counts as the controller.
+      query: drive ? {} : { watch: "true" },
     })
     if (!res.ok) {
-      throw new Error(await responseMessage(res, "The browser didn't start"))
+      throw new Error(await responseMessage(res, "The preview didn't start"))
     }
     const view = await res.json()
     if (view.status === "unavailable") {
+      if (otherwise) return otherwise()
       Alert.alert(
-        "No browser in this session",
-        "This session's sandbox predates the browser. Start a new session to use it."
+        "No preview in this session",
+        "This session's sandbox predates the preview. Start a new session to use it."
       )
       return
     }
@@ -40,8 +49,9 @@ export async function openSessionBrowser(sessionId: string, drive: boolean) {
         .catch(() => {})
     }
   } catch (err) {
+    if (otherwise) return otherwise()
     Alert.alert(
-      "Couldn't open the browser",
+      "Couldn't open the preview",
       err instanceof Error ? err.message : "Please try again in a moment."
     )
   }

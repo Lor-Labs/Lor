@@ -5,6 +5,8 @@ import {
   githubRepoKey,
 } from "@repo/connectors"
 import { and, db, eq, schema } from "@repo/db"
+import { reviewStartsThreads } from "@repo/lor/pr-reviews"
+import { agentCommentEcho, agentCommentKey } from "@repo/lor/session-git"
 import { tombstoneSource, tombstoneSourcesWithPrefix } from "@repo/lor/sources"
 import { githubNotificationEmbed } from "@/lib/connector-notification-embeds"
 import {
@@ -13,6 +15,7 @@ import {
 } from "@/lib/connector-triggers"
 import { invalidateGithubRepoCache } from "@/lib/github-repo-cache"
 import { logger } from "@/lib/logger"
+import { getRedisClient } from "@/lib/redis"
 import {
   announceChecks,
   announcePullRequest,
@@ -74,7 +77,9 @@ async function dispatchForInstallation(
   text: string,
   embed: ReturnType<typeof githubNotificationEmbed>,
   item: EventItem,
-  ingested: boolean
+  ingested: boolean,
+  // The agent whose own action this event is; its listeners don't hear it.
+  exceptAgentId?: string | null
 ): Promise<void> {
   if (installationId === undefined) return
   await dispatchConnectorEvent({
@@ -86,7 +91,28 @@ async function dispatchForInstallation(
     embeds: [embed],
     item,
     ingested,
+    ...(exceptAgentId ? { exceptAgentId } : {}),
   })
+}
+
+// The agent that posted this comment as a person (comment_github), noted by
+// the worker just before it posted, when the comment is by the GitHub user it
+// posted as. Null: someone's own comment, even with the same words.
+async function agentCommentAuthor(
+  repoFullName: string,
+  number: number,
+  body: string,
+  githubUserId: number | null | undefined
+): Promise<string | null> {
+  try {
+    const redis = await getRedisClient()
+    const marker = await redis.get(
+      agentCommentKey({ repoFullName, number, body })
+    )
+    return agentCommentEcho(marker, githubUserId)
+  } catch {
+    return null
+  }
 }
 
 // Best-effort: a failed mark must not fail the webhook delivery.
@@ -534,10 +560,155 @@ export function registerGithubHandlers(webhooks: Webhooks): void {
         return
       }
       if (payload.action === "unsuspend") return
+      // A retired installation gives up the "agents work as Lor" grant too.
       await db
         .update(schema.integrationConnection)
-        .set({ status: "revoked" })
+        .set({ status: "revoked", agentAccess: false })
         .where(where)
     }
   )
+
+  // Events agents and people can listen to beyond a pull request's opening
+  // and merge (decision 60): a review, failed checks, a comment. The
+  // session cards above are separate; these reach listeners only.
+  webhooks.on("pull_request_review.submitted", async ({ payload }) => {
+    const pr = payload.pull_request
+    const review = payload.review
+    const state = review.state.toLowerCase()
+    if (!["approved", "changes_requested", "commented"].includes(state)) return
+    const repo = payload.repository.full_name
+    // A reply in a thread is a bodyless "commented" review: not a review.
+    // One with only inline comments is, as the session's card treats it.
+    if (state === "commented" && !review.body?.trim()) {
+      const installationId = payload.installation?.id
+      if (!installationId) return
+      const starts = await reviewStartsThreads(
+        String(installationId),
+        repo,
+        pr.number,
+        review.id
+      ).catch((err: unknown) => {
+        // Most bodyless reviews are thread replies, so a failed lookup stays
+        // quiet rather than sending each reply to listeners as a review.
+        logger.warn(
+          { err, repo, pullRequest: pr.number, reviewId: review.id },
+          "Review thread lookup failed; pr_reviewed not sent"
+        )
+        return false
+      })
+      if (!starts) return
+    }
+    const by = review.user?.login ?? "ghost"
+    const what =
+      state === "approved"
+        ? "approved"
+        : state === "changes_requested"
+          ? "requested changes on"
+          : "reviewed"
+    await dispatchForInstallation(
+      payload.installation?.id,
+      "pr_reviewed",
+      `**${by} ${what}** [${repo}#${pr.number}](${review.html_url}) ${pr.title}`,
+      githubNotificationEmbed({
+        event: `Pull request ${state === "changes_requested" ? "changes requested" : state}`,
+        title: pr.title,
+        url: review.html_url,
+        repository: repo,
+        reference: String(pr.number),
+        body: review.body,
+        actor: review.user
+          ? {
+              name: review.user.login,
+              url: review.user.html_url,
+              avatarUrl: review.user.avatar_url,
+            }
+          : null,
+      }),
+      {
+        title: pr.title,
+        url: pr.html_url,
+        author: by,
+        content: `${by} ${what} pull request ${repo}#${pr.number} "${pr.title}" (branch ${pr.head.ref}).\n\n${review.body ?? ""}`,
+      },
+      true
+    )
+  })
+
+  webhooks.on("check_suite.completed", async ({ payload }) => {
+    const suite = payload.check_suite
+    if (suite.conclusion !== "failure" && suite.conclusion !== "timed_out") {
+      return
+    }
+    const pr = suite.pull_requests.find(
+      (item) => item.head.repo.id === payload.repository.id
+    )
+    // Only the pull request's current commit: an older one's result is stale.
+    if (!pr || pr.head.sha !== suite.head_sha) return
+    const repo = payload.repository.full_name
+    const url = `${payload.repository.html_url}/pull/${pr.number}`
+    const app = suite.app?.name ?? "Checks"
+    const title = `${app} failed on ${repo}#${pr.number}`
+    await dispatchForInstallation(
+      payload.installation?.id,
+      "pr_checks_failed",
+      `**Checks failed** [${repo}#${pr.number}](${url}) ${app}${suite.head_branch ? ` on ${suite.head_branch}` : ""}`,
+      githubNotificationEmbed({
+        event: "Checks failed",
+        title,
+        url,
+        repository: repo,
+        reference: String(pr.number),
+      }),
+      {
+        title,
+        url,
+        author: null,
+        content: `${title}${suite.head_branch ? ` (branch ${suite.head_branch})` : ""}, commit ${suite.head_sha.slice(0, 7)}. fetch_github on the pull request lists the failed checks.`,
+      },
+      false
+    )
+  })
+
+  webhooks.on("issue_comment.created", async ({ payload }) => {
+    const issue = payload.issue
+    const comment = payload.comment
+    // A bot's comment (CI, review bots) is not a person's: too noisy to offer.
+    if (comment.user?.type === "Bot") return
+    const repo = payload.repository.full_name
+    const by = comment.user?.login ?? "ghost"
+    const kind = issue.pull_request ? "pull request" : "issue"
+    await dispatchForInstallation(
+      payload.installation?.id,
+      "comment_added",
+      `**${by} commented** on [${repo}#${issue.number}](${comment.html_url}) ${issue.title}`,
+      githubNotificationEmbed({
+        event: `Comment on ${kind === "issue" ? "an issue" : "a pull request"}`,
+        title: issue.title,
+        url: comment.html_url,
+        repository: repo,
+        reference: String(issue.number),
+        body: comment.body,
+        actor: comment.user
+          ? {
+              name: comment.user.login,
+              url: comment.user.html_url,
+              avatarUrl: comment.user.avatar_url,
+            }
+          : null,
+      }),
+      {
+        title: issue.title,
+        url: issue.html_url,
+        author: by,
+        content: `${by} commented on ${kind} ${repo}#${issue.number} "${issue.title}".\n\n${comment.body}`,
+      },
+      true,
+      await agentCommentAuthor(
+        repo,
+        issue.number,
+        comment.body,
+        comment.user?.id
+      )
+    )
+  })
 }

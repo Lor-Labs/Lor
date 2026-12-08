@@ -276,6 +276,9 @@ const CATALOG_SPECS: Record<
     Array.isArray(output.files)
       ? output.files.map((f) => item("artifact", str(f, "artifactId")))
       : [],
+  // What an agent does on its own computer names no single item.
+  use_computer: null,
+  computer_action: null,
 }
 
 const READ_ONLY = new Map<string, boolean>([

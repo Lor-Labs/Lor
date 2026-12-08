@@ -462,6 +462,9 @@ export type AgentRunContext = {
   codexUserId?: string
   claudeCodeUserId?: string
   claudeCodeMode?: ClaudeCodeMode
+  // The person whose message started the turn, as whom its GitHub tools act
+  // (LOR-201). Read the same way by a run that continues the paused turn.
+  gitUserId?: string
   // The model, effort and fast mode the turn's sender picked (any harness),
   // read the same way by a run that continues the paused turn. turnModel is
   // the model the turn ran on: the pick, the payer's fallback, or the

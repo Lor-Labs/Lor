@@ -39,7 +39,7 @@ const PANEL_TABS: {
     label: "Terminal",
     icon: ComputerTerminal01Icon,
   },
-  { type: "session-browser", label: "Browser", icon: BrowserIcon },
+  { type: "session-browser", label: "Preview", icon: BrowserIcon },
   { type: "session-work", label: "Context", icon: InformationCircleIcon },
 ]
 

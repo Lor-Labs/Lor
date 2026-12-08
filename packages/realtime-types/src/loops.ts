@@ -263,3 +263,20 @@ export function describeLoopChanges(changes: readonly LoopChange[] = []): {
       changes.map((change) => LOOP_CHANGE_WORDS[change]).join(", ") || null,
   }
 }
+
+// An agent's own listener line (listener_updated): "Quill now listens to
+// GitHub: Pull request merged".
+export type ListenerChange =
+  | "added"
+  | "changed"
+  | "paused"
+  | "resumed"
+  | "removed"
+
+export const LISTENER_CHANGE_WORDS: Record<ListenerChange, string> = {
+  added: "now listens to",
+  changed: "changed what it hears from",
+  paused: "paused listening to",
+  resumed: "listens again to",
+  removed: "stopped listening to",
+}

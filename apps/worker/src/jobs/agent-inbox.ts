@@ -32,7 +32,7 @@ export function createAgentInboxProcessor(deps: AgentDeps) {
       return
     }
     if (job.name === AGENT_INBOX_CLASSIFY_JOB) {
-      // Queued by realtime and the API, never by the worker: not in
+      // Queued by realtime, the API and a session's turn end: not in
       // AgentQueueData, whose producers all pass a conversation.
       await classifyInboxMessage(
         deps,

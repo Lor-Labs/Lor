@@ -75,6 +75,9 @@ export const integrationStatusSchema = z.object({
     })
   ),
   enabledTools: z.array(z.string()),
+  // GitHub: agents may push, open pull requests and comment as Lor's own
+  // app when no person's account is used (LOR-201).
+  agentAccess: z.boolean(),
   connected: z.boolean(),
   accountLogin: z.string().nullable(),
   connectionId: z.string().nullable(),
@@ -113,8 +116,9 @@ export const integrationStatusSchema = z.object({
       receivedAt: z.string().nullable(),
     })
     .nullable(),
-  // Why this connection hears no events (PostHog without its alert webhook),
-  // or null. Listeners can still be set up; they stay quiet until it is fixed.
+  // Why this connection hears no events (PostHog or Better Stack without its
+  // webhook), or null. Listeners can still be set up; they stay quiet until it
+  // is fixed.
   eventsNote: z.string().nullable(),
 })
 
@@ -287,6 +291,10 @@ export const updateIntegrationToolsRequestSchema = z.object({
   enabledTools: z.array(z.string().trim().min(1).max(128)).max(200),
 })
 
+export const updateIntegrationAgentAccessRequestSchema = z.object({
+  enabled: z.boolean(),
+})
+
 export const connectBetterstackRequestSchema = z.object({
   apiToken: z
     .string()
@@ -302,6 +310,10 @@ export const connectBetterstackRequestSchema = z.object({
 export const connectBetterstackResponseSchema = z.object({
   success: z.literal(true),
   accountLogin: z.string().nullable(),
+  // False when Lor's incident webhook isn't set up in Better Stack; `warning`
+  // says why (absent in local development, where it can't be reached).
+  events: z.boolean(),
+  warning: z.string().optional(),
 })
 
 export const connectGranolaRequestSchema = z.object({

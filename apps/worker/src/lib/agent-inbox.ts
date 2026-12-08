@@ -36,6 +36,7 @@ import { env } from "@repo/env/server"
 import { InferenceConfigError, type ModelMessage, respond } from "@repo/lor"
 import { saveHandoffNote } from "@repo/lor/act-runs"
 import { checkSessionLinks, resolveAgentFiles } from "@repo/lor/agent-files"
+import { agentListenerExecutors } from "@repo/lor/agent-listeners"
 import {
   AGENT_DEFAULT_MODEL,
   appendSteps,
@@ -54,6 +55,7 @@ import {
   loadInboxBatch,
   markInboxRead,
   type RunAgentContext,
+  type SendMessageExecutor,
   StaleInboxBatchError,
   soloAgentFor,
 } from "@repo/lor/channel-agent"
@@ -70,7 +72,11 @@ import {
   ProposalRefusedError,
   type ProposeChangeExecutor,
 } from "@repo/lor/proposals"
-import type { ServerToClientEvents } from "@repo/realtime-types/events"
+import { channelEventContent } from "@repo/messaging"
+import type {
+  AgentWork,
+  ServerToClientEvents,
+} from "@repo/realtime-types/events"
 import {
   AGENT_COMPACT_JOB,
   AGENT_INBOX_FLUSH_JOB,
@@ -97,7 +103,11 @@ import {
   LeaseLostError,
   type RunExecution,
 } from "@/lib/agent-run"
-import { agentSessionExecutors } from "@/lib/agent-session-tools"
+import {
+  agentSession,
+  agentSessionExecutors,
+  personAsking,
+} from "@/lib/agent-session-tools"
 import { agentWakeUpExecutors, wakeUpDueSoon } from "@/lib/agent-wake-ups"
 import {
   notifyApprovalParked,
@@ -108,6 +118,7 @@ import { logger } from "@/lib/logger"
 import { agentCompleteLoop, settleLoopRun } from "@/lib/loop-session"
 import { postLorMessage } from "@/lib/lor-messages"
 import { loadPausedDecisions } from "@/lib/paused-turn"
+import { sessionGitExecutors } from "@/lib/session-git"
 import { notifyWorkspaceActivity } from "@/lib/workspace-activity"
 
 type RedisClient = ReturnType<typeof createClient>
@@ -159,11 +170,16 @@ function showTyping(
 ) {
   let pausedUntil = 0
   let beats = 0
-  const emit = () => {
+  // What the turn is doing and how many tool calls have landed: the
+  // agent's face acts them out (LOR-179).
+  let work: AgentWork = "thinking"
+  let steps = 0
+  const emit = (beat: boolean) => {
     if (Date.now() < pausedUntil) return
     const threadRootId = place.threadRootId
     // Discord's typing lasts about 10s a call.
-    if (beats++ % 3 === 0) void showDiscordTyping(channelId, threadRootId)
+    if (beat && beats++ % 3 === 0)
+      void showDiscordTyping(channelId, threadRootId)
     deps.emitter
       .to(threadRootId ? threadRoom(threadRootId) : channelRoom(channelId))
       .emit("typing:update", {
@@ -172,16 +188,38 @@ function showTyping(
         userId: LOR_USER_ID,
         name: agent.name,
         agentId: agent.id,
+        work,
+        steps,
       })
   }
-  emit()
-  const timer = setInterval(emit, TYPING_EVERY_MS)
+  emit(true)
+  const timer = setInterval(() => emit(true), TYPING_EVERY_MS)
+  // A change is sent between beats, a burst of tool calls as one signal.
+  let soon: ReturnType<typeof setTimeout> | undefined
+  const changed = () => {
+    soon ??= setTimeout(() => {
+      soon = undefined
+      emit(false)
+    }, 200)
+  }
   return {
     // After a post the turn usually just ends; typing resumes if it goes on.
     pause: () => {
       pausedUntil = Date.now() + 2 * TYPING_EVERY_MS
     },
-    stop: () => clearInterval(timer),
+    stop: () => {
+      clearInterval(timer)
+      clearTimeout(soon)
+    },
+    work: (next: AgentWork) => {
+      if (next === work) return
+      work = next
+      changed()
+    },
+    step: () => {
+      steps += 1
+      changed()
+    },
   }
 }
 
@@ -190,15 +228,23 @@ function showTyping(
 const WORKING_EVERY_MS = 10_000
 
 function showWorking(deps: AgentDeps, channelId: string, agentId: string) {
-  const emit = (working: boolean) =>
-    deps.emitter
-      .to(channelRoom(channelId))
-      .emit("agent:working", { channelId, working, agentId })
+  const emit = (working: boolean, failed = false) =>
+    deps.emitter.to(channelRoom(channelId)).emit("agent:working", {
+      channelId,
+      working,
+      agentId,
+      ...(failed ? { failed } : {}),
+    })
   emit(true)
   const timer = setInterval(() => emit(true), WORKING_EVERY_MS)
-  return () => {
+  let ended = false
+  // `failed`: the turn gave up, so the agent's face doesn't cheer. Only the
+  // first call counts: a turn ends once.
+  return (failed = false) => {
+    if (ended) return
+    ended = true
     clearInterval(timer)
-    emit(false)
+    emit(false, failed)
   }
 }
 
@@ -1171,6 +1217,75 @@ async function loadTurnPlace(
   }
 }
 
+// The run whose inbox batch is this turn's: the newest one read here, also
+// on the run that goes on after an approval (it reads no batch of its own).
+async function turnBatchRun(conversationId: string): Promise<string | null> {
+  const [last] = await db
+    .select({ runId: schema.agentInbox.runId })
+    .from(schema.agentInbox)
+    .where(
+      and(
+        eq(schema.agentInbox.conversationId, conversationId),
+        isNotNull(schema.agentInbox.runId)
+      )
+    )
+    .orderBy(desc(schema.agentInbox.readAt))
+    .limit(1)
+  return last?.runId ?? null
+}
+
+// Who the notes that woke a turn lead back to (LOR-201), so a turn no
+// message woke still knows who its work is for. A session report leads to
+// whoever the agent wrote that turn's brief for, a wake-up to whoever asked
+// in the turn that set it. Oldest first.
+async function wakeNotePeople(conversationId: string): Promise<string[]> {
+  const runId = await turnBatchRun(conversationId)
+  if (!runId) return []
+  const notes = await db
+    .select({
+      source: schema.agentInbox.source,
+      sourceId: schema.agentInbox.sourceId,
+    })
+    .from(schema.agentInbox)
+    .where(
+      and(
+        eq(schema.agentInbox.runId, runId),
+        eq(schema.agentInbox.lane, "wake"),
+        inArray(schema.agentInbox.source, ["session", "wake_up"])
+      )
+    )
+    .orderBy(asc(schema.agentInbox.createdAt))
+  const people: string[] = []
+  for (const note of notes) {
+    let userId: string | null = null
+    if (note.source === "session") {
+      const [brief] = await db
+        .select({ payload: schema.message.eventPayload })
+        .from(schema.agentRun)
+        .innerJoin(
+          schema.message,
+          eq(schema.message.id, schema.agentRun.triggerMessageId)
+        )
+        .where(
+          and(
+            sql`${schema.agentRun.id}::text = ${note.sourceId}`,
+            eq(schema.message.eventType, "agent_task")
+          )
+        )
+      const payload = brief?.payload as { askedById?: string } | null
+      userId = payload?.askedById ?? null
+    } else {
+      const [wakeUp] = await db
+        .select({ userId: schema.agentWakeUp.askedById })
+        .from(schema.agentWakeUp)
+        .where(sql`${schema.agentWakeUp.id}::text = ${note.sourceId}`)
+      userId = wakeUp?.userId ?? null
+    }
+    if (userId) people.push(userId)
+  }
+  return people
+}
+
 function agentHooks(
   deps: AgentDeps,
   execution: RunExecution,
@@ -1202,6 +1317,201 @@ function agentHooks(
   }
 ): RunAgentContext {
   const conversation = channel.conversation
+  // The person this turn is for: whoever's message woke it, else whoever
+  // its wake leads back to (a session report's brief, a wake-up). Null:
+  // nobody (a Loop, an event).
+  let person: Promise<string | null> | undefined
+  const turnPerson = () => {
+    person ??= (async () => {
+      const asker = await personAsking(turn.askerId)
+      if (asker) return asker
+      for (const userId of await wakeNotePeople(conversation.id)) {
+        const found = await personAsking(userId)
+        if (found) return found
+      }
+      return null
+    })()
+    return person
+  }
+  const send: SendMessageExecutor = async ({
+    content,
+    startThread,
+    channel: named,
+    files,
+    awaitsReply,
+    onComputer,
+    embeds,
+    discordContent,
+    discordFiles,
+  }) => {
+    const attached = files?.length
+      ? await resolveAgentFiles(channel.workspaceId, files)
+      : { attachments: [] }
+    if ("error" in attached) return { error: attached.error }
+    const badLink = await checkSessionLinks(channel.workspaceId, content)
+    if (badLink) return badLink
+    // Another channel the agent is in, when it names one.
+    const wanted = named?.trim().replace(/^#/, "").toLowerCase()
+    const elsewhere =
+      wanted && wanted !== (channel.name ?? "").toLowerCase()
+        ? await db
+            .select({ id: schema.channel.id })
+            .from(schema.channelAgent)
+            .innerJoin(
+              schema.channel,
+              eq(schema.channel.id, schema.channelAgent.channelId)
+            )
+            .where(
+              and(
+                eq(schema.channelAgent.agentId, channel.agentId),
+                eq(schema.channel.type, "text"),
+                sql`lower(${schema.channel.name}) = ${wanted}`
+              )
+            )
+            .then((rows) => rows[0] ?? null)
+        : undefined
+    const chats = [
+      ...(channel.name ? [channel.name] : []),
+      ...channel.otherChannels,
+    ].map((name) => `#${name}`)
+    if (elsewhere === null) {
+      return {
+        error: `You are not in a channel named #${wanted}. ${chats.length > 0 ? `You can post in ${chats.join(", ")}.` : "You are in no chat, so there is nowhere to post."}`,
+      }
+    }
+    if (elsewhere && startThread) {
+      return {
+        error:
+          "startThread answers the message that woke this turn, so it can't be used with another channel.",
+      }
+    }
+    const targetId = elsewhere?.id ?? channel.id
+    // A turn about no chat (a Loop with none) posts only where it says.
+    if (!targetId) {
+      return {
+        error:
+          chats.length > 0
+            ? `This turn is about no chat. Name the chat to post in with \`channel\`: ${chats.join(", ")}.`
+            : "You are in no chat, so there is nowhere to post. Keep what you found with remember.",
+      }
+    }
+    // The channel may be archived while the model works.
+    const [open] = await db
+      .select({ archivedAt: schema.channel.archivedAt })
+      .from(schema.channel)
+      .where(eq(schema.channel.id, targetId))
+    if (!open || open.archivedAt) {
+      return { error: "This channel is archived, so nothing more can post." }
+    }
+    let threadNote: string | undefined
+    if (startThread) {
+      if (turn.threadRootId) {
+        return {
+          error:
+            "This turn already answers in a thread. Send without startThread.",
+        }
+      }
+      const rootId = turn.triggerMessageId
+      if (!rootId) {
+        return {
+          error:
+            "No person's message woke this turn, so there is no message to start a thread on.",
+        }
+      }
+      turn.threadRootId = rootId
+      // A follow-up that continued a request roots its thread on the
+      // follow-up: linked, so the thread's next messages stay in that
+      // request instead of starting a new one.
+      if (
+        conversation.kind === "request" &&
+        rootId !== conversation.rootMessageId
+      ) {
+        await recordConversationPost(rootId, conversation.id).catch((err) =>
+          logger.warn({ err }, "Agent thread link failed")
+        )
+      }
+      // Whoever wrote the message follows the thread started on it.
+      const [root] = await db
+        .select({ authorId: schema.message.authorId })
+        .from(schema.message)
+        .where(eq(schema.message.id, rootId))
+      if (
+        root &&
+        root.authorId !== LOR_USER_ID &&
+        root.authorId !== APP_USER_ID
+      ) {
+        await subscribeToThread(rootId, [root.authorId]).catch(() => {})
+      }
+      // startThread is never with another channel, so this is the turn's.
+      threadNote = await startDiscordThread({
+        channelId: targetId,
+        threadRootId: rootId,
+        name: startThread,
+      }).then(
+        () => undefined,
+        (err: unknown) => {
+          logger.warn({ err, channelId: channel.id }, "Discord thread failed")
+          return err instanceof Error ? err.message : "unknown error"
+        }
+      )
+    }
+    // A post in another channel goes to its chat, not to this turn's
+    // thread.
+    const threadRootId = elsewhere ? null : turn.threadRootId
+    const posted = await postLorMessage(deps, {
+      channelId: targetId,
+      content,
+      type: "agent_post",
+      agentId: channel.agentId,
+      ...(threadRootId ? { threadRootId } : {}),
+      ...(attached.attachments.length
+        ? { attachments: attached.attachments }
+        : {}),
+      ...(embeds?.length ? { embeds } : {}),
+      ...(awaitsReply ? { awaitsReply } : {}),
+      ...(onComputer ? { awaitsComputer: true } : {}),
+    })
+    onSent()
+    // A question shows as waiting on its people now, not at the turn's end.
+    if (awaitsReply) notifyWorkspaceActivity(channel.workspaceId)
+    // A reply to, or a thread under, a request's post in the chat goes on
+    // with that request.
+    if (conversation.kind === "request" && !threadRootId) {
+      await recordConversationPost(posted.messageId, conversation.id).catch(
+        (err) => logger.warn({ err }, "Agent post link failed")
+      )
+    }
+    // A chat that lives in Discord gets the post there too (decision 22).
+    // A thread Discord refused to start leaves the post in its chat.
+    // Images and videos upload with it; one too big for the server is
+    // linked instead.
+    const forDiscord = await filesForDiscord(
+      targetId,
+      attached.attachments
+    ).catch(() => ({ files: [], linked: attached.attachments }))
+    // A card Discord can't show goes there as its own text (a preview's link).
+    const said = discordContent ?? content
+    const discordError = await postAgentToDiscord({
+      channelId: targetId,
+      agentId: channel.agentId,
+      messageId: posted.messageId,
+      content: forDiscord.linked.length
+        ? `${said}\n\n${forDiscord.linked.map((file) => `[${file.filename}](${file.url})`).join("\n")}`
+        : said,
+      files: [...forDiscord.files, ...(discordFiles ?? [])],
+      threadRootId: threadNote ? null : threadRootId,
+    }).then(
+      () => undefined,
+      (err: unknown) => {
+        logger.warn({ err, channelId: channel.id }, "Discord post failed")
+        return err instanceof Error ? err.message : "unknown error"
+      }
+    )
+    const problem = threadNote
+      ? `couldn't start the thread there (${threadNote}), so it went to the chat`
+      : discordError
+    return problem ? { ...posted, discordError: problem } : posted
+  }
   return {
     conversation: { id: conversation.id, kind: conversation.kind },
     agentId: channel.agentId,
@@ -1225,11 +1535,90 @@ function agentHooks(
             askerId: turn.askerId,
             planUserId: turn.planUserId,
             requestUserId: turn.requestUserId ?? null,
+            briefFor: turnPerson,
             turn,
           }),
         }
       : {}),
+    // GitHub as the person the work is for, when they opted in (LOR-201):
+    // whoever's message woke the turn, else whoever its wake leads back to,
+    // else whoever the session was started for; otherwise as Lor's app when
+    // the workspace allows that (session-git.ts actorFor).
+    git: sessionGitExecutors(deps, {
+      workspaceId: channel.workspaceId,
+      agentName: channel.agentName,
+      agentId: channel.agentId,
+      own: false,
+      findSession: async (sessionId) =>
+        sessionId ? agentSession(channel.agentId, sessionId) : null,
+      actorId: async () =>
+        (await turnPerson()) ?? {
+          error:
+            turn.askerId === APP_USER_ID
+              ? "Whoever asked has no Lor account, so nothing can be done on GitHub as them. Someone writing from Discord links theirs with /lor connect-account, then allows it in Lor under Settings → Linked accounts, and asks again."
+              : "No person asked for this, so there is nobody to do it as. When a person asks you here, it is done as them.",
+        },
+      // Where this turn posts, and only a session of that chat: a card
+      // elsewhere would name a session its readers may not see.
+      postPreview: async ({
+        session,
+        content,
+        embed,
+        discordContent,
+        discordFiles,
+      }) =>
+        session.channelId === channel.id
+          ? send({
+              content,
+              embeds: [embed],
+              discordContent,
+              discordFiles,
+            }).then((sent) =>
+              "discordError" in sent && sent.discordError
+                ? { messageId: sent.messageId, discordFailed: true }
+                : sent
+            )
+          : {
+              error:
+                "That session belongs to another chat, so its preview is shared there. Ask in that chat.",
+            },
+      place: async () =>
+        channel.id
+          ? { channelId: channel.id, threadRootId: turn.threadRootId }
+          : null,
+      postCard: ({ content, embed, discordContent }) =>
+        send({ content, embeds: [embed], discordContent }),
+      wake: { kind: "conversation", conversationId: conversation.id },
+    }),
     completeLoop: agentCompleteLoop(deps, channel.agentId),
+    listeners: agentListenerExecutors({
+      workspaceId: channel.workspaceId,
+      agentId: channel.agentId,
+      agentName: channel.agentName,
+      channelId: channel.id,
+      personId: turn.askerId ?? turn.planUserId,
+      // The quiet line that says what the agent did to a listener.
+      postLine: async ({ channelId, payload }) => {
+        await postLorMessage(deps, {
+          channelId,
+          agentId: channel.agentId,
+          content: channelEventContent({
+            eventType: "listener_updated",
+            actorName: channel.agentName,
+            ...payload,
+          }),
+          type: "event",
+          eventType: "listener_updated",
+          eventPayload: payload,
+          silent: true,
+        }).catch((err) =>
+          logger.error(
+            { err, listenerId: payload.listenerId },
+            "Agent listener line failed"
+          )
+        )
+      },
+    }),
     loops: agentLoopExecutors(deps, {
       workspaceId: channel.workspaceId,
       agentId: channel.agentId,
@@ -1264,177 +1653,7 @@ function agentHooks(
           }),
         }
       : {}),
-    sendMessage: async ({
-      content,
-      startThread,
-      channel: named,
-      files,
-      awaitsReply,
-    }) => {
-      const attached = files?.length
-        ? await resolveAgentFiles(channel.workspaceId, files)
-        : { attachments: [] }
-      if ("error" in attached) return { error: attached.error }
-      const badLink = await checkSessionLinks(channel.workspaceId, content)
-      if (badLink) return badLink
-      // Another channel the agent is in, when it names one.
-      const wanted = named?.trim().replace(/^#/, "").toLowerCase()
-      const elsewhere =
-        wanted && wanted !== (channel.name ?? "").toLowerCase()
-          ? await db
-              .select({ id: schema.channel.id })
-              .from(schema.channelAgent)
-              .innerJoin(
-                schema.channel,
-                eq(schema.channel.id, schema.channelAgent.channelId)
-              )
-              .where(
-                and(
-                  eq(schema.channelAgent.agentId, channel.agentId),
-                  eq(schema.channel.type, "text"),
-                  sql`lower(${schema.channel.name}) = ${wanted}`
-                )
-              )
-              .then((rows) => rows[0] ?? null)
-          : undefined
-      const chats = [
-        ...(channel.name ? [channel.name] : []),
-        ...channel.otherChannels,
-      ].map((name) => `#${name}`)
-      if (elsewhere === null) {
-        return {
-          error: `You are not in a channel named #${wanted}. ${chats.length > 0 ? `You can post in ${chats.join(", ")}.` : "You are in no chat, so there is nowhere to post."}`,
-        }
-      }
-      if (elsewhere && startThread) {
-        return {
-          error:
-            "startThread answers the message that woke this turn, so it can't be used with another channel.",
-        }
-      }
-      const targetId = elsewhere?.id ?? channel.id
-      // A turn about no chat (a Loop with none) posts only where it says.
-      if (!targetId) {
-        return {
-          error:
-            chats.length > 0
-              ? `This turn is about no chat. Name the chat to post in with \`channel\`: ${chats.join(", ")}.`
-              : "You are in no chat, so there is nowhere to post. Keep what you found with remember.",
-        }
-      }
-      // The channel may be archived while the model works.
-      const [open] = await db
-        .select({ archivedAt: schema.channel.archivedAt })
-        .from(schema.channel)
-        .where(eq(schema.channel.id, targetId))
-      if (!open || open.archivedAt) {
-        return { error: "This channel is archived, so nothing more can post." }
-      }
-      let threadNote: string | undefined
-      if (startThread) {
-        if (turn.threadRootId) {
-          return {
-            error:
-              "This turn already answers in a thread. Send without startThread.",
-          }
-        }
-        const rootId = turn.triggerMessageId
-        if (!rootId) {
-          return {
-            error:
-              "No person's message woke this turn, so there is no message to start a thread on.",
-          }
-        }
-        turn.threadRootId = rootId
-        // A follow-up that continued a request roots its thread on the
-        // follow-up: linked, so the thread's next messages stay in that
-        // request instead of starting a new one.
-        if (
-          conversation.kind === "request" &&
-          rootId !== conversation.rootMessageId
-        ) {
-          await recordConversationPost(rootId, conversation.id).catch((err) =>
-            logger.warn({ err }, "Agent thread link failed")
-          )
-        }
-        // Whoever wrote the message follows the thread started on it.
-        const [root] = await db
-          .select({ authorId: schema.message.authorId })
-          .from(schema.message)
-          .where(eq(schema.message.id, rootId))
-        if (
-          root &&
-          root.authorId !== LOR_USER_ID &&
-          root.authorId !== APP_USER_ID
-        ) {
-          await subscribeToThread(rootId, [root.authorId]).catch(() => {})
-        }
-        // startThread is never with another channel, so this is the turn's.
-        threadNote = await startDiscordThread({
-          channelId: targetId,
-          threadRootId: rootId,
-          name: startThread,
-        }).then(
-          () => undefined,
-          (err: unknown) => {
-            logger.warn({ err, channelId: channel.id }, "Discord thread failed")
-            return err instanceof Error ? err.message : "unknown error"
-          }
-        )
-      }
-      // A post in another channel goes to its chat, not to this turn's
-      // thread.
-      const threadRootId = elsewhere ? null : turn.threadRootId
-      const posted = await postLorMessage(deps, {
-        channelId: targetId,
-        content,
-        type: "agent_post",
-        agentId: channel.agentId,
-        ...(threadRootId ? { threadRootId } : {}),
-        ...(attached.attachments.length
-          ? { attachments: attached.attachments }
-          : {}),
-        ...(awaitsReply ? { awaitsReply } : {}),
-      })
-      onSent()
-      // A question shows as waiting on its people now, not at the turn's end.
-      if (awaitsReply) notifyWorkspaceActivity(channel.workspaceId)
-      // A reply to, or a thread under, a request's post in the chat goes on
-      // with that request.
-      if (conversation.kind === "request" && !threadRootId) {
-        await recordConversationPost(posted.messageId, conversation.id).catch(
-          (err) => logger.warn({ err }, "Agent post link failed")
-        )
-      }
-      // A chat that lives in Discord gets the post there too (decision 22).
-      // A thread Discord refused to start leaves the post in its chat.
-      // Images and videos upload with it; one too big for the server is
-      // linked instead.
-      const forDiscord = await filesForDiscord(
-        targetId,
-        attached.attachments
-      ).catch(() => ({ files: [], linked: attached.attachments }))
-      const discordError = await postAgentToDiscord({
-        channelId: targetId,
-        agentId: channel.agentId,
-        messageId: posted.messageId,
-        content: forDiscord.linked.length
-          ? `${content}\n\n${forDiscord.linked.map((file) => `[${file.filename}](${file.url})`).join("\n")}`
-          : content,
-        files: forDiscord.files,
-        threadRootId: threadNote ? null : threadRootId,
-      }).then(
-        () => undefined,
-        (err: unknown) => {
-          logger.warn({ err, channelId: channel.id }, "Discord post failed")
-          return err instanceof Error ? err.message : "unknown error"
-        }
-      )
-      const problem = threadNote
-        ? `couldn't start the thread there (${threadNote}), so it went to the chat`
-        : discordError
-      return problem ? { ...posted, discordError: problem } : posted
-    },
+    sendMessage: send,
     recordUsage: (usage, kind) => execution.recordUsage(usage, kind),
     loadDecisions: async (pausedRunId) =>
       (await loadPausedDecisions(pausedRunId, execution.runId, null, false))
@@ -1536,6 +1755,8 @@ export async function runAgentTurnJob(
     triggerMessageId: run?.triggerMessageId ?? null,
   }
   let sent = false
+  // Ends the working signal showWorking started; `true` when the turn failed.
+  let endWorking: (failed?: boolean) => void = () => {}
   // A turn about no chat has nowhere to say it.
   const notice = async (content: string) => {
     if (!channelId) return
@@ -1631,11 +1852,9 @@ export async function runAgentTurnJob(
             id: channel.agentId,
             name: channel.agentName,
           })
-        : { pause: () => {}, stop: () => {} }
+        : { pause: () => {}, stop: () => {}, work: () => {}, step: () => {} }
     // Working shows in a chat: a turn about none shows nowhere.
-    const stopWorking = channelId
-      ? showWorking(deps, channelId, channel.agentId)
-      : () => {}
+    if (channelId) endWorking = showWorking(deps, channelId, channel.agentId)
     // The memory pass reuses this context, so its tools and prompt match
     // the turn's and it reads the turn's cache.
     const turnContext = {
@@ -1665,17 +1884,21 @@ export async function runAgentTurnJob(
     const result = await respond(
       {
         ...turnContext,
-        agent: agentHooks(
-          deps,
-          execution,
-          { ...channel, workspaceId },
-          "turn",
-          () => {
-            sent = true
-            typing.pause()
-          },
-          turnPlace
-        ),
+        agent: {
+          ...agentHooks(
+            deps,
+            execution,
+            { ...channel, workspaceId },
+            "turn",
+            () => {
+              sent = true
+              typing.pause()
+            },
+            turnPlace
+          ),
+          onWork: typing.work,
+          onStep: typing.step,
+        },
       },
       {
         onDelta: () => {},
@@ -1687,10 +1910,7 @@ export async function runAgentTurnJob(
           }),
       },
       execution.handle
-    ).finally(() => {
-      typing.stop()
-      stopWorking()
-    })
+    ).finally(() => typing.stop())
     const agent = result.agent
 
     // A turn paused on approvals: the set is filed under a message that shows
@@ -1779,6 +1999,9 @@ export async function runAgentTurnJob(
     await writer.transition(stoppedByUser ? "stopped" : "complete", {
       stopReason: result.stoppedFor ?? "completed",
     })
+    // Only once the turn is settled: a failure before here still ends it as
+    // failed (the catch below).
+    endWorking()
     execution.stop()
     // A turn parked on approvals isn't the fire's end: its continuation
     // keeps the Loop and settles it.
@@ -1880,6 +2103,7 @@ export async function runAgentTurnJob(
     }
   } catch (err) {
     if (err instanceof LeaseLostError || execution.aborted()) {
+      endWorking()
       logger.warn({ runId }, "Agent turn lost its lease")
       return
     }
@@ -1891,9 +2115,11 @@ export async function runAgentTurnJob(
       err instanceof InferenceConfigError
     // A retry continues from the saved steps; only the last attempt says so.
     if (!lasting && job.attemptsMade + 1 < (job.opts.attempts ?? 1)) {
+      endWorking()
       execution.stop()
       throw err
     }
+    endWorking(true)
     // Said only to a person who asked: a Loop's or an event's turn fails
     // quietly, and its run history shows it (decision 30). So does one the
     // classifier woke for a message that named nobody.

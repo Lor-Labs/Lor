@@ -19,6 +19,7 @@ import { AgentCreature } from "@/components/agent-creature"
 import { MessageApprovalCard } from "@/components/approval-card"
 import { ConnectorIcon, connectorForName } from "@/components/connector-icon"
 import { ForwardedMessageCard } from "@/components/forwarded-message-card"
+import { GithubAccessCard } from "@/components/github-access-card"
 import { HarnessLogo } from "@/components/harness-logo"
 import { LoopCard } from "@/components/loop-card"
 import { LorFailureNotice } from "@/components/lor-failure-notice"
@@ -346,6 +347,12 @@ function MessageRowBody({
             key={embed.meeting?.recordingId ?? `${embed.url}-${index}`}
             message={message}
             onAskLor={onAskLor}
+          />
+        ) : embed.githubAccess ? (
+          <GithubAccessCard
+            card={embed.githubAccess}
+            key={`github-access-${embed.githubAccess.userId}`}
+            messageId={message.id}
           />
         ) : (
           <MessageEmbed embed={embed} key={`${embed.url}-${index}`} />

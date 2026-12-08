@@ -1,0 +1,98 @@
+import { and, db, eq, gt, isNull, lt, or, schema, sql } from "@repo/db"
+import type { Computer } from "@repo/db/schema"
+import type { SandboxUsageBucket } from "../sandbox/blaxel-usage"
+import { orgoHourlyUsd } from "./orgo"
+
+// What an agent's computer costs a team (reference/agent-computer.md): its
+// running time, counted by Lor in `computer_usage` and charged by the same
+// hourly job as sandbox time, under the name `cmp-<computer id>`.
+
+export const COMPUTER_USAGE_PREFIX = "cmp-"
+
+export const computerOfUsageName = (name: string) =>
+  name.startsWith(COMPUTER_USAGE_PREFIX)
+    ? name.slice(COMPUTER_USAGE_PREFIX.length)
+    : null
+
+// The computer is usable from now on. A no-op when a stretch is already
+// open, so every slow start may call it.
+export async function openComputerUsage(
+  computer: Pick<Computer, "id" | "memoryGb">,
+  workspaceId: string,
+  // The transaction that marks the computer running.
+  executor: Pick<typeof db, "insert"> = db
+): Promise<void> {
+  await executor
+    .insert(schema.computerUsage)
+    .values({
+      computerId: computer.id,
+      workspaceId,
+      memoryGb: computer.memoryGb,
+    })
+    .onConflictDoNothing()
+}
+
+// The computer stopped at `at`. A no-op when no stretch is open.
+export async function closeComputerUsage(
+  computerId: string,
+  at: Date,
+  executor: Pick<typeof db, "update"> = db
+): Promise<void> {
+  await executor
+    .update(schema.computerUsage)
+    .set({
+      stoppedAt: sql`greatest(${schema.computerUsage.startedAt}, ${at.toISOString()}::timestamp)`,
+    })
+    .where(
+      and(
+        eq(schema.computerUsage.computerId, computerId),
+        isNull(schema.computerUsage.stoppedAt)
+      )
+    )
+}
+
+const HOUR_MS = 3_600_000
+
+// Running time per computer and hour between `start` and `end` (both on the
+// hour), in the shape of Blaxel's billing buckets (GB-seconds), so
+// chargeSandboxUsage prices all three alike. One bucket per computer-hour:
+// the charge's key names both.
+export async function computerUsage(
+  start: Date,
+  end: Date
+): Promise<SandboxUsageBucket[]> {
+  const stretches = await db
+    .select()
+    .from(schema.computerUsage)
+    .where(
+      and(
+        lt(schema.computerUsage.startedAt, end),
+        or(
+          isNull(schema.computerUsage.stoppedAt),
+          gt(schema.computerUsage.stoppedAt, start)
+        )
+      )
+    )
+  const now = Date.now()
+  const buckets = new Map<string, SandboxUsageBucket>()
+  for (const stretch of stretches) {
+    const from = stretch.startedAt.getTime()
+    const to = stretch.stoppedAt?.getTime() ?? now
+    for (let hour = start.getTime(); hour < end.getTime(); hour += HOUR_MS) {
+      const seconds =
+        (Math.min(to, hour + HOUR_MS) - Math.max(from, hour)) / 1000
+      if (seconds <= 0) continue
+      const key = `${stretch.computerId}:${hour}`
+      const bucket = buckets.get(key) ?? {
+        sandboxName: `${COMPUTER_USAGE_PREFIX}${stretch.computerId}`,
+        hourStart: new Date(hour),
+        usageGbs: 0,
+        costUsd: 0,
+      }
+      bucket.usageGbs += seconds * stretch.memoryGb
+      bucket.costUsd += (seconds / 3600) * orgoHourlyUsd(stretch.memoryGb)
+      buckets.set(key, bucket)
+    }
+  }
+  return [...buckets.values()]
+}

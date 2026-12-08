@@ -3,7 +3,12 @@ import { formatDateDivider } from "@repo/utils/date"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Pressable, View } from "react-native"
 import Animated, { FadeInUp, FadeOutUp } from "react-native-reanimated"
-import { AgentAskMarker, useDismissQuestion } from "@/components/agent-ask"
+import {
+  AgentAskMarker,
+  openAskedComputer,
+  useComputerAskDone,
+  useDismissQuestion,
+} from "@/components/agent-ask"
 import {
   ChannelEventRow,
   isCollapsibleChannelEvent,
@@ -22,6 +27,7 @@ import {
 import { MobileMessageScroller } from "@/components/mobile-message-scroller"
 import { Skeleton } from "@/components/ui/skeleton"
 import { StatePanel } from "@/components/ui/state-panel"
+import { useChannelAgentNeeds } from "@/hooks/use-channel-agent"
 import { useMessageActionPress } from "@/hooks/use-message-action-press"
 import type { Message } from "@/lib/api-types"
 import { isOptimisticMessage, messageKey } from "@/lib/messages"
@@ -103,6 +109,10 @@ export function MessageList({
   const { handleLongPress, highlightedMessageId } =
     useMessageActionPress(setSelectedMessage)
   const dismissQuestion = useDismissQuestion()
+  // An ask answered on the agent's computer: its two buttons sit inside the
+  // row, out of VoiceOver's reach, so the row offers them as actions.
+  const agentNeeds = useChannelAgentNeeds()
+  const { done: computerAskDone } = useComputerAskDone()
 
   const viewableIdsRef = useRef<ReadonlySet<string>>(new Set())
   const watchRef = useRef({ watchMessageId, onWatchVisibleChange })
@@ -335,7 +345,24 @@ export function MessageList({
             }
             // The marker's X sits inside this row, out of VoiceOver's reach.
             const asked = Boolean(onReply && askedMessageIds?.has(item.id))
+            const need = asked
+              ? agentNeeds.find((entry) => entry.messageId === item.id)
+              : undefined
+            const computerAsk = need?.computerAgentId
+              ? {
+                  messageId: item.id,
+                  channelId: item.channelId,
+                  agentId: need.computerAgentId,
+                  threadRootId: need.threadRootId,
+                }
+              : null
             if (asked) {
+              if (computerAsk) {
+                accessibilityActions.push(
+                  { label: "Open computer", name: "open-computer" },
+                  { label: "I'm done", name: "computer-done" }
+                )
+              }
               accessibilityActions.push({
                 label: "Dismiss question",
                 name: "dismiss-question",
@@ -369,6 +396,20 @@ export function MessageList({
                     }
                     if (event.nativeEvent.actionName === "open-thread") {
                       onOpenThread?.(item)
+                      return
+                    }
+                    if (
+                      event.nativeEvent.actionName === "open-computer" &&
+                      computerAsk
+                    ) {
+                      openAskedComputer(computerAsk)
+                      return
+                    }
+                    if (
+                      event.nativeEvent.actionName === "computer-done" &&
+                      computerAsk
+                    ) {
+                      void computerAskDone(computerAsk)
                       return
                     }
                     if (event.nativeEvent.actionName === "dismiss-question") {
@@ -407,6 +448,7 @@ export function MessageList({
                     footer={
                       onReply && asked ? (
                         <AgentAskMarker
+                          channelId={item.channelId}
                           messageId={item.id}
                           onReply={() => onReply(item)}
                         />

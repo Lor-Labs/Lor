@@ -64,6 +64,7 @@ import {
   DiscordConnectorRow,
   useDiscordConnected,
 } from "@/components/workspace/discord-connector"
+import { GithubAgentAccess } from "@/components/workspace/github-agent-access"
 import { RailwayWebhookSetup } from "@/components/workspace/railway-webhook-setup"
 import {
   IconTile,
@@ -267,6 +268,12 @@ export function ConnectorsSection({
           onReconnect={() => {
             if (startsOnClick(selected)) {
               void openPosthogConnect(workspaceSlug)
+              return
+            }
+            // A new token replaces the connection in place and registers
+            // Lor's incident webhook; disconnecting would drop its listeners.
+            if (selected.id === "betterstack") {
+              setKeyConnect("betterstack")
               return
             }
             if (!selected.connectUrl) return
@@ -649,7 +656,7 @@ function ConnectorDetail({
   const manageActions = p.canManage ? (
     <>
       {(((p.id === "notion" || p.id === "railway") && p.connectUrl) ||
-        (startsOnClick(p) && p.available)) && (
+        ((startsOnClick(p) || p.id === "betterstack") && p.available)) && (
         <Button
           variant="secondary"
           className={PILL_BUTTON}
@@ -705,6 +712,14 @@ function ConnectorDetail({
         </div>
         <p className="text-sm text-muted-foreground">{p.description}</p>
       </div>
+
+      {p.id === "github" && p.connected && p.connectionId && (
+        <GithubAgentAccess
+          workspaceSlug={workspaceSlug}
+          provider={p}
+          connectionId={p.connectionId}
+        />
+      )}
 
       {p.connected && p.tools.length > 0 && (
         <ConnectorToolSettings
@@ -1386,13 +1401,16 @@ function BetterstackConnectDialog({
         } | null
         throw new Error(body?.message ?? "Couldn't connect Better Stack")
       }
+      return res.json()
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setApiToken("")
       await queryClient.invalidateQueries({
         queryKey: ["integrations", workspaceSlug],
       })
-      toast.success("Better Stack connected")
+      // Connected without Lor's incident webhook: the warning says why.
+      if (result.warning) toast.warning(result.warning)
+      else toast.success("Better Stack connected")
       onOpenChange(false)
       onConnected()
     },
@@ -1411,9 +1429,10 @@ function BetterstackConnectDialog({
         <DialogHeader>
           <DialogTitle>Connect Better Stack</DialogTitle>
           <DialogDescription>
-            Investigate errors, logs, and incidents from Lor. Investigation
-            tools are enabled by default; state changes can be enabled in tool
-            settings.
+            Investigate errors, logs, and incidents from Lor, and let agents
+            hear when an incident starts, is acknowledged or is resolved.
+            Investigation tools are enabled by default; state changes can be
+            enabled in tool settings.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-4">
@@ -1430,6 +1449,10 @@ function BetterstackConnectDialog({
             with access to the products you want to investigate. Use a dedicated
             account for your workspace. This is separate from your
             error-reporting DSN and source ingestion tokens.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            For incident events, Lor adds an outgoing webhook named Lor to your
+            Better Stack team, which a read-only token can't do.
           </p>
           <div className="space-y-1.5">
             <Label htmlFor="betterstack-api-token">API token</Label>

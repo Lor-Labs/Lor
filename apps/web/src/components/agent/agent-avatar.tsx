@@ -1,3 +1,4 @@
+import type { AgentWork } from "@repo/realtime-types"
 import { cn } from "@repo/ui/lib/utils"
 import type { CreatureState } from "@repo/utils/bestiary"
 import type { FaceRef } from "@repo/utils/faces"
@@ -12,6 +13,10 @@ export function AgentAvatar({
   size,
   state,
   still = true,
+  perform,
+  work,
+  steps,
+  failed,
   label,
   title,
   className,
@@ -21,6 +26,13 @@ export function AgentAvatar({
   size: number
   state?: CreatureState
   still?: boolean
+  // The one place that performs what the agent is doing (AgentFace).
+  perform?: boolean
+  // What its turn is doing, tool calls landed, and whether it failed
+  // (AgentFace).
+  work?: AgentWork | null
+  steps?: number
+  failed?: boolean
   label?: string
   title?: string
   className?: string
@@ -36,6 +48,10 @@ export function AgentAvatar({
         size={Math.round(size * 1.2)}
         state={state}
         still={still}
+        perform={perform}
+        work={work}
+        steps={steps}
+        failed={failed}
         label={label}
       />
     </span>

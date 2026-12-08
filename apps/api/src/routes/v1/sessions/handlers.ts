@@ -20,7 +20,7 @@ import {
   listAccessibleChannelIds,
   resolveChannelAccess,
 } from "@repo/db/queries/channel-access"
-import type { AgentSession } from "@repo/db/schema"
+import type { AgentSession, SessionPullRequestPayload } from "@repo/db/schema"
 import {
   countActWaiting,
   dropActWaiting as dropWaiting,
@@ -77,6 +77,8 @@ import {
   openTerminal,
 } from "@repo/lor/dev-env/terminal"
 import { updateSessionCard } from "@repo/lor/discord-sessions"
+import { commitIdentity, linkedGithubAccount } from "@repo/lor/github-account"
+import { pullRequestLink, pushCommits } from "@repo/lor/github-push"
 import {
   githubErrorDetails,
   sessionPullRequestReview,
@@ -86,6 +88,7 @@ import {
   forkSession,
   rewindSession,
 } from "@repo/lor/session-branches"
+import { recordSessionCommit } from "@repo/lor/session-git"
 import {
   recordUncommittedLines,
   recordUncommittedPaths,
@@ -95,18 +98,19 @@ import { channelRoom, threadRoom } from "@repo/realtime-types/rooms"
 import { isHarnessEnabled } from "@repo/utils/features"
 import { getEmitter } from "@/lib/bot-messages"
 import { githubAccountToken } from "@/lib/github-account"
-import { pullRequestLink, pushCommits } from "@/lib/github-push"
 import * as HttpStatusCodes from "@/lib/helpers/http/status-codes"
 import { logger } from "@/lib/logger"
 import { fetchSessionContext } from "@/lib/queries/session-context"
 import { fetchSessionTouches } from "@/lib/queries/session-touches"
 import { eventAuthor, postSessionEvent } from "@/lib/session-events"
 import {
+  browserSeenRecently,
   confirmBrowserViewer,
   endPreviewViewsSoon,
   markBrowserSeen,
   newPreviewToken,
   previewExpiry,
+  refreshPreviewPictureSoon,
   storeAnnotations,
   storedAnnotations,
 } from "@/lib/session-previews"
@@ -139,6 +143,7 @@ import type {
   GetSessionChangeDiffRoute,
   GetSessionChangesRoute,
   GetSessionContextRoute,
+  GetSessionPreviewRoute,
   GetSessionReviewRoute,
   GetSessionSetupRoute,
   ListChannelSessionsRoute,
@@ -1183,29 +1188,6 @@ function checkpointAfter(session: CodeSession) {
     )
 }
 
-// "Which session made this commit": GitHub's blame gives the SHA (Push keeps
-// it), this row the session, person and the Lor turn before it.
-async function recordSessionCommit(
-  session: CodeSession,
-  userId: string,
-  commit: { sha: string; branch: string | null }
-) {
-  const [run] = await db
-    .select({ id: schema.agentRun.id })
-    .from(schema.agentRun)
-    .where(eq(schema.agentRun.threadRootId, session.threadRootId))
-    .orderBy(desc(schema.agentRun.createdAt))
-    .limit(1)
-  await db.insert(schema.sessionCommit).values({
-    sha: commit.sha,
-    sessionId: session.id,
-    userId,
-    repoFullName: session.repoFullName,
-    branch: commit.branch,
-    runId: run?.id ?? null,
-  })
-}
-
 // Everyone else with the session open refetches its changes.
 function broadcastChangesUpdated(
   session: CodeSession,
@@ -1224,41 +1206,6 @@ function broadcastChangesUpdated(
     .catch((err) =>
       logger.warn({ err, sessionId: session.id }, "Changes broadcast failed")
     )
-}
-
-function linkedGithubAccount(userId: string) {
-  return db
-    .select({
-      externalId: schema.personalAccount.externalId,
-      login: schema.personalAccount.login,
-      name: schema.personalAccount.name,
-      email: schema.personalAccount.email,
-    })
-    .from(schema.personalAccount)
-    .where(
-      and(
-        eq(schema.personalAccount.userId, userId),
-        eq(schema.personalAccount.provider, "github")
-      )
-    )
-    .limit(1)
-    .then((rows) => rows[0] ?? null)
-}
-
-// Commits show as the person on GitHub through their email; the noreply
-// address when GitHub didn't share one.
-function commitIdentity(account: {
-  externalId: string
-  login: string
-  name: string | null
-  email: string | null
-}) {
-  return {
-    name: account.name || account.login,
-    email:
-      account.email ??
-      `${account.externalId}+${account.login}@users.noreply.github.com`,
-  }
 }
 
 export const commitSessionChanges: AppRouteHandler<
@@ -1995,6 +1942,7 @@ export const openSessionBrowser: AppRouteHandler<
   OpenSessionBrowserRoute
 > = async (c) => {
   const { sessionId } = c.req.valid("param")
+  const { watch } = c.req.valid("query")
   const access = await browserSession(sessionId, c.var.user.id)
   if (!access.ok) {
     return c.json(
@@ -2011,7 +1959,10 @@ export const openSessionBrowser: AppRouteHandler<
       annotate: true,
       send: true,
     },
-    { stored: () => storedAnnotations(sessionId) }
+    {
+      stored: () => storedAnnotations(sessionId),
+      ...(watch ? { watchOnly: true } : {}),
+    }
   )
   switch (result.status) {
     case "ready": {
@@ -2051,6 +2002,55 @@ export const openSessionBrowser: AppRouteHandler<
         HttpStatusCodes.BAD_REQUEST
       )
   }
+}
+
+export const getSessionPreview: AppRouteHandler<
+  GetSessionPreviewRoute
+> = async (c) => {
+  const { sessionId } = c.req.valid("param")
+  const row = await findAccessibleSession(sessionId, c.var.user.id)
+  if (!row || row.session.mode !== "code") {
+    return c.json(
+      { success: false as const, message: "Session not found" },
+      HttpStatusCodes.NOT_FOUND
+    )
+  }
+  const { session } = row
+  const ended = Boolean(session.archivedAt)
+  const [merged] = ended
+    ? await db
+        .select({
+          payload: schema.message.eventPayload,
+          createdAt: schema.message.createdAt,
+        })
+        .from(schema.message)
+        .where(
+          and(
+            eq(schema.message.threadRootId, session.threadRootId),
+            eq(schema.message.eventType, "session_pr_merged")
+          )
+        )
+        .orderBy(desc(schema.message.createdAt))
+        .limit(1)
+    : []
+  const pull = merged?.payload as SessionPullRequestPayload | undefined
+  return c.json(
+    {
+      picture: session.previewPicture ?? null,
+      watched: ended ? false : await browserSeenRecently(sessionId),
+      canView: row.canWrite && !ended,
+      merged:
+        pull && merged
+          ? {
+              number: pull.pullRequestNumber,
+              baseBranch: pull.baseBranch,
+              url: pull.pullRequestUrl,
+              at: merged.createdAt.toISOString(),
+            }
+          : null,
+    },
+    HttpStatusCodes.OK
+  )
 }
 
 // Preview links (reference/planned/sandbox-browser-runbook.md §8).
@@ -2178,6 +2178,9 @@ export const markSessionBrowserSeen: AppRouteHandler<
     )
   }
   await markBrowserSeen(sessionId)
+  // Someone is watching, so the sandbox is awake: the chat's preview card
+  // gets a fresh picture for when it sleeps.
+  refreshPreviewPictureSoon(access.session)
   // Awaited, so a failed copy fails the request and the page asks again.
   if (body.annotations) {
     try {

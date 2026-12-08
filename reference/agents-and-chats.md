@@ -120,6 +120,9 @@ objected to and should confirm.
 | 55 | An agent's face is one of four, in a colour picked apart from it (LOR-179): Lor's little guy from the logo (the default for a new agent), the ghost, the Clanker and the kraken, each in any of ten colours (`agent.color`, null = the creature's own; `creaturesOffered`, `FACE_COLORS`). A new agent takes the colour the workspace's other agents wear least. The other creatures are off the picker and the API, and an agent that wore one becomes the little guy in its old creature's colour (`agent-faces.ts`, run after `db:push`). Their drawing code stays until every environment has pushed | Jacob, 11-29 |
 | 56 | A session is bare and belongs to no chat. New session asks for no chat: the session is kept in the workspace's hidden sessions home (`channel.kind = "sessions"`), anyone in the workspace opens it by its link, and it is listed only for the people following it. Its coding agent works with a tool profile picked at the start (`agent_session.agent_profile_id`, null = the workspace default) and borrows no agent's memory: no facts, no journal, no `remember` or `recall`, and no line in an agent's journal. It still reads the workspace's memory and searches chats and threads with its tools. This changes decision 25 for sessions | Jacob, 11-29 |
 | 57 | An agent joins a session as a person does: mention it there, or tick it in the session's subscribers, and it follows the session and answers there as itself, with its own memory, tools and model. Only a mention or a reply wakes it. A message that names nobody goes to the coding agent; one that names an agent goes only to that agent. The agent writes to the coding agent with `message_session`, and hears back when that turn ends; the coding agent brings an agent in by writing its mention. Nothing caps agents and the coding agent waking each other beyond spend and Stop, and a coding turn an agent starts runs on the asking person's plan, as a person's message there does | Jacob, 11-29 |
+| 58 | Agents push and open pull requests as a person who opted in, and share a session's preview (LOR-201). The opt-in is each person's own switch on their linked GitHub account ("Agents can work on GitHub as you", `personal_account.agent_access`, off by default). With it on, when that person asks, a coding agent in its own session or the chat's agent for a session it runs commits and pushes the session's own branch (`push_changes`), opens its pull request (`open_pull_request`) and comments on a pull request or issue (`comment_github`), all on the server with the person's GitHub token. Without it the agent asks them with an Allow card in the chat, and goes on once they allow it, instead of "I can't". `share_preview` posts a session's live preview in the chat as a card showing the app running (its latest picture while the sandbox sleeps); a chat that lives in Discord gets the picture and the link to Lor instead. The word is "preview", not "browser". This changes "Lor never commits or opens pull requests" (`always-on-agents.md` §6, `github-connector.md`). Amended 12-05: when no person's own account is used (they haven't allowed it, or it isn't clear which one person asked), it goes out as Lor's GitHub app, if the workspace switched that on ("Agents can work on GitHub as Lor" on the GitHub connector, `integration_connection.agent_access`, off by default); a person's name is used only when exactly one person is behind the turn. Simplified 12-07: it goes out as the person the work is for (whoever asked in the turn, else whoever the turn's wake leads back to, else whoever the session was started for) when they allowed it, otherwise as Lor's app; the "more than one person" and "an event woke it" refusals are gone, and event text is marked as information in what the agent reads | Jacob, 12-03 (the issue); built 12-04; Allow card, live card and Linked accounts redesign from the approved Paper designs, 12-05; as Lor's app, 12-05 (Jacob: autonomy over a per-push button, after Ruby's ask in Discord); simplified 12-07 (Jacob: strict rules make edge cases; guide the agent instead) |
+| 59 | An agent is a subscriber of the sessions it starts or joins, and reads them like a person does. Starting a session subscribes the agent to it (`thread_subscription`, shown with its people, removable). What happens there and does not name it waits unread for it: a person's message to the coding agent, the coding agent's reply, a commit, review, checks or merge line (`addSessionInboxMessage`). Jev judges the coding agent's replies and the event lines at once and wakes an agent that should step in (failed checks or a review on its pull request, work it is waiting on); the agent then decides whether to say anything, where, and whether to brief the coding agent or bring another agent in. A session the agent started is read in the request it started it from (`conversationForMessage`), so it knows what it was asked. Only a turn the starting agent itself sent still reports to that request and wakes it (`reportHelperTurn`, `turnBrief`): a turn a person sent is no longer repeated in the chat. This is also how an agent follows the pull request of a session: no listener is needed. What the agent does with it is guided by its prompt, not rules. Needs no `db:push`. Sessions open before the deploy have no subscribed agent: their agents hear only their own turns | Jacob, 12-07 (agents repeated the coding agent's replies in the chat when a person spoke to the session directly: 107 such turns in 14 days; "make the agent a subscriber, like a person"; Jev wakes it, as in chats; guidance over strict rules); built 12-07, not run live |
+| 60 | Agents make their own listeners: an agent chooses which connector events wake it, the way it sets up its own Loops. `list_listeners` shows the connected services' events and what it hears, `create_listener` starts one (`connector_trigger` naming the agent, heard quietly: `post` off) with `about`, a plain-language condition Jev checks before it is woken (the listener's `filter`), and a note to itself (stored as the instructions, marked "<agent>'s own note"), `update_listener` changes or pauses one and `remove_listener` ends it (`packages/lor/src/agent-listeners.ts`). No approval unless the workspace gates the tools (`AGENT_LISTENER_GATE_TOOLS`, off by default). What it did is visible: a `listener_updated` line in the listener's chat ("Quill now listens to GitHub: Pull request merged"), the agent's Events tab, where people change or remove it, and "Open right now" at the top of its turns. There is no separate "follow" tool: following one thing is a listener whose `about` names it and that the agent removes when it is over, and a session's pull request already reaches its subscribed agent (decision 59). Guidance, not rules: when to listen, what about and when to stop are the agent's call, from its prompt. Limits kept in code: only events of services the workspace connected; one listener per event per agent (the table's unique index: widen `about` instead); a custom webhook is made and removed by people (its address holds a secret), though an agent can pause one it hears or change what it is about. GitHub offers three more events to everyone's listeners: a review (`pr_reviewed`), failed checks on a pull request's current commit (`pr_checks_failed`) and a person's comment (`comment_added`). Better Stack offers incidents (`incident_started`, `incident_acknowledged`, `incident_resolved`) through a webhook Lor registers at connect time (`connector-tools.md`, "Incident events"). Needs `db:push` for the `listener_updated` event type | Jacob, 12-07 (follow and listener are one thing; free to create but visible; broad tools and guidance over strict rules; "just need a lot of" events); built 12-07, not run live |
 
 Considered and dropped:
 
@@ -381,16 +384,24 @@ whose provider or model can't be used tells the person why
 1. **Slack as places**, in Discord's shape (decision 51). Talk through its
    priority and design with Jacob first. What Slack allows, and the ways to
    address one agent, are under "Step 5: Slack" in §9.
-2. **Agents proposing their own listeners** (an agent sets up the connector
-   events it should hear, like it sets up its own Loops).
+2. ~~**Agents proposing their own listeners** (an agent sets up the connector
+   events it should hear, like it sets up its own Loops).~~ Built 2026-12-07,
+   not run live: decision 60. Better Stack incidents (started,
+   acknowledged, resolved) are built-in events since 2026-12-07, so agents
+   stop rechecking incidents on a timer: `reference/connector-tools.md`,
+   "Incident events". Not run against a live Better Stack account, and a
+   workspace connected before it reconnects once to get the webhook.
 3. **Session screenshots to Discord**: check whether Claude Code and Codex
    sessions share browser screenshots in a way the agent can forward with
    send_message's `files`.
 4. **Coding agents and computer in the tool profile** (decision 53), once
    agents get their own computer: whether it may drive Claude Code, Codex,
    its machine. Maybe rename "tool profile" to Access.
-5. **The agents' room**: a link to a post older than the newest 200 can't
-   open it; the agent-messages route needs an `around` anchor.
+5. ~~**The agents' room**: a link to a post older than the newest 200 can't
+   open it.~~ Built 2026-12-05, not run live: `GET …/agent-messages?around=`
+   sends the 200 posts around an older one with `newer: true`, and the room
+   opens there with "Show the latest" (`agents-chat-view.tsx`). Live posts
+   wait until the latest is shown.
 6. **Discord leftovers**: files changed by an edit are saved but don't show
    live (`message:updated` carries no attachments); a change to the server's
    @everyone role doesn't re-check places' privacy until a channel changes;
@@ -402,13 +413,12 @@ whose provider or model can't be used tells the person why
    `agent-model-select.tsx` and the mobile agent screen, not applied:
    https://cdn.lor.chat/artifacts/aa5b7d27-2b2f-4f9d-a0de-ba847a06b546/926da81d-a381-455e-9225-25faa84fae5b/1eb898b5-6091-427b-b7b1-6bbe643d68fb/lor-screenshots_ironwood-provider-models.patch
 9. **No private chat from the web app** (Jacob, 11-26: no switch for now).
-10. **Rollout**: rehearse `pnpm db:push` on a copy of production (it runs
-    every data move above in order, and asks about the dropped columns);
-    then stop the workers, push, deploy API, realtime, worker and web
-    together, start the workers, and reset the one workspace using tool
-    profiles. Set `DISCORD_BOT_TOKEN` and `DISCORD_APPLICATION_ID` on the API
-    and turn on the Message Content intent. Not yet run live: Discord on a
-    real server, the mobile app on a phone, the plan-limit refusal.
+10. **Rollout**: done 2026-11-28 (Jacob ran `pnpm db:push` and deployed).
+    Confirmed in the database on 2026-12-05: the one workspace that used
+    tool profiles has a profile on each of its agents, and the two
+    workspaces whose agents ran in the last week both have provider keys
+    (credit balances live in Autumn and were not checked). Not yet run
+    live: the plan-limit refusal.
 
 11. **Remove Act sessions** (Jacob, 11-27): since 11-19 a listener on a chat
     wakes its agent, which starts code sessions itself; an event still opens
@@ -421,6 +431,9 @@ whose provider or model can't be used tells the person why
     (`apps/api/src/lib/act-runs.ts`, `act-target.ts`,
     `apps/worker/src/lib/trigger-session.ts`) and the listener UI for them;
     `reference/act-sessions-runbook.md` then goes to the archive.
+    Checked 2026-12-05: all 13 listeners in production are on text chats
+    (12 chats, one Discord place), so no listener opens an Act session
+    today.
 
 Accepted as they are (Jacob, 11-27): a turn about no chat shows nowhere
 while it runs and can't be stopped from the app; the API's errors and what
@@ -1542,6 +1555,155 @@ chips. `mention_type` keeps its `everyone` value for rows from before.
 Checked live: `@chat` in a chat of three reached the two others as
 `channel` mentions, and a message with `@everyone` and `@channel` made no
 mention rows.
+
+### Agents on GitHub for a person, and shared previews (LOR-201, built 2026-12-04)
+
+Decision 58. Needs `db:push`: three additive columns
+(`personal_account.agent_access`, `integration_connection.agent_access`,
+`agent_session.preview_picture`) and two `channel_event_type` values
+(`github_access_allowed`, `github_commented`).
+Not run against a live sandbox or GitHub: type-checked, linted and the web
+pieces looked at in the app with stubbed responses. The second pass
+(2026-12-05, from the Paper designs Jacob approved) added the in-chat
+Allow card, the live preview card and the Linked accounts redesign.
+
+- **The opt-in** is the person's, not the workspace's: Settings → Linked
+  accounts → "Agents can work on GitHub as you" under GitHub
+  (`PATCH /personal-accounts/github`, `linked-accounts-settings.tsx`). The
+  label is one constant (`AGENT_GITHUB_ACCESS_LABEL` in
+  `packages/utils/src/github.ts`), so what agents tell people to switch on
+  is what the switch says. Disconnecting GitHub deletes the row and the
+  opt-in with it, and linking a different GitHub account switches it off.
+  With it on, the row lists the last few things agents did as the person
+  (`GET /personal-accounts/github/agent-activity`: the person's
+  `session_pushed`, `session_pr_opened` and `github_commented` lines that
+  name an agent; `agentId` on the payloads gives a chat agent's face).
+- **Asked in the chat:** when the person hasn't allowed it (or hasn't
+  linked GitHub), the refusal carries who to ask (`GitConsent`) and the
+  worker posts a card where the turn speaks (`Embed.githubAccess`,
+  `github-access-card.tsx`): the chat for the chat's agent, the session
+  for a coding agent. One asking card per person and place at a time
+  (`askingCard`, 12 hours). Only that person gets Allow and Not now
+  (`POST /personal-accounts/github/agent-access/answer`,
+  `apps/api/src/lib/github-access-card.ts`); everyone else reads "Waiting
+  for Jacob to allow GitHub". Not linked: "Connect and allow" links GitHub
+  and allows it on return (`GITHUB_ALLOW_CARD_KEY` on the callback page).
+  Allow switches the opt-in on, folds the card away and posts the
+  person's `github_access_allowed` line in its place, which is also the
+  go-ahead: it wakes the conversation that asked as a message from the
+  person (`card.wake.conversationId`), or starts the session's next turn
+  with it as the trigger (`startScopeContinuationRun`), so the agent acts
+  as them. Not now leaves a "said not now" line and wakes nobody.
+- **Who it is done as** (`resolveGitActor` in
+  `packages/lor/src/session-git.ts`): a real person with a Lor account, in
+  the workspace, who linked GitHub, switched it on and can write in the
+  session's chat. In a code session that is whoever's message started the
+  turn (`sessionTurnActor`; a run that goes on after an approval keeps the
+  paused turn's person, `gitUserId` in the run's context). For the chat's
+  agent it is whoever's message woke the turn. On a turn no message woke,
+  it is the person its wake leads back to (`wakeNotePeople` in
+  `apps/worker/src/lib/agent-inbox.ts`): a session report leads to whoever
+  the agent wrote that turn's brief for (`askedById` on the `agent_task`
+  line), a wake-up to whoever asked when it was set. So "when it's done,
+  open the PR" works: the person is carried from their message to the
+  brief, to the report, to the turn that pushes. When none of that names a
+  person (a Loop, an event, checks or a review on its pull request, a
+  report after an approval pause), the work is for whoever the session was
+  started for (`agent_session.creator_id`, `actorFor` in
+  `apps/worker/src/lib/session-git.ts`). A helper session (one the agent
+  started) gets none of these tools; the agent pushes for it ("one voice",
+  `always-on-agents.md` §6). Simplified 2026-12-07: the earlier rules that
+  refused when more than one person was behind a turn (`wokenByAnother`,
+  steered messages) or when an event woke it (`GitTurn.outside`) are
+  removed; the first person found is used. Known limit: asking is enforced
+  by the agent's instructions, not by code,
+  so a workspace that wants a person's yes each time adds the approval
+  gates below.
+- **As Lor's GitHub app** (2026-12-05, `resolveLorActor`): a workspace
+  admin switches on "Agents can work on GitHub as Lor" on the GitHub
+  connector's page (`PATCH …/integrations/{connectionId}/agent-access`,
+  `github-agent-access.tsx`; the label is `LOR_GITHUB_ACCESS_LABEL`). Then
+  whatever isn't done under one person's own account goes out as the
+  App's bot instead of asking or refusing: the person hasn't linked
+  GitHub or allowed it, it isn't clear which one person asked, they wrote
+  from Discord with no Lor account, or a Loop runs the turn. The commit's
+  author is the bot (`githubAppBot`, its numbered noreply address), the
+  push and pull request use an installation token for that one
+  repository, minted on the server, and the pull request names no person
+  (only the agent and the Lor session). The lines in Lor are the agent's own and read "Quill pushed
+  3 commits … as Lor" (`asLor` on the payloads). The tool result tells
+  the agent when a person's own account wasn't used, so it says once how
+  to have it under their name. One refusal stays whatever the switch
+  says: a person who asks and can't write in the session's chat or left
+  the workspace (`denied`). A turn an event woke is no longer refused
+  (2026-12-07): the event's text reaches the agent marked as information
+  from outside the team (`triggerInboxNote`), and the tools reach only the
+  session's own branch and pull request and comments in connected repos.
+  With the switch off nothing changes: the Allow card asks the person.
+- **What runs** is the Changes panel's own code, now shared by API and
+  worker (`packages/lor/src/github-push.ts`, moved from the API, and
+  `github-account.ts`): the commit is made in the sandbox as the person,
+  the server replays it through GitHub's Git Data API with their token, and
+  no credential enters the sandbox. Only the session's own new branch
+  (checked again after the commit, since the repository's hooks run in
+  between), never its base branch, never a force push; a branch GitHub
+  moved on is refused and a person pulls. `start_session` refuses a
+  `newBranch` the repository already has. With no commit message it pushes
+  only what is committed already. The chat's agent pushes only while the
+  session's turn is not running.
+- **What people see:** the same `session_committed`, `session_pushed` and
+  `session_pr_opened` lines, authored by the person and naming who did it
+  ("Claude Code pushed 2 commits to lor/x as Jacob", `agentName` on the
+  payloads), and a `github_commented` line where the turn speaks for a
+  comment. A pull request's body ends with who opened it and a link to
+  the session. GitHub's `pull_request.opened` webhook finds the line
+  already posted and adds none.
+- **Approval gates:** `push_changes`, `open_pull_request` and
+  `comment_github` are gate targets under "GitHub, as a person"
+  (`AGENT_GITHUB_GATE_TOOLS`), off by default, for a workspace that wants an
+  approval each time on top of the person's switch.
+- **Previews:** `share_preview` reads the page the session's preview has
+  open (`readBrowserPage`; it refuses when nothing is open, so a card never
+  opens on nothing), takes a picture of it (`takePreviewPicture` in
+  `packages/lor/src/preview-picture.ts`: a CDP screenshot, stored like
+  artifacts under `previews/`, kept on `agent_session.preview_picture`)
+  and posts an agent post with a `preview` embed (`Embed.preview`, the
+  picture on it). Web draws `SessionPreviewCard`: the app itself, live
+  (the Preview tab's own stream, watch-only, `watchOnlySource`), while
+  the card is on screen and the sandbox is awake anyway: someone is
+  watching (`browserSeenRecently`), the picture is under 10 minutes old,
+  or the reader pressed Wake preview. It drops back to the picture after
+  5 minutes with no pointer over it, so the sandbox can sleep. Asleep it
+  shows the latest picture, dimmed, with "Picture from" and Wake preview;
+  archived, one line with the pull request it merged as
+  (`GET /sessions/:id/preview`). Every watcher's minute ping refreshes the
+  picture at most every 2 minutes (`refreshPreviewPictureSoon`). Open
+  preview opens the session on its Preview tab (`?side=preview`;
+  `?side=browser` from older links still works). Mobile shows the share's
+  picture and opens the live view in its in-app browser. Discord gets the
+  picture and "[View the preview in Lor](link)" to the same session link,
+  which needs a Lor sign-in. A coding agent shares in the chat its
+  session belongs to (a bare session has none: `lor-browser show` shows it
+  in the session); the chat's agent shares a session of the chat its turn
+  is in. `check_session` now also returns the session's open pull request,
+  its uncommitted line counts and `previewLink`.
+- **Wording:** people-facing text says "preview" (the tab, its toasts, the
+  trail's cards, mobile's sheet). Code identifiers and the `lor-browser`
+  command keep their names. The marketing site's mock still says Browser.
+- **Linked accounts** has two groups: GitHub (identity, the switch, the
+  recent list) and "Your coding agents" (the workspace picker beside the
+  group it changes, "Requests you send to Lor", each provider's accounts
+  numbered in order with Replace and Disconnect, the fallback switch when
+  a provider has two or more).
+- **Owed:** GitHub App settings for comments on issues
+  (`github-connector.md`), `db:push`, an image push for the `lor-browser`
+  text, and a live run: a push and pull request by each agent kind, as a
+  person and as Lor's app, the Allow card answered in a chat and in a
+  session (the agent going on), a preview card live and asleep, and in
+  Discord.
+- **Later:** a phone frame for a simulator preview, the preview beside the
+  chat without leaving it, requesting a GitHub review from a person, the
+  same link in Slack.
 
 ### Step 4: places and tools
 

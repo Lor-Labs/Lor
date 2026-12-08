@@ -4,6 +4,7 @@ import {
   CloudServerIcon,
   File02Icon,
   Infinity01Icon,
+  WebhookIcon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Button } from "@repo/ui/components/button"
@@ -109,14 +110,20 @@ function ServiceIcon({ service }: { service: Service }) {
     const Logo = connectorLogo(null)
     return <Logo className={className} />
   }
+  if (service.key === "builtin:github-as-person") {
+    const Logo = connectorLogo("github")
+    return <Logo className={className} />
+  }
   const icon =
     service.key === "builtin:loops"
       ? Infinity01Icon
-      : service.kind === "builtin"
-        ? File02Icon
-        : service.kind === "custom_tool"
-          ? ApiIcon
-          : CloudServerIcon
+      : service.key === "builtin:listeners"
+        ? WebhookIcon
+        : service.kind === "builtin"
+          ? File02Icon
+          : service.kind === "custom_tool"
+            ? ApiIcon
+            : CloudServerIcon
   return <HugeiconsIcon icon={icon} className={className} strokeWidth={2} />
 }
 

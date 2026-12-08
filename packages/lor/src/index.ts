@@ -46,6 +46,7 @@ import type {
 } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { assertHarnessEnabled } from "@repo/utils/features"
+import { AGENT_GITHUB_ACCESS_LABEL } from "@repo/utils/github"
 import { fundedModelId } from "@repo/utils/inference"
 import { linearIssueBlockIdentifiers } from "@repo/utils/linear-issue-block"
 import { LOR_STEER_MARKER_TOOL } from "@repo/utils/lor"
@@ -64,6 +65,7 @@ import {
   type UserModelMessage,
 } from "ai"
 import { z } from "zod"
+import { agentComputerTools } from "./agent-computer-tool"
 import { agentHarnessModel } from "./agent-harness-model"
 import {
   type AgentTurnResult,
@@ -130,6 +132,7 @@ import {
   resolveProfileCapabilities,
 } from "./capabilities"
 import {
+  agentListenerTools,
   agentLoopTools,
   agentSessionTools,
   agentWakeUpTools,
@@ -164,6 +167,7 @@ import {
   prepareCodeWorkFolder,
   type RunCodeContext,
 } from "./code-session"
+import { agentComputerAvailable } from "./computer/agent-computer"
 import { CUSTOM_TOOLS_PROMPT_LINE, workspaceCustomTools } from "./custom-tools"
 import { datadogMcpTools, resolveWorkspaceDatadog } from "./datadog"
 import {
@@ -322,6 +326,12 @@ import {
   runPiTurn,
 } from "./session-core/pi-runtime"
 import {
+  type AgentGitExecutors,
+  agentGitTools,
+  commentGithubTool,
+  sessionGitTools,
+} from "./session-git"
+import {
   type ClaimOverlapNotice,
   findSessionOverlaps,
   type OverlapScope,
@@ -428,6 +438,8 @@ You have two kinds of memory:
 - Everything else the team has produced: one search tool covers the full chat message history (all channels), past voice calls, items from connected services (GitHub pull requests and issues, Linear issues, Attio notes and call transcripts, with their discussion), and earlier Lor sessions that worked on an issue, PR or link your query names. When a connector read returns earlierSessions, those are earlier Lor sessions that touched the same item; read_thread with a session's messageId reads it. Each hit is tagged with its type — a message comes back with its text, or the passages that matched when it is long (read_thread reads it in full with the rest of its thread; a message from a Lor session carries its sessionTitle; cite it [[msg:…]]); a call comes back as one topic of its transcript or its summary (read_call reads the transcript around it; cite it [[call:…@time]]); a source comes back as the passage that matched (fetch_source reads the whole stored item; cite it [[src:…]] by id, not by pasting the url). A source is a copy that can be out of date: for current state (open or merged, status, assignee), check that service's fetch tool when you have one, and otherwise say the stored copy is as of its syncedAt date.`
 
 const GITHUB_PROMPT_LINE = `- The team's GitHub: search_github finds pull requests and issues by keyword across the connected repos, and fetch_github pulls one's full body and discussion; for a pull request it also lists the head commit's checks, and with logs: true it reads the failed GitHub Actions jobs' steps and logs. Reference a PR or issue with a normal Markdown link to the result's url (these are live results, not [[src:]] citations).`
+// With comment_github bound (LOR-201).
+const GITHUB_COMMENT_PROMPT_LINE = `- Commenting on GitHub: comment_github posts a comment on a pull request or issue in a connected repository. It goes out as the person who asked, with their own GitHub account, once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub); otherwise as Lor's GitHub app, when the workspace switched that on. Use it to tag someone for a look (@their-github-login, not their Lor mention), ask a review bot for another review, or answer a review. When neither is on, the tool puts a card in the chat asking the person: follow what it says, and never answer that you can't do things on GitHub.`
 
 const LINEAR_PROMPT_LINE = `- The team's Linear: search_linear finds issues by keyword relevance; list_linear_issues lists structured recent work by Linear lifecycle state (triage, backlog, unstarted, started, completed, canceled, duplicate), assignee, team, project, or label, and can order by updatedAt, createdAt, or completedAt; fetch_linear pulls one issue's full description and comments. Use list_linear_issues—not keyword search—for questions like what the team is working on or what shipped recently. Reference a Linear issue with a normal Markdown link to its url (live results, not [[src:]] citations).`
 
@@ -450,7 +462,7 @@ const NOTION_WRITE_PROMPT_LINE = `- Selected Notion write tools can create pages
 
 const EXPORT_PROMPT_LINE = `- Bulk data to a file: export_tool_result runs one of your other tools and saves its complete result straight to a file, returning only a receipt (url, row and byte counts, a small preview) — the data itself never enters this conversation. Reach for it whenever a tool would return more data than you need to read: database queries (run_sql and friends), long list or search results, large JSON. Never page through big results by calling a tool repeatedly and copying rows into your reply — export once and use the file. The returned url is a workspace file: share it as the deliverable, and/or download it into your sandbox when the data needs further processing (merging, cleaning, charts). Only read tools without an approval gate can be exported; call approval-gated tools directly. Anything that takes an action is refused.`
 
-const CODE_PROMPT_LINE = `- The team's code: clone_repo copies a connected GitHub repository (one branch, latest commit) into your sandbox and returns its folder. Use it when a question needs the source, then search and read the folder with your sandbox tools. Link code you cite with a normal Markdown link made of the returned linkBase, the file's path in the repository and its lines, e.g. [src/billing.ts#L10-L24](<linkBase>src/billing.ts#L10-L24). You cannot commit, push or open pull requests.`
+const CODE_PROMPT_LINE = `- The team's code: clone_repo copies a connected GitHub repository (one branch, latest commit) into your sandbox and returns its folder. Use it when a question needs the source, then search and read the folder with your sandbox tools. Link code you cite with a normal Markdown link made of the returned linkBase, the file's path in the repository and its lines, e.g. [src/billing.ts#L10-L24](<linkBase>src/billing.ts#L10-L24). A clone is for reading: changes to code are made, pushed and opened as pull requests from code sessions.`
 
 const LOOPS_PROMPT_LINE = `- Scheduled loops: propose_loop turns a recurring ask ("check X every morning", "post a Friday digest") into a loop — a recurring run of you on a cron schedule, with standing instructions and an optional plain-language end condition. Each run is a turn in the loop's own session, which the team follows. It creates a draft card here; a teammate activates it from the card, so tell them to press Create Loop there. Only for genuinely recurring work — never for one-off requests you can handle now.`
 // The channel agent's Loops wake it in the chat instead of a session.
@@ -797,6 +809,14 @@ export type RespondContext = {
   voice?: RunVoiceContext
   // Set on every run in a code session: its repo is the work folder.
   code?: RunCodeContext
+  // Set on a session's turn: GitHub done as the person who asked, when they
+  // opted in, else as Lor's app when the workspace allows it (LOR-201). A
+  // code session gets push_changes, open_pull_request and share_preview; any
+  // session comment_github. Never bound for a helper.
+  git?: AgentGitExecutors
+  // The person those act as, saved with the request so a run that continues
+  // the paused turn (triggered by Lor's own message) still knows.
+  gitUserId?: string | null
   // A Claude Code session's turn (code-sessions-runbook.md chunk 7d): the
   // turn starter's own Claude subscription token, who that is and the mode
   // they picked (saved with the request, so a paused turn continues on the
@@ -1900,8 +1920,38 @@ export function toolLabel(toolName: string, input: unknown): string {
       }
       return `Changing one of its loops${changed.length > 0 ? ` (${changed.join(", ")})` : ""}`
     }
+    // Shown on the approval card when a workspace gates an agent's own
+    // listeners.
+    case "list_listeners":
+      return "Looking at what it can hear"
+    case "create_listener": {
+      const about = field("about")
+      return `Starting to hear ${field("event") ?? "an event"}${about ? ` (${about})` : ""}`
+    }
+    case "update_listener":
+      return "Changing one of its listeners"
+    case "remove_listener":
+      return "Removing one of its listeners"
     case "suggest_session_setup":
       return "Suggesting a session setup"
+    // Also what an approval card says when a workspace gates these.
+    case "push_changes": {
+      const message = field("message")
+      return message
+        ? `Committing and pushing “${message.split("\n")[0]}”`
+        : "Pushing the branch"
+    }
+    case "open_pull_request": {
+      const title = field("title")
+      const base = field("base")
+      return `Opening a pull request${title ? ` “${title}”` : ""}${base ? ` into ${base}` : ""}`
+    }
+    case "comment_github": {
+      const ref = field("ref")
+      return ref ? `Commenting on ${ref}` : "Commenting on GitHub"
+    }
+    case "share_preview":
+      return "Sharing the preview"
     case "complete_plan":
       return "Completing the plan"
     case "request_approval":
@@ -2127,6 +2177,13 @@ export function toolLabel(toolName: string, input: unknown): string {
   }
 }
 
+// A policy-gated call's approval line. toolLabel's catch-all is a progress
+// line ("Working (x)"), which reads wrong on an approval card or notification.
+function gatedToolDescription(toolName: string, input: unknown): string {
+  const label = toolLabel(toolName, input)
+  return label === `Working (${toolName})` ? `Use ${toolName}` : label
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
@@ -2134,6 +2191,56 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 }
 function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.trim() ? v.trim() : undefined
+}
+
+// What push_changes, open_pull_request and comment_github did.
+function gitResultDetail(
+  toolName: string,
+  rec: Record<string, unknown> | null
+): Pick<LorToolCall, "detail" | "status"> {
+  switch (toolName) {
+    case "push_changes": {
+      const branch = asString(rec?.branch)
+      const committed = asRecord(rec?.committed)
+      const pushed =
+        typeof rec?.pushedCommits === "number" ? rec.pushedCommits : 0
+      const subject = asString(committed?.subject)
+      return {
+        status: "ok",
+        detail: {
+          summary: pushed
+            ? `Pushed ${pushed} ${pushed === 1 ? "commit" : "commits"}${branch ? ` to ${branch}` : ""}${subject ? `: ${subject}` : ""}`
+            : "Nothing new to push",
+        },
+      }
+    }
+    case "open_pull_request": {
+      const url = asString(rec?.url)
+      const number = typeof rec?.number === "number" ? rec.number : null
+      const into = asString(rec?.into)
+      return {
+        status: "ok",
+        detail: {
+          summary: `${rec?.note ? "Found" : "Opened"} pull request${number ? ` #${number}` : ""}${into ? ` into ${into}` : ""}`,
+          ...(url
+            ? { items: [{ title: `Pull request #${number ?? ""}`, url }] }
+            : {}),
+        },
+      }
+    }
+    case "comment_github": {
+      const url = asString(rec?.url)
+      return {
+        status: "ok",
+        detail: {
+          summary: "Commented on GitHub",
+          ...(url ? { items: [{ title: "Comment", url }] } : {}),
+        },
+      }
+    }
+    default:
+      return { status: "ok", detail: { summary: "Done" } }
+  }
 }
 
 export function toolDetail(
@@ -2399,6 +2506,19 @@ export function toolDetail(
         },
       }
     }
+    case "push_changes":
+    case "open_pull_request":
+    case "comment_github":
+      // Waiting on the person's consent: nothing was done yet.
+      if (asString(rec?.waitingFor)) {
+        return {
+          status: "ok",
+          detail: { summary: asString(rec?.note) ?? "Waiting on consent" },
+        }
+      }
+      return gitResultDetail(toolName, rec)
+    case "share_preview":
+      return { status: "ok", detail: { summary: "Shared the preview" } }
     case "share_file": {
       const files = Array.isArray(rec?.files) ? rec.files : []
       const deliverables = files.flatMap((it) => {
@@ -3379,6 +3499,18 @@ async function respondImpl(
         !ctx.code &&
         sandboxBuiltins.some((name) => name === "read" || name === "bash")
     )
+    // The agent's own computer (LOR-175): the Computer group in its tool
+    // profile, on unless a person turned it off.
+    const computerShell = Boolean(
+      ctx.agent &&
+        agentComputerAvailable() &&
+        selectedBuiltinTools.has("use_computer")
+    )
+    const computerScreen = Boolean(
+      ctx.agent &&
+        agentComputerAvailable() &&
+        selectedBuiltinTools.has("computer_action")
+    )
     const reservedConnectorNames = new Set([
       ...CONNECTOR_TOOL_NAMES,
       ...[
@@ -3399,6 +3531,22 @@ async function respondImpl(
         posthogMcp?.tools ?? {},
       ].flatMap((group) => Object.keys(group)),
     ])
+    // GitHub as a person who opted in (LOR-201): the chat's agent for its
+    // sessions, a coding agent for its own. A helper session leaves it to
+    // the agent that started it.
+    const git = ctx.agent ? ctx.agent.git : ctx.helper ? undefined : ctx.git
+    const gitTools = git
+      ? {
+          ...(ctx.agent
+            ? ctx.agent.sessions
+              ? agentGitTools
+              : {}
+            : ctx.code
+              ? sessionGitTools
+              : {}),
+          ...(github ? commentGithubTool : {}),
+        }
+      : {}
     // Approval policy reads must also fail closed (LOR-81).
     const approvalGates = await loadApprovalGates(ctx.workspaceId)
     const toolTargets = new ToolTargetMap()
@@ -3438,12 +3586,20 @@ async function respondImpl(
             ...(ctx.agent.sessions ? agentSessionTools : {}),
             ...(ctx.agent.completeLoop ? agentLoopTools : {}),
             ...(ctx.agent.loops ? agentOwnLoopTools : {}),
+            ...(ctx.agent.listeners ? agentListenerTools : {}),
             ...(ctx.agent.wakeUps ? agentWakeUpTools : {}),
+            ...(computerShell
+              ? { use_computer: agentComputerTools.use_computer }
+              : {}),
+            ...(computerScreen
+              ? { computer_action: agentComputerTools.computer_action }
+              : {}),
           }
         : {}),
       ...(ctx.loop?.completeLoop ? completeLoopTool : {}),
       ...(ctx.code ? sessionChangesTool : {}),
       ...(ctx.code && ctx.threadRootId ? sessionSetupTool : {}),
+      ...gitTools,
       ...(ctx.voice ? voiceTools : {}),
       // A session proposes a Loop as a draft card. An agent makes its own
       // with create_loop (agentOwnLoopTools above).
@@ -3580,6 +3736,14 @@ async function respondImpl(
             },
           }
         : {}),
+      ...(git
+        ? {
+            push_changes: { git },
+            open_pull_request: { git },
+            share_preview: { git },
+            comment_github: { git },
+          }
+        : {}),
       ...(github
         ? {
             search_github: { ...github, workspaceId: ctx.workspaceId, onUsage },
@@ -3680,10 +3844,36 @@ async function respondImpl(
                   update_loop: { loops: ctx.agent.loops },
                 }
               : {}),
+            ...(ctx.agent.listeners
+              ? {
+                  list_listeners: { listeners: ctx.agent.listeners },
+                  create_listener: { listeners: ctx.agent.listeners },
+                  update_listener: { listeners: ctx.agent.listeners },
+                  remove_listener: { listeners: ctx.agent.listeners },
+                }
+              : {}),
             ...(ctx.agent.wakeUps
               ? {
                   wake_up: { wakeUps: ctx.agent.wakeUps },
                   cancel_wake_up: { wakeUps: ctx.agent.wakeUps },
+                }
+              : {}),
+            ...(computerShell
+              ? {
+                  use_computer: {
+                    agentId: ctx.agent.agentId,
+                    workspaceId: ctx.workspaceId,
+                    conversationId: ctx.agent.conversation.id,
+                  },
+                }
+              : {}),
+            ...(computerScreen
+              ? {
+                  computer_action: {
+                    agentId: ctx.agent.agentId,
+                    workspaceId: ctx.workspaceId,
+                    conversationId: ctx.agent.conversation.id,
+                  },
                 }
               : {}),
           }
@@ -3823,6 +4013,10 @@ async function respondImpl(
           ),
       hasToolGroup(webTools) ? WEB_PROMPT_LINE : null,
       hasToolGroup(githubTools) ? GITHUB_PROMPT_LINE : null,
+      // The agent's own section covers it (channelAgentPromptSection).
+      hasToolGroup(commentGithubTool) && !ctx.agent
+        ? GITHUB_COMMENT_PROMPT_LINE
+        : null,
       hasToolGroup(cloneRepoTool) ? CODE_PROMPT_LINE : null,
       hasToolGroup(linearTools) ? LINEAR_PROMPT_LINE : null,
       hasToolGroup(linearWriteTools) ? LINEAR_WRITE_PROMPT_LINE : null,
@@ -4035,12 +4229,12 @@ async function respondImpl(
           model: agentModel,
           languageModel,
           byok: funding?.source === "byok",
-          instructions: `${buildSystemPrompt(connectorPromptLines, ANSWERING)}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceInstructions ? `\n\n${formatInstructionsBlock(workspaceInstructions)}` : ""}\n\n${channelAgentPromptSection(ctx.agent)}\n\n${agentProfileSection(profile)}${journal ? `\n\n${journal}` : ""}${agentLog ? `\n\n${agentLog}` : ""}${rosterText}`,
+          instructions: `${buildSystemPrompt(connectorPromptLines, ANSWERING)}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceInstructions ? `\n\n${formatInstructionsBlock(workspaceInstructions)}` : ""}\n\n${channelAgentPromptSection(ctx.agent, { shell: computerShell, screen: computerScreen })}\n\n${agentProfileSection(profile)}${journal ? `\n\n${journal}` : ""}${agentLog ? `\n\n${agentLog}` : ""}${rosterText}`,
           tools: agentTools,
           toolsContext,
           approval: agentApproval,
           targetFor: (name) => toolTargets.targetFor(name),
-          describe: toolLabel,
+          describe: gatedToolDescription,
           ...(agentUsage ? { onUsage: agentUsage } : {}),
         })
         return {
@@ -4080,9 +4274,16 @@ async function respondImpl(
     const codeLinear = Object.hasOwn(tools, "update_linear_issue")
       ? { comment: Object.hasOwn(tools, "comment_linear") }
       : null
+    // Who pushes a code session's branch (LOR-201): this turn's own tools,
+    // the agent that started a helper session, or only people.
+    const codeGit = Object.hasOwn(tools, "push_changes")
+      ? ("tools" as const)
+      : ctx.helper
+        ? ("agent" as const)
+        : null
     const instructions = agentHarness
-      ? `${[agentHarness === "claude_code" ? CLAUDE_CODE_PROMPT_HEAD : CODEX_PROMPT_HEAD, ...connectorPromptLines].join("\n")}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceSection}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, agentHarness, codeLinear)}` : ""}`
-      : `${buildSystemPrompt(connectorPromptLines)}\n\n${ANSWER_WRITE_GUIDANCE}${ctx.voice ? "" : `\n\n${MENTION_GUIDANCE}`}${workspaceSection}${(ctx.plan || ctx.threadRootId) && !ctx.agent ? `\n\n${planRulesSection(!!ctx.plan)}` : ""}${ctx.agent ? `\n\n${channelAgentPromptSection(ctx.agent)}` : ""}${ctx.trigger ? `\n\n${triggerSessionPromptSection(ctx.trigger)}` : ""}${ctx.loop ? `\n\n${loopSessionPromptSection(ctx.loop)}` : ""}${ctx.voice ? `\n\n${voicePromptSection()}` : ""}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, "pi", codeLinear)}` : ""}`
+      ? `${[agentHarness === "claude_code" ? CLAUDE_CODE_PROMPT_HEAD : CODEX_PROMPT_HEAD, ...connectorPromptLines].join("\n")}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceSection}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, agentHarness, codeLinear, codeGit)}` : ""}`
+      : `${buildSystemPrompt(connectorPromptLines)}\n\n${ANSWER_WRITE_GUIDANCE}${ctx.voice ? "" : `\n\n${MENTION_GUIDANCE}`}${workspaceSection}${(ctx.plan || ctx.threadRootId) && !ctx.agent ? `\n\n${planRulesSection(!!ctx.plan)}` : ""}${ctx.agent ? `\n\n${channelAgentPromptSection(ctx.agent, { shell: computerShell, screen: computerScreen })}` : ""}${ctx.trigger ? `\n\n${triggerSessionPromptSection(ctx.trigger)}` : ""}${ctx.loop ? `\n\n${loopSessionPromptSection(ctx.loop)}` : ""}${ctx.voice ? `\n\n${voicePromptSection()}` : ""}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, "pi", codeLinear, codeGit)}` : ""}`
 
     // The turn's request. A retried attempt sends the saved one again. A run
     // that only finishes a paused turn sends none; its empty request still
@@ -4107,6 +4308,7 @@ async function respondImpl(
             }
           : {}),
         ...(ctx.codex?.userId ? { codexUserId: ctx.codex.userId } : {}),
+        ...(ctx.gitUserId ? { gitUserId: ctx.gitUserId } : {}),
         ...(ctx.harnessAccount ? { harnessAccount: ctx.harnessAccount } : {}),
         turnModel:
           ctx.turn?.model ??
@@ -5567,7 +5769,7 @@ async function respondImpl(
             description:
               typeof asked?.description === "string"
                 ? asked.description
-                : toolLabel(pending.toolName, payload),
+                : gatedToolDescription(pending.toolName, payload),
             reason: null,
             payload,
             inputSha256: sha256(pending.input),
@@ -5594,15 +5796,17 @@ async function respondImpl(
 
       // Only a finished turn has a total. Charged before the save, since the
       // tokens are spent either way: a retry that finds the turn saved
-      // delivers it without charging again.
-      const extraUsage =
-        turn.usage && billed
-          ? extraTurnUsage(turn.usage, recorded, answeringModel)
-          : null
+      // delivers it without charging again. A turn on its starter's own plan
+      // records no steps, so its whole total is counted, uncharged.
+      const turnUsage = turn.usage
+        ? extraTurnUsage(turn.usage, recorded, answeringModel)
+        : null
+      const extraUsage = billed ? turnUsage : null
       await chargeTurn(extraUsage)
       await harness.saveTurn({
         save: turn.save,
         extraUsage,
+        unbilledUsage: billed ? null : turnUsage,
         toolCalls: toolCallCount,
         toolOutputBytes: guarded.guard.takeStepBytes(),
         approvals,

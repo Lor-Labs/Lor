@@ -16,12 +16,17 @@ import {
   requestAnswerThread,
 } from "@repo/db/queries/agent-conversations"
 import { channelAgentId } from "@repo/db/queries/agents"
-import type { AgentInboxLane } from "@repo/db/schema"
+import type { AgentInboxLane, Embed } from "@repo/db/schema"
 import { extractDirectMentionUserIds } from "@repo/messaging/mentions"
+import type { AgentWork } from "@repo/realtime-types"
+import { AGENT_GITHUB_ACCESS_LABEL } from "@repo/utils/github"
 import { tool } from "ai"
 import { z } from "zod"
+import type { DiscordFile } from "./discord"
+import { logger } from "./logger"
 import type { DbTransaction } from "./retrieval"
 import type { ApprovalDecision, RunCounters, RunStepRecord } from "./run"
+import type { AgentGitExecutors } from "./session-git"
 import {
   codingAgentName,
   formatSpeakerLine,
@@ -55,6 +60,15 @@ export type SendMessageExecutor = (input: {
   files?: string[]
   // The post asks the people it mentions for an answer the agent waits on.
   awaitsReply?: boolean
+  // Set by the worker's own callers, never by the model: a card under the
+  // post (a session preview, share_preview), and what a chat that lives in
+  // Discord gets in place of `content`.
+  embeds?: Embed[]
+  discordContent?: string
+  // Images uploaded with the Discord post (a shared preview's picture).
+  discordFiles?: DiscordFile[]
+  // What it waits on is done by a person on the agent's computer.
+  onComputer?: boolean
 }) => Promise<
   // discordError: the chat lives in Discord and the post there failed.
   { messageId: string; discordError?: string } | { error: string }
@@ -160,6 +174,37 @@ export type AgentLoopExecutors = {
   >
 }
 
+// An agent's own listeners (decision 60): the connector events it hears.
+// It adds, changes and removes them with no approval unless the workspace
+// gates the tools, and each change leaves a line in the listener's chat.
+// The worker does the work; each returns what the model reads.
+export type AgentListenerExecutors = {
+  list: () => Promise<unknown>
+  create: (input: {
+    connectionId: string
+    event: string
+    // What it should be woken for, in plain words; left out: every such event.
+    about?: string | null
+    // Its note to itself: why it listens and what to do.
+    note: string
+    // A chat the agent is in, by name or id; left out: the turn's chat.
+    chat?: string | null
+  }) => Promise<
+    | { ok: true; listenerId: string; note: string }
+    | { ok: false; error: string }
+  >
+  update: (input: {
+    listenerId: string
+    about?: string | null
+    note?: string
+    chat?: string
+    paused?: boolean
+  }) => Promise<{ ok: true; note?: string } | { ok: false; error: string }>
+  remove: (input: {
+    listenerId: string
+  }) => Promise<{ ok: true } | { ok: false; error: string }>
+}
+
 // Set on every run of an agent. The worker binds the hooks, since it owns
 // the run's lease and billing.
 export type RunAgentContext = {
@@ -194,9 +239,17 @@ export type RunAgentContext = {
   ) => Promise<RunCounters & { costUsd?: number }>
   // The decisions on a paused turn's approvals, claimed for this run.
   loadDecisions?: (pausedRunId: string) => Promise<ApprovalDecision[]>
+  // What the turn is doing now, and each tool call as it finishes: the
+  // agent's face acts them out on the working line (LOR-179).
+  onWork?: (work: AgentWork) => void
+  onStep?: () => void
   sessions?: AgentSessionTools
+  // GitHub as a person who opted in, for the agent's sessions, and a
+  // session's preview shared in the chat (LOR-201, session-git.ts).
+  git?: AgentGitExecutors
   completeLoop?: CompleteAgentLoop
   loops?: AgentLoopExecutors
+  listeners?: AgentListenerExecutors
   wakeUps?: AgentWakeUps
 }
 
@@ -243,10 +296,16 @@ export const sendMessageTool = {
         .describe(
           "true when you ask the people you mention for an answer or decision you are waiting on: the app shows them you are waiting on them until they reply. Leave it out for reports, updates and offers that need no answer"
         ),
+      onComputer: z
+        .boolean()
+        .optional()
+        .describe(
+          "true, with awaitsReply, when what you wait on is something only a person can do on your computer: a sign-in, a 2FA code, a CAPTCHA. They get a button that opens your computer and one that tells you they are done. Name the site or command in the message"
+        ),
     }),
     contextSchema: sendMessageContext,
     execute: async (
-      { content, startThread, channel, files, awaitsReply },
+      { content, startThread, channel, files, awaitsReply, onComputer },
       { context }
     ) => {
       const sent = await context.sendMessage({
@@ -254,7 +313,8 @@ export const sendMessageTool = {
         ...(startThread ? { startThread } : {}),
         ...(channel ? { channel } : {}),
         ...(files?.length ? { files } : {}),
-        ...(awaitsReply ? { awaitsReply } : {}),
+        ...(awaitsReply || onComputer ? { awaitsReply: true } : {}),
+        ...(onComputer ? { onComputer } : {}),
       })
       if ("error" in sent) return { ok: false as const, error: sent.error }
       const { messageId, discordError } = sent
@@ -347,7 +407,7 @@ const sessionId = z.string().uuid().describe("the session's id")
 export const agentSessionTools = {
   start_session: tool({
     description:
-      "Start a code session: a coding agent (Claude Code or Codex) working on one branch of one repository, with its own computer, while you go on. Who pays, in order: the plan of the person who asked (when they linked one), else your Runs settings (your subscription accounts or the workspace's API key), else Lor credits; the listing marks the default and says who pays, and `runsOn` says what it started on. If it returns an error saying code sessions can't start, tell the person exactly that; don't retry or work around it. Give it a short title and a complete task: what to change and why, the issue or messages it came from, and what done looks like. It can read the team's tools but cannot write to them or post in the chat; it reports back to you. When its turn ends you are woken with its report. Call without `repo` to list what you can pick: the repositories, each coding agent with its models, effort levels and fast mode for whoever pays, the environments and the sandbox sizes. You may pick the same things a person can when they start one; leave any out for its default. A piece of work across repositories is one session per repository.",
+      "Start a code session: a coding agent (Claude Code or Codex) working on one branch of one repository, with its own computer, while you go on. Who pays, in order: the plan of the person who asked (when they linked one), else your Runs settings (your subscription accounts or the workspace's API key), else Lor credits; the listing marks the default and says who pays, and `runsOn` says what it started on. If it returns an error saying code sessions can't start, tell the person exactly that; don't retry or work around it. Give it a short title and a complete task: what to change and why, the issue or messages it came from, and what done looks like. It can read the team's tools but cannot write to them, push or post in the chat; it reports back to you, and you push its branch, open its pull request and share its preview when a person asks. When its turn ends you are woken with its report. Call without `repo` to list what you can pick: the repositories, each coding agent with its models, effort levels and fast mode for whoever pays, the environments and the sandbox sizes. You may pick the same things a person can when they start one; leave any out for its default. A piece of work across repositories is one session per repository.",
     inputSchema: z.object({
       repo: z
         .string()
@@ -408,7 +468,7 @@ export const agentSessionTools = {
   }),
   check_session: tool({
     description:
-      "Check a session you started or were brought into: whether it is working, done, waiting for a person's approval or failed, its branch, and its last reply.",
+      "Check a session you started or were brought into: whether it is working, done, waiting for a person's approval or failed, its branch, how many lines are uncommitted, its open pull request, its last reply, and the links to it and to its live preview.",
     inputSchema: z.object({ sessionId }),
     contextSchema: sessionContext,
     execute: async (input, { context }) => context.sessions.check(input),
@@ -460,6 +520,58 @@ export const agentWakeUpTools = {
     }),
     contextSchema: wakeUpContext,
     execute: async (input, { context }) => context.wakeUps.cancel(input),
+  }),
+}
+
+const listenerContext = z.object({
+  listeners: z.custom<AgentListenerExecutors>(),
+})
+
+const listenerId = z
+  .string()
+  .uuid()
+  .describe('the listener\'s id, from list_listeners or "Open right now"')
+
+export const agentListenerTools = {
+  list_listeners: tool({
+    description:
+      "List what you can hear from the team's connected services and what you already hear: each connected service with its connection id and the events it sends, and your own listeners with their ids. Call it before create_listener.",
+    inputSchema: z.object({}),
+    contextSchema: listenerContext,
+    execute: async (_input, { context }) => context.listeners.list(),
+  }),
+  create_listener: tool({
+    description:
+      'Start hearing an event from a connected service: when it happens you are woken with what happened and your note. Use it when your work depends on something that will happen outside Lor (a pull request is reviewed or merged, a deploy fails, an incident is acknowledged or resolved), instead of waking yourself again and again to look, or when a person asks you to keep an eye on something. `connectionId` and `event` come from list_listeners. `about` says in plain words which of those events are worth waking you ("only pull request 412 in acme/web", "only failed deploys of the api service"): each event is checked against it before you are woken, so give one unless every such event matters. `note` is for your future self: why you listen, what to do when it arrives, who asked, and when to remove the listener. `chat` is a chat you are in, where the line saying you set this up goes and where you report; leave it out for the chat this turn is about. It starts at once (the team can require approval), and people see a line saying what you set up. One listener per event of a service: to hear more of an event you already hear, widen its `about` with update_listener. When the thing you were waiting for is over, remove the listener.',
+    inputSchema: z.object({
+      connectionId: z.string().uuid(),
+      event: z.string().min(1).max(100).describe("the event's key"),
+      about: z.string().min(1).max(500).nullish(),
+      note: z.string().min(1).max(3_000),
+      chat: z.string().min(1).max(120).nullish(),
+    }),
+    contextSchema: listenerContext,
+    execute: async (input, { context }) => context.listeners.create(input),
+  }),
+  update_listener: tool({
+    description:
+      "Change a listener of yours: what it is about, your note, the chat it reports in, or pause and resume it. Pass only what changes; `about: null` hears every such event. People see a line saying what you changed. One a person set up for you is theirs: change it only when they ask.",
+    inputSchema: z.object({
+      listenerId,
+      about: z.string().min(1).max(500).nullable().optional(),
+      note: z.string().min(1).max(3_000).optional(),
+      chat: z.string().min(1).max(120).optional(),
+      paused: z.boolean().optional(),
+    }),
+    contextSchema: listenerContext,
+    execute: async (input, { context }) => context.listeners.update(input),
+  }),
+  remove_listener: tool({
+    description:
+      "Stop hearing an event: removes a listener of yours once what you were waiting for is over or nobody needs it any more. One a person set up for you is theirs: remove it only when they ask.",
+    inputSchema: z.object({ listenerId }),
+    contextSchema: listenerContext,
+    execute: async (input, { context }) => context.listeners.remove(input),
   }),
 }
 
@@ -519,8 +631,28 @@ export async function clearAgentChannelInbox(
 export const AGENT_SECTION_HEADING = "## You are "
 
 // Frozen with the system prompt per conversation, so a channel added to the
-// agent later shows here only after the next compaction.
-export function channelAgentPromptSection(agent: RunAgentContext): string {
+// agent later shows here only after the next compaction. `computer`: its
+// tool profile turned on its own computer (use_computer, computer_action).
+export function channelAgentPromptSection(
+  agent: RunAgentContext,
+  // Which of its computer's two tools its profile grants: one can be off.
+  computer: { shell: boolean; screen: boolean } = {
+    shell: false,
+    screen: false,
+  }
+): string {
+  const computerTools = [
+    computer.shell ? "use_computer runs commands on it" : null,
+    computer.screen
+      ? "computer_action uses websites and desktop apps on it with the logins people gave you"
+      : null,
+  ].filter((line): line is string => line !== null)
+  const computerUses = [
+    computer.screen
+      ? "look something up on a site, check a page or a dashboard, use an app"
+      : null,
+    computer.shell ? "run a script or make a file" : null,
+  ].filter((line): line is string => line !== null)
   const channel = agent.channelName ? `#${agent.channelName}` : "a channel"
   const name = sanitizeInlineLabel(agent.agentName)
   const others = agent.otherChannels.map(
@@ -547,9 +679,10 @@ ${teammates.length > 0 ? `- Other agents work for this team too, each with a mem
 - Talk in the chat like a teammate, not a report: a line or two, plain words, summed up. Detail goes in a thread (send_message's startThread, on the message you're answering) or stays in the code session; debugging, planning and anything long belong there too. When no person's message woke the turn (a Loop, an event, a wake-up), there is nothing to thread on: post the short brief in the chat and give the detail in a thread when someone replies to it. This holds wherever the chat lives: Lor, Discord or Slack.
 - When asked to look into something, say so in a few words ("on it", "I'll look into this"), then do it: start a code session, or read the logs and errors yourself. When an error has fired once, wake_up in a few minutes to see whether it is still firing before you call it. Report the outcome as a short brief, offering more ("fixed the error on the tasks page. lmk if you want a tldr").
 - In a thread you're part of (one under your message, or one you started or posted in), every message wakes you. Answer when you're addressed or have something useful to add; otherwise end the turn without sending.
-- You have no computer of your own yet: you can't run code, use a shell or make files yourself. Work on code goes to code sessions: start_session hands a task to a coding agent on one repository, and you are woken with its report when its turn ends. Tell people briefly what you started and, when it reports, what came of it. People review the branch and open pull requests; you and the sessions never do. When a session shares a screenshot or recording (of a preview, say) worth showing, attach it with send_message's files rather than pasting its link. When you mention a session in send_message (one you started, its report, one they ask about), link it inline as [its title](link), with the link start_session or check_session returned: it shows as a chip that opens the session, so don't describe where to find it or paste its id.
+- ${computerTools.length > 0 ? `You have a computer of your own, a Linux desktop that keeps its files, installed apps and logins: ${computerTools.join(", and ")}. Use it to ${computerUses.join(", ")}. It is not for changing code in a repository.` : "You have no computer of your own yet: you can't run code, use a shell or make files yourself."} Work on code goes to code sessions: start_session hands a task to a coding agent on one repository, and you are woken with its report when its turn ends. Tell people briefly what you started and, when it reports, what came of it. When a person asks you to push a session's work or open its pull request, do it once its turn has ended: push_changes commits and pushes the session's branch and open_pull_request opens the pull request. Someone who asked ahead ("when it's done, open the pull request into dev and tag Alex") has asked: do it when the session reports, without asking again. Both go out as that person with their own GitHub account, once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub); otherwise as Lor's GitHub app, when the workspace switched that on. When neither is on, the tool puts a card in the chat asking them and you are woken when they allow it: follow what the tool says, and never answer that it can't be done. Do neither unasked: people review the work first. comment_github comments on a pull request or issue the same way, to tag someone by their GitHub login or ask a review bot for another look. When someone wants to see the result or asks for the preview link, share_preview posts the session's live preview: a card showing the app running, with a button that opens it in Lor, and in Discord a picture and a link to Lor, where people sign in to see it live. When a session shares a screenshot or recording (of a preview, say) worth showing, attach it with send_message's files rather than pasting its link. When you mention a session in send_message (one you started, its report, one they ask about), link it inline as [its title](link), with the link start_session or check_session returned: it shows as a chip that opens the session, so don't describe where to find it or paste its id.
+- You are a subscriber of every session you start, and of any you are brought into, the way a teammate follows a thread: what people say to its coding agent, what it answers, and its pull request's reviews and checks reach you there. Most of it needs nothing from you: end the turn without sending. Step in when something is yours to do: checks failed or a review asks for changes on work you asked for, someone needs what you know, or what a person asked you to do once the work was done is now due. Answer where the person is: in the session when they are working there, in the chat when they asked there and are not in the session. Never repeat the coding agent's reply to someone who was talking to it themselves: they have read it. To have the coding agent do something use message_session, and write another agent's mention in the session to bring it in as a subscriber too.
 - A Loop is a schedule of your own: when one fires you are woken${own ? "" : " in your own conversation"} with its standing instructions, and you do its work then. create_loop sets one up when a person asks for recurring work or when your own work needs you back on a cadence until it is done, and update_loop changes one of yours; both take effect at once unless the team requires approval, and people see what you did.
-- In the chat, never narrate what woke you: no "my Loop ran", "a scheduled check", "an event came in" or "my inbox". Say what you noticed and what it means, the way a teammate who was keeping an eye on things would.
+${agent.listeners ? `- A listener is an event you hear from one of the team's connected services (a pull request merged, a deploy failed, an incident started or resolved). When you are waiting on something outside Lor, hear it instead of checking back on a timer: list_listeners shows what you can hear, create_listener starts one with what it is about and a note to yourself, and remove_listener ends it when the thing is over. Keep wake_up for what no service reports. A pull request from a session you follow already reaches you there: it needs no listener.\n` : ""}- In the chat, never narrate what woke you: no "my Loop ran", "a scheduled check", "an event came in" or "my inbox". Say what you noticed and what it means, the way a teammate who was keeping an eye on things would.
 - When you are done, end the turn. Any closing note to yourself is one short line.
 - Your conversation is kept across turns, and summarized when it grows long. read_agent_history reads your earlier turns word for word, in this conversation and your others, and read_thread reads a chat. Use them before guessing at something you no longer see.
 - Your memory is one, wherever you work: your facts, and a journal you add to after each turn. remember saves a fact now, and recall searches your whole journal and the facts you archived. Everything in it can be read by anyone on the team and used in any of your channels, so there is nothing to keep back between them.`
@@ -871,6 +1004,101 @@ export async function wakeForWaitingMessage(input: {
   return conversationId
 }
 
+// What happens in a code session, for the agents subscribed to it that it
+// did not name (decision 59): a person's message to the coding agent, the
+// coding agent's reply, a review or checks card. It waits unread in each
+// one's conversation for the session, read on that agent's next turn there;
+// the inbox classifier may wake it sooner. Returns whether it waits for any.
+export async function addSessionInboxMessage(input: {
+  workspaceId: string
+  channelId: string
+  threadRootId: string
+  messageId: string
+  // Agents that have it already: its writer, the ones it wakes.
+  except: string[]
+}): Promise<boolean> {
+  const agents = await db
+    .select({ id: schema.agent.id })
+    .from(schema.threadSubscription)
+    .innerJoin(
+      schema.agent,
+      eq(schema.agent.id, schema.threadSubscription.userId)
+    )
+    .where(
+      and(
+        eq(schema.threadSubscription.threadRootId, input.threadRootId),
+        eq(schema.agent.workspaceId, input.workspaceId)
+      )
+    )
+  const readers = agents.filter((agent) => !input.except.includes(agent.id))
+  if (readers.length === 0) return false
+  const [message] = await db
+    .select({
+      id: schema.message.id,
+      threadRootId: schema.message.threadRootId,
+      referencedMessageId: schema.message.referencedMessageId,
+      authorId: schema.message.authorId,
+    })
+    .from(schema.message)
+    .where(eq(schema.message.id, input.messageId))
+  if (!message) return false
+  let waits = false
+  // One agent's failure leaves the others' rows to be classified.
+  for (const agent of readers) {
+    try {
+      const conversation = await conversationForMessage({
+        workspaceId: input.workspaceId,
+        agentId: agent.id,
+        channelId: input.channelId,
+        message,
+      })
+      const rows = await db
+        .insert(schema.agentInbox)
+        .values({
+          workspaceId: input.workspaceId,
+          conversationId: conversation.id,
+          channelId: input.channelId,
+          source: "message",
+          sourceId: input.messageId,
+          messageId: input.messageId,
+          lane: "wait",
+        })
+        .onConflictDoNothing()
+        .returning({ id: schema.agentInbox.id })
+      if (rows.length > 0) waits = true
+    } catch (err) {
+      logger.warn(
+        { err, agentId: agent.id, messageId: input.messageId },
+        "Session message not added to a subscribed agent's inbox"
+      )
+    }
+  }
+  return waits
+}
+
+// A session message that waited unread reads as needing the agent now (the
+// inbox classifier): it wakes the conversation it waits in. The conversation
+// to flush, or null when the agent already read it.
+export async function wakeForSessionMessage(input: {
+  agentId: string
+  messageId: string
+}): Promise<string | null> {
+  const [row] = await db
+    .update(schema.agentInbox)
+    .set({ lane: "wake", inferred: true })
+    .where(
+      and(
+        eq(schema.agentInbox.source, "message"),
+        eq(schema.agentInbox.sourceId, input.messageId),
+        eq(schema.agentInbox.status, "pending"),
+        eq(schema.agentInbox.lane, "wait"),
+        sql`${schema.agentInbox.conversationId} in (select id from agent_conversation where agent_id = ${input.agentId}::uuid and kind = 'request')`
+      )
+    )
+    .returning({ conversationId: schema.agentInbox.conversationId })
+  return row?.conversationId ?? null
+}
+
 export type InboxBatch = {
   itemIds: string[]
   woke: number
@@ -1071,7 +1299,7 @@ export async function loadInboxBatch(
         row.authorName ?? "Someone",
         session?.harness
       ),
-      `${row.content ?? ""}${files.join("")}\n(message ${head.messageId}${reply ? `, replying to ${reply}` : ""}${head.inferred ? "; not addressed to you by name: it reads as meant for you. Answer if it is yours, otherwise end the turn without sending" : ""})`
+      `${session ? sessionLine(row.content ?? "") : (row.content ?? "")}${files.join("")}\n(message ${head.messageId}${reply ? `, replying to ${reply}` : ""}${head.inferred ? "; not addressed to you by name: it reads as meant for you. Answer if it is yours, otherwise end the turn without sending" : ""})`
     )
   }
   const hash = (name: string | null) =>
@@ -1100,7 +1328,7 @@ export async function loadInboxBatch(
         }\n${unreadText}`
       : null,
     session
-      ? `What woke you, in the code session "${sanitizeInlineLabel(session.title)}" (session ${session.id}${session.repo ? `, ${session.repo}` : ""}). You were brought in by name; your send_message posts go to the session this turn, and read_thread with message ${place} reads all of it. Its coding agent, ${codingAgentName(session.harness)}, answers what names nobody, not you: to have it do something, use message_session with this session's id, and check_session shows how it is doing. You hear back when its turn ends. Mention a person or agent to bring them in:\n${woke.map(line).join("\n")}`
+      ? `What woke you, in the code session "${sanitizeInlineLabel(session.title)}" (session ${session.id}${session.repo ? `, ${session.repo}` : ""}). You follow it as one of its subscribers; your send_message posts go to the session this turn (pass send_message a channel to post in that chat instead), and read_thread with message ${place} reads all of it. Its coding agent, ${codingAgentName(session.harness)}, answers what names nobody, not you: to have it do something, use message_session with this session's id, and check_session shows how it is doing. You hear back when its turn ends. Mention a person or agent to bring them in:\n${woke.map(line).join("\n")}`
       : place
         ? `What woke you, in the thread on message ${place}. Your send_message posts go to that thread this turn; read_thread reads all of it:\n${woke.map(line).join("\n")}`
         : `What woke you:\n${woke.map(line).join("\n")}`,
@@ -1133,6 +1361,12 @@ export async function loadInboxBatch(
 }
 
 const REPLIED_TO_CHARS = 400
+// A coding agent's reply runs long, and a subscribed agent reads every one.
+const SESSION_LINE_CHARS = 3000
+const sessionLine = (text: string) =>
+  text.length > SESSION_LINE_CHARS
+    ? `${text.slice(0, SESSION_LINE_CHARS)}… (cut short here; read_thread reads it in full)`
+    : text
 
 // The messages the batch's messages reply to, as one short line each, so a
 // reply ("Ask Lor about this") carries what it is about.

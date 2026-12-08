@@ -91,7 +91,7 @@ proposal that he has not objected to and should confirm.
 | 26 | No product limit on how many sessions a channel runs. A safety ceiling of 15 at once | Jacob, 11-18 |
 | 25 | Later: a persistent computer and its own repo per agent, agents talking to each other, custom apps | Jacob, 11-17 |
 | 27 | The agent's turn runs on a loop Lor owns: Lor stores every step and assembles the prompt by hand. It does not run on a session's engine. Sessions keep their harnesses | Jacob, 11-18 |
-| 28 | Compaction as in Lee Robinson's talk: the history grows until it passes about 100k tokens, then is summarized about 10 minutes after a turn, on the warm cache, unless other work is about to wake the agent. The latest messages stay word for word. Every step stays stored, and the agent can read its history, a thread or a session back in full | Jacob, 11-18 |
+| 28 | Compaction as in Lee Robinson's talk: the history grows until it passes about 100k tokens, then is summarized about 10 minutes after a turn, on the warm cache, unless other work is about to wake the agent (raised to about 150k on 2026-12-05: instructions and tools alone are about 90k, so at 100k nearly every turn compacted). The latest messages stay word for word. Every step stays stored, and the agent can read its history, a thread or a session back in full | Jacob, 11-18 |
 | 29 | The agent's computer is its own: for installing things and using websites, not for writing code. Planned, not built now. A tool starts it, a turn never does | Jacob, 11-18 |
 | 30 | The chat never shows what woke the agent. A Loop's or a `wake_up`'s turn reads as the agent noticing something itself: no "ran on schedule" line, no line when the agent completes a Loop (the card shows it), no failure notice on a turn no person asked for, and the agent doesn't narrate the Loop. `wake_up` and Loops stay separate | Jacob, 11-20 |
 | 31 | Loops and triggers have no model of their own: the channel's agent receives them and runs on the channel's model (decision 15). The per-Loop and per-trigger model pickers on `dev` (785d3ec) go when it is merged in | Jacob, 11-20 |
@@ -106,7 +106,7 @@ proposal that he has not objected to and should confirm.
 | 40 | Teams will be able to make their own faces later. Not built, but the faces are built for it: a face is plain data (`FaceSpec` in `packages/utils/src/faces.ts`), a short list of solids a model can write from a description, and web, mobile and Discord all draw from that data, so a custom face is one more spec with no new drawing code (§13, Later) | Jacob, 11-21 |
 | 41 | The faces are 3D. Each creature is a handful of solids (balls, limbs, boxes) with two eyes on its surface, turned in space and drawn flat, with no WebGL and no shading: it turns to look at the pointer, the far eye thins and goes round the head, a snout shows in profile. It replaces the flat faces of decision 39, which a try-out of both settled; the palette, the eyes and the one-colour rule carry over. One definition (`packages/utils/src/faces.ts`) draws on web and on mobile; chat apps get a flat still (decision 42) | Jacob, 11-22 |
 | 42 | A chat app's avatar is a flat still, not the 3D face frozen: each creature keeps a hand-drawn front view (`packages/utils/src/face-stills.ts`) for Discord now and Slack later, kept for the long run. A 3D face at one angle reads worse than a drawing made for the front: the kraken's back legs fall behind its front ones and its four legs become a row of lines. A face with no still (a team's own, later) would fall back to its 3D face seen from the front | Jacob, 11-22 |
-| 43 | Which provider runs what: Boat becomes the default for coding sessions, with Blaxel as the fallback, since Blaxel costs about nine times as much per running hour and Lor charges $0.10 for an 8 GB hour. The agent's computer gets its own desktop image, built for both providers and designed so its files alone bring it back; a spike on both picks its default. No Mac boxes until someone asks (Jacob asked on 11-27: Macs for code sessions, NoMac recommended, in the same doc); phone testing goes through Expo Simulators on the team's own account (`planned/agent-computer.md`, `boat-fallback.md`) | Jacob, 11-24 |
+| 43 | Which provider runs what: Boat becomes the default for coding sessions, with Blaxel as the fallback, since Blaxel costs about nine times as much per running hour and Lor charges $0.10 for an 8 GB hour. The agent's computer gets its own desktop image, built for both providers and designed so its files alone bring it back; a spike on both picks its default. No Mac boxes until someone asks (Jacob asked on 11-27: Macs for code sessions, NoMac recommended, in the same doc); phone testing goes through Expo Simulators on the team's own account (`agent-computer.md`, `boat-fallback.md`). Changed 2026-12-03: the agent's computer runs on Orgo and its first slice is built, and Boat as the default is shelved until a trial (LOR-199) | Jacob, 11-24 |
 
 Considered and dropped, so they are not added back by accident:
 
@@ -240,6 +240,7 @@ stays as built.
 | How | `start_session` from a turn | New session, as today |
 | Tools | Code tools, read-only connectors, memory search | Unchanged |
 | Writes to connectors, sending messages | No. It reports to the agent, which acts | Unchanged, with approvals |
+| Push, pull request, sharing its preview (LOR-201) | No. The agent does, as the person who asked and opted in, else as Lor's app when the workspace allows it | Its coding agent does, the same way |
 | Coding agent | The asker's Claude or ChatGPT plan when a known person asked and has connected one. Otherwise Lor's own, on the API | Unchanged |
 | When it ends | A short report arrives in the inbox and wakes the agent | Unchanged |
 
@@ -251,7 +252,12 @@ stays as built.
 - **A piece of work that spans repos** is several sessions. A session stays
   one repo.
 - People can open, watch and take over any session, as today.
-- Lor still never commits or opens pull requests. People do.
+- ~~Lor still never commits or opens pull requests. People do.~~ Changed
+  2026-12-04 (LOR-201, `agents-and-chats.md` decision 58): an agent commits,
+  pushes and opens the pull request as a person who asked for it and
+  switched "Agents can work on GitHub as you" on for their linked
+  GitHub account. Without that switch, people still do, unless the
+  workspace lets it go out as Lor's GitHub app (2026-12-05).
 
 There is no product limit on how many sessions a channel runs. A safety
 ceiling of 15 at once stops a runaway.
@@ -337,7 +343,7 @@ stays in context, across turns.
 
 | | Rule |
 |---|---|
-| When | A turn has ended, the prompt is above about 100,000 tokens, and about 10 minutes passed with nothing new |
+| When | A turn has ended, the prompt is above about 150,000 tokens (100,000 until 2026-12-05), and about 10 minutes passed with nothing new |
 | Not when | Background work is about to wake the agent anyway: a session about to report back, a `wake_up` due, a wake pending in the inbox |
 | How | One call on the identical prefix (same tools, system prompt, model and settings) while the cache is warm, with the request to summarize added at the end. It calls no tools |
 | Then | A new conversation: the same tools, a fresh snapshot of the profile and log, and a first message with the summary and the latest messages |
@@ -432,7 +438,7 @@ Discord's approval once an app is in 100 or more servers.
 | Channel brief and profile | None. Instructions exist per workspace only | New |
 | Log and open block | None | New, derived from existing records |
 | The agent's turn | Every Lor run goes through the session engine on Pi | A loop of Lor's own for the channel's agent: stored steps and a prompt built by hand. Sessions unchanged |
-| Compaction | When the window is nearly full | For the agent: above about 100k tokens, about 10 minutes after a turn, on the warm cache. Sessions unchanged |
+| Compaction | When the window is nearly full | For the agent: above about 150k tokens, about 10 minutes after a turn, on the warm cache. Sessions unchanged |
 | Brain pages, search | Built | Unchanged. For the agent, the write-back pass becomes the memory pass on the warm cache (§7) |
 | Approval rules | Per tool, per workspace | Unchanged. Add the order for who is asked, and record who set up a trigger |
 | Discord | Only the webhook payload format | New: a bot, one-way sync, account linking |
@@ -1173,10 +1179,12 @@ Discord, a session the agent starts on a person's real plan). Then:
    own, for installing things and using websites, code still goes to
    sessions, and a tool starts it, never a turn. Step 1.6 (no sandbox on a
    turn) holds until this is built. Designed 2026-11-24 in
-   `planned/agent-computer.md` (decision 43): its own desktop image, its
+   `agent-computer.md` (decision 43): its own desktop image, its
    logins and apps on storage that outlives the machine, a spend cap per
-   channel, and a spike on Blaxel and Boat before any build. Today's
-   sandbox has a browser on a screen, not a desktop.
+   channel, and a spike on Blaxel and Boat before any build. Redecided
+   2026-12-03 after trials: an Orgo computer per agent, started by a tool
+   call, and its first slice is built (`use_computer`, `computer_action`;
+   same doc). Turns still open no sandbox.
 2. **Decided 2026-11-21: channels, with the agent on the row** (decision
    37, built the same day). Not built: the agent's name or its latest line
    on the row (the name is in the row's tooltip), and the face alone when
@@ -1186,13 +1194,37 @@ Discord, a session the agent starts on a person's real plan). Then:
    The faces are data in `packages/utils/src/faces.ts`: `FACES` holds the
    ten creatures as solids, `faceFrame` turns one to a pose and flattens it
    into shapes, and `faceSvg` makes a still.
-   `apps/web/src/components/agent/agent-face.tsx` draws the frame and
-   drives the pose (pointer, glances, blinks, looking about while working,
-   bowed asleep); `apps/mobile/src/components/agent-creature.tsx` draws the
-   same with no pointer to follow (glances, looking about, a bob, blinks,
-   breathing, the pop and the badge pulse). Discord's avatar is the creature's
-   flat still (`packages/utils/src/face-stills.ts`, decision 42), uploaded
-   by `packages/lor/src/discord.ts` and again when its `stillKey` changes.
+   The faces move by `packages/utils/src/face-motion.ts`
+   (2026-12-07, design in Paper "Agent avatars: more alive", lab at
+   `/prototype/alive`): an act per thing an agent does (a pose script the
+   springs play), eye shapes, roll and squash, soft parts that swing (the
+   kraken is redrawn as an octopus with seven arms; the ghost's hem,
+   Clanker's antenna), and one move of its own per creature.
+   `apps/web/src/components/agent/agent-face.tsx` drives it: a face holds a
+   still pose that reads as its state and looks at a pointer that comes
+   close; only the working line performs (`perform`); a change of state
+   plays once (a hop when work starts, a coin flip when it ends); a press
+   on a face plays its own move. What a turn is doing comes from the
+   worker (2026-12-07): the agent loop names each tool call's kind
+   (`packages/lor/src/agent-work.ts`: reading, writing, at its computer,
+   thinking between calls) and `showTyping` sends it as `work` on
+   `typing:update`, with `steps`, the tool calls finished so far. The
+   working line plays that act and nods as a step lands. A turn that gives
+   up ends `agent:working` with `failed`, and the faces of that chat sag
+   instead of flipping. Limits: only an agent's own turns say what they do
+   (the signal rides on typing, so a turn nobody addressed performs
+   nowhere), and a face outside the open chat (settings, an agent's
+   dialog) reads the sidebar's snapshot, which has no `failed`, so it
+   flips on a failed turn too.
+   `apps/mobile/src/components/agent-creature.tsx` runs the same engine
+   (2026-12-07): it draws `faceNodes` with react-native-svg at 30 frames a
+   second with no pointer to follow, a tap plays the face's own move, and
+   the one face that performs is the chat header's (a chat with one agent)
+   and the first typer's in a session. Checked by type only: it has not
+   run on a device. Discord's avatar is the creature's flat still
+   (`packages/utils/src/face-stills.ts`, decision 42; the kraken's is the
+   octopus's head and eyes on four separate legs), uploaded by
+   `packages/lor/src/discord.ts` and again when its `stillKey` changes.
    `PixelCreature` is the unused detailed set, shown only on
    `/prototype/faces` (dev only). Creatures replaced along the way, ids
    included: the golem by the skeleton, the griffin by the alien

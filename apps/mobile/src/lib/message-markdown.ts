@@ -38,7 +38,7 @@ function getMentionLabel(mention: Message["mentions"][number]) {
 }
 
 // Escapes characters that would break markdown link text.
-function escapeLinkText(value: string) {
+export function escapeLinkText(value: string) {
   return value.replace(/[\\[\]]/g, "\\$&")
 }
 

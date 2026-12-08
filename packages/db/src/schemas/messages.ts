@@ -77,6 +77,9 @@ export const channelEventTypeEnum = pgEnum("channel_event_type", [
   "loop_completed",
   // An agent changed one of its own Loops.
   "loop_updated",
+  // An agent added, changed or removed a listener of its own: a connector
+  // event it hears (decision 60).
+  "listener_updated",
   // One fire of a loop, the first line of its turn in the loop's session.
   "loop_run",
   // The connector event that started an Act session. Content is the event
@@ -113,6 +116,13 @@ export const channelEventTypeEnum = pgEnum("channel_event_type", [
   // (reference/agents-and-chats.md, decision 39). The line opens the agents'
   // chat; what was said is in `agent_message`, not here.
   "agent_messaged",
+  // A person allowed agents to act on GitHub as them, from the card an agent
+  // posted when it couldn't yet (LOR-201). Authored by the person; it wakes
+  // the agent that asked, which goes on with the work.
+  "github_access_allowed",
+  // An agent commented on a GitHub issue or pull request as the line's
+  // author, who allowed it (LOR-201).
+  "github_commented",
 ])
 
 // Claude Code's own permission modes, picked per message in a Claude Code
@@ -194,6 +204,10 @@ export const message = pgTable(
     // waiting on (send_message's awaitsReply): "waiting on you" / Needs you
     // for them until they reply. A mention alone is not a question.
     awaitsReply: boolean("awaits_reply"),
+    // The answer it waits on is something a person does on the agent's
+    // computer (a sign-in, a 2FA code, a CAPTCHA; LOR-175): the question
+    // shows with "Open computer" and "I'm done".
+    awaitsComputer: boolean("awaits_computer"),
 
     // file attachments as JSON array
     // [{ url, filename, size, contentType, width?, height? }]
@@ -339,6 +353,17 @@ export type LoopEventPayload = {
   changes?: LoopChange[]
 }
 
+// listener_updated: which event of which connected service, and what the
+// agent did. `about` is its plain-language condition, when it set one.
+export type ListenerEventPayload = {
+  listenerId: string
+  // "GitHub", and the event's label: "Pull request merged".
+  source: string
+  event: string
+  change: "added" | "changed" | "paused" | "resumed" | "removed"
+  about?: string | null
+}
+
 export type LoopChange =
   | "name"
   | "instructions"
@@ -402,6 +427,13 @@ export type SessionCommittedPayload = {
   // Null on a detached HEAD.
   branch: string | null
   fileCount: number
+  // Set when an agent did it for the message's author (LOR-201); agentId
+  // when it was a chat's agent rather than a session's coding agent. asLor:
+  // it went out as Lor's GitHub app, not as a person; the author is then
+  // the agent.
+  agentName?: string
+  agentId?: string
+  asLor?: boolean
 }
 
 export type SessionPushedPayload = {
@@ -410,6 +442,9 @@ export type SessionPushedPayload = {
   branch: string
   commitCount: number
   headSha: string
+  agentName?: string
+  agentId?: string
+  asLor?: boolean
 }
 
 export type SessionForkedPayload = {
@@ -470,6 +505,10 @@ export type SessionPullRequestPayload = {
   headBranch: string
   baseBranch: string
   githubLogin: string
+  // session_pr_opened: an agent opened it for the message's author (LOR-201).
+  agentName?: string
+  agentId?: string
+  asLor?: boolean
 }
 
 // agent_task: which channel's agent wrote it, or the agent brought into the
@@ -478,6 +517,9 @@ export type AgentTaskPayload = {
   channelName: string | null
   agentId?: string
   agentName?: string
+  // The person the agent wrote the brief for: whoever asked it. When the
+  // brief's turn reports, the agent may act on GitHub as them (LOR-201).
+  askedById?: string
 }
 
 // agent_session_started: the session the channel's agent started.
@@ -505,8 +547,25 @@ export type AgentMessagedPayload = {
   roomIds?: string[]
 }
 
+export type GithubAccessAllowedPayload = {
+  login: string
+  // The card it answered.
+  cardMessageId: string
+}
+
+export type GithubCommentedPayload = {
+  repoFullName: string
+  number: number
+  url: string
+  agentName: string
+  agentId?: string
+  asLor?: boolean
+}
+
 export type ChannelEventPayload =
   | AgentTaskPayload
+  | GithubAccessAllowedPayload
+  | GithubCommentedPayload
   | AgentMessagedPayload
   | AgentSessionStartedPayload
   | ChannelCreatedPayload
@@ -514,6 +573,7 @@ export type ChannelEventPayload =
   | MemberAddedPayload
   | MemberRemovedPayload
   | LoopEventPayload
+  | ListenerEventPayload
   | TriggerRunPayload
   | SessionContinuedPayload
   | SessionCommittedPayload
@@ -571,6 +631,49 @@ export type Embed = {
     summary?: string
     followUps: { label: string; prompt: string }[]
   }
+  // A code session's live preview an agent shared in a chat (share_preview,
+  // LOR-201): clients show a card that opens the session's preview. `url`
+  // is the session's own link, for clients that only know link embeds.
+  preview?: {
+    sessionId: string
+    channelId: string
+    threadRootId: string
+    repoFullName: string | null
+    branch: string | null
+    // The page it showed when shared, without the scheme.
+    page: string | null
+    // Its picture when shared: what the card shows while the preview sleeps,
+    // and what Discord gets.
+    picture?: PreviewPicture
+  }
+  // An agent asking a person to let agents act on GitHub as them (LOR-201).
+  // Only that person answers; Allow wakes `wake` to go on.
+  githubAccess?: GithubAccessCard
+}
+
+// A still of a code session's preview (agent_session.preview_picture).
+export type PreviewPicture = {
+  url: string
+  width: number
+  height: number
+  capturedAt: string
+  // The page, without the scheme.
+  page: string | null
+}
+
+export type GithubAccessCard = {
+  userId: string
+  // Their name when asked, for the line everyone else sees.
+  name: string
+  // Null while their GitHub isn't linked.
+  login: string | null
+  state: "asking" | "allowed" | "declined"
+  decidedAt?: string
+  // Who goes on after Allow: the chat agent's conversation, or the code
+  // session whose own agent asked.
+  wake:
+    | { kind: "conversation"; conversationId: string }
+    | { kind: "session"; sessionId: string; threadRootId: string }
 }
 
 export type LorToolCall = {

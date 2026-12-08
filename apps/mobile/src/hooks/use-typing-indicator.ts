@@ -1,5 +1,6 @@
 import { LOR_USER_ID } from "@repo/db/constants"
 import type {
+  AgentWork,
   RealtimeMessage,
   TypingIndicatorEvent,
 } from "@repo/realtime-types"
@@ -12,6 +13,10 @@ export type TypingUser = {
   // and older events.
   agentId: string | null
   name: string
+  // An agent's turn: what it is doing and how many tool calls have landed,
+  // for its face. Null and 0 until the worker says.
+  work: AgentWork | null
+  steps: number
   expiresAt: number
 }
 
@@ -62,13 +67,26 @@ export function useTypingIndicator({
         if (existing) {
           return prev.map((user) =>
             sameTyper(user, payload.userId, agentId)
-              ? { ...user, name: payload.name, expiresAt }
+              ? {
+                  ...user,
+                  name: payload.name,
+                  work: payload.work ?? user.work,
+                  steps: payload.steps ?? user.steps,
+                  expiresAt,
+                }
               : user
           )
         }
         return [
           ...prev,
-          { userId: payload.userId, agentId, name: payload.name, expiresAt },
+          {
+            userId: payload.userId,
+            agentId,
+            name: payload.name,
+            work: payload.work ?? null,
+            steps: payload.steps ?? 0,
+            expiresAt,
+          },
         ]
       })
     }

@@ -172,7 +172,7 @@ function PreviewView({
                   workspaceSlug: preview.workspaceSlug,
                   sessionId: preview.sessionId,
                 }}
-                search={{ side: "browser" }}
+                search={{ side: "preview" }}
               />
             }
           >

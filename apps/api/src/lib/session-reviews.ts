@@ -4,7 +4,6 @@ import {
   db,
   desc,
   eq,
-  isNotNull,
   isNull,
   LOR_USER_ID,
   ne,
@@ -19,6 +18,10 @@ import {
   fetchCommitChecks,
   reviewStartsThreads,
 } from "@repo/lor/pr-reviews"
+import {
+  markOpenPullRequest,
+  recordPullRequestTouch,
+} from "@repo/lor/session-git"
 import { channelEventContent } from "@repo/messaging"
 import { threadRoom } from "@repo/realtime-types/rooms"
 import { getEmitter } from "@/lib/bot-messages"
@@ -272,18 +275,7 @@ export async function recordSessionPullRequest(
   // githubItemKey(repo, number)
   pullRequestKey: string
 ): Promise<void> {
-  const inserted = await db
-    .insert(schema.touch)
-    .values({
-      workspaceId: session.workspaceId,
-      sessionId: session.id,
-      kind: "github_pr",
-      value: pullRequestKey,
-      action: "wrote",
-    })
-    .onConflictDoNothing()
-    .returning({ id: schema.touch.id })
-  if (inserted.length === 0) return
+  if (!(await recordPullRequestTouch(session, pullRequestKey))) return
   void getEmitter()
     .then((io) =>
       io
@@ -307,30 +299,9 @@ export async function setSessionOpenPullRequest(
     "openPullRequestNumber" | "openPullRequestVersion"
   >
 ): Promise<void> {
-  const column = schema.agentSession.openPullRequestNumber
-  const version = schema.agentSession.openPullRequestVersion
-  // A clear removes only the number the read saw.
-  const clears =
-    observed?.openPullRequestNumber == null
-      ? isNotNull(column)
-      : eq(column, observed.openPullRequestNumber)
-  const changed = await db
-    .update(schema.agentSession)
-    .set({
-      openPullRequestNumber: pullRequestNumber,
-      openPullRequestVersion: sql`${version} + 1`,
-    })
-    .where(
-      and(
-        eq(schema.agentSession.id, session.id),
-        observed ? eq(version, observed.openPullRequestVersion) : undefined,
-        pullRequestNumber === null
-          ? clears
-          : or(isNull(column), ne(column, pullRequestNumber))
-      )
-    )
-    .returning({ id: schema.agentSession.id })
-  if (changed.length > 0) notifyWorkspaceActivity(session.workspaceId)
+  if (await markOpenPullRequest(session, pullRequestNumber, observed)) {
+    notifyWorkspaceActivity(session.workspaceId)
+  }
 }
 
 // A pull request merged or closed: every session that lists it leaves the

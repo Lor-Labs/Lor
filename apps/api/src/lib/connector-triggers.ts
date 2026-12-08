@@ -125,6 +125,9 @@ type DispatchInput = {
   ingested?: boolean
   // Raw inbound payload for the delivery log (BYO webhooks only).
   payload?: string
+  // The agent that caused the event itself (its own GitHub comment): its
+  // listeners are left out, everyone else's hear it.
+  exceptAgentId?: string
   // Set by a caller that retries failed listeners (Railway): who already has
   // the event, and the cards earlier attempts posted, by chat id. A retry
   // skips the first, reuses the second (no second card or ping), and a
@@ -460,8 +463,22 @@ async function deliverToListener(
 export async function dispatchConnectorEvent(
   input: DispatchInput
 ): Promise<DispatchOutcome | null> {
-  const listeners = (await listListeners(input)).filter(
-    (target) => !input.retry?.delivered.has(target.trigger.id)
+  // Each listener's agent, its chat's when it names none, resolved once: the
+  // echo check and the inbox delivery go to the same agent.
+  const listed = await Promise.all(
+    (await listListeners(input)).map(async (target) => ({
+      ...target,
+      trigger: {
+        ...target.trigger,
+        agentId:
+          target.trigger.agentId ?? (await channelAgentId(target.channel.id)),
+      },
+    }))
+  )
+  const listeners = listed.filter(
+    (target) =>
+      !input.retry?.delivered.has(target.trigger.id) &&
+      !(input.exceptAgentId && target.trigger.agentId === input.exceptAgentId)
   )
   const first = listeners[0]
   if (!first) return null

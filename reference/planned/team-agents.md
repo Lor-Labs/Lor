@@ -245,7 +245,7 @@ a noisy feed from producing a session per alert.
 |---|---|---|
 | Connectors and tools | Which connected services, MCP servers and custom tools this channel's agent may use | Built: `agent_profile`, resolved channel, then project, then workspace default. Shown as "Agent Profile" in the channel dialog |
 | Prompts | Saved prompts the team reuses here: a name, the text, optional arguments. Run from "/" in the composer and from New session; a Loop or trigger can point at one | New. Lor's agent already runs repository prompt files as "/" commands (`skills-and-commands.md`); prompts stored in the workspace are not built |
-| Repos and environments | Repositories and dev environments code sessions may use | Built: the workspace's GitHub installation, allowed when the channel's tools include `clone_repo` |
+| Repos and environments | Repositories and dev environments code sessions may use | Built: every repo the workspace's GitHub installation lists for a session a person starts, whatever its tool profile (2026-12-07); a session an agent starts also needs `clone_repo` in the agent's tools |
 | Files and memory | Shared files, the channel's memory pages | Built |
 | People | The channel's audience: the workspace or chosen members | Built |
 

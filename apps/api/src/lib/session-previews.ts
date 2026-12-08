@@ -8,6 +8,7 @@ import {
   endUserBrowserViews,
   readBrowserAnnotations,
 } from "@repo/lor/dev-env/browser"
+import { takePreviewPicture } from "@repo/lor/preview-picture"
 import { logger } from "@/lib/logger"
 import { getRedisClient } from "@/lib/redis"
 
@@ -304,4 +305,26 @@ export function storeAnnotations(sessionId: string): Promise<void> {
     })
     .catch(() => {})
   return run
+}
+
+// A watcher's minute ping refreshes the session's preview picture (LOR-201)
+// at most this often; one picture at a time per session across API servers.
+const PICTURE_EVERY_MS = 2 * 60_000
+const pictureLockKey = (sessionId: string) => `preview:picture:${sessionId}`
+
+export function refreshPreviewPictureSoon(session: {
+  id: string
+  workspaceId: string
+}): void {
+  void (async () => {
+    const redis = await getRedisClient()
+    const locked = await redis.set(pictureLockKey(session.id), "1", {
+      NX: true,
+      EX: Math.round(PICTURE_EVERY_MS / 1000),
+    })
+    if (locked !== "OK") return
+    await takePreviewPicture(session, { olderThanMs: PICTURE_EVERY_MS })
+  })().catch((err) =>
+    logger.warn({ err, sessionId: session.id }, "Preview picture failed")
+  )
 }

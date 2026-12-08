@@ -167,7 +167,7 @@ may lag web), a Lor-offered "Continue in Code" card.
     job, not Lor's. Built 2026-10-24:
     - `readUnpushedCommits` reads each commit not on the remote-tracking ref
       raw (`git cat-file commit`, `git diff-tree`); `pushCommits`
-      (`apps/api/src/lib/github-push.ts`) recreates blobs, trees and
+      (`packages/lor/src/github-push.ts`, in the API until LOR-201) recreates blobs, trees and
       commits through the Git Data API and checks every SHA against the
       sandbox's, then fast-forwards the branch (`force: false`). Nothing
       moves on GitHub unless everything matched. `markPushed` moves

@@ -1,3 +1,4 @@
+import type { InferResponseType } from "@repo/api-client"
 import { authClient } from "@repo/auth/client"
 import { toast } from "@repo/ui/components/toast"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -39,21 +40,30 @@ export function usePersonalAccounts() {
   return accounts
 }
 
+// `allowCard` is the agent's card "Connect and allow" was pressed on: it is
+// kept with this link attempt's OAuth state, so only this attempt's return
+// allows it. A plain link forgets any card an abandoned attempt left behind.
 export function useConnectGithubAccount() {
   return useMutation({
-    mutationFn: async () => {
+    mutationFn: async (allowCard?: string) => {
       const res =
         await apiClient.v1["personal-accounts"].github["connect-url"].$post()
       if (!res.ok) throw new Error("Couldn't start connecting GitHub")
       const { url } = await res.json()
-      return url
+      return { url, allowCard }
     },
-    onSuccess: (url) => {
+    onSuccess: ({ url, allowCard }) => {
       try {
         localStorage.setItem(
           GITHUB_CONNECT_RETURN_KEY,
           window.location.pathname + window.location.search
         )
+        const state = new URL(url).searchParams.get("state")
+        if (allowCard && state) {
+          const kept = readAllowCards()
+          kept[state] = { messageId: allowCard, at: Date.now() }
+          localStorage.setItem(GITHUB_ALLOW_CARD_KEY, JSON.stringify(kept))
+        }
       } catch {}
       openExternal(url)
     },
@@ -208,5 +218,136 @@ export function useDisconnectGithubAccount() {
         queryClient.invalidateQueries({ queryKey: ["agent-models"] }),
       ]),
     onError: (err) => toast.error(err.message),
+  })
+}
+
+type PersonalAccounts = InferResponseType<
+  (typeof apiClient.v1)["personal-accounts"]["$get"],
+  200
+>
+
+// Lets agents act on GitHub as the person (LOR-201). The switch moves at
+// once; a failure puts it back.
+export function useSetGithubAgentAccess() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (agentAccess: boolean) => {
+      const res = await apiClient.v1["personal-accounts"].github.$patch({
+        json: { agentAccess },
+      })
+      if (!res.ok) throw new Error("Couldn't save that")
+      return res.json()
+    },
+    onMutate: async (agentAccess) => {
+      await queryClient.cancelQueries({ queryKey: personalAccountsKey })
+      const previous =
+        queryClient.getQueryData<PersonalAccounts>(personalAccountsKey)
+      if (previous?.github.account) {
+        queryClient.setQueryData<PersonalAccounts>(personalAccountsKey, {
+          ...previous,
+          github: {
+            ...previous.github,
+            account: { ...previous.github.account, agentAccess },
+          },
+        })
+      }
+      return { previous }
+    },
+    onError: (err, _agentAccess, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(personalAccountsKey, context.previous)
+      }
+      toast.error(err.message)
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: personalAccountsKey }),
+  })
+}
+
+// The card an agent posted asking to act on GitHub as you (LOR-201), kept
+// across the GitHub link so "Connect and allow" allows it when linking ends.
+export const GITHUB_ALLOW_CARD_KEY = "lor:github-allow-card"
+
+// The card to allow on return from GitHub, when this return is the link
+// attempt "Connect and allow" started (its OAuth state matches).
+// Kept by the OAuth state of each attempt, so the return from one attempt
+// never takes another's. An hour is longer than any sign-in at GitHub.
+const ALLOW_CARD_FOR_MS = 60 * 60_000
+
+function readAllowCards(): Record<string, { messageId: string; at: number }> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GITHUB_ALLOW_CARD_KEY) ?? "{}")
+    const kept: Record<string, { messageId: string; at: number }> = {}
+    if (raw && typeof raw === "object") {
+      for (const [state, entry] of Object.entries(raw)) {
+        const value = entry as { messageId?: unknown; at?: unknown }
+        if (
+          typeof value?.messageId === "string" &&
+          typeof value.at === "number" &&
+          value.at > Date.now() - ALLOW_CARD_FOR_MS
+        ) {
+          kept[state] = { messageId: value.messageId, at: value.at }
+        }
+      }
+    }
+    return kept
+  } catch {
+    return {}
+  }
+}
+
+export function takeGithubAllowCard(state: string | undefined): string | null {
+  try {
+    if (typeof state !== "string") return null
+    const kept = readAllowCards()
+    const mine = kept[state]
+    delete kept[state]
+    localStorage.setItem(GITHUB_ALLOW_CARD_KEY, JSON.stringify(kept))
+    return mine?.messageId ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function answerGithubAccess(messageId: string, allow: boolean) {
+  const res = await apiClient.v1["personal-accounts"].github[
+    "agent-access"
+  ].answer.$post({ json: { messageId, allow } })
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as {
+      message?: string
+    } | null
+    throw new Error(body?.message ?? "Couldn't save that")
+  }
+  return res.json()
+}
+
+export function useAnswerGithubAccess() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ messageId, allow }: { messageId: string; allow: boolean }) =>
+      answerGithubAccess(messageId, allow),
+    onError: (err) => toast.error(err.message),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: personalAccountsKey }),
+        queryClient.invalidateQueries({ queryKey: githubAgentActivityKey }),
+      ]),
+  })
+}
+
+export const githubAgentActivityKey = ["github-agent-activity"] as const
+
+// What agents did on GitHub as you, for Settings → Linked accounts.
+export function useGithubAgentActivity(enabled: boolean) {
+  return useQuery({
+    queryKey: githubAgentActivityKey,
+    queryFn: async () => {
+      const res =
+        await apiClient.v1["personal-accounts"].github["agent-activity"].$get()
+      if (!res.ok) throw new Error("Couldn't load what agents did")
+      return res.json()
+    },
+    enabled,
   })
 }

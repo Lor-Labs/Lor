@@ -1,5 +1,6 @@
 import ApiIcon from "@hugeicons/core-free-icons/ApiIcon"
 import CloudServerIcon from "@hugeicons/core-free-icons/CloudServerIcon"
+import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon"
 import File02Icon from "@hugeicons/core-free-icons/File02Icon"
 import TerminalIcon from "@hugeicons/core-free-icons/TerminalIcon"
 import { HugeiconsIcon } from "@hugeicons/react-native"
@@ -44,7 +45,9 @@ export function ProfileServiceIcon({ group }: { group: ProfileToolGroup }) {
     group.kind === "builtin"
       ? group.id === "sandbox"
         ? TerminalIcon
-        : File02Icon
+        : group.id === "computer"
+          ? ComputerIcon
+          : File02Icon
       : group.kind === "customTools"
         ? ApiIcon
         : CloudServerIcon

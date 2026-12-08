@@ -21,7 +21,7 @@ import { useEffect, useRef, useState } from "react"
 import { useSocket } from "@/context/socket-context"
 import { apiClient } from "@/lib/api-client"
 
-// Running the app from the Browser tab (reference/planned/sandbox-browser-runbook.md
+// Running the app from the Preview tab (reference/planned/sandbox-browser-runbook.md
 // §1): the services in the repo's `.lor/environment.json`, each with its
 // state and live log, Start / Restart / Stop, and what else listens in the
 // sandbox. A dev server in watch mode keeps running after it crashed, so a
@@ -88,10 +88,10 @@ export function askLorToFix(service: Service) {
 }
 
 export const askLorToFixFile = (error: string) =>
-  `.lor/environment.json is invalid (${error}). Fix it so the Browser tab can start the app.`
+  `.lor/environment.json is invalid (${error}). Fix it so the Preview tab can start the app.`
 
 export const ASK_LOR_SETUP =
-  "Set up this repo to run in the sandbox: install its dependencies, start its dev server in the background and check it answers, then write .lor/environment.json so the Browser tab can start it next time. Tell me the port."
+  "Set up this repo to run in the sandbox: install its dependencies, start its dev server in the background and check it answers, then write .lor/environment.json so the Preview tab can start it next time. Tell me the port."
 
 export const portsKey = (sessionId: string) =>
   ["session-ports", sessionId] as const
@@ -368,7 +368,7 @@ function healthDetail(service: Service, health: ServiceHealth): string | null {
     return `No output for ${seconds(service.quietMs)} s and nothing listens on port ${service.port}. A dev server in watch mode stays up after it crashed.`
   }
   if (health === "wrong-port") {
-    return `.lor/environment.json says port ${service.port}, so the Browser tab can't open it.`
+    return `.lor/environment.json says port ${service.port}, so the Preview tab can't open it.`
   }
   if (service.portHeld && health !== "running") {
     return `The sandbox still holds port ${service.port} from an earlier server bound to 0.0.0.0. A server that binds every address (::) fails there with EADDRINUSE.`

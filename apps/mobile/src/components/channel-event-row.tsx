@@ -2,6 +2,7 @@ import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon"
 import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon"
 import CancelCircleIcon from "@hugeicons/core-free-icons/CancelCircleIcon"
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon"
+import Comment01Icon from "@hugeicons/core-free-icons/Comment01Icon"
 import GitCommitIcon from "@hugeicons/core-free-icons/GitCommitIcon"
 import GitForkIcon from "@hugeicons/core-free-icons/GitForkIcon"
 import GitMergeIcon from "@hugeicons/core-free-icons/GitMergeIcon"
@@ -61,12 +62,16 @@ type SessionCommittedPayload = {
   subject: string
   branch: string | null
   fileCount: number
+  agentName?: string
+  asLor?: boolean
 }
 type SessionPushedPayload = {
   repoFullName: string
   branch: string
   commitCount: number
   headSha: string
+  agentName?: string
+  asLor?: boolean
 }
 type SessionForkedPayload = { sessionId: string; fromMessageId: string }
 type SessionPullRequestPayload = {
@@ -76,6 +81,8 @@ type SessionPullRequestPayload = {
   headBranch: string
   baseBranch: string
   githubLogin: string
+  agentName?: string
+  asLor?: boolean
 }
 type SessionChecksPayload = {
   repoFullName: string
@@ -89,6 +96,14 @@ type SessionChecksPayload = {
 type SessionSetupChangedPayload = {
   environmentName?: string | null
   sandboxMemoryMb?: number
+}
+type GithubAccessAllowedPayload = { login: string; cardMessageId: string }
+type GithubCommentedPayload = {
+  repoFullName: string
+  number: number
+  url: string
+  agentName: string
+  asLor?: boolean
 }
 
 export type ResolveUserName = (userId: string) => string | undefined
@@ -160,6 +175,12 @@ function eventText(
 ): ReactNode {
   const actor = <Name>{message.author.name}</Name>
   const payload = message.eventPayload
+  // A commit, push or pull request an agent made as the person (LOR-201):
+  // "Claude Code pushed … as Jacob".
+  const doneBy = (agentName: string | undefined) =>
+    agentName ? <Name>{agentName}</Name> : actor
+  const doneAs = (p: { agentName?: string; asLor?: boolean }) =>
+    p.agentName ? <> as {p.asLor ? <Name>Lor</Name> : actor}</> : null
 
   switch (message.eventType) {
     case "channel_created": {
@@ -278,14 +299,15 @@ function eventText(
       const p = payload as SessionCommittedPayload
       return (
         <>
-          {actor} committed {p.fileCount} {p.fileCount === 1 ? "file" : "files"}
+          {doneBy(p.agentName)} committed {p.fileCount}{" "}
+          {p.fileCount === 1 ? "file" : "files"}
           {p.branch ? (
             <>
               {" "}
               to <Name>{p.branch}</Name>
             </>
           ) : null}
-          : {p.subject} <ShortSha sha={p.sha} />
+          {doneAs(p)}: {p.subject} <ShortSha sha={p.sha} />
         </>
       )
     }
@@ -294,9 +316,10 @@ function eventText(
       const p = payload as SessionPushedPayload
       return (
         <>
-          {actor} pushed {p.commitCount}{" "}
+          {doneBy(p.agentName)} pushed {p.commitCount}{" "}
           {p.commitCount === 1 ? "commit" : "commits"} to{" "}
-          <Name>{p.branch}</Name>{" "}
+          <Name>{p.branch}</Name>
+          {doneAs(p)}{" "}
           <ShortSha
             href={`https://github.com/${p.repoFullName}/commit/${p.headSha}`}
             sha={p.headSha}
@@ -314,7 +337,7 @@ function eventText(
           {message.authorId === APP_USER_ID ? (
             <Name>{p.githubLogin}</Name>
           ) : (
-            actor
+            doneBy(p.agentName)
           )}{" "}
           {message.eventType === "session_pr_merged" ? "merged" : "opened"}{" "}
           <Text
@@ -326,6 +349,35 @@ function eventText(
             #{p.pullRequestNumber} {p.title}
           </Text>{" "}
           into <Name>{p.baseBranch}</Name>
+          {doneAs(p)}
+        </>
+      )
+    }
+    case "github_access_allowed": {
+      if (!payload) break
+      const p = payload as GithubAccessAllowedPayload
+      return (
+        <>
+          {actor} allowed agents to push, open pull requests and comment as{" "}
+          <Name>@{p.login}</Name>
+        </>
+      )
+    }
+    case "github_commented": {
+      if (!payload) break
+      const p = payload as GithubCommentedPayload
+      return (
+        <>
+          {doneBy(p.agentName)} commented on{" "}
+          <Text
+            accessibilityRole="link"
+            className="font-semibold text-muted underline"
+            onPress={() => void Linking.openURL(p.url)}
+            suppressHighlighting
+          >
+            {p.repoFullName}#{p.number}
+          </Text>
+          {doneAs(p)}
         </>
       )
     }
@@ -488,6 +540,8 @@ const SESSION_EVENT_ICONS: Partial<
   session_pr_merged: GitMergeIcon,
   session_checks: CancelCircleIcon,
   session_setup_changed: Settings02Icon,
+  github_access_allowed: CheckmarkCircle02Icon,
+  github_commented: Comment01Icon,
   loop_run: Infinity01Icon,
   trigger_run: ZapIcon,
 }

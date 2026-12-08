@@ -26,6 +26,7 @@ import {
   createRailwayWebhook,
   decryptRailwayWebhookSecret,
   deleteAttioWebhook,
+  deleteBetterstackWebhooks,
   deleteGranolaWebhook,
   deletePosthogWebhook,
   deleteRailwayWebhooksWithToken,
@@ -37,11 +38,13 @@ import {
   listRailwayProjects as fetchRailwayProjects,
   type GranolaConnectError,
   getAttioAccessToken,
+  getBetterstackApiToken,
   getGranolaApiKey,
   getInstallationOverview,
   getPosthogAccessToken,
   getRailwayAccessToken,
   listRailwayProjectsWithToken,
+  newBetterstackWebhookSecret,
   newPosthogWebhookSecret,
   type PosthogConnectError,
   type PosthogRegion,
@@ -50,6 +53,7 @@ import {
   RAILWAY_WEBHOOK_HEADER,
   RailwayApiError,
   railwayAuthorizeUrl,
+  registerBetterstackWebhooks,
   registerPosthogClient,
   updateRailwayWebhook,
   connectBetterstack as verifyBetterstackToken,
@@ -111,6 +115,7 @@ import type {
   SetRailwayProjectWebhookRoute,
   StartGithubConnectRoute,
   StartPosthogConnectRoute,
+  UpdateIntegrationAgentAccessRoute,
   UpdateIntegrationToolsRoute,
   UpdateListenerRoute,
 } from "@/routes/v1/integrations/routes"
@@ -177,6 +182,22 @@ const POSTHOG_CONNECT_ERRORS: Record<PosthogConnectError, string> = {
   pick_one_project:
     "Lor connects one PostHog project. Connect again and, under Organization & project access on PostHog's screen, choose Projects and select one.",
 }
+
+// Lor's incident webhook in Better Stack delivers here; a secret header
+// authenticates. The path names the connection by its token fingerprint.
+const betterstackWebhookUrl = (externalId: string, base: string) =>
+  `${base}/v1/integrations/betterstack/webhook/${externalId}`
+
+// Shown on the connector page while a Better Stack connection has no webhook.
+const BETTERSTACK_NO_EVENTS_NOTE =
+  "Lor's incident webhook isn't set up in Better Stack, so these events won't arrive. Reconnect Better Stack with an API token that can write to set it up."
+
+const BETTERSTACK_NO_EVENTS_WARNINGS = {
+  forbidden:
+    "Better Stack connected, without incident events: this token can't add Lor's webhook. It may be read-only or have no access to Incidents, or the plan may not include outgoing webhooks. Reconnect with a token that can write to hear them.",
+  failed:
+    "Better Stack connected, without incident events: Better Stack didn't register Lor's webhook. Reconnect to try again.",
+} as const
 
 // Shown on the connector page while a PostHog connection has no webhook.
 const POSTHOG_NO_EVENTS_NOTE =
@@ -303,6 +324,7 @@ export const listIntegrations: AppRouteHandler<ListIntegrationsRoute> = async (
       provider: integrationConnection.provider,
       accountLogin: integrationConnection.accountLogin,
       enabledTools: integrationConnection.enabledTools,
+      agentAccess: integrationConnection.agentAccess,
       externalId: integrationConnection.externalId,
       webhookId: integrationConnection.webhookId,
       webhookSecret: integrationConnection.webhookSecret,
@@ -414,6 +436,11 @@ export const listIntegrations: AppRouteHandler<ListIntegrationsRoute> = async (
         enabledTools: conn
           ? enabledConnectorTools(descriptor.id, conn.enabledTools)
           : recommendedConnectorTools(descriptor.id),
+        agentAccess:
+          descriptor.id === "github" &&
+          connections.some(
+            (row) => row.provider === "github" && row.agentAccess
+          ),
         connected: !!conn,
         accountLogin: conn?.accountLogin ?? null,
         connectionId: conn?.id ?? null,
@@ -441,8 +468,12 @@ export const listIntegrations: AppRouteHandler<ListIntegrationsRoute> = async (
               }
             : null,
         eventsNote:
-          descriptor.id === "posthog" && conn && !conn.webhookId
-            ? POSTHOG_NO_EVENTS_NOTE
+          conn && !conn.webhookId
+            ? descriptor.id === "posthog"
+              ? POSTHOG_NO_EVENTS_NOTE
+              : descriptor.id === "betterstack"
+                ? BETTERSTACK_NO_EVENTS_NOTE
+                : null
             : null,
         events: CONNECTOR_EVENTS[descriptor.id].map((e) => ({
           key: e.key,
@@ -598,7 +629,9 @@ export const completeGithubSetup: AppRouteHandler<
     provider: "github",
     connectedById: user.id,
     externalId: installationId,
-    clearOnRevoke: {},
+    // A retired installation gives up the workspace's "agents work as Lor"
+    // switch: connecting it again later must not bring an old grant back.
+    clearOnRevoke: { agentAccess: false },
     values: { accountLogin },
   })
   if (!ok) {
@@ -1669,6 +1702,10 @@ export const disconnectIntegration: AppRouteHandler<
     connection.provider === "posthog" && connection.webhookId
       ? await posthogWebhookTarget(connection)
       : null
+  const betterstackToken =
+    connection.provider === "betterstack" && connection.webhookId
+      ? await getBetterstackApiToken(connection.externalId).catch(() => null)
+      : null
   // Railway's rules are removed while the token still exists, and the
   // connection is deleted under the same webhook lock.
   const railway =
@@ -1736,6 +1773,13 @@ export const disconnectIntegration: AppRouteHandler<
     // answers 404 once the connection is gone.
     void deletePosthogWebhook(posthogWebhook.target, posthogWebhook.id)
   }
+  if (
+    deleted.provider === "betterstack" &&
+    betterstackToken &&
+    connection.webhookId
+  ) {
+    void deleteBetterstackWebhooks(betterstackToken, connection.webhookId)
+  }
   return c.json(
     {
       success: true as const,
@@ -1788,6 +1832,37 @@ export const updateIntegrationTools: AppRouteHandler<
   return c.json({ success: true as const }, HttpStatusCodes.OK)
 }
 
+// GitHub only: whether agents push, open pull requests and comment as Lor's
+// own app when no person's account is used (LOR-201).
+export const updateIntegrationAgentAccess: AppRouteHandler<
+  UpdateIntegrationAgentAccessRoute
+> = async (c) => {
+  assertWorkspaceAuthority(c.var.authority, { connector: ["manage"] })
+  const { connectionId } = c.req.valid("param")
+  const { enabled } = c.req.valid("json")
+  // The switch is the workspace's: every GitHub connection it has follows.
+  const github = and(
+    eq(integrationConnection.workspaceId, c.var.workspace.id),
+    eq(integrationConnection.provider, "github"),
+    eq(integrationConnection.status, "active")
+  )
+  const [connection] = await db
+    .select({ id: integrationConnection.id })
+    .from(integrationConnection)
+    .where(and(github, eq(integrationConnection.id, connectionId)))
+    .limit(1)
+  if (!connection)
+    return c.json(
+      { success: false, message: "Connection not found" },
+      HttpStatusCodes.NOT_FOUND
+    )
+  await db
+    .update(integrationConnection)
+    .set({ agentAccess: enabled })
+    .where(github)
+  return c.json({ success: true as const }, HttpStatusCodes.OK)
+}
+
 export const connectBetterstack: AppRouteHandler<
   ConnectBetterstackRoute
 > = async (c) => {
@@ -1811,25 +1886,160 @@ export const connectBetterstack: AppRouteHandler<
       },
       HttpStatusCodes.BAD_REQUEST
     )
-  const ok = await replaceActiveConnection({
-    workspaceId: c.var.workspace.id,
-    provider: "betterstack",
-    connectedById: c.var.user.id,
-    externalId: result.externalId,
-    reclaimRevoked: true,
-    clearOnRevoke: { apiKey: null },
-    values: { accountLogin: result.accountLabel, apiKey: result.apiKey },
-  })
-  if (!ok)
-    return c.json(
+  const inUse = () =>
+    c.json(
       {
         success: false,
         message: "This Better Stack token is connected to another workspace",
       },
       HttpStatusCodes.CONFLICT
     )
+  // Checked before Better Stack is touched: another workspace's webhook
+  // shares this token's URL.
+  const elsewhere = await db
+    .select({ id: integrationConnection.id })
+    .from(integrationConnection)
+    .where(
+      and(
+        eq(integrationConnection.provider, "betterstack"),
+        eq(integrationConnection.externalId, result.externalId),
+        ne(integrationConnection.workspaceId, c.var.workspace.id),
+        ne(integrationConnection.status, "revoked")
+      )
+    )
+    .limit(1)
+    .then((rows) => rows.length > 0)
+  if (elsewhere) return inUse()
+
+  // This workspace's current connection: its webhooks are replaced by the
+  // ones registered now, and read here while its token is still stored.
+  const prior = await db
+    .select({
+      externalId: integrationConnection.externalId,
+      webhookId: integrationConnection.webhookId,
+    })
+    .from(integrationConnection)
+    .where(
+      and(
+        eq(integrationConnection.workspaceId, c.var.workspace.id),
+        eq(integrationConnection.provider, "betterstack"),
+        eq(integrationConnection.status, "active")
+      )
+    )
+    .limit(1)
+    .then((rows) => rows[0])
+  const same = prior?.externalId === result.externalId
+  const priorToken =
+    prior?.webhookId && !same
+      ? await getBetterstackApiToken(prior.externalId).catch(() => null)
+      : apiToken
+
+  // Lor's incident webhook. A token that can't add one still connects, for
+  // the investigation tools.
+  let webhook: { id: string; secret: string } | null = null
+  let warning: string | undefined
+  const base = publicApiBase()
+  if (base) {
+    const secret = newBetterstackWebhookSecret()
+    const made = await registerBetterstackWebhooks(apiToken, {
+      url: betterstackWebhookUrl(result.externalId, base),
+      secret: secret.plain,
+    })
+    if (made.ok) {
+      webhook = { id: made.webhookId, secret: secret.encrypted }
+      if (made.missing.length > 0) {
+        warning = `Better Stack connected. Lor couldn't add its incident webhook for these teams, so their incidents won't arrive: ${made.missing.join(", ")}. Reconnect to try again.`
+      }
+    } else warning = BETTERSTACK_NO_EVENTS_WARNINGS[made.reason]
+  }
+  // The same token's working webhook stays when a new one wasn't registered.
+  const kept = !webhook && same && Boolean(prior?.webhookId)
+
+  // Saved only while the workspace's binding is still the one read above,
+  // under the connect lock: an overlapping connect that revoked it (and wiped
+  // its webhook) must not have this one save over the result.
+  const workspaceId = c.var.workspace.id
+  const saved = await db
+    .transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:betterstack`}, 0))`
+      )
+      const current = await tx
+        .select({
+          externalId: integrationConnection.externalId,
+          webhookId: integrationConnection.webhookId,
+        })
+        .from(integrationConnection)
+        .where(
+          and(
+            eq(integrationConnection.workspaceId, workspaceId),
+            eq(integrationConnection.provider, "betterstack"),
+            eq(integrationConnection.status, "active")
+          )
+        )
+        .limit(1)
+        .then((rows) => rows[0])
+      if (
+        current?.externalId !== prior?.externalId ||
+        current?.webhookId !== prior?.webhookId
+      ) {
+        return "changed" as const
+      }
+      const ok = await replaceActiveConnection({
+        workspaceId,
+        provider: "betterstack",
+        connectedById: c.var.user.id,
+        externalId: result.externalId,
+        reclaimRevoked: true,
+        clearOnRevoke: { apiKey: null, webhookId: null, webhookSecret: null },
+        values: {
+          accountLogin: result.accountLabel,
+          apiKey: result.apiKey,
+          ...(kept
+            ? {}
+            : {
+                webhookId: webhook?.id ?? null,
+                webhookSecret: webhook?.secret ?? null,
+              }),
+        },
+        tx,
+      })
+      return ok ? ("saved" as const) : ("in_use" as const)
+    })
+    .catch((err) => {
+      logger.error({ err }, "Better Stack connection not saved")
+      return "failed" as const
+    })
+  if (saved !== "saved") {
+    if (webhook) void deleteBetterstackWebhooks(apiToken, webhook.id)
+    if (saved === "in_use") return inUse()
+    return saved === "changed"
+      ? c.json(
+          {
+            success: false,
+            message:
+              "Better Stack was connected again while this was in progress. Reconnect to try again.",
+          },
+          HttpStatusCodes.CONFLICT
+        )
+      : c.json(
+          {
+            success: false,
+            message: "Couldn't connect Better Stack. Try again.",
+          },
+          HttpStatusCodes.INTERNAL_SERVER_ERROR
+        )
+  }
+  if (prior?.webhookId && priorToken && !kept) {
+    void deleteBetterstackWebhooks(priorToken, prior.webhookId)
+  }
   return c.json(
-    { success: true as const, accountLogin: result.accountLabel },
+    {
+      success: true as const,
+      accountLogin: result.accountLabel,
+      events: webhook !== null || kept,
+      ...(warning && !kept ? { warning } : {}),
+    },
     HttpStatusCodes.OK
   )
 }

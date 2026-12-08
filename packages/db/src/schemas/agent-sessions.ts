@@ -17,7 +17,7 @@ import { channel } from "./channels"
 import { connectorTrigger } from "./connector-triggers"
 import { environment } from "./environments"
 import { loop } from "./loops"
-import { message } from "./messages"
+import { message, type PreviewPicture } from "./messages"
 import { user } from "./users"
 import { workspace } from "./workspaces"
 
@@ -172,6 +172,10 @@ export const agentSession = pgTable(
     // The commands and skills the session's harness offered on its last
     // turn, for the composer's "/" and "$" menus. Null until a turn ran.
     harnessCommands: jsonb("harness_commands").$type<HarnessCommandList>(),
+    // Code sessions: the latest still of the preview, taken when it is shared
+    // and while people watch it (LOR-201). A chat's preview card shows it
+    // while the sandbox sleeps.
+    previewPicture: jsonb("preview_picture").$type<PreviewPicture>(),
   },
   (table) => [
     uniqueIndex("agent_session_threadRootId_uidx").on(table.threadRootId),
