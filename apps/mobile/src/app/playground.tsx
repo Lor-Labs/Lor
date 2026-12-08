@@ -1,4 +1,9 @@
-import { CREATURES, type CreatureState } from "@repo/utils/bestiary"
+import type { AgentWork } from "@repo/realtime-types"
+import {
+  CREATURES,
+  type CreatureState,
+  creaturesOffered,
+} from "@repo/utils/bestiary"
 import { router } from "expo-router"
 import { Card } from "heroui-native/card"
 import { Description } from "heroui-native/description"
@@ -24,6 +29,8 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs } from "@/components/ui/tabs"
 
 const AGENT_STATES: CreatureState[] = ["idle", "asleep", "working", "needs_you"]
+const AGENT_WORK: AgentWork[] = ["thinking", "reading", "writing", "computer"]
+const FACES_OFFERED = creaturesOffered()
 
 type PlaygroundTab = "components" | "states" | "feedback"
 type SelectPresentation = "popover" | "bottom-sheet" | "dialog"
@@ -298,6 +305,29 @@ export default function PlaygroundScreen() {
                         size={24}
                         state={state}
                         still={state !== "working"}
+                      />
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </PlaygroundSection>
+
+            <PlaygroundSection
+              detail="The face that performs, in each kind of work a turn names. Tap one for its own move."
+              title="An agent's turn"
+            >
+              {AGENT_WORK.map((work) => (
+                <View className="gap-two" key={work}>
+                  <Text className="text-xs font-medium text-muted">{work}</Text>
+                  <View className="flex-row flex-wrap items-center gap-five">
+                    {FACES_OFFERED.map((creature) => (
+                      <AgentCreature
+                        creature={creature.id}
+                        key={creature.id}
+                        perform
+                        size={48}
+                        state="working"
+                        work={work}
                       />
                     ))}
                   </View>

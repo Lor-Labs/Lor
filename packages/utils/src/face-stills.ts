@@ -13,9 +13,9 @@ import {
 // decision 42): what a chat app shows as an avatar, Discord today and Slack
 // later. The app draws the 3D faces in ./faces, but a 3D face frozen at one
 // angle reads worse than a drawing made to be seen from the front: the
-// kraken's back legs sit behind its front ones and its four legs become a
-// row of lines. So each creature also has this hand-drawn front view, kept
-// for the long run. A face with no still here (a team's own, later) falls
+// kraken's back arms sit behind its front ones and they merge into one
+// mass. So each creature also has this hand-drawn front view, kept for the
+// long run, which need not match the 3D face part for part. A face with no still here (a team's own, later) falls
 // back to its 3D face seen from the front.
 //
 // What makes the set read as one: each creature is one silhouette in one
@@ -269,16 +269,24 @@ export const STILLS: Record<CreatureId, StillSpec> = {
       },
     ],
   },
-  // A dome on four legs, the outer two splayed.
+  // Between the earlier still and the app's octopus (./face-motion
+  // OCTOPUS): the octopus's round mantle and its wide white eyes set low,
+  // on the earlier still's four separate legs, the outer two swept out. A
+  // full skirt of arms, as the app draws, merges into a blob at avatar
+  // size, and curled tips read as hooks (both tried 2026-12-07).
   kraken: {
     color: "#8e5bff",
     soft: 2,
-    eyes: [12, 10.2],
-    rest: [-0.7, -0.5],
+    eyes: [12, 10.4],
+    eyeGap: 5,
+    eyeSize: [2.5, 5],
+    rest: [-0.6, -0.4],
     shapes: [
-      { path: "M5 15v-3c0-4.6 3-7.6 7-7.6s7 3 7 7.6v3Z" },
       {
-        path: "M6 14l-1.3 5.6M10 14v5.8M14 14v5.8M18 14l1.3 5.6",
+        path: "M5.4 9.6a6.6 6.4 0 0 1 13.2 0c0 1.9-.4 3.5-1.1 4.8H6.5c-.7-1.3-1.1-2.9-1.1-4.8Z",
+      },
+      {
+        path: "M7.2 14.2c-.2 2.1-1 3.9-2.4 5.3M10.2 14.6c0 1.9-.2 3.7-.7 5.4M13.8 14.6c0 1.9.2 3.7.7 5.4M16.8 14.2c.2 2.1 1 3.9 2.4 5.3",
         fill: "none",
         strokeWidth: 3,
       },

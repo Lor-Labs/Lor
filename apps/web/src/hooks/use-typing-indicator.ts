@@ -1,4 +1,5 @@
 import type {
+  AgentWork,
   RealtimeMessage,
   TypingIndicatorEvent,
 } from "@repo/realtime-types"
@@ -10,6 +11,10 @@ type TypingUser = {
   // Which agent, when Lor types: several agents share Lor's user id.
   agentId: string | null
   name: string
+  // An agent's turn: what it is doing and how many tool calls have landed,
+  // for its face on the working line. Null and 0 until the worker says.
+  work: AgentWork | null
+  steps: number
   expiresAt: number
 }
 
@@ -62,11 +67,27 @@ export function useTypingIndicator({
         const same = (u: TypingUser) =>
           u.userId === payload.userId && u.agentId === agentId
         if (prev.some(same)) {
-          return prev.map((u) => (same(u) ? { ...u, expiresAt } : u))
+          return prev.map((u) =>
+            same(u)
+              ? {
+                  ...u,
+                  work: payload.work ?? u.work,
+                  steps: payload.steps ?? u.steps,
+                  expiresAt,
+                }
+              : u
+          )
         }
         return [
           ...prev,
-          { userId: payload.userId, agentId, name: payload.name, expiresAt },
+          {
+            userId: payload.userId,
+            agentId,
+            name: payload.name,
+            work: payload.work ?? null,
+            steps: payload.steps ?? 0,
+            expiresAt,
+          },
         ]
       })
     }

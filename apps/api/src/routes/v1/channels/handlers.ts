@@ -25,7 +25,11 @@ import {
   threadReadState,
   user,
 } from "@repo/db/schema"
-import { allowedCodeRepo, listRepoBranches } from "@repo/lor/code-repo"
+import {
+  githubCodeRepo,
+  listCodeRepos as listGithubCodeRepos,
+  listRepoBranches,
+} from "@repo/lor/code-repo"
 import {
   listLinearPickerIssues,
   listConnectorScopes as listScopes,
@@ -94,6 +98,7 @@ import type {
   ListChannelMessagesRoute,
   ListChannelsRoute,
   ListCodeBranchesRoute,
+  ListCodeReposRoute,
   ListConnectorScopesRoute,
   ListLinearIssuesRoute,
   ListPinnedMessagesRoute,
@@ -2008,6 +2013,27 @@ export const getLinearIssuePrompt: AppRouteHandler<
   return c.json(issue, HttpStatusCodes.OK)
 }
 
+export const listCodeRepos: AppRouteHandler<ListCodeReposRoute> = async (c) => {
+  const workspace = c.var.workspace
+  const currentUser = c.var.user
+  const { channelId } = c.req.valid("param")
+
+  if (
+    !(await channelInWorkspace(channelId, workspace.id)) ||
+    !(await userCanAccessChannel(channelId, currentUser.id))
+  ) {
+    return c.json(
+      { success: false, message: "Channel not found" },
+      HttpStatusCodes.NOT_FOUND
+    )
+  }
+  const repos = await listGithubCodeRepos(workspace.id)
+  return c.json(
+    { connected: repos !== null, repos: repos ?? [] },
+    HttpStatusCodes.OK
+  )
+}
+
 export const listCodeBranches: AppRouteHandler<ListCodeBranchesRoute> = async (
   c
 ) => {
@@ -2025,7 +2051,7 @@ export const listCodeBranches: AppRouteHandler<ListCodeBranchesRoute> = async (
       HttpStatusCodes.NOT_FOUND
     )
   }
-  const allowed = await allowedCodeRepo(workspace.id, null, repo)
+  const allowed = await githubCodeRepo(workspace.id, repo)
   if (!allowed) {
     return c.json(
       {

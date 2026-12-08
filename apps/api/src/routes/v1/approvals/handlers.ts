@@ -22,6 +22,7 @@ import {
 import { channelRoom } from "@repo/realtime-types/rooms"
 import { findRunVoiceRequest } from "@repo/voice/server"
 import { flushAgentInbox } from "@/lib/agent-inbox-queue"
+import { approvalInput, approvalSources } from "@/lib/approval-input"
 import {
   loadApprovalResolver,
   loadApprovalResolvers,
@@ -120,6 +121,12 @@ export const listChannelApprovals: AppRouteHandler<
         rows.map((r) => r.approval)
       )
     : new Map()
+  const sources = workspaceId
+    ? await approvalSources(
+        workspaceId,
+        rows.map((r) => r.approval)
+      )
+    : new Map<string, string>()
   // Claude Code prompts wait on the turn's sender, named on the card.
   const senderIds = [
     ...new Set(
@@ -149,6 +156,12 @@ export const listChannelApprovals: AppRouteHandler<
         const resolver = onlyUserId
           ? { kind: "user" as const, userId: onlyUserId }
           : (resolvers.get(row.approval.id) ?? null)
+        // A Claude Code plan or question has its own card.
+        const promptOwnView =
+          row.approval.kind === "claude_code" &&
+          (row.approval.toolName === "ExitPlanMode" ||
+            row.approval.toolName === "askUserQuestions")
+        const ownRequest = row.approval.kind === "request"
         return {
           ...serializeApproval(row.approval),
           channelId,
@@ -168,6 +181,14 @@ export const listChannelApprovals: AppRouteHandler<
             row.approval.kind === "claude_code"
               ? commandText(row.approval.toolName, row.approval.payload)
               : null,
+          source:
+            ownRequest || promptOwnView
+              ? null
+              : (sources.get(row.approval.id) ?? null),
+          input:
+            ownRequest || promptOwnView
+              ? null
+              : approvalInput(row.approval.payload),
           reason: row.approval.reason,
           plan:
             row.approval.kind === "claude_code" &&

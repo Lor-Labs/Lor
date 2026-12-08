@@ -43,6 +43,7 @@ import { useAutoMarkRead } from "@/hooks/use-auto-mark-read"
 import {
   agentNeedText,
   useChannelAgent,
+  useChannelAgentFailed,
   useChannelAgentNeed,
   useChannelAgentNeeds,
   useChannelAgentState,
@@ -119,6 +120,7 @@ function ChannelScreen() {
   const agent = useChannelAgent()
   const agents = useChannelAgents()
   const agentState = useChannelAgentState()
+  const agentFailed = useChannelAgentFailed()
   const agentNeed = useChannelAgentNeed()
   const agentNeeds = useChannelAgentNeeds()
   const queryClient = useQueryClient()
@@ -191,6 +193,15 @@ function ChannelScreen() {
     (user) => user.userId !== LOR_USER_ID && !user.agentId
   )
   const typingLine = useTypingLine(peopleTyping)
+  // What an agent's turn is doing, from its typing signal: its face in the
+  // header acts it out. Matched by the agent's id; a signal naming no agent
+  // is only taken when the chat has one.
+  const typingOf = (agentId: string, only: boolean) =>
+    typingUsers.find(
+      (user) =>
+        user.agentId === agentId ||
+        (only && !user.agentId && user.userId === LOR_USER_ID)
+    )
   const mentions = useWorkspaceMentionCandidates({
     workspaceSlug: workspace?.slug ?? "",
     currentUserId: session?.user.id,
@@ -559,12 +570,21 @@ function ChannelScreen() {
             onPress={openDetails}
           >
             <ChatAvatar
-              agents={agents.map((item) => ({
-                id: item.id,
-                creature: item.creature,
+              agents={agents.map((item) => {
                 // With several agents the state doesn't say which one.
-                working: agents.length === 1 && agentState === "working",
-              }))}
+                const only = agents.length === 1
+                const typing = typingOf(item.id, only)
+                return {
+                  id: item.id,
+                  creature: item.creature,
+                  live: only,
+                  state: only ? agentState : undefined,
+                  working: only && agentState === "working",
+                  work: typing?.work,
+                  steps: typing?.steps,
+                  failed: only && agentFailed,
+                }
+              })}
               people={others.length + agents.length > 0 ? others : everyone}
               size={36}
               total={agents.length + othersCount}

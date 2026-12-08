@@ -271,16 +271,110 @@ export type ApprovalSample = {
   resolvedByName?: string
 }
 
+const SQL_WRITE = {
+  arguments: {
+    sql: "UPDATE agent_session SET archived_at = NULL, archived_by_id = NULL WHERE id = '2f834571-06e4-469b-ab90-caddbb74f3af';",
+  },
+  truncated: false,
+}
+
+const SEND_EMAIL = {
+  arguments: {
+    to: "beta-list@lor.chat",
+    subject: "Lor 0.9: agents in every chat",
+    body: "Hi all,\n\nAgents now live in every chat, and each one keeps its own memory. The full notes are on the changelog.",
+    send_at: "2026-12-07T09:00:00Z",
+  },
+  truncated: false,
+}
+
+const PROBE_SCRIPT = [
+  "cd apps/api && cat > probe.test.ts <<'EOF'",
+  'import assert from "node:assert/strict"',
+  'import test from "node:test"',
+  'import { db } from "#models/db.js"',
+  "",
+  'test("list sort keeps due dates", async () => {',
+  "  const rows = await db.select().from(tasks)",
+  "  assert.ok(rows.length > 0)",
+  ...Array.from(
+    { length: 30 },
+    (_, index) =>
+      `  assert.ok(rows[${index}].dueAt <= rows[${index + 1}].dueAt)`
+  ),
+  "})",
+  "EOF",
+  "node --test probe.test.ts",
+].join("\n")
+
+const SQL_APPROVAL = {
+  description: "Use execute_sql_lor_write",
+  planId: null,
+  target: "mcp_tool:d0e0e497-99e9-4cce-94d8-aa552d9c3cf8:execute_sql_lor_write",
+  source: "Lor database",
+  input: SQL_WRITE,
+  toolName: "execute_sql_lor_write",
+  resolverUserName: null,
+}
+
+const EMAIL_APPROVAL = {
+  description: "Use send_email",
+  planId: null,
+  target: "custom_tool:00000000-0000-4000-8000-0000000000e1",
+  source: "API tool",
+  input: SEND_EMAIL,
+  toolName: "send_email",
+  resolverUserName: null,
+}
+
 export const APPROVAL_SAMPLES: ApprovalSample[] = [
   {
-    label: "Needs your approval",
-    lorSays: "Waiting for approval before I continue.",
+    label: "One long value",
+    lorSays:
+      "Found it. The cleanup loop archived it on Friday. Clearing two fields on its row brings it back.",
     approval: {
+      ...SQL_APPROVAL,
+      id: "a6",
+      resolver: { kind: "any_member" },
+      status: "pending",
+      resolvedBy: null,
+    },
+    canResolve: true,
+  },
+  {
+    label: "Several values, one of them long",
+    lorSays: "The release notes are ready to go out.",
+    approval: {
+      ...EMAIL_APPROVAL,
       id: "a1",
-      description: "Searching GitHub for “tester”",
+      resolver: { kind: "any_member" },
+      status: "pending",
+      resolvedBy: null,
+    },
+    canResolve: true,
+  },
+  {
+    label: "Lists and groups",
+    lorSays: "I'll put the planning session on everyone's calendar.",
+    approval: {
+      id: "a7",
+      description: "Use create_event",
       planId: null,
-      target: "tool:search_github",
-      toolName: "search_github",
+      target: "mcp_tool:00000000-0000-4000-8000-0000000000c1:create_event",
+      source: "Google Calendar",
+      input: {
+        arguments: {
+          title: "Q1 planning",
+          start: "2026-12-09T15:00:00-08:00",
+          minutes: 45,
+          attendees: ["maya@acme.com", "dev@acme.com", "sam@lor.chat"],
+          reminder: { method: "email", before: 30 },
+          notify: true,
+          location: "",
+        },
+        truncated: false,
+      },
+      toolName: "create_event",
       resolver: { kind: "any_member" },
       resolverUserName: null,
       status: "pending",
@@ -289,16 +383,18 @@ export const APPROVAL_SAMPLES: ApprovalSample[] = [
     canResolve: true,
   },
   {
-    label: "Flagged command",
-    lorSays:
-      "I'll start by pulling the issue detail and searching the codebase for that error.",
+    label: "A lot of text, and a call the sandbox flagged",
+    lorSays: "I'll check the sort order with a quick probe.",
     approval: {
       id: "a5",
-      description: "Run a command: cd /tmp/vid && …",
-      command:
-        'cd /tmp/vid && FF=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())") && "$FF" -hide_banner -i care2202.mp4 2>&1 | grep -E "Duration|Stream"',
-      reason:
-        "runs a command whose name is computed; safety check: could not be fully inspected by the safety classifier",
+      description: "Run a command: cd apps/api && …",
+      command: PROBE_SCRIPT,
+      source: "Session sandbox",
+      input: {
+        arguments: { command: PROBE_SCRIPT, timeout: 120 },
+        truncated: false,
+      },
+      reason: "runs a command whose name is computed",
       planId: null,
       target: null,
       toolName: "bash",
@@ -313,30 +409,38 @@ export const APPROVAL_SAMPLES: ApprovalSample[] = [
     label: "Someone else approves",
     lorSays: "Waiting for approval before I continue.",
     approval: {
+      ...SQL_APPROVAL,
       id: "a2",
-      description:
-        "Sending the release notes to the 42 people on the beta list",
-      planId: null,
-      target: "custom_tool:send_email",
-      toolName: "send_email",
       resolver: { kind: "role", role: "admin" },
-      resolverUserName: null,
       status: "pending",
       resolvedBy: null,
     },
     canResolve: false,
   },
   {
+    label: "Lor asks on its own (no tool call to show)",
+    lorSays: "Waiting for approval before I continue.",
+    approval: {
+      id: "a8",
+      description:
+        "Sending the release notes to the 42 people on the beta list",
+      planId: null,
+      target: null,
+      toolName: "request_approval",
+      resolver: { kind: "any_member" },
+      resolverUserName: null,
+      status: "pending",
+      resolvedBy: null,
+    },
+    canResolve: true,
+  },
+  {
     label: "Approved",
     lorSays: "Waiting for approval before I continue.",
     approval: {
+      ...SQL_APPROVAL,
       id: "a3",
-      description: "Searching GitHub for “bug report”",
-      planId: null,
-      target: "tool:search_github",
-      toolName: "search_github",
       resolver: { kind: "any_member" },
-      resolverUserName: null,
       status: "approved",
       resolvedBy: "u1",
     },
@@ -347,14 +451,9 @@ export const APPROVAL_SAMPLES: ApprovalSample[] = [
     label: "Rejected",
     lorSays: "Waiting for approval before I continue.",
     approval: {
+      ...EMAIL_APPROVAL,
       id: "a4",
-      description:
-        "Sending the release notes to the 42 people on the beta list",
-      planId: null,
-      target: "custom_tool:send_email",
-      toolName: "send_email",
       resolver: { kind: "role", role: "admin" },
-      resolverUserName: null,
       status: "rejected",
       resolvedBy: "u2",
     },

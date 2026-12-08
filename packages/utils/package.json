@@ -7,6 +7,7 @@
     "./features": "./src/features.ts",
     "./slug": "./src/slug.ts",
     "./date": "./src/date.ts",
+    "./approval-values": "./src/approval-values.ts",
     "./lor": "./src/lor.ts",
     "./lor-tasks": "./src/lor-tasks.ts",
     "./phone": "./src/phone.ts",
@@ -24,6 +25,7 @@
     "./bestiary-png": "./src/bestiary-png.ts",
     "./faces": "./src/faces.ts",
     "./face-stills": "./src/face-stills.ts",
+    "./face-motion": "./src/face-motion.ts",
     "./inference": "./src/inference.ts",
     "./diff-hunks": "./src/diff-hunks.ts",
     "./linear-issue-block": "./src/linear-issue-block.ts"
