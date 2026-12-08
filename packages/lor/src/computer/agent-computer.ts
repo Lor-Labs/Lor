@@ -317,6 +317,9 @@ async function openAgentComputer(
     verify?: boolean
     // The chat (chatKeyOf), when the call uses the browser.
     browser?: string
+    // A command just failed on a machine that was not running: that use was
+    // noted before it ran and is not charged.
+    afterFailedUse?: boolean
     abortSignal?: AbortSignal
   } = {}
 ): Promise<Opened> {
@@ -350,6 +353,12 @@ async function openAgentComputer(
   }
   return withComputerLock(owner.agentId, async () => {
     let row = (await computerOf(owner.agentId)) ?? (await insertRow(owner))
+    // Where its billed time ends if Orgo stopped or lost it: its last use,
+    // or the one before when the last was the attempt that just failed.
+    const usedUntil = (from: Computer) =>
+      options.afterFailedUse
+        ? (from.usedBeforeAt ?? from.lastUsedAt)
+        : from.lastUsedAt
     let started: ComputerStart = null
     let lost = false
     let machineId = row.providerComputerId
@@ -377,7 +386,7 @@ async function openAgentComputer(
           "Agent computer: its machine is gone, making a new one"
         )
         const lostId = row.id
-        const usedAt = row.usedBeforeAt ?? row.lastUsedAt
+        const usedAt = usedUntil(row)
         const backup = computerBackupsConfigured()
           ? await latestComputerBackup(lostId)
           : null
@@ -398,7 +407,7 @@ async function openAgentComputer(
       } else if (actual !== "running") {
         // Stopped from Orgo's side with its time still counting: it is
         // charged up to its last use before the one that found it stopped.
-        await closeComputerUsage(row.id, row.usedBeforeAt ?? row.lastUsedAt)
+        await closeComputerUsage(row.id, usedUntil(row))
         // Marked first: when the rest fails, the sweep still stops a machine
         // this started.
         row = await update(row.id, {
@@ -560,7 +569,11 @@ async function onComputer<T>(
     return await fn(first)
   } catch (err) {
     if (!(isNotRunning(err) || isGone(err)) || abortSignal?.aborted) throw err
-    const again = await openAgentComputer(owner, { verify: true, ...use })
+    const again = await openAgentComputer(owner, {
+      verify: true,
+      afterFailedUse: true,
+      ...use,
+    })
     return fn({ ...again, started: again.started ?? first.started })
   }
 }
@@ -615,19 +628,21 @@ async function claimScreen(
   })
 }
 
-// One statement, and only while the screen is still that chat's.
-async function touchScreen(
+// The screen a chat holds now, noted as in use so another chat does not take
+// it for idle. One statement: the screen returned is the one that was noted.
+async function ownScreen(
   computerId: string,
-  screenId: string,
   chatKey: string
-): Promise<void> {
+): Promise<ComputerScreen | null> {
   const usedAt = new Date().toISOString()
-  await db
+  const [row] = await db
     .update(schema.computer)
     .set({
-      screens: sql`(select coalesce(jsonb_agg(case when s->>'id' = ${screenId} and s->>'chatKey' = ${chatKey} then s || jsonb_build_object('usedAt', ${usedAt}::text) else s end), '[]'::jsonb) from jsonb_array_elements(${schema.computer.screens}) s)`,
+      screens: sql`(select coalesce(jsonb_agg(case when s->>'chatKey' = ${chatKey} then s || jsonb_build_object('usedAt', ${usedAt}::text) else s end), '[]'::jsonb) from jsonb_array_elements(${schema.computer.screens}) s)`,
     })
     .where(eq(schema.computer.id, computerId))
+    .returning({ screens: schema.computer.screens })
+  return row?.screens.find((screen) => screen.chatKey === chatKey) ?? null
 }
 
 // The end of a long output is what says how a command went.
@@ -663,10 +678,10 @@ export async function runOnAgentComputer(
   return onComputer(owner, input.abortSignal, async (opened) => {
     // On the chat's own screen when it has one, so a program it starts from
     // the shell shows up where its other apps are.
-    const screen = opened.computer.screens.find((s) => s.chatKey === chatKey)
-    // Noted as in use, so another chat does not take it for idle while the
-    // command runs. A chat with no screen gets none from the shell.
-    if (screen) await touchScreen(opened.computer.id, screen.id, chatKey)
+    // Read now and noted as in use in one statement: the row the call opened
+    // with may be a minute old, and its screen another chat's since. A chat
+    // with no screen gets none from the shell.
+    const screen = await ownScreen(opened.computer.id, chatKey)
     const result = await runOrgoCommand(opened.machineId, {
       command: `cd /root\n${input.command}`,
       timeoutSec: input.timeoutSec,

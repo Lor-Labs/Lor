@@ -43,7 +43,10 @@ function node(
   name: string,
   value: unknown,
   depth: number,
-  budget: Budget
+  budget: Budget,
+  // Rows kept for the siblings after this one, at every level above: a
+  // large value folds to JSON before it takes the rows they need.
+  reserved: number
 ): ApprovalValueNode {
   budget.left -= 1
   if (typeof value === "string") {
@@ -69,7 +72,7 @@ function node(
     if (value.length === 0) {
       return { kind: "scalar", name, text: "[]", tone: "empty" }
     }
-    if (depth >= MAX_DEPTH || value.length > budget.left) {
+    if (depth >= MAX_DEPTH || value.length > budget.left - reserved) {
       return jsonBlock(name, value)
     }
     return {
@@ -77,7 +80,13 @@ function node(
       name,
       summary: value.length === 1 ? "1 item" : `${value.length} items`,
       children: value.map((item, index) =>
-        node(String(index), item, depth + 1, budget)
+        node(
+          String(index),
+          item,
+          depth + 1,
+          budget,
+          reserved + value.length - 1 - index
+        )
       ),
     }
   }
@@ -86,15 +95,21 @@ function node(
     if (entries.length === 0) {
       return { kind: "scalar", name, text: "{}", tone: "empty" }
     }
-    if (depth >= MAX_DEPTH || entries.length > budget.left) {
+    if (depth >= MAX_DEPTH || entries.length > budget.left - reserved) {
       return jsonBlock(name, value)
     }
     return {
       kind: "group",
       name,
       summary: "",
-      children: entries.map(([key, item]) =>
-        node(key, item, depth + 1, budget)
+      children: entries.map(([key, item], index) =>
+        node(
+          key,
+          item,
+          depth + 1,
+          budget,
+          reserved + entries.length - 1 - index
+        )
       ),
     }
   }
@@ -113,9 +128,12 @@ export function approvalValueNodes(args: unknown): ApprovalValueNode[] {
   if (!isRecord(args)) {
     return args === undefined || args === null
       ? []
-      : [node("value", args, 0, budget)]
+      : [node("value", args, 0, budget, 0)]
   }
-  return Object.entries(args).map(([key, value]) => node(key, value, 0, budget))
+  const entries = Object.entries(args)
+  return entries.map(([key, value], index) =>
+    node(key, value, 0, budget, entries.length - 1 - index)
+  )
 }
 
 export function approvalBlockFolds(block: {

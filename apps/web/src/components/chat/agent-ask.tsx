@@ -8,8 +8,6 @@ import type {
 import { toast } from "@repo/ui/components/toast"
 import { formatTime } from "@repo/utils/date"
 import { useQueryClient } from "@tanstack/react-query"
-import { useParams } from "@tanstack/react-router"
-import { AnimatePresence } from "motion/react"
 import { useCallback, useEffect, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import {
@@ -17,9 +15,8 @@ import {
   useChannelAgentNeeds,
   useChannelAgentNeedsWorkspaceId,
 } from "@/components/agent/channel-agent"
-import { ComputerOverlay } from "@/components/computer/computer-overlay"
+import { useOpenAskedComputer } from "@/components/computer/asked-computer"
 import { useSocket } from "@/context/socket-context"
-import { useAgents } from "@/hooks/use-agents"
 import { workspaceActivityKey } from "@/hooks/use-workspace-activity"
 
 // The X on an agent's question (LOR-180): gone from this person's activity
@@ -60,16 +57,17 @@ function AgentComputerAskMarker({
   messageId,
   channelId,
   agentId,
+  threadRootId,
 }: {
   messageId: string
   channelId: string
   agentId: string
+  // The thread the ask was made in: "I'm done" answers there.
+  threadRootId: string | null
 }) {
   const socket = useSocket()
   const dismiss = useDismissQuestion()
-  const { workspaceSlug } = useParams({ strict: false })
-  const agent = useAgents(workspaceSlug).find((item) => item.id === agentId)
-  const [open, setOpen] = useState(false)
+  const openComputer = useOpenAskedComputer()
   const [sending, setSending] = useState(false)
   const done = async () => {
     if (!socket?.connected || sending) return
@@ -79,6 +77,7 @@ function AgentComputerAskMarker({
         channelId,
         content: `<@${agentId}> I'm done on your computer.`,
         referencedMessageId: messageId,
+        ...(threadRootId ? { threadRootId } : {}),
         nonce: crypto.randomUUID(),
       })
       if (!result.ok) throw new Error(result.error)
@@ -98,8 +97,7 @@ function AgentComputerAskMarker({
       </span>
       <button
         type="button"
-        onClick={() => setOpen(true)}
-        disabled={!agent}
+        onClick={() => openComputer(agentId)}
         className={askButton}
       >
         Open computer
@@ -125,18 +123,6 @@ function AgentComputerAskMarker({
           strokeWidth={2}
         />
       </button>
-      <AnimatePresence>
-        {open && agent && (
-          <ComputerOverlay
-            channelId={channelId}
-            agents={[agent]}
-            agentId={agent.id}
-            onAgentChange={() => undefined}
-            onClose={() => setOpen(false)}
-            origin={null}
-          />
-        )}
-      </AnimatePresence>
     </div>
   )
 }
@@ -153,15 +139,16 @@ export function AgentAskMarker({
   onReply: () => void
 }) {
   const dismiss = useDismissQuestion()
-  const computerAgentId = useChannelAgentNeeds().find(
-    (need) => need.messageId === messageId
-  )?.computerAgentId
-  if (computerAgentId) {
+  const need = useChannelAgentNeeds().find(
+    (item) => item.messageId === messageId
+  )
+  if (need?.computerAgentId) {
     return (
       <AgentComputerAskMarker
-        agentId={computerAgentId}
+        agentId={need.computerAgentId}
         channelId={channelId}
         messageId={messageId}
+        threadRootId={need.threadRootId}
       />
     )
   }

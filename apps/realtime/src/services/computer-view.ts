@@ -198,7 +198,8 @@ function closeView(socketId: string) {
   if (views && views.size === 0) {
     viewsByComputer.delete(computerId)
     controllers.delete(computerId)
-    controlChanges.delete(computerId)
+    // The count of takes stays: a refresh that read before a view opened
+    // again and took control must still see that it is stale.
     screensRead.delete(computerId)
   } else broadcast(computerId)
 }

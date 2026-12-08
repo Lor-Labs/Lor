@@ -298,6 +298,9 @@ export function ComputerView({
   const retried = useRef(false)
   // The view the page shows: 0 while there is none.
   const [session, setSession] = useState(0)
+  // How many times the server has said who has control and which screens
+  // there are: a refused take only undoes itself when nothing newer came.
+  const serverStates = useRef(0)
   const screenRef = useRef<ComputerScreenRef>(null)
   const feed = useRef<Feed | null>(null)
   // Leaving the app closes the view, which hands control back.
@@ -415,7 +418,9 @@ export function ComputerView({
     }
     const onState = (state: ComputerViewState) => {
       // Before the answer it is the view just closed, as with the bytes.
-      if (!closed && acked) setView(state)
+      if (closed || !acked) return
+      serverStates.current += 1
+      setView(state)
     }
     const onEnded = ({ reason }: { reason: ComputerViewEnd }) => {
       if (closed) return
@@ -589,11 +594,14 @@ export function ComputerView({
 
   const control = (take: boolean) => {
     const asked = view?.computerId
+    const heard = serverStates.current
     socket?.emit("computer:control", { take }, (result) => {
       if (result.ok) return
       toast.show({ variant: "danger", label: result.error })
-      // Not theirs after all, on the computer it was asked of: another
-      // one's view has its own answer.
+      // Not theirs after all. The server says who has it before it refuses;
+      // when it said nothing (its view was gone), back to who had it, on the
+      // computer it was asked of.
+      if (serverStates.current !== heard) return
       setView((state) =>
         state && state.computerId === asked ? { ...state, controller } : state
       )

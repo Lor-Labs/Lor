@@ -69,35 +69,43 @@ function DismissButton({ onPress }: { onPress: () => void }) {
   )
 }
 
-// An agent's ask for something only a person can do on its computer (a
-// sign-in, a 2FA code, a CAPTCHA; LOR-175): its computer is a tap away, and
-// "I'm done" answers the question, which wakes the agent. As web's.
-function AgentComputerAskMarker({
-  messageId,
-  channelId,
-  agentId,
-}: {
+export type ComputerAsk = {
   messageId: string
   channelId: string
   agentId: string
-}) {
+  // The thread the ask was made in: "I'm done" answers there.
+  threadRootId: string | null
+}
+
+export function openAskedComputer({ channelId, agentId }: ComputerAsk) {
+  triggerHaptic("light")
+  router.push({
+    pathname: "/channel/[channelId]/computer",
+    params: { channelId, agentId },
+  } as never)
+}
+
+// "I'm done": a reply to the ask that mentions the agent, which wakes it.
+// Also the message row's VoiceOver action, which can't reach the button.
+export function useComputerAskDone() {
   const socket = useSocket()
   const { toast } = useToast()
   const dismiss = useDismissQuestion()
   const [sending, setSending] = useState(false)
-  const done = async () => {
+  const done = async (ask: ComputerAsk) => {
     if (!socket?.connected || sending) return
     triggerHaptic("light")
     setSending(true)
     try {
       const result = await socket.timeout(12_000).emitWithAck("message:send", {
-        channelId,
-        content: `<@${agentId}> I'm done on your computer.`,
-        referencedMessageId: messageId,
+        channelId: ask.channelId,
+        content: `<@${ask.agentId}> I'm done on your computer.`,
+        referencedMessageId: ask.messageId,
+        ...(ask.threadRootId ? { threadRootId: ask.threadRootId } : {}),
       })
       if (!result.ok) throw new Error(result.error)
       // Answered: gone from this person's activity now.
-      dismiss(messageId)
+      dismiss(ask.messageId)
     } catch (error) {
       toast.show({
         variant: "danger",
@@ -108,6 +116,27 @@ function AgentComputerAskMarker({
       setSending(false)
     }
   }
+  return { done, sending }
+}
+
+// An agent's ask for something only a person can do on its computer (a
+// sign-in, a 2FA code, a CAPTCHA; LOR-175): its computer is a tap away, and
+// "I'm done" answers the question, which wakes the agent. As web's.
+function AgentComputerAskMarker({
+  messageId,
+  channelId,
+  agentId,
+  threadRootId,
+}: {
+  messageId: string
+  channelId: string
+  agentId: string
+  // The thread the ask was made in: "I'm done" answers there.
+  threadRootId: string | null
+}) {
+  const dismiss = useDismissQuestion()
+  const ask = { messageId, channelId, agentId, threadRootId }
+  const { done, sending } = useComputerAskDone()
   return (
     <View className="mt-two self-start rounded-lor-md border border-accent/25 bg-accent/5 py-one pl-three pr-one">
       <View className="flex-row items-center">
@@ -122,13 +151,7 @@ function AgentComputerAskMarker({
           accessibilityRole="button"
           className="rounded-full px-two py-one"
           feedback="dim"
-          onPress={() => {
-            triggerHaptic("light")
-            router.push({
-              pathname: "/channel/[channelId]/computer",
-              params: { channelId, agentId },
-            } as never)
-          }}
+          onPress={() => openAskedComputer(ask)}
         >
           <Text className="text-[13px] font-semibold text-accent">
             Open computer
@@ -139,7 +162,7 @@ function AgentComputerAskMarker({
           className="rounded-full px-two py-one"
           disabled={sending}
           feedback="dim"
-          onPress={() => void done()}
+          onPress={() => void done(ask)}
         >
           <Text className="text-[13px] font-semibold text-accent">
             I'm done
@@ -162,15 +185,16 @@ export function AgentAskMarker({
   onReply: () => void
 }) {
   const dismiss = useDismissQuestion()
-  const computerAgentId = useChannelAgentNeeds().find(
-    (need) => need.messageId === messageId
-  )?.computerAgentId
-  if (computerAgentId) {
+  const need = useChannelAgentNeeds().find(
+    (item) => item.messageId === messageId
+  )
+  if (need?.computerAgentId) {
     return (
       <AgentComputerAskMarker
-        agentId={computerAgentId}
+        agentId={need.computerAgentId}
         channelId={channelId}
         messageId={messageId}
+        threadRootId={need.threadRootId}
       />
     )
   }
