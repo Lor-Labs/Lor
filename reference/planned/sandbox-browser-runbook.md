@@ -385,8 +385,10 @@ person (or Lor); everything here works without it.
   (authors named when there are several), with a screenshot of each, then
   clears them.
 - **Share.** "Copy link to this browser" is the session's own URL with
-  `?side=browser`, for people in the workspace. "Open in a new tab" and "Copy
-  link anyone can open" are the port's preview URL for the page on screen
+  `?side=preview` (`?side=browser` before LOR-201, still read), for people
+  in the workspace. An agent posts the same link as a card with
+  `share_preview` (`agents-and-chats.md`, decision 58). "Open in a new tab"
+  and "Copy link anyone can open" are the port's preview URL for the page on screen
   (also when Lor opened it). On a private preview the link carries a token
   that lasts 15 minutes, and the panel says so; a lasting public link to the
   app is not built.
@@ -826,7 +828,8 @@ Each step is a review chunk of about 300–400 lines.
     panel's own live view and hooks, which now take where their grants come
     from (`BrowserViewSource`). The Share menu makes, copies, opens up and
     turns off the link; "Copy link to this browser" (the session's URL) gave
-    way to it, and the preview page's "Open in Lor" uses `?side=browser`.
+    way to it, and the preview page's "Open in Lor" uses `?side=preview`
+    (`?side=browser` before LOR-201).
   - Checked 2026-11-11 against the repo's gateway in a sandbox: a signed-out
     viewer's pointer and pick are refused and it is only counted; a guest
     annotates but gets no export and can't clear by id; notes and

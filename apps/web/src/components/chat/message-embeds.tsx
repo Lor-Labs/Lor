@@ -15,10 +15,12 @@ import { useQuery } from "@tanstack/react-query"
 import { useParams } from "@tanstack/react-router"
 import { useState } from "react"
 import { EmbedCard } from "@/components/chat/embed-card"
+import { GithubAccessCard } from "@/components/chat/github-access-card"
 import {
   isMeetingCard,
   MeetingRecordingCard,
 } from "@/components/chat/meeting-recording-card"
+import { SessionPreviewCard } from "@/components/chat/session-preview-card"
 import { toCustomRoleMap, useWorkspaceRoles } from "@/hooks/use-workspace-roles"
 import { apiClient } from "@/lib/api-client"
 import type { Message } from "@/lib/api-types"
@@ -81,7 +83,9 @@ export function MessageEmbeds({
   const { workspaceSlug } = useParams({ strict: false })
   const removable =
     !readOnly &&
-    message.embeds.some((embed) => embed.type === "link" && embed.url)
+    message.embeds.some(
+      (embed) => embed.type === "link" && embed.url && !embed.preview
+    )
   const canRemove = useCanRemoveEmbeds(
     removable ? workspaceSlug : undefined,
     isOwnMessage
@@ -137,7 +141,19 @@ export function MessageEmbeds({
     <>
       <div className="flex flex-col gap-1">
         {embeds.map((embed, index) =>
-          isMeetingCard(embed) ? (
+          embed.preview ? (
+            <SessionPreviewCard
+              key={keys[index]}
+              embed={embed}
+              sharedAt={message.createdAt}
+            />
+          ) : embed.githubAccess ? (
+            <GithubAccessCard
+              key={keys[index]}
+              card={embed.githubAccess}
+              messageId={message.id}
+            />
+          ) : isMeetingCard(embed) ? (
             <MeetingRecordingCard
               // recordingId keeps card state (transcript expand) pinned
               // to the recording if embeds reorder; eventLabel-matched

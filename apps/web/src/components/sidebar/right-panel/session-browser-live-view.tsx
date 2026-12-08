@@ -135,15 +135,16 @@ export type BrowserViewSource = {
   canControl: boolean
 }
 
-function sessionSource(sessionId: string): BrowserViewSource {
+function sessionSource(sessionId: string, watch = false): BrowserViewSource {
   return {
-    canControl: true,
+    canControl: !watch,
     open: async () => {
       const res = await apiClient.v1.sessions[":sessionId"].browser.$post({
         param: { sessionId },
+        query: watch ? { watch: "true" } : {},
       })
       if (!res.ok) {
-        throw new Error(await errorMessage(res, "Couldn't open the browser"))
+        throw new Error(await errorMessage(res, "Couldn't open the preview"))
       }
       return res.json()
     },
@@ -155,6 +156,13 @@ function sessionSource(sessionId: string): BrowserViewSource {
       if (!res.ok) throw new Error(await errorMessage(res, "Not recorded"))
     },
   }
+}
+
+// A chat's preview card (LOR-201) only watches: it never takes the mouse
+// and keyboard, and its view is opened as watch-only, so it is never the
+// controlling page, even for the person who has control in another view.
+export function watchOnlySource(sessionId: string): BrowserViewSource {
+  return sessionSource(sessionId, true)
 }
 
 async function errorMessage(res: Response, fallback: string) {
@@ -393,7 +401,7 @@ export function useSessionBrowserLive(
       exports.current.set(id, resolve)
       const failed = () => {
         if (exports.current.delete(id)) {
-          reject(new Error("The browser didn't answer. Try again"))
+          reject(new Error("The preview didn't answer. Try again"))
         }
       }
       if (post({ type: "export", id })) setTimeout(failed, EXPORT_TIMEOUT_MS)
@@ -533,7 +541,9 @@ export function useSessionBrowserLive(
   // Lor asked: hand back after the controller has been idle 15 s, counting
   // from at least 5 s after the request so the notice is seen.
   useEffect(() => {
-    if (!youControl || !lorWants || held) {
+    // A watch-only view (a chat's preview card) never hands back: it sees no
+    // input, so it would end the control the person is using elsewhere.
+    if (!canControl || !youControl || !lorWants || held) {
       setHandBackIn(null)
       return
     }
@@ -554,7 +564,7 @@ export function useSessionBrowserLive(
     tick()
     const timer = setInterval(tick, 500)
     return () => clearInterval(timer)
-  }, [youControl, lorWants, held])
+  }, [canControl, youControl, lorWants, held])
 
   return {
     frame,
@@ -651,7 +661,7 @@ export function SessionBrowserLiveView({
     />
   ) : !live.everConnected ? (
     <FrameMessage
-      text="Starting the browser…"
+      text="Starting the preview…"
       detail="The first start takes a few seconds."
       spinner
     />
@@ -692,7 +702,7 @@ export function SessionBrowserLiveView({
             <iframe
               ref={live.frame}
               src={live.url}
-              aria-label="Session browser"
+              aria-label="Session preview"
               allow="clipboard-read; clipboard-write"
               className="absolute inset-0 size-full border-0"
             />
@@ -726,7 +736,7 @@ export function SessionBrowserLiveView({
               // While you drive, Esc goes to the page (the iframe takes it).
               title={expanded ? "Shrink" : "Expand"}
               aria-label={
-                expanded ? "Shrink the browser" : "Expand the browser"
+                expanded ? "Shrink the preview" : "Expand the preview"
               }
               onClick={() => setExpanded(!expanded)}
               className="absolute top-2 right-2 flex size-7 cursor-pointer items-center justify-center rounded-md bg-black/50 text-white backdrop-blur-sm transition-colors hover:bg-black/70 focus-visible:outline-2 focus-visible:outline-ring"
@@ -835,15 +845,15 @@ function BrowserFooter({
   const status = live.slowSwitch
     ? "Switching control…"
     : asking
-      ? `Lor wants the browser. It goes back in ${live.handBackIn ?? 15} s unless you keep using it.`
+      ? `Lor wants the preview. It goes back in ${live.handBackIn ?? 15} s unless you keep using it.`
       : live.youControl
         ? "You have control. Lor waits until you hand it back."
         : live.controller && live.lorWants
-          ? `Lor is waiting for ${live.controller.name} to hand the browser back.`
+          ? `Lor is waiting for ${live.controller.name} to hand the preview back.`
           : live.controller
             ? `${live.controller.name} has control.`
             : live.lorStep
-              ? `Lor is using the browser · ${live.lorStep.text}`
+              ? `Lor is using the preview · ${live.lorStep.text}`
               : watchingNote
   return (
     <div className={footerClass(live.expanded)}>
@@ -909,8 +919,8 @@ function AnnotateBar({
   const asking = !shared && live.youControl && live.lorWants
   const status = asking
     ? count > 0
-      ? "Lor wants the browser. Send or discard your notes to hand it back."
-      : "Lor wants the browser. Select Done to hand it back."
+      ? "Lor wants the preview. Send or discard your notes to hand it back."
+      : "Lor wants the preview. Select Done to hand it back."
     : phase === "starting"
       ? "Taking control…"
       : phase === "picking"
@@ -1026,7 +1036,7 @@ export function BrowserPresence({
       title={people.map(label).join(", ")}
     >
       <span className="sr-only">
-        In the browser: {people.map(label).join(", ")}
+        In the preview: {people.map(label).join(", ")}
       </span>
       {shown.map((person) => (
         <span

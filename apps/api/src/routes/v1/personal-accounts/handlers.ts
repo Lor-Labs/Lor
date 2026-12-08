@@ -1,8 +1,26 @@
-import { and, asc, db, eq, schema, sql } from "@repo/db"
+import {
+  and,
+  asc,
+  db,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  schema,
+  sql,
+} from "@repo/db"
+import type {
+  GithubCommentedPayload,
+  SessionPullRequestPayload,
+  SessionPushedPayload,
+} from "@repo/db/schema"
 import { env } from "@repo/env/server"
+import { isCreatureId } from "@repo/utils/bestiary"
 import { decryptSecret } from "@repo/utils/crypto"
+import { faceRef } from "@repo/utils/faces"
 import { features } from "@repo/utils/features"
 import { HTTPException } from "hono/http-exception"
+import { answerGithubAccessCard } from "@/lib/github-access-card"
 import {
   exchangeGithubCode,
   fetchGithubProfile,
@@ -21,15 +39,18 @@ import * as HttpStatusCodes from "@/lib/helpers/http/status-codes"
 import { logger } from "@/lib/logger"
 import type { AppRouteHandler } from "@/lib/types/app-types"
 import type {
+  AnswerGithubAccessRoute,
   ConnectChatgptAccountRoute,
   ConnectClaudeAccountRoute,
   ConnectGithubAccountRoute,
   DisconnectChatgptAccountRoute,
   DisconnectClaudeAccountRoute,
   DisconnectGithubAccountRoute,
+  GetGithubAgentActivityRoute,
   GetPersonalAccountsRoute,
   ReplaceClaudeAccountRoute,
   StartGithubAccountConnectRoute,
+  UpdateGithubAccountRoute,
 } from "@/routes/v1/personal-accounts/routes"
 
 const accountColumns = {
@@ -37,6 +58,7 @@ const accountColumns = {
   name: schema.personalAccount.name,
   email: schema.personalAccount.email,
   avatarUrl: schema.personalAccount.avatarUrl,
+  agentAccess: schema.personalAccount.agentAccess,
 }
 
 const isGithubAccount = (userId: string) =>
@@ -296,7 +318,14 @@ export const connectGithubAccount: AppRouteHandler<
     .onConflictDoUpdate({
       target: [schema.personalAccount.userId, schema.personalAccount.provider],
       targetWhere: sql`${schema.personalAccount.provider} = 'github'`,
-      set: values,
+      set: {
+        ...values,
+        // The opt-in to agents acting as the person is for the GitHub account
+        // it was given for: linking a different one starts with it off.
+        // Decided from the row being replaced, so two links at once can't
+        // carry one account's opt-in over to the other.
+        agentAccess: sql`case when ${schema.personalAccount.externalId} = ${connected.profile.externalId} then ${schema.personalAccount.agentAccess} else false end`,
+      },
     })
     .returning(accountColumns)
   if (!account) throw new Error("GitHub account upsert returned no row")
@@ -323,4 +352,192 @@ export const disconnectGithubAccount: AppRouteHandler<
       .catch((err) => logger.warn({ err }, "GitHub token revoke failed"))
   }
   return c.json({ success: true as const }, HttpStatusCodes.OK)
+}
+
+export const updateGithubAccount: AppRouteHandler<
+  UpdateGithubAccountRoute
+> = async (c) => {
+  const { agentAccess } = c.req.valid("json")
+  const [account] = await db
+    .update(schema.personalAccount)
+    .set({ agentAccess })
+    .where(isGithubAccount(c.var.user.id))
+    .returning(accountColumns)
+  if (!account) {
+    return c.json(
+      { success: false as const, message: "Link your GitHub account first" },
+      HttpStatusCodes.NOT_FOUND
+    )
+  }
+  return c.json({ account }, HttpStatusCodes.OK)
+}
+
+export const answerGithubAccess: AppRouteHandler<
+  AnswerGithubAccessRoute
+> = async (c) => {
+  const { messageId, allow } = c.req.valid("json")
+  const user = c.var.user
+  const answer = await answerGithubAccessCard(
+    { id: user.id, name: user.name, image: user.image ?? null },
+    messageId,
+    allow
+  )
+  switch (answer.status) {
+    case "ok":
+      return c.json({ state: answer.state }, HttpStatusCodes.OK)
+    case "not_found":
+      return c.json(
+        { success: false as const, message: "That card is gone" },
+        HttpStatusCodes.NOT_FOUND
+      )
+    case "not_yours":
+      return c.json(
+        {
+          success: false as const,
+          message: "Only the person it asks can answer it",
+        },
+        HttpStatusCodes.FORBIDDEN
+      )
+    case "not_linked":
+      return c.json(
+        { success: false as const, message: "Link your GitHub account first" },
+        HttpStatusCodes.CONFLICT
+      )
+  }
+}
+
+type ActivityItem = {
+  id: string
+  kind: "pushed" | "opened" | "commented"
+  at: string
+  agentName: string
+  face: string | null
+  harness: "claude_code" | "codex" | null
+  repoFullName: string
+  branch: string | null
+  commitCount: number | null
+  number: number | null
+  url: string | null
+}
+
+const ACTIVITY_LIMIT = 5
+const HARNESS_BY_LABEL: Record<string, "claude_code" | "codex"> = {
+  "Claude Code": "claude_code",
+  Codex: "codex",
+}
+
+// The lines agents posted as this person (session_pushed, session_pr_opened,
+// github_commented with an agentName), newest first.
+export const getGithubAgentActivity: AppRouteHandler<
+  GetGithubAgentActivityRoute
+> = async (c) => {
+  const rows = await db
+    .select({
+      id: schema.message.id,
+      createdAt: schema.message.createdAt,
+      eventType: schema.message.eventType,
+      eventPayload: schema.message.eventPayload,
+    })
+    .from(schema.message)
+    .where(
+      and(
+        eq(schema.message.authorId, c.var.user.id),
+        eq(schema.message.type, "event"),
+        inArray(schema.message.eventType, [
+          "session_pushed",
+          "session_pr_opened",
+          "github_commented",
+        ]),
+        isNotNull(sql`${schema.message.eventPayload}->>'agentName'`)
+      )
+    )
+    .orderBy(desc(schema.message.createdAt))
+    .limit(ACTIVITY_LIMIT)
+  const agentIds = [
+    ...new Set(
+      rows.flatMap((row) => {
+        const id = (row.eventPayload as { agentId?: unknown } | null)?.agentId
+        return typeof id === "string" ? [id] : []
+      })
+    ),
+  ]
+  const agents = agentIds.length
+    ? await db
+        .select({
+          id: schema.agent.id,
+          creature: schema.agent.creature,
+          color: schema.agent.color,
+        })
+        .from(schema.agent)
+        .where(inArray(schema.agent.id, agentIds))
+    : []
+  const faces = new Map(
+    agents.map((agent) => [
+      agent.id,
+      faceRef(
+        isCreatureId(agent.creature) ? agent.creature : "lor",
+        agent.color
+      ),
+    ])
+  )
+  const items = rows.flatMap((row): ActivityItem[] => {
+    const base = {
+      id: row.id,
+      at: row.createdAt.toISOString(),
+    }
+    const who = (payload: { agentName?: string; agentId?: string }) => ({
+      agentName: payload.agentName ?? "An agent",
+      face: payload.agentId ? (faces.get(payload.agentId) ?? null) : null,
+      harness: payload.agentId
+        ? null
+        : (HARNESS_BY_LABEL[payload.agentName ?? ""] ?? null),
+    })
+    if (row.eventType === "session_pushed") {
+      const payload = row.eventPayload as SessionPushedPayload
+      return [
+        {
+          ...base,
+          ...who(payload),
+          kind: "pushed",
+          repoFullName: payload.repoFullName,
+          branch: payload.branch,
+          commitCount: payload.commitCount,
+          number: null,
+          url: null,
+        },
+      ]
+    }
+    if (row.eventType === "session_pr_opened") {
+      const payload = row.eventPayload as SessionPullRequestPayload
+      return [
+        {
+          ...base,
+          ...who(payload),
+          kind: "opened",
+          repoFullName: payload.repoFullName,
+          branch: payload.headBranch,
+          commitCount: null,
+          number: payload.pullRequestNumber,
+          url: payload.pullRequestUrl,
+        },
+      ]
+    }
+    if (row.eventType === "github_commented") {
+      const payload = row.eventPayload as GithubCommentedPayload
+      return [
+        {
+          ...base,
+          ...who(payload),
+          kind: "commented",
+          repoFullName: payload.repoFullName,
+          branch: null,
+          commitCount: null,
+          number: payload.number,
+          url: payload.url,
+        },
+      ]
+    }
+    return []
+  })
+  return c.json({ items }, HttpStatusCodes.OK)
 }

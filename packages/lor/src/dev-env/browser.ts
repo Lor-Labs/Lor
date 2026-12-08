@@ -148,8 +148,11 @@ async function startBrowser(
 // (the page asks again): opening without them would let the gateway's next
 // list erase the stored ones.
 // `control: false`: this viewer may not drive; control they still hold (they
-// lost write access) goes back. `expiresAt`: the preview link's expiry, past
-// which the gateway refuses the grant.
+// lost write access) goes back. `watchOnly`: this view never drives (a chat's
+// preview card), while control the person holds in another view stays theirs:
+// the gateway counts it neither as a controlling page nor as the controller
+// being there. `expiresAt`: the preview link's expiry, past which the gateway
+// refuses the grant.
 export async function openBrowserView(
   sessionId: string,
   viewer: BrowserViewer,
@@ -157,6 +160,7 @@ export async function openBrowserView(
     preview?: boolean
     stored?: () => Promise<BrowserAnnotation[]>
     control?: boolean
+    watchOnly?: boolean
     expiresAt?: Date
   } = {}
 ): Promise<BrowserView> {
@@ -173,7 +177,9 @@ export async function openBrowserView(
           ...(viewer.annotate ? ["annotate"] : []),
           ...(viewer.send ? ["send"] : []),
         ],
-        ...(options.control === false ? { control: false } : {}),
+        ...(options.control === false || options.watchOnly
+          ? { control: false }
+          : {}),
       }
   const json = JSON.stringify(
     options.preview ? { ...record, via: "preview" } : record
@@ -220,7 +226,9 @@ export async function openBrowserView(
     status: "ready",
     url: `${exposed.url}/v/${grant}/`,
     role:
-      !anonymous && controller?.userId === viewer.userId ? "control" : "watch",
+      !anonymous && !options.watchOnly && controller?.userId === viewer.userId
+        ? "control"
+        : "watch",
     controller,
   }
 }
@@ -895,4 +903,169 @@ export async function openBrowserPage(
   ])
   if (!opened) return { status: "no_sandbox" }
   return opened.exitCode === 0 ? { status: "ok" } : { status: "not_ready" }
+}
+
+// Exit code: Chromium isn't running, so nobody has opened the preview yet.
+const CLOSED = 5
+
+export type BrowserPage =
+  | { status: "ok"; url: string }
+  | { status: "no_sandbox" | "unavailable" | "closed" | "blank" }
+
+// The page the session's preview shows now, for share_preview (LOR-201): a
+// card should open on something. It never starts the browser.
+export async function readBrowserPage(sessionId: string): Promise<BrowserPage> {
+  const read = await runInBrowserDir(sessionId, [
+    `curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${BROWSER_CDP_PORT}/json/version" || exit ${CLOSED}`,
+    `${AGENT_BROWSER} --cdp ${BROWSER_CDP_PORT} get url 2>/dev/null | grep -oE '(https?://[^[:space:]]+|about:blank)' | head -1`,
+  ])
+  if (!read) return { status: "no_sandbox" }
+  if (read.exitCode === MISSING) return { status: "unavailable" }
+  if (read.exitCode === CLOSED) return { status: "closed" }
+  const url = read.stdout.trim()
+  return /^https?:\/\//.test(url) ? { status: "ok", url } : { status: "blank" }
+}
+
+// A still of what the preview shows, as a JPEG (LOR-201): a chat's preview
+// card shows it while the sandbox sleeps, and Discord gets it. Like
+// readBrowserPage it never starts the browser.
+const PICTURE_SCRIPT = `
+const print = (value) => console.log(JSON.stringify(value))
+const CALL_MS = 4000
+// All the looking for the visible tab together, so the layout query and the
+// screenshot still fit in the run's 20 seconds.
+const PROBE_MS = 8000
+// A CDP connection to one page target; each call gives up after CALL_MS.
+async function connect(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), CALL_MS)
+    ws.onopen = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    ws.onerror = () => {
+      clearTimeout(timer)
+      reject(new Error("couldn't reach the page"))
+    }
+  })
+  let next = 0
+  const calls = new Map()
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data)
+    const call = msg.id && calls.get(msg.id)
+    if (!call) return
+    calls.delete(msg.id)
+    if (msg.error) call.reject(new Error(msg.error.message))
+    else call.resolve(msg.result)
+  }
+  const send = (method, params) =>
+    new Promise((resolve, reject) => {
+      next += 1
+      const id = next
+      const timer = setTimeout(() => {
+        calls.delete(id)
+        reject(new Error("timeout"))
+      }, CALL_MS)
+      calls.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        reject: (err) => {
+          clearTimeout(timer)
+          reject(err)
+        },
+      })
+      ws.send(JSON.stringify({ id, method, params: params || {} }))
+    })
+  return { send, close: () => ws.close() }
+}
+async function main() {
+  const listed = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(2000) })
+  const targets = (await listed.json()).filter((t) => t.type === "page")
+  // The tab people see is the one whose document is visible, the signal the
+  // gateway's page agent reports too. Its address decides, not another tab's.
+  const deadline = Date.now() + PROBE_MS
+  const inTime = (promise) =>
+    new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()))
+      promise.then(
+        (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        () => {
+          clearTimeout(timer)
+          resolve(null)
+        }
+      )
+    })
+  let page = null
+  let conn = null
+  for (const target of targets) {
+    if (Date.now() >= deadline) break
+    const candidate = await inTime(connect(target))
+    if (!candidate) continue
+    const state = await inTime(
+      candidate.send("Runtime.evaluate", { expression: "document.visibilityState", returnByValue: true })
+    )
+    if (state && state.result && state.result.value === "visible") {
+      page = target
+      conn = candidate
+      break
+    }
+    candidate.close()
+  }
+  // No tab said it is visible in time: no picture rather than one of a tab
+  // nobody sees.
+  if (!page || !conn || !/^https?:/.test(page.url)) {
+    if (conn) conn.close()
+    return print({ status: "blank" })
+  }
+  const metrics = await conn.send("Page.getLayoutMetrics")
+  const view = metrics.cssLayoutViewport || metrics.layoutViewport
+  const shot = await conn.send("Page.captureScreenshot", { format: "jpeg", quality: 72 })
+  print({ status: "ok", url: page.url, width: Math.round(view.clientWidth), height: Math.round(view.clientHeight), data: shot.data })
+  conn.close()
+}
+main().then(
+  () => process.exit(0),
+  (err) => {
+    print({ status: "error", error: String((err && err.message) || err) })
+    process.exit(0)
+  }
+)
+`
+
+export type BrowserPicture =
+  | { status: "ok"; url: string; width: number; height: number; jpeg: Buffer }
+  | { status: "no_sandbox" | "unavailable" | "closed" | "blank" | "error" }
+
+export async function captureBrowserPicture(
+  sessionId: string
+): Promise<BrowserPicture> {
+  const read = await runInBrowserDir(sessionId, [
+    `curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${BROWSER_CDP_PORT}/json/version" || exit ${CLOSED}`,
+    `timeout 20 node -e ${q(PICTURE_SCRIPT)}`,
+  ])
+  if (!read) return { status: "no_sandbox" }
+  if (read.exitCode === MISSING) return { status: "unavailable" }
+  if (read.exitCode === CLOSED) return { status: "closed" }
+  try {
+    const parsed = JSON.parse(read.stdout.trim().split("\n").at(-1) ?? "")
+    if (parsed.status === "blank") return { status: "blank" }
+    if (parsed.status !== "ok" || typeof parsed.data !== "string") {
+      return { status: "error" }
+    }
+    return {
+      status: "ok",
+      url: String(parsed.url),
+      width: Number(parsed.width) || 0,
+      height: Number(parsed.height) || 0,
+      jpeg: Buffer.from(parsed.data, "base64"),
+    }
+  } catch {
+    return { status: "error" }
+  }
 }

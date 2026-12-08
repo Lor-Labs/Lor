@@ -2,7 +2,7 @@ import { resolveAgentCapabilities } from "./capabilities"
 import { resolveWorkspaceGithub } from "./github"
 import type { InstallationRepo } from "./providers/github"
 
-export { listRepoBranches } from "./providers/github"
+export { listRepoBranches, repoBranchExists } from "./providers/github"
 
 // The names become a folder path and git arguments, so `.` and `..` segments
 // are refused (clone_repo can pass an unlisted name through).

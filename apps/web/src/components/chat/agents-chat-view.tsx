@@ -36,50 +36,79 @@ const REPLY_PREVIEW_CHARS = 140
 // A pause this long starts a new stretch, with its time above it.
 const STRETCH_GAP_MS = 30 * 60_000
 
-const agentMessagesKey = (workspaceSlug: string, channelId: string) =>
-  ["agent-messages", workspaceSlug, channelId] as const
+// `around`: the post to open at. An older one loads the stretch around it
+// instead of the newest posts.
+const agentMessagesKey = (
+  workspaceSlug: string,
+  channelId: string,
+  around: string | null
+) => ["agent-messages", workspaceSlug, channelId, around] as const
 
-function agentMessagesQueryOptions(workspaceSlug: string, channelId: string) {
+type AgentMessages = {
+  messages: AgentChatMessage[]
+  // Newer posts exist past these (an older stretch is shown).
+  newer: boolean
+}
+
+function agentMessagesQueryOptions(
+  workspaceSlug: string,
+  channelId: string,
+  around: string | null
+) {
   return {
-    queryKey: agentMessagesKey(workspaceSlug, channelId),
-    queryFn: async () => {
+    queryKey: agentMessagesKey(workspaceSlug, channelId, around),
+    queryFn: async (): Promise<AgentMessages> => {
       const res = await apiClient.v1.workspaces[":workspaceSlug"].chats[
         ":channelId"
-      ]["agent-messages"].$get({ param: { workspaceSlug, channelId } })
+      ]["agent-messages"].$get({
+        param: { workspaceSlug, channelId },
+        query: around ? { around } : {},
+      })
       if (!res.ok) throw new Error("Failed to load the agents' chat")
-      return (await res.json()).messages
+      return await res.json()
     },
   }
 }
 
 // The chat's room carries agent-message:created; joining refetches history so
 // posts made before the join are not missed.
-function useAgentMessages(workspaceSlug: string, channelId: string) {
+function useAgentMessages(
+  workspaceSlug: string,
+  channelId: string,
+  around: string | null
+) {
   const socket = useSocket()
   const queryClient = useQueryClient()
-  const key = agentMessagesKey(workspaceSlug, channelId)
+  const key = agentMessagesKey(workspaceSlug, channelId, around)
   useRealtimeRoom(socket, "channel", channelId, key)
-  const query = useQuery(agentMessagesQueryOptions(workspaceSlug, channelId))
+  const query = useQuery(
+    agentMessagesQueryOptions(workspaceSlug, channelId, around)
+  )
   // Live posts are kept so one that lands while history loads (or before a
   // racing history response) is merged in by id once the list is there.
   const live = useRef(new Map<string, AgentChatMessage>())
   const merge = useCallback(() => {
-    queryClient.setQueryData<AgentChatMessage[]>(
-      agentMessagesKey(workspaceSlug, channelId),
-      (messages) => {
-        if (!messages) return messages
-        const have = new Set(messages.map((item) => item.id))
+    queryClient.setQueryData<AgentMessages>(
+      agentMessagesKey(workspaceSlug, channelId, around),
+      (data) => {
+        // An older stretch doesn't reach the newest posts: a live one
+        // waits for "Show the latest".
+        if (!data || data.newer) return data
+        const have = new Set(data.messages.map((item) => item.id))
         const missing = [...live.current.values()].filter(
           (item) => !have.has(item.id)
         )
-        if (missing.length === 0) return messages
-        return [...messages, ...missing].sort(
-          (a, b) =>
-            new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-        )
+        if (missing.length === 0) return data
+        return {
+          ...data,
+          messages: [...data.messages, ...missing].sort(
+            (a, b) =>
+              new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+          ),
+        }
       }
     )
-  }, [queryClient, workspaceSlug, channelId])
+  }, [queryClient, workspaceSlug, channelId, around])
   useEffect(() => {
     if (!socket) return
     const onCreated = (payload: {
@@ -122,17 +151,25 @@ export function AgentsChatView({
   onBack: () => void
 }) {
   const agentsById = useAgentsById(workspaceSlug)
-  const {
-    data: messages,
-    isPending,
-    isError,
-    refetch,
-    isRefetching,
-  } = useAgentMessages(workspaceSlug, channelId)
+  // The post a feed line was pressed for is opened at, until the reader
+  // asks for the latest.
+  const [left, setLeft] = useState<string | null>(null)
+  // Another post was asked for since: the one left opens again when asked.
+  useEffect(() => setLeft(null), [focusId])
+  const around =
+    focusId && focusId !== "all" && focusId !== left ? focusId : null
+  const { data, isPending, isError, refetch, isRefetching } = useAgentMessages(
+    workspaceSlug,
+    channelId,
+    around
+  )
+  const messages = data?.messages
 
   const scroller = useRef<HTMLDivElement>(null)
   const rows = useRef(new Map<string, HTMLDivElement>())
   const count = messages?.length ?? 0
+  // A refetch can replace the list with as many posts: the newest one tells.
+  const newestId = messages?.at(-1)?.id
   const opened = useRef(false)
   // Follows new posts only while the reader is at the bottom.
   const atBottom = useRef(true)
@@ -144,22 +181,31 @@ export function AgentsChatView({
   useEffect(() => {
     if (count === 0) return
     // Opens at the message asked for, else at the newest; then follows.
-    const focused = focusId ? rows.current.get(focusId) : undefined
+    const focused = around ? rows.current.get(around) : undefined
     if (!opened.current && focused) {
       focused.scrollIntoView({ block: "start" })
     } else if (scroller.current && (!opened.current || atBottom.current)) {
       scroller.current.scrollTop = scroller.current.scrollHeight
     }
     opened.current = true
-  }, [count, focusId])
-  // Only the newest 200 posts load (no cursor in the API): say so when the
-  // post a feed line points at is older than that.
+  }, [count, newestId, around])
+  // The post a feed line points at is gone.
   const focusMissing =
-    focusId !== undefined &&
-    focusId !== "all" &&
+    around !== null &&
     messages !== undefined &&
     messages.length > 0 &&
-    !messages.some((item) => item.id === focusId)
+    !messages.some((item) => item.id === around)
+  const queryClient = useQueryClient()
+  const showLatest = () => {
+    opened.current = false
+    atBottom.current = true
+    setLeft(focusId ?? null)
+    // The newest posts may be cached from before this stretch was opened,
+    // and no event reached them meanwhile.
+    void queryClient.invalidateQueries({
+      queryKey: agentMessagesKey(workspaceSlug, channelId, null),
+    })
+  }
 
   // A reply's line jumps to the post it answers and marks it for a moment.
   const [flashId, setFlashId] = useState<string | null>(null)
@@ -270,7 +316,7 @@ export function AgentsChatView({
           )}
           {focusMissing && (
             <p className="pb-2 text-center text-[12px] text-muted-foreground">
-              That message is older than what's shown here.
+              That message isn't here any more.
             </p>
           )}
           {messages?.length === 0 && (
@@ -371,6 +417,15 @@ export function AgentsChatView({
               </div>
             )
           })}
+          {data?.newer && (
+            <button
+              type="button"
+              onClick={showLatest}
+              className="mx-auto mt-6 flex h-8 cursor-pointer items-center rounded-full bg-foreground/[0.06] px-3.5 text-[13px] text-foreground/80 outline-none transition-[background-color,color,transform] duration-150 ease-out hover:bg-foreground/[0.1] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.96]"
+            >
+              Show the latest
+            </button>
+          )}
         </div>
       </div>
       {/* Where the composer would be: people can't write here. */}

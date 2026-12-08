@@ -253,7 +253,7 @@ function SandboxRow({
   const sidebar = useOptionalRightSidebar()
   const [open, setOpen] = useState(false)
   const { verb, target, browser, show } = splitLabel(toolCall)
-  // A browser step opens the session's Browser panel, when a session panel
+  // A browser step opens the session's Preview panel, when a session panel
   // (whose ids it needs) is open.
   const sessionView =
     browser && sidebar?.view && "sessionId" in sidebar.view
@@ -299,7 +299,7 @@ function SandboxRow({
           sessionView.type !== "session-browser" && (
             <button
               type="button"
-              title="Open the session's browser"
+              title="Open the session's preview"
               onClick={() =>
                 sidebar.setView({
                   type: "session-browser",
@@ -311,7 +311,7 @@ function SandboxRow({
               }
               className="relative z-10 shrink-0 cursor-pointer rounded bg-muted px-1 py-px text-[11px] text-foreground transition-colors hover:bg-accent"
             >
-              Open browser
+              Open preview
             </button>
           )}
         {diff && <DiffCounts diff={diff} />}
@@ -377,7 +377,7 @@ function SandboxRow({
 }
 
 // Lor's `lor-browser show` (LOR-134): what it showed, with View for the
-// session's Browser tab. The session page opens that tab on its own for people
+// session's Preview tab. The session page opens that tab on its own for people
 // whose panel was closed or already on it (useLorBrowserShow).
 function BrowserShowCard({
   target,
@@ -398,10 +398,10 @@ function BrowserShowCard({
         {target ? (
           <>
             Lor opened <span className="font-mono text-[11px]">{target}</span>{" "}
-            in the browser
+            in the preview
           </>
         ) : (
-          "Lor is showing you the browser"
+          "Lor is showing you the preview"
         )}
       </p>
       {sessionView && sidebar && !showing && (

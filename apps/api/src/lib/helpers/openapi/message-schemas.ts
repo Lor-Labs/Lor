@@ -23,6 +23,15 @@ export const messageReactionSchema = z.object({
 
 const httpsUrlSchema = z.string().regex(/^https?:\/\//i)
 
+// PreviewPicture in @repo/db.
+export const previewPictureSchema = z.object({
+  url: z.string(),
+  width: z.number(),
+  height: z.number(),
+  capturedAt: z.string(),
+  page: z.string().nullable(),
+})
+
 export const messageEmbedSchema = z.object({
   type: z.enum(["link", "image", "video", "rich"]),
   // Optional for "rich" (webhook cards can be link-less).
@@ -63,6 +72,37 @@ export const messageEmbedSchema = z.object({
       transcriptTruncated: z.boolean(),
       summary: z.string().optional(),
       followUps: z.array(z.object({ label: z.string(), prompt: z.string() })),
+    })
+    .optional(),
+  preview: z
+    .object({
+      sessionId: z.string(),
+      channelId: z.string(),
+      threadRootId: z.string(),
+      repoFullName: z.string().nullable(),
+      branch: z.string().nullable(),
+      page: z.string().nullable(),
+      picture: previewPictureSchema.optional(),
+    })
+    .optional(),
+  githubAccess: z
+    .object({
+      userId: z.string(),
+      name: z.string(),
+      login: z.string().nullable(),
+      state: z.enum(["asking", "allowed", "declined"]),
+      decidedAt: z.string().optional(),
+      wake: z.discriminatedUnion("kind", [
+        z.object({
+          kind: z.literal("conversation"),
+          conversationId: z.string(),
+        }),
+        z.object({
+          kind: z.literal("session"),
+          sessionId: z.string(),
+          threadRootId: z.string(),
+        }),
+      ]),
     })
     .optional(),
 })

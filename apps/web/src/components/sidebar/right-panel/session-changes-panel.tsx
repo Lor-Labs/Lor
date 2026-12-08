@@ -801,7 +801,7 @@ function CommitBox({
                 size="xs"
                 variant="outline"
                 disabled={!accounts.data?.github.available || connect.isPending}
-                onClick={() => connect.mutate()}
+                onClick={() => connect.mutate(undefined)}
               >
                 Link GitHub to commit
               </Button>

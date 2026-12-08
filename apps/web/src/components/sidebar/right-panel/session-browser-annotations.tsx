@@ -117,7 +117,7 @@ function annotationsMessage(
   withImages: boolean
 ) {
   const page = annotations[0]?.element.url ?? ""
-  const lines = [`Annotations on ${shortUrl(page)} in the session browser:`]
+  const lines = [`Annotations on ${shortUrl(page)} in the session preview:`]
   annotations.forEach((annotation, i) => {
     const { element } = annotation
     const where = element.url === page ? "" : ` on ${shortUrl(element.url)}`
@@ -220,7 +220,7 @@ export function useSessionBrowserAnnotations(
         }
         if (stale()) return
         if (picked.status === "no_page") {
-          toast.error("Open a page in the browser first")
+          toast.error("Open a page in the preview first")
           break
         }
         const writing =

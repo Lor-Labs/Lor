@@ -31,6 +31,8 @@ type OffWireSessionColumns =
   | "uncommittedPaths"
   // The agent's conversation that started it: the worker's routing only.
   | "conversationId"
+  // A chat's preview card reads it from GET /sessions/:id/preview.
+  | "previewPicture"
   // Stale GitHub read guard (session-reviews.ts) only.
   | "openPullRequestVersion"
 const _realtimeAgentSessionMirrorsDbRow: Exact<

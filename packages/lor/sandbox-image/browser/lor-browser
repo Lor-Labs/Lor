@@ -150,7 +150,7 @@ if [ "$command" = show ]; then
     "$AGENT_BROWSER" --cdp "$CDP_PORT" open "$show_url" || exit $?
   fi
   url="$("$AGENT_BROWSER" --cdp "$CDP_PORT" get url 2>/dev/null | grep -oE '(https?://[^[:space:]]+|about:blank)' | head -1)"
-  echo "Showing ${url:-the browser} to the people in this session: the app opens their Browser tab and adds a card to the chat."
+  echo "Showing ${url:-the browser} to the people in this session: the app opens their Preview tab and adds a card to the chat."
   exit 0
 fi
 

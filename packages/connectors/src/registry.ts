@@ -71,11 +71,14 @@ export const CONNECTORS: Record<IntegrationProvider, ConnectorDescriptor> = {
     authType: "api-key",
     envKeys: ["INTEGRATION_ENCRYPTION_KEY"],
   },
+  // An API token; tools come from Better Stack's hosted MCP server, and its
+  // incident webhook is registered at connect time when the token may write.
+  // reference/connector-tools.md.
   betterstack: {
     id: "betterstack",
     label: "Better Stack",
     description:
-      "Investigate errors, logs, and incidents. Enable state changes when your team needs them.",
+      "Investigate errors, logs, and incidents, and hear when an incident starts, is acknowledged or is resolved. Enable state changes when your team needs them.",
     authType: "api-key",
     envKeys: ["INTEGRATION_ENCRYPTION_KEY"],
   },
@@ -203,6 +206,9 @@ export const CONNECTOR_EVENTS: Record<
   github: [
     { key: "pr_opened", label: "Pull request opened" },
     { key: "pr_merged", label: "Pull request merged" },
+    { key: "pr_reviewed", label: "Pull request reviewed" },
+    { key: "pr_checks_failed", label: "Checks failed on a pull request" },
+    { key: "comment_added", label: "Comment on a pull request or issue" },
     { key: "issue_opened", label: "Issue opened" },
     { key: "issue_closed", label: "Issue closed" },
     { key: "release_published", label: "Release published" },
@@ -219,7 +225,11 @@ export const CONNECTOR_EVENTS: Record<
   ],
   notion: [],
   cloudwatch: [],
-  betterstack: [],
+  betterstack: [
+    { key: "incident_started", label: "Incident started" },
+    { key: "incident_acknowledged", label: "Incident acknowledged" },
+    { key: "incident_resolved", label: "Incident resolved" },
+  ],
   granola: [{ key: "meeting_ready", label: "Meeting notes ready" }],
   circleback: [{ key: "meeting_ready", label: "Meeting notes ready" }],
   railway: [

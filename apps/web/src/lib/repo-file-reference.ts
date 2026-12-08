@@ -132,7 +132,7 @@ export type SessionLink = {
   workspaceSlug: string
   sessionId: string
   search: Partial<Record<(typeof SESSION_SEARCH_KEYS)[number], string>> & {
-    side?: "browser"
+    side?: "preview"
   }
 }
 
@@ -150,7 +150,8 @@ export function sessionFromUrl(href: string): SessionLink | null {
       const value = url.searchParams.get(key)
       if (value !== null) search[key] = value
     }
-    if (url.searchParams.get("side") === "browser") search.side = "browser"
+    const side = url.searchParams.get("side")
+    if (side === "preview" || side === "browser") search.side = "preview"
     return { workspaceSlug: match[1], sessionId, search }
   } catch {
     return null

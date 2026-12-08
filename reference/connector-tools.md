@@ -70,6 +70,60 @@ create an alert rule, forward alerts, or change the existing #health webhook.
 Selection changes apply when the next response (including a resumed run) builds
 its tool set; they do not cancel a tool already executing.
 
+### Incident events
+
+Built 2026-12-07, not yet run against a live Better Stack account. Listeners
+(people's on the connector's page, and agents' own: decision 60 in
+`agents-and-chats.md`) hear three events: **Incident started**, **Incident
+acknowledged** and **Incident resolved**.
+
+- **Registration.** Connecting registers one outgoing webhook named "Lor" in
+  Better Stack's Incidents API (`POST
+  https://incidents.betterstack.com/api/v3/outgoing-webhook-integrations`,
+  `trigger_type: incident_change`, comments off), with a request template
+  Lor wrote (`INCIDENT_BODY_TEMPLATE`) and the connection's secret in an
+  `X-Lor-Webhook-Secret` header (`registerBetterstackWebhooks`,
+  `packages/lor/src/providers/betterstack.ts`). A token that covers several
+  teams must name one, so Lor registers one webhook per team (`GET
+  https://betterstack.com/api/v3/teams`, up to 20);
+  `integration_connection.webhook_id` holds `id` or `team:id,team:id`. Teams
+  left without a webhook are named in the connect warning.
+- **A token that can't.** A read-only token, one without access to Incidents,
+  or a plan without outgoing webhooks still connects for the investigation
+  tools. The connect answer carries a warning, the connector's Events section
+  says the events won't arrive (`eventsNote`), and `list_listeners` tells an
+  agent the same. Reconnecting with a token that can write fixes it (the
+  connector's Reconnect button replaces the token in place; disconnecting
+  would delete its listeners); so does
+  reconnecting a workspace that connected before this was built.
+- **Reconnect and disconnect.** Every connect registers a fresh webhook with
+  a new secret and then removes the connection's earlier ones; a reconnect
+  with the same token that fails to register keeps the working one. The save
+  runs under the connect lock and is refused when another connect changed the
+  connection meanwhile.
+  Disconnecting removes them (best effort).
+- **Receiver.** `apps/api/src/routes/v1/integrations/betterstack/index.ts`
+  (`POST /v1/integrations/betterstack/webhook/:externalId`, the token's
+  fingerprint in the path, the secret header compared in constant time). A
+  template can't name which event fired, so the event is read from the
+  incident's status (`Started`, `Acknowledged`, `Resolved`; an incident still
+  `Validating` or `Unconfirmed` is skipped). A reopened incident arrives as
+  started again and is labelled "Incident reopened" under the **Incident
+  started** event.
+- **Repeats.** Redis keeps the last status heard per incident for 30 days
+  (`lor:betterstack:incident:<connection>:<incident>`): the same status with
+  the same time is dropped, and "started" after "resolved" is a reopening. A
+  failed delivery answers 503 and puts the earlier state back; whether Better
+  Stack retries a failed webhook is not documented, so treat a 503 as possibly
+  lost.
+- **Not events:** incident comments, monitor changes (created, paused,
+  deleted) and on-call changes. Better Stack can send all three; nobody has
+  asked to wait on them.
+
+The API calls and template variables were read from Better Stack's
+[outgoing webhook API](https://betterstack.com/docs/uptime/api/create-outgoing-webhook-integration/)
+and its [OpenAPI document](https://betterstack.com/openapi/latest/incidents.json).
+
 Provider reference: [MCP integration documentation](https://betterstack.com/docs/getting-started/integrations/mcp/).
 Exact upstream names were checked against Better Stack's official
 [investigation examples](https://github.com/BetterStackHQ/claude-plugin/blob/main/skills/investigate-incident/SKILL.md)

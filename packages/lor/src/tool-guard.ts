@@ -57,6 +57,10 @@ export const SIDE_EFFECT_TOOLS = new Set([
   // the same "changed" line twice.
   "create_loop",
   "update_loop",
+  // create_listener, update_listener and remove_listener stay out: a later
+  // pause, resume or re-create in the same run must run again. One listener
+  // per event (the table's unique index) keeps a retried create from
+  // making two.
   "propose_workspace_change",
   // The channel agent's post in the chat; a retried step must not repeat it.
   "send_message",

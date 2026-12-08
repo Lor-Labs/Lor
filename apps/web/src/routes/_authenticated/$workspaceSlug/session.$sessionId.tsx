@@ -14,9 +14,10 @@ type SessionSearchParams = {
   at?: string
   // A folder reference reveals its directory in the Files panel.
   folder?: string
-  // Opens a code session's side panel on this tab (a shared Browser link).
-  // Not `panel`: the channel route's own means something else.
-  side?: "browser"
+  // Opens a code session's side panel on its live preview (a shared link,
+  // an agent's share_preview card). Not `panel`: the channel route's own
+  // means something else. Links made before LOR-201 say `browser`.
+  side?: "preview"
 }
 
 export const Route = createFileRoute(
@@ -31,7 +32,10 @@ export const Route = createFileRoute(
     open: typeof search.open === "string" ? search.open : undefined,
     at: typeof search.at === "string" ? search.at : undefined,
     folder: typeof search.folder === "string" ? search.folder : undefined,
-    side: search.side === "browser" ? "browser" : undefined,
+    side:
+      search.side === "preview" || search.side === "browser"
+        ? "preview"
+        : undefined,
   }),
 })
 

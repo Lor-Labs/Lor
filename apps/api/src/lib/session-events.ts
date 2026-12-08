@@ -10,9 +10,12 @@ import type {
   SessionRewoundPayload,
   SessionSetupChangedPayload,
 } from "@repo/db/schema"
+import { addSessionInboxMessage } from "@repo/lor/channel-agent"
 import type { RealtimeMessage } from "@repo/realtime-types"
 import { threadRoom } from "@repo/realtime-types/rooms"
+import { classifyAgentInbox } from "@/lib/agent-inbox-queue"
 import { getEmitter } from "@/lib/bot-messages"
+import { logger } from "@/lib/logger"
 import { notifyWorkspaceActivity } from "@/lib/workspace-activity"
 
 export type EventAuthor = { id: string; name: string; image: string | null }
@@ -84,4 +87,18 @@ export async function postSessionEvent(
   const io = await getEmitter()
   io.to(threadRoom(session.threadRootId)).emit("message:created", message)
   notifyWorkspaceActivity(session.workspaceId)
+  // The agents subscribed to the session read the line unwoken, and the
+  // inbox classifier wakes one that should step in: failed checks, a review,
+  // a merge (decision 59). This is how an agent follows its pull request.
+  const waits = await addSessionInboxMessage({
+    workspaceId: session.workspaceId,
+    channelId: session.channelId,
+    threadRootId: session.threadRootId,
+    messageId: row.id,
+    except: [author.id],
+  }).catch((err: unknown) => {
+    logger.warn({ err }, "Session event for subscribed agents failed")
+    return false
+  })
+  if (waits) classifyAgentInbox(session.channelId, row.id)
 }

@@ -193,3 +193,24 @@ export function posthogNotificationEmbed(input: {
     color: POSTHOG_BRAND,
   }
 }
+
+const BETTERSTACK_BRAND = "#18181b"
+
+export function betterstackNotificationEmbed(input: {
+  event: string
+  title: string
+  url?: string | null
+  fields?: Embed["fields"]
+  timestamp?: string | null
+}): Embed {
+  return {
+    type: "rich",
+    ...(input.url ? { url: input.url } : {}),
+    eventLabel: input.event,
+    title: input.title,
+    ...(input.fields?.length ? { fields: input.fields } : {}),
+    ...(input.timestamp ? { timestamp: input.timestamp } : {}),
+    siteName: "Better Stack",
+    color: BETTERSTACK_BRAND,
+  }
+}

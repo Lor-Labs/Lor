@@ -8,7 +8,10 @@ import {
 } from "@repo/db/schema"
 import { CODE_SANDBOX_MEMORY_OPTIONS_MB } from "@repo/lor/dev-env/environments"
 import { MAX_TERMINAL_TABS } from "@repo/lor/dev-env/terminal"
-import { messageWithAuthorSchema } from "@/lib/helpers/openapi/message-schemas"
+import {
+  messageWithAuthorSchema,
+  previewPictureSchema,
+} from "@/lib/helpers/openapi/message-schemas"
 
 export const sessionParamsSchema = z.object({
   sessionId: z
@@ -249,6 +252,12 @@ const browserControllerSchema = z
 // keeps the port preview. `url`: the live view's page under this caller's
 // grant, for an iframe or the phone's in-app browser; `role` says whether
 // this caller's view takes input.
+// `watch`: a view that only watches (a chat's preview card). Its grant never
+// drives and never counts as the controller being there.
+export const openBrowserQuerySchema = z.object({
+  watch: z.enum(["true"]).optional(),
+})
+
 export const openBrowserResponseSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("ready"),
@@ -258,6 +267,23 @@ export const openBrowserResponseSchema = z.discriminatedUnion("status", [
   }),
   z.object({ status: z.literal("unavailable") }),
 ])
+
+// A chat's preview card (LOR-201): the session's latest picture, whether
+// someone is watching it live now (its sandbox is awake), whether this
+// person may watch, and, once archived, the pull request it merged as.
+export const sessionPreviewResponseSchema = z.object({
+  picture: previewPictureSchema.nullable(),
+  watched: z.boolean(),
+  canView: z.boolean(),
+  merged: z
+    .object({
+      number: z.number().int(),
+      baseBranch: z.string(),
+      url: z.string(),
+      at: z.string(),
+    })
+    .nullable(),
+})
 
 export const browserControlRequestSchema = z.object({
   take: z.boolean(),

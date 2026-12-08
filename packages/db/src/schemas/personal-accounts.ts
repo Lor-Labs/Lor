@@ -91,6 +91,10 @@ export const personalAccount = pgTable(
     // first turn, a starting list from Anthropic's models API. Cleared when
     // another token is connected.
     models: jsonb("models").$type<ReportedHarnessModel[]>(),
+    // GitHub: the person's opt-in to agents acting as them (LOR-201): commit,
+    // push and open pull requests in code sessions, comment on GitHub. Off:
+    // only the person does, from the Changes panel.
+    agentAccess: boolean("agent_access").notNull().default(false),
   },
   (table) => [
     uniqueIndex("personal_account_github_uidx")

@@ -334,12 +334,12 @@ export function SessionSheet({
                 </Section>
               ) : null}
               {code && !archived ? (
-                <Section title="Browser">
+                <Section title="Preview">
                   <View className="gap-two">
                     <ActionRow
                       detail="See the app as Lor uses it"
                       icon={BrowserIcon}
-                      label="Watch the browser"
+                      label="Watch the preview"
                       onPress={() => {
                         close(false)
                         void openSessionBrowser(session.id, false)
@@ -348,7 +348,7 @@ export function SessionSheet({
                     <ActionRow
                       detail="Lor waits until you close it"
                       icon={Cursor01Icon}
-                      label="Use the browser"
+                      label="Use the preview"
                       onPress={() => {
                         triggerHaptic("soft")
                         close(false)

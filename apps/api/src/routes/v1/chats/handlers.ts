@@ -4,9 +4,11 @@ import {
   db,
   desc,
   eq,
+  gt,
   inArray,
   isNotNull,
   isNull,
+  lte,
   ne,
   notInArray,
   or,
@@ -468,26 +470,56 @@ export const listAgentMessages: AppRouteHandler<
   ListAgentMessagesRoute
 > = async (c) => {
   const { channelId } = c.req.valid("param")
+  const { around } = c.req.valid("query")
   const { agentMessage } = schema
   if (!(await visibleChat(c.var.user.id, c.var.workspace.id, channelId))) {
     return c.json(notFound, HttpStatusCodes.NOT_FOUND)
   }
-  const rows = await db
-    .select({
-      id: agentMessage.id,
-      fromAgentId: agentMessage.fromAgentId,
-      toAgentIds: agentMessage.toAgentIds,
-      toEveryone: agentMessage.toEveryone,
-      replyToId: agentMessage.replyToId,
-      content: agentMessage.content,
-      createdAt: agentMessage.createdAt,
-    })
-    .from(agentMessage)
-    .where(eq(agentMessage.channelId, channelId))
+  const inChat = eq(agentMessage.channelId, channelId)
+  const posts = () =>
+    db
+      .select({
+        id: agentMessage.id,
+        fromAgentId: agentMessage.fromAgentId,
+        toAgentIds: agentMessage.toAgentIds,
+        toEveryone: agentMessage.toEveryone,
+        replyToId: agentMessage.replyToId,
+        content: agentMessage.content,
+        createdAt: agentMessage.createdAt,
+      })
+      .from(agentMessage)
+  // Newest first, like the stretch below.
+  let rows = await posts()
+    .where(inChat)
     .orderBy(desc(agentMessage.createdAt))
     .limit(AGENT_MESSAGES_SHOWN)
+  let newer = false
+  // A feed line can point at a post older than the newest ones: send the
+  // stretch around it, so the link still opens it.
+  if (around && !rows.some((row) => row.id === around)) {
+    const [anchor] = await db
+      .select({ createdAt: agentMessage.createdAt })
+      .from(agentMessage)
+      .where(and(inChat, eq(agentMessage.id, around)))
+    if (anchor) {
+      const half = AGENT_MESSAGES_SHOWN / 2
+      const [upTo, after] = await Promise.all([
+        posts()
+          .where(and(inChat, lte(agentMessage.createdAt, anchor.createdAt)))
+          .orderBy(desc(agentMessage.createdAt))
+          .limit(half),
+        posts()
+          .where(and(inChat, gt(agentMessage.createdAt, anchor.createdAt)))
+          .orderBy(asc(agentMessage.createdAt))
+          .limit(half + 1),
+      ])
+      newer = after.length > half
+      rows = [...after.slice(0, half).reverse(), ...upTo]
+    }
+  }
   return c.json(
     {
+      newer,
       messages: rows
         .reverse()
         .map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })),

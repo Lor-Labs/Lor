@@ -13,7 +13,11 @@ import { assertHostedHarness } from "@repo/db/queries/beta-access"
 import { hasPersonalAccount } from "@repo/db/queries/personal-accounts"
 import { env } from "@repo/env/server"
 import { harnessKeyPickPays } from "@repo/lor/byok"
-import { githubCodeRepo, isSafeBranch } from "@repo/lor/code-repo"
+import {
+  githubCodeRepo,
+  isSafeBranch,
+  repoBranchExists,
+} from "@repo/lor/code-repo"
 import { environmentForRepo } from "@repo/lor/dev-env/environments"
 import { extractDirectMentionUserIds } from "@repo/messaging"
 import {
@@ -80,6 +84,26 @@ async function codeSessionStart(
   const allowed = await githubCodeRepo(workspaceId, code.repo)
   if (!allowed) {
     throw new Error(`${code.repo} isn't available for code sessions`)
+  }
+  // A session's branch is its own: an agent may push it for a person
+  // (LOR-201), so a name someone typed must not be a branch the repository
+  // already has (main, a shared branch). An agent's start checks the same.
+  if (newBranch && code.newBranch) {
+    const exists = await repoBranchExists(
+      allowed.installationId,
+      allowed.repo.fullName,
+      newBranch
+    ).catch(() => null)
+    if (exists === null) {
+      throw new Error(
+        `Couldn't check whether "${newBranch}" already exists on GitHub. Try again.`
+      )
+    }
+    if (exists) {
+      throw new Error(
+        `${allowed.repo.fullName} already has a branch named "${newBranch}". Pick another name.`
+      )
+    }
   }
   const environmentId = code.environmentId
     ? await environmentForRepo(

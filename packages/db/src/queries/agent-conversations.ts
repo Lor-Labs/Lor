@@ -127,6 +127,30 @@ async function postConversation(
   return row?.conversation ?? null
 }
 
+// The request an agent started a code session from, which is where it goes
+// on reading that session as its subscriber (decision 59).
+async function sessionConversation(
+  agentId: string,
+  threadRootId: string,
+  executor: Executor
+): Promise<AgentConversation | null> {
+  const [row] = await executor
+    .select({ conversation: agentConversation })
+    .from(agentSession)
+    .innerJoin(
+      agentConversation,
+      eq(agentConversation.id, agentSession.conversationId)
+    )
+    .where(
+      and(
+        eq(agentSession.threadRootId, threadRootId),
+        eq(agentConversation.agentId, agentId),
+        eq(agentConversation.kind, "request")
+      )
+    )
+  return row?.conversation ?? null
+}
+
 // Which conversation a message addressed to the agent belongs to. In a
 // thread, the thread's request. A reply to, or a thread under, something the
 // agent posted for a request continues that request. Anything else starts a
@@ -165,6 +189,11 @@ export async function conversationForMessage(
     return (
       existing ??
       (await postConversation(input.agentId, message.threadRootId, executor)) ??
+      (await sessionConversation(
+        input.agentId,
+        message.threadRootId,
+        executor
+      )) ??
       start(message.threadRootId)
     )
   }
