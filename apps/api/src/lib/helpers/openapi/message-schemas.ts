@@ -230,6 +230,7 @@ export const messageWithAuthorSchema = selectMessageSchema
     turnEffort: true,
     turnFast: true,
     awaitsReply: true,
+    awaitsComputer: true,
   })
   .extend({
     author: messageAuthorSchema,

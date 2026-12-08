@@ -14,6 +14,9 @@ export const EXPORT_DENIED_TOOLS = new Set([
   ...SIDE_EFFECT_TOOLS,
   // Publishes a file; not a side-effect tool, so re-sharing makes a new version.
   "share_file",
+  // An agent's own computer: a command or a click there is an action.
+  "use_computer",
+  "computer_action",
   // Not replay-cached (a later stop must stop again), but still an action.
   "stop_session",
   "request_approval",

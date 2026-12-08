@@ -1339,6 +1339,7 @@ function agentHooks(
     channel: named,
     files,
     awaitsReply,
+    onComputer,
     embeds,
     discordContent,
     discordFiles,
@@ -1468,6 +1469,7 @@ function agentHooks(
         : {}),
       ...(embeds?.length ? { embeds } : {}),
       ...(awaitsReply ? { awaitsReply } : {}),
+      ...(onComputer ? { awaitsComputer: true } : {}),
     })
     onSent()
     // A question shows as waiting on its people now, not at the turn's end.

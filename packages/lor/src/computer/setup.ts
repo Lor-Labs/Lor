@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs"
 
 // Raise when anything below changes: a computer on an older version is set up
 // again on its next use.
-export const COMPUTER_SETUP_VERSION = 4
+export const COMPUTER_SETUP_VERSION = 5
 
 // Pinned: the driver's tool names and answers are part of the agent's prompt.
 const CUA_DRIVER_VERSION = "0.73.0"
@@ -101,7 +101,14 @@ const CHROME_READY_FILE = "/run/lor/chrome-ready"
 // forgets the tab-group extension when it exits, so every start loads it.
 const CHROME_SCRIPT = `#!/bin/sh
 devtools=http://127.0.0.1:${CHROME_DEVTOOLS_PORT}/json
+# Ready only once the tab-group extension is in: a load that failed is
+# tried again by the next call, not taken for done.
+load() {
+  /usr/local/bin/lor-load-extension ${CHROME_DEVTOOLS_PORT} ${TAB_GROUPS_DIR} \
+    && touch ${CHROME_READY_FILE}
+}
 if curl -sf -m 2 "$devtools/version" >/dev/null 2>&1; then
+  [ -e ${CHROME_READY_FILE} ] || load >>/var/log/lor/chrome.log 2>&1
   curl -sf -m 10 -X PUT "$devtools/new?\${1:-chrome://newtab/}" >/dev/null
   exit
 fi
@@ -111,8 +118,7 @@ rm -f ${CHROME_READY_FILE}
     curl -sf -m 2 "$devtools/version" >/dev/null 2>&1 && break
     sleep 0.2
   done
-  /usr/local/bin/lor-load-extension ${CHROME_DEVTOOLS_PORT} ${TAB_GROUPS_DIR}
-  touch ${CHROME_READY_FILE}
+  load
 ) </dev/null >>/var/log/lor/chrome.log 2>&1 &
 exec /usr/bin/google-chrome-stable --no-sandbox --disable-gpu --no-first-run \\
   --no-default-browser-check --remote-debugging-port=${CHROME_DEVTOOLS_PORT} \\

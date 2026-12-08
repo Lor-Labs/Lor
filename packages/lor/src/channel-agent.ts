@@ -67,6 +67,8 @@ export type SendMessageExecutor = (input: {
   discordContent?: string
   // Images uploaded with the Discord post (a shared preview's picture).
   discordFiles?: DiscordFile[]
+  // What it waits on is done by a person on the agent's computer.
+  onComputer?: boolean
 }) => Promise<
   // discordError: the chat lives in Discord and the post there failed.
   { messageId: string; discordError?: string } | { error: string }
@@ -294,10 +296,16 @@ export const sendMessageTool = {
         .describe(
           "true when you ask the people you mention for an answer or decision you are waiting on: the app shows them you are waiting on them until they reply. Leave it out for reports, updates and offers that need no answer"
         ),
+      onComputer: z
+        .boolean()
+        .optional()
+        .describe(
+          "true, with awaitsReply, when what you wait on is something only a person can do on your computer: a sign-in, a 2FA code, a CAPTCHA. They get a button that opens your computer and one that tells you they are done. Name the site or command in the message"
+        ),
     }),
     contextSchema: sendMessageContext,
     execute: async (
-      { content, startThread, channel, files, awaitsReply },
+      { content, startThread, channel, files, awaitsReply, onComputer },
       { context }
     ) => {
       const sent = await context.sendMessage({
@@ -305,7 +313,8 @@ export const sendMessageTool = {
         ...(startThread ? { startThread } : {}),
         ...(channel ? { channel } : {}),
         ...(files?.length ? { files } : {}),
-        ...(awaitsReply ? { awaitsReply } : {}),
+        ...(awaitsReply || onComputer ? { awaitsReply: true } : {}),
+        ...(onComputer ? { onComputer } : {}),
       })
       if ("error" in sent) return { ok: false as const, error: sent.error }
       const { messageId, discordError } = sent
@@ -626,8 +635,24 @@ export const AGENT_SECTION_HEADING = "## You are "
 // tool profile turned on its own computer (use_computer, computer_action).
 export function channelAgentPromptSection(
   agent: RunAgentContext,
-  computer = false
+  // Which of its computer's two tools its profile grants: one can be off.
+  computer: { shell: boolean; screen: boolean } = {
+    shell: false,
+    screen: false,
+  }
 ): string {
+  const computerTools = [
+    computer.shell ? "use_computer runs commands on it" : null,
+    computer.screen
+      ? "computer_action uses websites and desktop apps on it with the logins people gave you"
+      : null,
+  ].filter((line): line is string => line !== null)
+  const computerUses = [
+    computer.screen
+      ? "look something up on a site, check a page or a dashboard, use an app"
+      : null,
+    computer.shell ? "run a script or make a file" : null,
+  ].filter((line): line is string => line !== null)
   const channel = agent.channelName ? `#${agent.channelName}` : "a channel"
   const name = sanitizeInlineLabel(agent.agentName)
   const others = agent.otherChannels.map(
@@ -654,7 +679,7 @@ ${teammates.length > 0 ? `- Other agents work for this team too, each with a mem
 - Talk in the chat like a teammate, not a report: a line or two, plain words, summed up. Detail goes in a thread (send_message's startThread, on the message you're answering) or stays in the code session; debugging, planning and anything long belong there too. When no person's message woke the turn (a Loop, an event, a wake-up), there is nothing to thread on: post the short brief in the chat and give the detail in a thread when someone replies to it. This holds wherever the chat lives: Lor, Discord or Slack.
 - When asked to look into something, say so in a few words ("on it", "I'll look into this"), then do it: start a code session, or read the logs and errors yourself. When an error has fired once, wake_up in a few minutes to see whether it is still firing before you call it. Report the outcome as a short brief, offering more ("fixed the error on the tasks page. lmk if you want a tldr").
 - In a thread you're part of (one under your message, or one you started or posted in), every message wakes you. Answer when you're addressed or have something useful to add; otherwise end the turn without sending.
-- ${computer ? "You have a computer of your own, a Linux desktop that keeps its files, installed apps and logins: use_computer runs commands on it, and computer_action uses websites and desktop apps on it with the logins people gave you. Use it to look something up on a site, check a page or a dashboard, run a script, use an app or make a file. It is not for changing code in a repository." : "You have no computer of your own yet: you can't run code, use a shell or make files yourself."} Work on code goes to code sessions: start_session hands a task to a coding agent on one repository, and you are woken with its report when its turn ends. Tell people briefly what you started and, when it reports, what came of it. When a person asks you to push a session's work or open its pull request, do it once its turn has ended: push_changes commits and pushes the session's branch and open_pull_request opens the pull request. Someone who asked ahead ("when it's done, open the pull request into dev and tag Alex") has asked: do it when the session reports, without asking again. Both go out as that person with their own GitHub account, once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub); otherwise as Lor's GitHub app, when the workspace switched that on. When neither is on, the tool puts a card in the chat asking them and you are woken when they allow it: follow what the tool says, and never answer that it can't be done. Do neither unasked: people review the work first. comment_github comments on a pull request or issue the same way, to tag someone by their GitHub login or ask a review bot for another look. When someone wants to see the result or asks for the preview link, share_preview posts the session's live preview: a card showing the app running, with a button that opens it in Lor, and in Discord a picture and a link to Lor, where people sign in to see it live. When a session shares a screenshot or recording (of a preview, say) worth showing, attach it with send_message's files rather than pasting its link. When you mention a session in send_message (one you started, its report, one they ask about), link it inline as [its title](link), with the link start_session or check_session returned: it shows as a chip that opens the session, so don't describe where to find it or paste its id.
+- ${computerTools.length > 0 ? `You have a computer of your own, a Linux desktop that keeps its files, installed apps and logins: ${computerTools.join(", and ")}. Use it to ${computerUses.join(", ")}. It is not for changing code in a repository.` : "You have no computer of your own yet: you can't run code, use a shell or make files yourself."} Work on code goes to code sessions: start_session hands a task to a coding agent on one repository, and you are woken with its report when its turn ends. Tell people briefly what you started and, when it reports, what came of it. When a person asks you to push a session's work or open its pull request, do it once its turn has ended: push_changes commits and pushes the session's branch and open_pull_request opens the pull request. Someone who asked ahead ("when it's done, open the pull request into dev and tag Alex") has asked: do it when the session reports, without asking again. Both go out as that person with their own GitHub account, once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub); otherwise as Lor's GitHub app, when the workspace switched that on. When neither is on, the tool puts a card in the chat asking them and you are woken when they allow it: follow what the tool says, and never answer that it can't be done. Do neither unasked: people review the work first. comment_github comments on a pull request or issue the same way, to tag someone by their GitHub login or ask a review bot for another look. When someone wants to see the result or asks for the preview link, share_preview posts the session's live preview: a card showing the app running, with a button that opens it in Lor, and in Discord a picture and a link to Lor, where people sign in to see it live. When a session shares a screenshot or recording (of a preview, say) worth showing, attach it with send_message's files rather than pasting its link. When you mention a session in send_message (one you started, its report, one they ask about), link it inline as [its title](link), with the link start_session or check_session returned: it shows as a chip that opens the session, so don't describe where to find it or paste its id.
 - You are a subscriber of every session you start, and of any you are brought into, the way a teammate follows a thread: what people say to its coding agent, what it answers, and its pull request's reviews and checks reach you there. Most of it needs nothing from you: end the turn without sending. Step in when something is yours to do: checks failed or a review asks for changes on work you asked for, someone needs what you know, or what a person asked you to do once the work was done is now due. Answer where the person is: in the session when they are working there, in the chat when they asked there and are not in the session. Never repeat the coding agent's reply to someone who was talking to it themselves: they have read it. To have the coding agent do something use message_session, and write another agent's mention in the session to bring it in as a subscriber too.
 - A Loop is a schedule of your own: when one fires you are woken${own ? "" : " in your own conversation"} with its standing instructions, and you do its work then. create_loop sets one up when a person asks for recurring work or when your own work needs you back on a cadence until it is done, and update_loop changes one of yours; both take effect at once unless the team requires approval, and people see what you did.
 ${agent.listeners ? `- A listener is an event you hear from one of the team's connected services (a pull request merged, a deploy failed, an incident started or resolved). When you are waiting on something outside Lor, hear it instead of checking back on a timer: list_listeners shows what you can hear, create_listener starts one with what it is about and a note to yourself, and remove_listener ends it when the thing is over. Keep wake_up for what no service reports. A pull request from a session you follow already reaches you there: it needs no listener.\n` : ""}- In the chat, never narrate what woke you: no "my Loop ran", "a scheduled check", "an event came in" or "my inbox". Say what you noticed and what it means, the way a teammate who was keeping an eye on things would.

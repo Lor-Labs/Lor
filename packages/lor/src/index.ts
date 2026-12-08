@@ -3489,7 +3489,6 @@ async function respondImpl(
         agentComputerAvailable() &&
         selectedBuiltinTools.has("computer_action")
     )
-    const computerEnabled = computerShell || computerScreen
     const reservedConnectorNames = new Set([
       ...CONNECTOR_TOOL_NAMES,
       ...[
@@ -4208,7 +4207,7 @@ async function respondImpl(
           model: agentModel,
           languageModel,
           byok: funding?.source === "byok",
-          instructions: `${buildSystemPrompt(connectorPromptLines, ANSWERING)}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceInstructions ? `\n\n${formatInstructionsBlock(workspaceInstructions)}` : ""}\n\n${channelAgentPromptSection(ctx.agent, computerEnabled)}\n\n${agentProfileSection(profile)}${journal ? `\n\n${journal}` : ""}${agentLog ? `\n\n${agentLog}` : ""}${rosterText}`,
+          instructions: `${buildSystemPrompt(connectorPromptLines, ANSWERING)}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceInstructions ? `\n\n${formatInstructionsBlock(workspaceInstructions)}` : ""}\n\n${channelAgentPromptSection(ctx.agent, { shell: computerShell, screen: computerScreen })}\n\n${agentProfileSection(profile)}${journal ? `\n\n${journal}` : ""}${agentLog ? `\n\n${agentLog}` : ""}${rosterText}`,
           tools: agentTools,
           toolsContext,
           approval: agentApproval,
@@ -4262,7 +4261,7 @@ async function respondImpl(
         : null
     const instructions = agentHarness
       ? `${[agentHarness === "claude_code" ? CLAUDE_CODE_PROMPT_HEAD : CODEX_PROMPT_HEAD, ...connectorPromptLines].join("\n")}\n\n${ANSWER_WRITE_GUIDANCE}\n\n${MENTION_GUIDANCE}${workspaceSection}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, agentHarness, codeLinear, codeGit)}` : ""}`
-      : `${buildSystemPrompt(connectorPromptLines)}\n\n${ANSWER_WRITE_GUIDANCE}${ctx.voice ? "" : `\n\n${MENTION_GUIDANCE}`}${workspaceSection}${(ctx.plan || ctx.threadRootId) && !ctx.agent ? `\n\n${planRulesSection(!!ctx.plan)}` : ""}${ctx.agent ? `\n\n${channelAgentPromptSection(ctx.agent, computerEnabled)}` : ""}${ctx.trigger ? `\n\n${triggerSessionPromptSection(ctx.trigger)}` : ""}${ctx.loop ? `\n\n${loopSessionPromptSection(ctx.loop)}` : ""}${ctx.voice ? `\n\n${voicePromptSection()}` : ""}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, "pi", codeLinear, codeGit)}` : ""}`
+      : `${buildSystemPrompt(connectorPromptLines)}\n\n${ANSWER_WRITE_GUIDANCE}${ctx.voice ? "" : `\n\n${MENTION_GUIDANCE}`}${workspaceSection}${(ctx.plan || ctx.threadRootId) && !ctx.agent ? `\n\n${planRulesSection(!!ctx.plan)}` : ""}${ctx.agent ? `\n\n${channelAgentPromptSection(ctx.agent, { shell: computerShell, screen: computerScreen })}` : ""}${ctx.trigger ? `\n\n${triggerSessionPromptSection(ctx.trigger)}` : ""}${ctx.loop ? `\n\n${loopSessionPromptSection(ctx.loop)}` : ""}${ctx.voice ? `\n\n${voicePromptSection()}` : ""}${ctx.code ? `\n\n${codeSessionPromptSection(ctx.code, "pi", codeLinear, codeGit)}` : ""}`
 
     // The turn's request. A retried attempt sends the saved one again. A run
     // that only finishes a paused turn sends none; its empty request still

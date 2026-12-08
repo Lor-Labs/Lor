@@ -207,20 +207,24 @@ export function ChannelAgentsSection({
         )}
       </div>
       <AnimatePresence>
-        {computerOpen && (
-          <ComputerOverlay
-            channelId={channelId}
-            agents={here.filter((agent) =>
-              computers.some((item) => item.agentId === agent.id)
-            )}
-            agentId={computerOpen.agentId}
-            onAgentChange={(agentId) =>
-              setComputerOpen({ agentId, origin: computerOpen.origin })
-            }
-            onClose={() => setComputerOpen(null)}
-            origin={computerOpen.origin}
-          />
-        )}
+        {/* Only the one picked: when its agent leaves the chat or loses its
+            computer, the overlay closes and never falls back to another. */}
+        {computerOpen &&
+          here.some((agent) => agent.id === computerOpen.agentId) &&
+          computers.some((item) => item.agentId === computerOpen.agentId) && (
+            <ComputerOverlay
+              channelId={channelId}
+              agents={here.filter((agent) =>
+                computers.some((item) => item.agentId === agent.id)
+              )}
+              agentId={computerOpen.agentId}
+              onAgentChange={(agentId) =>
+                setComputerOpen({ agentId, origin: computerOpen.origin })
+              }
+              onClose={() => setComputerOpen(null)}
+              origin={computerOpen.origin}
+            />
+          )}
       </AnimatePresence>
     </section>
   )

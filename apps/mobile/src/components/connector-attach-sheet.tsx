@@ -29,6 +29,7 @@ import { LinearStatusIcon } from "@/components/voice/linear-issue-icons"
 import { useWorkspace } from "@/context/workspace-context"
 import type { AttachableConnector } from "@/hooks/use-attachable-connectors"
 import { api } from "@/lib/api"
+import { escapeLinkText } from "@/lib/message-markdown"
 
 const SEARCH_DEBOUNCE_MS = 200
 const RESULTS_STALE_MS = 30 * 1000
@@ -57,7 +58,8 @@ type SheetLevel =
 // Brackets in the label would break the link, spaces and parens in the url
 // its target (as web's connector-chip.tsx).
 function recordMarkdown(title: string, url: string) {
-  const label = title.replaceAll(/[[\]]/g, "").trim() || url
+  // Backslashes too: one before the closing bracket would escape it.
+  const label = escapeLinkText(title.replaceAll(/[[\]]/g, "").trim()) || url
   const safeUrl = url
     .replaceAll(/\s/g, "%20")
     .replaceAll("(", "%28")

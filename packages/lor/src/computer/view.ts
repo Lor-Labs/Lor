@@ -1,4 +1,4 @@
-import { and, db, eq, inArray, schema } from "@repo/db"
+import { and, db, eq, inArray, isNull, schema } from "@repo/db"
 import { resolveChannelAccess } from "@repo/db/queries/channel-access"
 import type { ComputerScreen } from "@repo/db/schema"
 import sharp from "sharp"
@@ -154,12 +154,30 @@ export async function computerControls(
       row.controllerId !== null &&
       row.controlAt !== null &&
       row.controlAt.getTime() >= lapsedBefore
+    // Only the control that was read as lapsed: taken again meanwhile, it
+    // has a new time and stays.
+    let retaken = false
     if (row.controllerId !== null && !held) {
-      await releaseComputerControl(row.id, row.controllerId)
+      const lapsed = await db
+        .update(schema.computer)
+        .set({ controllerId: null, controlAt: null })
+        .where(
+          and(
+            eq(schema.computer.id, row.id),
+            eq(schema.computer.controllerId, row.controllerId),
+            row.controlAt
+              ? eq(schema.computer.controlAt, row.controlAt)
+              : isNull(schema.computer.controlAt)
+          )
+        )
+        .returning({ id: schema.computer.id })
+      retaken = lapsed.length === 0
     }
+    const current = retaken ? await controllerOf(row.id) : null
     controls.set(row.id, {
-      controller:
-        held && row.controllerId
+      controller: retaken
+        ? current
+        : held && row.controllerId
           ? { userId: row.controllerId, name: row.name ?? "Someone" }
           : null,
       running: row.status === "running",
@@ -170,6 +188,20 @@ export async function computerControls(
     })
   }
   return controls
+}
+
+async function controllerOf(
+  computerId: string
+): Promise<ComputerPerson | null> {
+  const [row] = await db
+    .select({ userId: schema.computer.controllerId, name: schema.user.name })
+    .from(schema.computer)
+    .leftJoin(schema.user, eq(schema.user.id, schema.computer.controllerId))
+    .where(eq(schema.computer.id, computerId))
+    .limit(1)
+  return row?.userId
+    ? { userId: row.userId, name: row.name ?? "Someone" }
+    : null
 }
 
 // Takes control, from the agent or from a teammate (Jacob, 2026-12-05:

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm"
 import {
   bigint,
+  boolean,
   index,
   integer,
   jsonb,
@@ -73,6 +74,10 @@ export const computer = pgTable(
       .default({}),
     // The idle stop counts from here.
     lastUsedAt: timestamp("last_used_at").defaultNow().notNull(),
+    // Its last use before the newest one. A use is noted before its command
+    // runs, so when that command finds the machine stopped from Orgo's
+    // side, this is where its billed time ends, not the failed attempt.
+    usedBeforeAt: timestamp("used_before_at"),
     startedAt: timestamp("started_at"),
     stoppedAt: timestamp("stopped_at"),
     // When its last backup was taken: the nightly run skips a computer not
@@ -139,6 +144,10 @@ export const computerBackup = pgTable(
     // The archive's key in LOR_COMPUTER_BACKUP_BUCKET.
     key: text("key").notNull(),
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    // False from before the upload until the bucket confirms the archive:
+    // an upload cut short still has a row, so its archive (and the logins
+    // in it) is found and deleted. Never restored from while false.
+    ready: boolean("ready").notNull().default(true),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [

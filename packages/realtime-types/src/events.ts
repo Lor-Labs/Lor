@@ -58,6 +58,9 @@ export type AgentNeed = {
   threadRootId: string | null
   text: string
   createdAt: string
+  // A question answered on the asking agent's computer (a sign-in, a 2FA
+  // code, a CAPTCHA): the agent whose computer to open.
+  computerAgentId?: string
 }
 
 export type ChannelActivity = {

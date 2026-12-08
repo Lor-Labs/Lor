@@ -204,6 +204,10 @@ export const message = pgTable(
     // waiting on (send_message's awaitsReply): "waiting on you" / Needs you
     // for them until they reply. A mention alone is not a question.
     awaitsReply: boolean("awaits_reply"),
+    // The answer it waits on is something a person does on the agent's
+    // computer (a sign-in, a 2FA code, a CAPTCHA; LOR-175): the question
+    // shows with "Open computer" and "I'm done".
+    awaitsComputer: boolean("awaits_computer"),
 
     // file attachments as JSON array
     // [{ url, filename, size, contentType, width?, height? }]

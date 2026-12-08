@@ -441,6 +441,62 @@ mouse button stays down on the computer until the next click (the relay
 drops the release with the rest of that person's input; web has the same
 gap).
 
+### Asking a person to sign in, as built (2026-12-07)
+
+Jacob asked how a person learns the agent needs a login. Before this the
+agent only said so in a sentence. Now it asks with `send_message`'s
+`awaitsReply` and a new `onComputer` (`message.awaits_computer`, needs
+`db:push`), so the ask rides on the question plumbing of LOR-180: the
+people it mentions get the notification and see the agent as waiting on
+them. Under the post, in place of "Waiting for your answer", they see
+"Needs you on its computer" with **Open computer** (the live view) and
+**I'm done**, which posts a reply that mentions the agent and so wakes it
+(`AgentNeed.computerAgentId`; `agent-ask.tsx` on web and mobile). The
+agent still never types or asks for a password.
+
+Checked: type check and lint. Not run. Not built: a private form for
+passwords, saved logins or a password manager (Grok Bot and Dots have
+both), and the ask in a thread, which shows as a plain question.
+
+### Review fixes (2026-12-07)
+
+From CodeRabbit's review of the pull request into `main` (#374). Type
+checked and linted, not run. Needs `db:push` (`computer.used_before_at`,
+`computer_backup.ready`), and setup version 5 sets every computer up again
+on its next use.
+
+- **Kept together in one transaction:** marking a computer running and
+  opening its usage; marking it stopped and closing it; replacing a lost
+  computer's row, moving its backups and noting the one to restore.
+- **Billing:** a use is noted before its command runs, so when that
+  command finds the machine stopped from Orgo's side, its time ends at the
+  use before (`used_before_at`). Computers' hours are charged again on six
+  later runs (the charge is keyed, so once), and blocked computers are
+  found and stopped apart from sandboxes, in the background.
+- **The lock:** whoever waits for a computer's lock asks again every
+  750 ms and holds no connection meanwhile.
+- **Backups:** a backup's row is written before the upload (`ready`
+  false until the bucket confirms it), so an upload cut short is still
+  found and deleted. A restore reads the archive through before writing; a
+  failed download keeps the restore for the next use. Each backup or
+  restore run has files of its own and is ended on the machine when given
+  up on. The nightly job runs at 09:00, 11:00 and 13:00 UTC; the later runs
+  only take what a restarted worker left, and a computer is backed up once
+  in 20 hours.
+- **The live view:** Orgo gets 20 seconds to let the relay in; a viewer
+  who stops driving mid-drag lets the mouse button go; control that lapsed
+  is only cleared if it was not taken again meanwhile; a person taken out
+  of the chat loses the view within 30 seconds and cannot take control; a
+  refused take sends back who really has it; opening the view asks Orgo
+  whether the machine runs.
+- **Chrome:** it counts as ready only once the tab-group extension is in.
+
+Left as they are: closing an idle chat's tab group can race a chat that
+comes back in the same second (it opens its tabs again); the extension is
+still loaded over the DevTools port, not a pipe (that loader was run on
+real machines and a pipe-based one was not); the web overlay is not a
+focus-trapping dialog.
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |

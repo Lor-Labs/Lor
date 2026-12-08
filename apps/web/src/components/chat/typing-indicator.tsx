@@ -185,32 +185,45 @@ export function DocumentTypingIndicator({
             </span>
             <span className="flex -space-x-1.5">
               <AnimatePresence initial={false}>
-                {others.slice(0, MAX_TYPING_FACES - 1).map((person) => (
-                  <motion.span
-                    key={person.key}
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    transition={SLOT_MOTION}
-                  >
-                    {person.agent ? (
-                      <AgentAvatar
-                        creature={person.agent.creature}
-                        size={20}
-                        state="working"
-                        still={false}
-                      />
-                    ) : (
-                      <UserAvatar
-                        name={person.name}
-                        src={person.image}
-                        avatarColor={person.avatarColor}
-                        size="sm"
-                        className="size-5 ring-2 ring-background"
-                      />
-                    )}
-                  </motion.span>
-                ))}
+                {others.slice(0, MAX_TYPING_FACES - 1).map((person, index) => {
+                  // One face performs: the first agent shown, also when a
+                  // person typed first and holds the large slot.
+                  const performs =
+                    !first.agent &&
+                    index ===
+                      others
+                        .slice(0, MAX_TYPING_FACES - 1)
+                        .findIndex((other) => other.agent)
+                  return (
+                    <motion.span
+                      key={person.key}
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      transition={SLOT_MOTION}
+                    >
+                      {person.agent ? (
+                        <AgentAvatar
+                          creature={person.agent.creature}
+                          size={20}
+                          state="working"
+                          still={false}
+                          perform={performs}
+                          work={performs ? person.work : undefined}
+                          steps={performs ? person.steps : undefined}
+                        />
+                      ) : (
+                        <UserAvatar
+                          name={person.name}
+                          src={person.image}
+                          avatarColor={person.avatarColor}
+                          size="sm"
+                          className="size-5 ring-2 ring-background"
+                        />
+                      )}
+                    </motion.span>
+                  )
+                })}
               </AnimatePresence>
             </span>
           </motion.div>

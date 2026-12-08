@@ -221,6 +221,8 @@ export async function getWorkspaceActivity(
         threadRootId: schema.message.threadRootId,
         content: schema.message.content,
         createdAt: schema.message.createdAt,
+        authorId: schema.message.authorId,
+        awaitsComputer: schema.message.awaitsComputer,
       })
       .from(schema.message)
       .where(
@@ -333,6 +335,9 @@ export async function getWorkspaceActivity(
       threadRootId: question.threadRootId,
       text: questionText(question.content),
       createdAt: question.createdAt.toISOString(),
+      ...(question.awaitsComputer
+        ? { computerAgentId: question.authorId }
+        : {}),
     })
   }
   for (const session of sessions) {

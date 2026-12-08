@@ -188,6 +188,8 @@ export async function postLorMessage(
     embeds?: Embed[]
     // An agent post waiting on an answer from the people it mentions.
     awaitsReply?: boolean
+    // And the answer is something done on the agent's computer.
+    awaitsComputer?: boolean
     // A session turn's picks, as a person's composer sends them: read by
     // the run this message triggers (an agent's brief to its session).
     turn?: {
@@ -219,6 +221,7 @@ export async function postLorMessage(
       attachments: input.attachments ?? [],
       ...(input.embeds?.length ? { embeds: input.embeds } : {}),
       ...(input.awaitsReply ? { awaitsReply: true } : {}),
+      ...(input.awaitsComputer ? { awaitsComputer: true } : {}),
       ...(input.turn
         ? {
             turnModel: input.turn.model ?? null,

@@ -963,7 +963,7 @@ export const BUILTIN_GROUPS: Record<
   computer: {
     label: "Computer",
     description:
-      "A computer of the agent's own: it installs what it needs and uses websites and apps with its own logins. Its running time uses credits. Off until you turn it on.",
+      "A computer of the agent's own: it installs what it needs and uses websites and apps with its own logins. Its running time uses credits. On unless you turn it off.",
   },
 }
 
