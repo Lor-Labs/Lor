@@ -53,10 +53,11 @@ export function Hero() {
             min={0.6}
             className="sm:rounded-[24px]"
             painting={{
-              width: 1440,
-              height: 810,
-              left: -200,
-              top: -44,
+              // Cropped right of the travellers on the cliff.
+              width: 1900,
+              height: 1069,
+              left: -660,
+              top: -110,
               priority: true,
               wash: "linear-gradient(180deg, rgba(9,10,28,0.1) 0%, rgba(9,10,28,0) 45%, rgba(9,10,28,0.22) 100%)",
             }}
@@ -81,40 +82,58 @@ function DiscordHelp() {
         </span>
         <span className="text-[#949BA4] text-[12px] leading-4">Kestrel</span>
       </div>
-      <div className="flex gap-2.5">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#5865F2] font-semibold text-[13px] text-white">
-          k
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <div className="flex items-center gap-[7px]">
-            <span className="font-semibold text-[#F2F3F5] text-[13.5px] leading-[18px]">
-              kai
-            </span>
-            <span className="text-[#949BA4] text-[11px] leading-[14px]">
-              10:21
-            </span>
+      <DiscordMessage
+        avatar={
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#5865F2] font-semibold text-[13px] text-white">
+            k
           </div>
-          <p className="text-[#DBDEE1] text-[13.5px] leading-[19px]">
-            is checkout down? my promo code throws an error
-          </p>
+        }
+        name="kai"
+        time="10:21"
+      >
+        is checkout down? my promo code throws an error
+      </DiscordMessage>
+      <DiscordMessage
+        avatar={<DiscordBotAvatar src={stillSrc(BOLT, -1)} />}
+        name="Bolt"
+        bot
+        time="10:22"
+      >
+        I can reproduce it. The team is on it now.
+      </DiscordMessage>
+    </div>
+  )
+}
+
+function DiscordMessage({
+  avatar,
+  name,
+  bot = false,
+  time,
+  children,
+}: {
+  avatar: React.ReactNode
+  name: string
+  bot?: boolean
+  time: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex gap-2.5">
+      {avatar}
+      <div className="flex flex-col gap-0.5">
+        <div className="flex items-center gap-[7px]">
+          <span className="font-semibold text-[#F2F3F5] text-[13.5px] leading-[18px]">
+            {name}
+          </span>
+          {bot ? <AppTag /> : null}
+          <span className="text-[#949BA4] text-[11px] leading-[14px]">
+            {time}
+          </span>
         </div>
-      </div>
-      <div className="flex gap-2.5">
-        <DiscordBotAvatar src={stillSrc(BOLT, -1)} />
-        <div className="flex flex-col gap-0.5">
-          <div className="flex items-center gap-[7px]">
-            <span className="font-semibold text-[#F2F3F5] text-[13.5px] leading-[18px]">
-              Bolt
-            </span>
-            <AppTag />
-            <span className="text-[#949BA4] text-[11px] leading-[14px]">
-              10:22
-            </span>
-          </div>
-          <p className="text-[#DBDEE1] text-[13.5px] leading-[19px]">
-            I can reproduce it. The team is on it now.
-          </p>
-        </div>
+        <p className="text-[#DBDEE1] text-[13.5px] leading-[19px]">
+          {children}
+        </p>
       </div>
     </div>
   )
