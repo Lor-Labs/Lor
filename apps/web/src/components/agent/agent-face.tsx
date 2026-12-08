@@ -382,7 +382,11 @@ export const AgentFace = memo(function AgentFace({
 
   // A change plays once, wherever the face is (moveOnChange): it wakes,
   // it is done, it failed, a step landed. Not on arriving.
-  const [once, setOnce] = useState<{ act: ActId; key: number } | null>(null)
+  // A face that arrives with its turn already failed shows it (a chat
+  // opened seconds after the failure).
+  const [once, setOnce] = useState<{ act: ActId; key: number } | null>(
+    failed ? { act: "failed", key: 1 } : null
+  )
   const before = useRef({ state, failed, steps })
   useEffect(() => {
     const now = { state, failed, steps }

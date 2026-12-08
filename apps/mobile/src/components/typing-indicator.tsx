@@ -71,6 +71,9 @@ export function DocumentTypingIndicator({
 }: {
   people: TypingPerson[]
 }) {
+  const performer = people
+    .slice(0, MAX_TYPING_LINES)
+    .findIndex((person) => Boolean(person.agentId))
   return (
     <View
       accessibilityLabel={
@@ -87,8 +90,8 @@ export function DocumentTypingIndicator({
           key={`${person.userId}:${person.agentId ?? ""}`}
           layout={lineLayout}
         >
-          {/* One face performs: the first typer's. */}
-          <TypingFace perform={index === 0} person={person} />
+          {/* One face performs: the first agent's, not a person's row. */}
+          <TypingFace perform={index === performer} person={person} />
           <View className="h-6 flex-row items-center gap-one">
             {DOT_DELAYS.map((delay) => (
               <BouncingDot delay={delay} key={delay} />

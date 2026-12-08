@@ -395,7 +395,7 @@ export function ComputerOverlay({
               </div>
               {phase.at === "opening" ? (
                 <div className="h-1 w-[220px] overflow-hidden rounded-full bg-white/15">
-                  <div className="h-full w-2/5 animate-[computer-waking_1.4s_ease-in-out_infinite] rounded-full bg-white" />
+                  <div className="h-full w-2/5 animate-[computer-waking_1.4s_ease-in-out_infinite] rounded-full bg-white motion-reduce:animate-none" />
                 </div>
               ) : (
                 <button

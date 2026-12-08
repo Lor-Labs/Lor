@@ -25,6 +25,11 @@ export const APPROVAL_BLOCK_FOLD_LINES = 8
 const BLOCK_FOLD_CHARS = 640
 const SHORT_VALUE_MAX_CHARS = 64
 const MAX_DEPTH = 4
+// Rows one card may show, counted across every nested list and object: past
+// it the rest of a value is one foldable JSON block, so a huge argument
+// never mounts thousands of rows.
+const MAX_ROWS = 200
+type Budget = { left: number }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -34,7 +39,13 @@ function lineCount(text: string): number {
   return text.split("\n").length
 }
 
-function node(name: string, value: unknown, depth: number): ApprovalValueNode {
+function node(
+  name: string,
+  value: unknown,
+  depth: number,
+  budget: Budget
+): ApprovalValueNode {
+  budget.left -= 1
   if (typeof value === "string") {
     if (value === "") return { kind: "scalar", name, text: '""', tone: "empty" }
     return value.includes("\n") || value.length > SHORT_VALUE_MAX_CHARS
@@ -58,13 +69,15 @@ function node(name: string, value: unknown, depth: number): ApprovalValueNode {
     if (value.length === 0) {
       return { kind: "scalar", name, text: "[]", tone: "empty" }
     }
-    if (depth >= MAX_DEPTH) return jsonBlock(name, value)
+    if (depth >= MAX_DEPTH || value.length > budget.left) {
+      return jsonBlock(name, value)
+    }
     return {
       kind: "group",
       name,
       summary: value.length === 1 ? "1 item" : `${value.length} items`,
       children: value.map((item, index) =>
-        node(String(index), item, depth + 1)
+        node(String(index), item, depth + 1, budget)
       ),
     }
   }
@@ -73,12 +86,16 @@ function node(name: string, value: unknown, depth: number): ApprovalValueNode {
     if (entries.length === 0) {
       return { kind: "scalar", name, text: "{}", tone: "empty" }
     }
-    if (depth >= MAX_DEPTH) return jsonBlock(name, value)
+    if (depth >= MAX_DEPTH || entries.length > budget.left) {
+      return jsonBlock(name, value)
+    }
     return {
       kind: "group",
       name,
       summary: "",
-      children: entries.map(([key, item]) => node(key, item, depth + 1)),
+      children: entries.map(([key, item]) =>
+        node(key, item, depth + 1, budget)
+      ),
     }
   }
   return { kind: "scalar", name, text: String(value), tone: "text" }
@@ -92,10 +109,13 @@ function jsonBlock(name: string, value: unknown): ApprovalValueNode {
 
 // Every argument, by its own name, in the order the model sent it.
 export function approvalValueNodes(args: unknown): ApprovalValueNode[] {
+  const budget: Budget = { left: MAX_ROWS }
   if (!isRecord(args)) {
-    return args === undefined || args === null ? [] : [node("value", args, 0)]
+    return args === undefined || args === null
+      ? []
+      : [node("value", args, 0, budget)]
   }
-  return Object.entries(args).map(([key, value]) => node(key, value, 0))
+  return Object.entries(args).map(([key, value]) => node(key, value, 0, budget))
 }
 
 export function approvalBlockFolds(block: {
