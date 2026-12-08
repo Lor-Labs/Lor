@@ -1568,7 +1568,16 @@ function agentHooks(
         discordFiles,
       }) =>
         session.channelId === channel.id
-          ? send({ content, embeds: [embed], discordContent, discordFiles })
+          ? send({
+              content,
+              embeds: [embed],
+              discordContent,
+              discordFiles,
+            }).then((sent) =>
+              "discordError" in sent && sent.discordError
+                ? { messageId: sent.messageId, discordFailed: true }
+                : sent
+            )
           : {
               error:
                 "That session belongs to another chat, so its preview is shared there. Ask in that chat.",

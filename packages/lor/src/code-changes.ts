@@ -539,6 +539,7 @@ export async function stageHunk(
 
 const NOTHING_STAGED = 9
 const COMMIT_FAILED = 10
+const OTHER_BRANCH = 11
 
 export type CommitResult =
   | {
@@ -555,11 +556,24 @@ export type CommitResult =
 // comes back as the failure detail. Nothing leaves the sandbox.
 export async function commitStaged(
   sandbox: CodeSandbox,
-  input: { message: string; name: string; email: string }
+  input: {
+    message: string
+    name: string
+    email: string
+    // Commit only while the folder is on this branch, checked in the same
+    // command: an agent's commit must not land on a branch switched to since
+    // the caller looked.
+    onBranch?: string
+  }
 ): Promise<CommitResult> {
   const q = shellQuote
   const result = await sandbox.run(
     [
+      ...(input.onBranch
+        ? [
+            `[ "$(git symbolic-ref --short -q HEAD)" = ${q(input.onBranch)} ] || exit ${OTHER_BRANCH}`,
+          ]
+        : []),
       `count=$(${GIT} diff --cached --name-only -z | tr -cd '\\0' | wc -c)`,
       `[ "$count" -gt 0 ] || exit ${NOTHING_STAGED}`,
       // UTC dates (+0000) replay byte-for-byte through GitHub's API on push.
@@ -571,6 +585,13 @@ export async function commitStaged(
   )
   if (result.exitCode === NOTHING_STAGED) {
     return { ok: false, reason: "nothing_staged", detail: "Nothing is staged" }
+  }
+  if (result.exitCode === OTHER_BRANCH) {
+    return {
+      ok: false,
+      reason: "failed",
+      detail: `the folder is no longer on ${input.onBranch}`,
+    }
   }
   if (result.exitCode !== 0) {
     const detail = `${result.stderr}\n${result.stdout}`.trim().slice(-1_000)

@@ -695,7 +695,7 @@ function eventText(
       const merged = message.eventType === "session_pr_merged"
       return (
         <>
-          {message.authorId === APP_USER_ID ? (
+          {message.authorId === APP_USER_ID && !p.agentName ? (
             <Name>{p.githubLogin}</Name>
           ) : (
             doneBy(p.agentName)

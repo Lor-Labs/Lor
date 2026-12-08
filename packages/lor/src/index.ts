@@ -2193,6 +2193,56 @@ function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.trim() ? v.trim() : undefined
 }
 
+// What push_changes, open_pull_request and comment_github did.
+function gitResultDetail(
+  toolName: string,
+  rec: Record<string, unknown> | null
+): Pick<LorToolCall, "detail" | "status"> {
+  switch (toolName) {
+    case "push_changes": {
+      const branch = asString(rec?.branch)
+      const committed = asRecord(rec?.committed)
+      const pushed =
+        typeof rec?.pushedCommits === "number" ? rec.pushedCommits : 0
+      const subject = asString(committed?.subject)
+      return {
+        status: "ok",
+        detail: {
+          summary: pushed
+            ? `Pushed ${pushed} ${pushed === 1 ? "commit" : "commits"}${branch ? ` to ${branch}` : ""}${subject ? `: ${subject}` : ""}`
+            : "Nothing new to push",
+        },
+      }
+    }
+    case "open_pull_request": {
+      const url = asString(rec?.url)
+      const number = typeof rec?.number === "number" ? rec.number : null
+      const into = asString(rec?.into)
+      return {
+        status: "ok",
+        detail: {
+          summary: `${rec?.note ? "Found" : "Opened"} pull request${number ? ` #${number}` : ""}${into ? ` into ${into}` : ""}`,
+          ...(url
+            ? { items: [{ title: `Pull request #${number ?? ""}`, url }] }
+            : {}),
+        },
+      }
+    }
+    case "comment_github": {
+      const url = asString(rec?.url)
+      return {
+        status: "ok",
+        detail: {
+          summary: "Commented on GitHub",
+          ...(url ? { items: [{ title: "Comment", url }] } : {}),
+        },
+      }
+    }
+    default:
+      return { status: "ok", detail: { summary: "Done" } }
+  }
+}
+
 export function toolDetail(
   toolName: string,
   output: unknown
@@ -2456,45 +2506,17 @@ export function toolDetail(
         },
       }
     }
-    case "push_changes": {
-      const branch = asString(rec?.branch)
-      const committed = asRecord(rec?.committed)
-      const pushed =
-        typeof rec?.pushedCommits === "number" ? rec.pushedCommits : 0
-      const subject = asString(committed?.subject)
-      return {
-        status: "ok",
-        detail: {
-          summary: pushed
-            ? `Pushed ${pushed} ${pushed === 1 ? "commit" : "commits"}${branch ? ` to ${branch}` : ""}${subject ? `: ${subject}` : ""}`
-            : "Nothing new to push",
-        },
+    case "push_changes":
+    case "open_pull_request":
+    case "comment_github":
+      // Waiting on the person's consent: nothing was done yet.
+      if (asString(rec?.waitingFor)) {
+        return {
+          status: "ok",
+          detail: { summary: asString(rec?.note) ?? "Waiting on consent" },
+        }
       }
-    }
-    case "open_pull_request": {
-      const url = asString(rec?.url)
-      const number = typeof rec?.number === "number" ? rec.number : null
-      const into = asString(rec?.into)
-      return {
-        status: "ok",
-        detail: {
-          summary: `${rec?.note ? "Found" : "Opened"} pull request${number ? ` #${number}` : ""}${into ? ` into ${into}` : ""}`,
-          ...(url
-            ? { items: [{ title: `Pull request #${number ?? ""}`, url }] }
-            : {}),
-        },
-      }
-    }
-    case "comment_github": {
-      const url = asString(rec?.url)
-      return {
-        status: "ok",
-        detail: {
-          summary: "Commented on GitHub",
-          ...(url ? { items: [{ title: "Comment", url }] } : {}),
-        },
-      }
-    }
+      return gitResultDetail(toolName, rec)
     case "share_preview":
       return { status: "ok", detail: { summary: "Shared the preview" } }
     case "share_file": {

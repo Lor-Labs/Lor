@@ -60,12 +60,9 @@ export function useConnectGithubAccount() {
         )
         const state = new URL(url).searchParams.get("state")
         if (allowCard && state) {
-          localStorage.setItem(
-            GITHUB_ALLOW_CARD_KEY,
-            JSON.stringify({ messageId: allowCard, state })
-          )
-        } else {
-          localStorage.removeItem(GITHUB_ALLOW_CARD_KEY)
+          const kept = readAllowCards()
+          kept[state] = { messageId: allowCard, at: Date.now() }
+          localStorage.setItem(GITHUB_ALLOW_CARD_KEY, JSON.stringify(kept))
         }
       } catch {}
       openExternal(url)
@@ -273,19 +270,40 @@ export const GITHUB_ALLOW_CARD_KEY = "lor:github-allow-card"
 
 // The card to allow on return from GitHub, when this return is the link
 // attempt "Connect and allow" started (its OAuth state matches).
+// Kept by the OAuth state of each attempt, so the return from one attempt
+// never takes another's. An hour is longer than any sign-in at GitHub.
+const ALLOW_CARD_FOR_MS = 60 * 60_000
+
+function readAllowCards(): Record<string, { messageId: string; at: number }> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GITHUB_ALLOW_CARD_KEY) ?? "{}")
+    const kept: Record<string, { messageId: string; at: number }> = {}
+    if (raw && typeof raw === "object") {
+      for (const [state, entry] of Object.entries(raw)) {
+        const value = entry as { messageId?: unknown; at?: unknown }
+        if (
+          typeof value?.messageId === "string" &&
+          typeof value.at === "number" &&
+          value.at > Date.now() - ALLOW_CARD_FOR_MS
+        ) {
+          kept[state] = { messageId: value.messageId, at: value.at }
+        }
+      }
+    }
+    return kept
+  } catch {
+    return {}
+  }
+}
+
 export function takeGithubAllowCard(state: string | undefined): string | null {
   try {
-    const raw = localStorage.getItem(GITHUB_ALLOW_CARD_KEY)
-    localStorage.removeItem(GITHUB_ALLOW_CARD_KEY)
-    const kept = raw
-      ? (JSON.parse(raw) as { messageId?: unknown; state?: unknown } | null)
-      : null
-    return kept &&
-      typeof kept.messageId === "string" &&
-      typeof state === "string" &&
-      kept.state === state
-      ? kept.messageId
-      : null
+    if (typeof state !== "string") return null
+    const kept = readAllowCards()
+    const mine = kept[state]
+    delete kept[state]
+    localStorage.setItem(GITHUB_ALLOW_CARD_KEY, JSON.stringify(kept))
+    return mine?.messageId ?? null
   } catch {
     return null
   }

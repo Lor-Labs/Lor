@@ -206,7 +206,11 @@ export async function openBrowserView(
   if (prepared.exitCode !== 0) return { status: "not_ready" }
   const [roles = "0", hasAnnotations = "0", ...control] =
     prepared.stdout.split("\n")
-  if (options.preview && roles.trim() !== "1") return { status: "outdated" }
+  // A watch-only view also needs a gateway that keeps `control: false`: an
+  // older one would hand it control.
+  if ((options.preview || options.watchOnly) && roles.trim() !== "1") {
+    return { status: "outdated" }
+  }
   if (hasAnnotations.trim() !== "1" && options.stored) {
     const stored = await options.stored().catch(() => null)
     if (!stored) return { status: "not_ready" }

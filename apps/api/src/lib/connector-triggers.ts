@@ -463,7 +463,19 @@ async function deliverToListener(
 export async function dispatchConnectorEvent(
   input: DispatchInput
 ): Promise<DispatchOutcome | null> {
-  const listeners = (await listListeners(input)).filter(
+  // Each listener's agent, its chat's when it names none, resolved once: the
+  // echo check and the inbox delivery go to the same agent.
+  const listed = await Promise.all(
+    (await listListeners(input)).map(async (target) => ({
+      ...target,
+      trigger: {
+        ...target.trigger,
+        agentId:
+          target.trigger.agentId ?? (await channelAgentId(target.channel.id)),
+      },
+    }))
+  )
+  const listeners = listed.filter(
     (target) =>
       !input.retry?.delivered.has(target.trigger.id) &&
       !(input.exceptAgentId && target.trigger.agentId === input.exceptAgentId)

@@ -76,14 +76,17 @@ function GithubAccountCallback() {
             })
           if (continued) return
         } else if (connected && allowCard) {
-          const allowed = await answerGithubAccess(allowCard, true)
-            .then(() => true)
-            .catch(() => false)
-          toast[allowed ? "success" : "error"](
-            allowed
-              ? "GitHub connected, and agents can go ahead"
-              : "GitHub connected. Allow it from the card in the chat."
-          )
+          // Only "allowed" is a yes: the card may have been declined since.
+          const state = await answerGithubAccess(allowCard, true)
+            .then((answer) => answer.state)
+            .catch(() => null)
+          if (state === "allowed") {
+            toast.success("GitHub connected, and agents can go ahead")
+          } else if (state === "declined") {
+            toast.success("GitHub connected. The card was already declined.")
+          } else {
+            toast.error("GitHub connected. Allow it from the card in the chat.")
+          }
         } else {
           toast[connected ? "success" : "error"](
             connected ? "GitHub connected" : "Couldn't connect GitHub"

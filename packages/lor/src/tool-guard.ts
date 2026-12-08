@@ -16,6 +16,7 @@ export const SIDE_EFFECT_TOOLS = new Set([
   "create_linear_issue",
   "update_linear_issue",
   "comment_linear",
+  "comment_github",
   "create_attio_record",
   "update_attio_record",
   "create_attio_list_entry",

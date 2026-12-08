@@ -136,6 +136,32 @@ async function swapState(
   }
 }
 
+// The id of one "started" transition until it is delivered. Without Redis a
+// fresh one each time.
+async function cycleFor(key: string): Promise<string> {
+  const fresh = randomUUID()
+  try {
+    const redis = await getRedisClient()
+    const kept = await redis.set(key, fresh, {
+      NX: true,
+      GET: true,
+      EX: INCIDENT_STATE_TTL_SECONDS,
+    })
+    return kept ?? fresh
+  } catch {
+    return fresh
+  }
+}
+
+async function forgetCycle(key: string) {
+  try {
+    const redis = await getRedisClient()
+    await redis.del(key)
+  } catch {
+    // It expires.
+  }
+}
+
 // After a failed delivery, so Better Stack's retry is not taken for a repeat.
 async function restoreState(key: string, prior: string | null | undefined) {
   if (prior === undefined) return
@@ -318,17 +344,13 @@ betterstackRouter.post(
     const info = describe(incident, event, again)
     const subject = `betterstack:incident:${connection.id}:${incident.incident_id}`
     // A reopened incident keeps its start time, so "started" needs more to
-    // name the change: what Lor heard before, else the day (the saved state
-    // may have expired). Without Redis nothing tells a reopening from a
-    // repeat, and a duplicate beats a dropped incident.
+    // name the change: an id of its own, kept until it is delivered, so
+    // Better Stack's retries of this one share it (across midnight too) and
+    // a later reopening gets another. Without Redis nothing tells a reopening
+    // from a repeat, and a duplicate beats a dropped incident.
+    const cycleKey = `${stateKey}:cycle:${state}:${prior ?? ""}`
     const cycle =
-      event !== "incident_started"
-        ? ""
-        : again
-          ? `:after:${prior}`
-          : prior === undefined
-            ? `:${randomUUID()}`
-            : `:${new Date().toISOString().slice(0, 10)}`
+      event !== "incident_started" ? "" : `:${await cycleFor(cycleKey)}`
     let outcome: DispatchOutcome | null
     try {
       outcome = await dispatchConnectorEvent({
@@ -373,6 +395,7 @@ betterstackRouter.post(
       )
       return retry()
     }
+    if (cycle) await forgetCycle(cycleKey)
     return c.json({ ok: true })
   }
 )

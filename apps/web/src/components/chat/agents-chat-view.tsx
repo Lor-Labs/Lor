@@ -178,6 +178,12 @@ export function AgentsChatView({
     if (!el) return
     atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   }
+  // Another post asked for (a second feed line clicked) opens there anew.
+  const openedAround = useRef(around)
+  if (openedAround.current !== around) {
+    openedAround.current = around
+    opened.current = false
+  }
   useEffect(() => {
     if (count === 0) return
     // Opens at the message asked for, else at the newest; then follows.

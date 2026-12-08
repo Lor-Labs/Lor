@@ -56,6 +56,7 @@ import type { RealtimeMessage } from "@repo/realtime-types"
 import { channelRoom, threadRoom } from "@repo/realtime-types/rooms"
 import { logger } from "@/lib/logger"
 import { type LorMessageDeps, postLorMessage } from "@/lib/lor-messages"
+import { deliverSessionLine } from "@/lib/session-inbox"
 import {
   notifyUncommittedLines,
   notifyWorkspaceActivity,
@@ -90,7 +91,10 @@ export type GitTurn = {
     // The same, for a chat that lives in Discord, with its picture.
     discordContent: string
     discordFiles: DiscordFile[]
-  }) => Promise<{ messageId: string } | { error: string }>
+  }) => Promise<
+    // `discordFailed`: posted in Lor, but the chat's Discord didn't get it.
+    { messageId: string; discordFailed?: boolean } | { error: string }
+  >
   // Where this turn speaks: the card asking a person to allow GitHub goes
   // there, and a comment's line. Null: nowhere (a turn about no chat).
   place: () => Promise<{
@@ -212,6 +216,21 @@ async function postGitEvent(
     )
     .emit("message:created", message)
   notifyWorkspaceActivity(place.workspaceId)
+  if (place.threadRootId) {
+    await deliverSessionLine({
+      workspaceId: place.workspaceId,
+      channelId: place.channelId,
+      threadRootId: place.threadRootId,
+      messageId: row.id,
+      // The agent that did it has it already.
+      except: [
+        actor.userId,
+        ...(typeof event.eventPayload.agentId === "string"
+          ? [event.eventPayload.agentId]
+          : []),
+      ],
+    })
+  }
   return true
 }
 
@@ -443,14 +462,12 @@ export function sessionGitExecutors(
       const { actor } = acting
       const sandbox = await attachCodeSandbox(session.id)
       if (!sandbox) return { error: FILES_AWAY }
-      // Asked again: a turn can have started while the actor and the sandbox
-      // were being found.
-      if (await working()) {
-        sandbox.close()
-        return WORKING
-      }
       let result: Awaited<ReturnType<typeof commitAndPushAs>>
       try {
+        // Asked again: a turn can have started while the actor and the
+        // sandbox were being found. Inside the try, so the sandbox is closed
+        // whatever this check does.
+        if (await working()) return WORKING
         result = await commitAndPushAs(sandbox, git, actor, {
           ...(message ? { message } : {}),
           ...(paths?.length ? { paths } : {}),
@@ -829,7 +846,9 @@ export function sessionGitExecutors(
         ok: true,
         messageId: posted.messageId,
         previewLink: url,
-        note: "Shared: people in Lor see the app running in a card with an Open preview button; Discord gets a picture and the link. Don't paste the link again.",
+        note: posted.discordFailed
+          ? "Shared in Lor: people there see the app running in a card with an Open preview button. The chat's Discord did not get it (the upload failed): say so to whoever asked there, and don't share it again in Lor."
+          : "Shared: people in Lor see the app running in a card with an Open preview button; Discord gets a picture and the link. Don't paste the link again.",
       }
     },
   }
@@ -893,14 +912,20 @@ export function sessionPreviewPoster(
       type: "agent_post",
       embeds: [embed],
     })
-    await postAgentToDiscord({
+    const discordFailed = await postAgentToDiscord({
       channelId: session.channelId,
       messageId: posted.messageId,
       content: discordContent,
       files: discordFiles,
       threadRootId: null,
-    }).catch(logFailure("Discord preview post failed", session.id))
-    return posted
+    }).then(
+      () => false,
+      (err: unknown) => {
+        logFailure("Discord preview post failed", session.id)(err)
+        return true
+      }
+    )
+    return discordFailed ? { ...posted, discordFailed } : posted
   }
 }
 

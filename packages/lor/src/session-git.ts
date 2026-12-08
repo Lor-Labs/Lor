@@ -430,7 +430,11 @@ export async function commitAndPushAs(
         `Couldn't stage the changes${detail ? `: ${detail.slice(0, 200)}` : "."}`
       )
     }
-    const made = await commitStaged(sandbox, { message, ...actor.identity })
+    const made = await commitStaged(sandbox, {
+      message,
+      ...actor.identity,
+      onBranch: session.newBranch,
+    })
     if (!made.ok) {
       return refuse(
         made.reason === "nothing_staged"
@@ -593,8 +597,9 @@ export function parseGithubRef(
   ref: string
 ): { repoFullName: string; number: number } | null {
   const match = REF.exec(ref.trim())
-  return match?.[1] && match[2]
-    ? { repoFullName: match[1], number: Number(match[2]) }
+  const number = Number(match?.[2])
+  return match?.[1] && Number.isSafeInteger(number) && number > 0
+    ? { repoFullName: match[1], number }
     : null
 }
 
@@ -690,6 +695,7 @@ const pushInput = {
     ),
   paths: z
     .array(z.string().min(1).max(1_000))
+    .min(1)
     .max(500)
     .optional()
     .describe(

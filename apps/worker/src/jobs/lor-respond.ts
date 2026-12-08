@@ -1163,8 +1163,14 @@ export function createLorRespondProcessor(
             // Whom the turn's GitHub tools act as (LOR-201). A run that only
             // finishes a paused turn is triggered by Lor's own message: the
             // person is the paused turn's.
+            // Only a person counts as whom it is for: an agent's brief is
+            // not, and goes on to the fallbacks (the session's starter).
+            const directGitUserId =
+              directUserId && (await sender()) === "person"
+                ? directUserId
+                : null
             const gitUserId =
-              directUserId ??
+              directGitUserId ??
               (continueOnly && !automated
                 ? (previousContext?.gitUserId ?? null)
                 : null)

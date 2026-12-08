@@ -156,15 +156,28 @@ export async function addSessionMessageToAgentInbox(args: {
       agents.map((agent) => agent.id)
     )
   }
-  await addSessionInboxMessage({
+  const waits = await addSessionInboxMessage({
     workspaceId: args.workspaceId,
     channelId: args.channelId,
     threadRootId: args.threadRootId,
     messageId: args.message.id,
     except: [args.message.author.id, ...agents.map((agent) => agent.id)],
-  }).catch((err: unknown) =>
+  }).catch((err: unknown) => {
     logger.warn({ err }, "Session message for subscribed agents failed")
-  )
+    return false
+  })
+  // Jev decides whether a subscribed agent should step in, as for session
+  // events (session-events.ts).
+  if (waits) {
+    await args.queue
+      .add(AGENT_INBOX_CLASSIFY_JOB, {
+        channelId: args.channelId,
+        messageId: args.message.id,
+      })
+      .catch((err: unknown) =>
+        logger.warn({ err }, "Session message classification failed")
+      )
+  }
   const woken: { id: string; name: string }[] = []
   for (const agent of agents) {
     const conversationId = await addInboxMessage({

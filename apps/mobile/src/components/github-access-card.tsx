@@ -20,11 +20,15 @@ export function GithubAccessCard({
 }) {
   const { data: session } = authClient.useSession()
   const [busy, setBusy] = useState(false)
+  // The answer the server gave, shown at once: the card itself only changes
+  // when the chat's messages load again.
+  const [answered, setAnswered] = useState<Card["state"] | null>(null)
+  const state = answered ?? card.state
   const mine = session?.user.id === card.userId
   const firstName = card.name.split(" ")[0] || card.name
 
-  if (card.state === "allowed") return null
-  if (card.state === "declined") {
+  if (state === "allowed") return null
+  if (state === "declined") {
     return (
       <Text className="mt-one text-xs text-muted">
         {mine ? "You" : firstName} said not now.
@@ -51,6 +55,10 @@ export function GithubAccessCard({
       ].answer.$post({ json: { messageId, allow } })
       if (!res.ok)
         throw new Error(await responseMessage(res, "Couldn't save that"))
+      const body = (await res.json().catch(() => null)) as {
+        state?: Card["state"]
+      } | null
+      if (body?.state) setAnswered(body.state)
     } catch (err) {
       Alert.alert(
         "GitHub",
