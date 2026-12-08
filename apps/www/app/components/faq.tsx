@@ -1,14 +1,41 @@
-import { BETA_INVITES_LABEL_WITH_YEAR } from "@/app/lib/launch"
+import { MinusSignIcon, PlusSignIcon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
 
 const QUESTIONS = [
   {
-    question: "When can I try Lor?",
-    answer: `We’ll start inviting teams from the waitlist on ${BETA_INVITES_LABEL_WITH_YEAR}. Access rolls out gradually; we’ll email you when it’s your turn.`,
+    question: "Is this only for engineering teams?",
+    answer:
+      "No. An agent is a brief and a set of tools. Give one Discord and your docs and it answers customers. Give one your CRM and call notes and it keeps the pipeline moving. Give one GitHub and it ships fixes on a branch.",
   },
   {
-    question: "Do we need to move all our team chat to Lor?",
+    question: "How is this different from a coding agent in my terminal?",
     answer:
-      "No. Start with one project and use Lor alongside your existing team chat.",
+      "A coding agent in your terminal works for one person, on their laptop, while they watch. Lor's agents work for the whole team on their own cloud machines. They pick up alerts, schedules and mentions, remember what the team told them, and when the job is code they start Claude Code or Codex themselves and hand you the pull request.",
+  },
+  {
+    question: "Do we have to move our team chat to Lor?",
+    answer:
+      "No. Add your agents to the Slack or Discord channels your team already uses, or talk to them in Lor's own chats. It is the same agent in every place, with the same memory.",
+  },
+  {
+    question: "What can an agent do on its computer?",
+    answer:
+      "Anything a person can do at a desktop with Chrome and a terminal: sign in to a website, download an invoice, fill in a form, run a script. You can watch it live and take control at any time. It sleeps when it is idle and keeps its files and logins.",
+  },
+  {
+    question: "Can an agent push to main or merge its own pull request?",
+    answer:
+      "No. An agent works on a branch of its own and opens a pull request for a person to review. It never merges and never force-pushes, and it only pushes when someone has switched that on for their GitHub account or for the workspace.",
+  },
+  {
+    question: "Which models does it run on, and who pays for them?",
+    answer:
+      "You pick a model for each agent. Pay with Lor credits, or bring your own Anthropic, OpenAI, Azure OpenAI, Google Vertex AI or AWS Bedrock key. Claude Code and Codex can run on your own Claude or ChatGPT plan.",
+  },
+  {
+    question: "When can we try it?",
+    answer:
+      "Lor is in private beta. Join the waitlist and we will invite teams in order, and email you when it is your turn.",
   },
 ]
 
@@ -17,22 +44,41 @@ export function FAQ() {
     <section
       id="faq"
       aria-labelledby="faq-heading"
-      className="scroll-mt-8 border-t border-foreground/10 px-5 py-12 sm:px-8 md:py-16"
+      className="scroll-mt-8 px-5 pt-28 sm:px-8 md:pt-40"
     >
-      <div className="mx-auto grid max-w-[1240px] gap-6 lg:grid-cols-[1fr_1.2fr] lg:gap-24">
-        <h2
-          id="faq-heading"
-          className="text-2xl font-medium tracking-[-0.03em] md:text-3xl"
-        >
-          Before you join.
-        </h2>
-        <div className="divide-y divide-foreground/10 border-y border-foreground/10">
-          {QUESTIONS.map(({ question, answer }) => (
-            <details key={question} className="py-5">
-              <summary className="cursor-pointer text-lg font-medium focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-agent">
+      <div className="mx-auto flex max-w-[1240px] flex-col gap-10 lg:flex-row lg:items-start lg:justify-between lg:gap-20">
+        <div className="flex flex-col gap-4 lg:w-[440px] lg:shrink-0">
+          <p className="text-[#8F8B85] text-[14px] leading-[18px]">FAQ</p>
+          <h2
+            id="faq-heading"
+            className="text-balance font-medium text-[#F2F0EC] text-[clamp(2.25rem,3.4vw,3rem)] leading-[1.08] tracking-[-0.04em]"
+          >
+            Frequently asked questions.
+          </h2>
+        </div>
+        <div className="flex-1 border-[#211F1D] border-t">
+          {QUESTIONS.map(({ question, answer }, index) => (
+            <details
+              key={question}
+              open={index === 0}
+              className="group border-[#211F1D] border-b py-[22px]"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-6 font-medium text-[#F2F0EC] text-[18px] leading-[22px] tracking-[-0.01em] focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-agent focus-visible:outline-offset-4 [&::-webkit-details-marker]:hidden">
                 {question}
+                <HugeiconsIcon
+                  icon={PlusSignIcon}
+                  size={16}
+                  strokeWidth={2}
+                  className="shrink-0 text-[#8F8B85] group-open:hidden"
+                />
+                <HugeiconsIcon
+                  icon={MinusSignIcon}
+                  size={16}
+                  strokeWidth={2}
+                  className="hidden shrink-0 text-[#8F8B85] group-open:block"
+                />
               </summary>
-              <p className="mt-4 max-w-[55ch] text-base leading-relaxed text-muted-foreground">
+              <p className="mt-2.5 max-w-[600px] text-pretty text-[#A19D96] text-[16px] leading-[26px]">
                 {answer}
               </p>
             </details>

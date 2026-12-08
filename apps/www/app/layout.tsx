@@ -4,7 +4,6 @@ import "@repo/ui/globals.css"
 import { Grain } from "@/app/components/grain"
 import { SiteHeader } from "@/app/components/site-header"
 import { ThemeProvider } from "@/app/components/theme-provider"
-import { BETA_INVITES_LABEL_WITH_YEAR } from "@/app/lib/launch"
 
 const geistSans = localFont({
   src: "./fonts/GeistVF.woff",
@@ -20,8 +19,9 @@ export const revalidate = 3600
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://lor.chat"),
-  title: "Lor | Work with AI, together",
-  description: `Work with AI, together. Join the Lor waitlist for a shared workspace where teams research, build, and make decisions. Beta invites start ${BETA_INVITES_LABEL_WITH_YEAR}.`,
+  title: "Lor | AI teammates for your whole team",
+  description:
+    "Always-on AI agents that answer customers, keep your CRM current, watch your alerts and ship fixes on a branch, with your team in control. Join the waitlist for the private beta.",
   icons: {
     icon: [
       { url: "/lor-icon.svg", type: "image/svg+xml" },
@@ -31,8 +31,9 @@ export const metadata: Metadata = {
     apple: "/lor-icon.png",
   },
   openGraph: {
-    title: "Lor | Work with AI, together",
-    description: `Research, build, and make decisions with AI in a shared workspace. Join the waitlist. Beta invites start ${BETA_INVITES_LABEL_WITH_YEAR}.`,
+    title: "Lor | AI teammates for your whole team",
+    description:
+      "Always-on AI agents that answer customers, keep your CRM current, watch your alerts and ship fixes on a branch. Join the waitlist for the private beta.",
     url: "https://lor.chat",
     siteName: "Lor",
     type: "website",

@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og"
-import { BETA_INVITES_LABEL, BETA_INVITES_SHORT_LABEL } from "@/app/lib/launch"
 
-export const alt = `Lor: Work with AI, together. Join the waitlist. Beta invites start ${BETA_INVITES_LABEL}.`
+export const alt =
+  "Lor: AI teammates for your whole team. Private beta, join the waitlist."
 export const size = { width: 1200, height: 630 }
 export const contentType = "image/png"
 
@@ -35,7 +35,7 @@ export default function OpengraphImage() {
         Lor
       </div>
       <div style={{ marginTop: 16, fontSize: 72, lineHeight: 1.05 }}>
-        Work with AI, together.
+        AI teammates for your whole team.
       </div>
       <div
         style={{
@@ -46,7 +46,7 @@ export default function OpengraphImage() {
           letterSpacing: "-0.01em",
         }}
       >
-        {`Join the waitlist. Beta invites start ${BETA_INVITES_SHORT_LABEL}.`}
+        Private beta. Join the waitlist at lor.chat.
       </div>
     </div>,
     size

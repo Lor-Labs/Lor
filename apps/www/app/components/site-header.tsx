@@ -3,6 +3,13 @@ import { Suspense } from "react"
 import { GitHubStarLink, GitHubStars } from "@/app/components/github-stars"
 import { LorHuddle } from "@/app/components/lor-mark"
 
+const NAV = [
+  { href: "/#agents", label: "Agents" },
+  { href: "/#always-on", label: "Always on" },
+  { href: "/#coding", label: "Coding" },
+  { href: "/#control", label: "Control" },
+]
+
 export function SiteHeader() {
   return (
     <header className="absolute inset-x-0 top-0 z-50 px-5 sm:px-8">
@@ -12,33 +19,30 @@ export function SiteHeader() {
       >
         Skip to content
       </a>
-      <div className="mx-auto flex h-20 max-w-[1240px] items-center justify-between gap-4">
+      <div className="mx-auto flex h-[72px] max-w-[1240px] items-center justify-between gap-4">
         <Link
           href="/"
           aria-label="Lor home"
           className="flex min-h-11 items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-agent"
         >
-          <LorHuddle className="w-10" />
-          <span className="hidden text-2xl font-semibold tracking-tight sm:inline">
+          <LorHuddle className="w-[34px]" />
+          <span className="hidden font-semibold text-[20px] tracking-[-0.03em] sm:inline">
             Lor
           </span>
         </Link>
         <nav
           aria-label="Main navigation"
-          className="flex items-center gap-2 sm:gap-6"
+          className="flex items-center gap-2 sm:gap-4 lg:gap-7"
         >
-          <Link
-            href="/#vision"
-            className="hidden min-h-11 items-center text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-agent lg:inline-flex"
-          >
-            What you can do
-          </Link>
-          <Link
-            href="/#faq"
-            className="hidden min-h-11 items-center text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-agent sm:inline-flex"
-          >
-            FAQ
-          </Link>
+          {NAV.map(({ href, label }) => (
+            <Link
+              key={href}
+              href={href}
+              className="hidden min-h-11 items-center text-[#B5B1AA] text-sm transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-agent focus-visible:outline-offset-4 lg:inline-flex"
+            >
+              {label}
+            </Link>
+          ))}
           <Suspense fallback={<GitHubStarLink />}>
             <GitHubStars />
           </Suspense>

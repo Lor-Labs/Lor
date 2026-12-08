@@ -5,6 +5,7 @@ import {
   COMPARE_SECTION,
   GUIDE_ENTRIES,
 } from "@/app/lib/seo/pages"
+import { GITHUB_URL } from "@/app/lib/urls"
 
 const linkClass =
   "inline-flex min-h-8 items-center transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-agent"
@@ -38,6 +39,26 @@ export function SiteFooter() {
               </ul>
             </div>
           ))}
+          <div>
+            <p className="inline-flex min-h-8 items-center font-medium">Lor</p>
+            <ul className="mt-2 text-muted-foreground">
+              <li>
+                <Link href="/download" className={linkClass}>
+                  Download for Mac
+                </Link>
+              </li>
+              <li>
+                <a
+                  href={GITHUB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={linkClass}
+                >
+                  GitHub
+                </a>
+              </li>
+            </ul>
+          </div>
         </nav>
         <div className="flex items-center justify-between gap-4 border-t border-foreground/10 py-6 text-xs text-muted-foreground">
           <p>© {new Date().getFullYear()} Lor</p>
