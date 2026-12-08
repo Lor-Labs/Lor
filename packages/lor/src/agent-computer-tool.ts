@@ -208,13 +208,14 @@ Tool "list_tools" lists every driver tool, and "describe" with args {"name": "â€
           if (input.tool === "describe" && typeof name !== "string") {
             return { ok: false as const, error: 'Pass args {"name": "â€¦"}.' }
           }
-          return {
-            text: await describeComputerDriver(
-              context,
-              typeof name === "string" ? name : undefined,
-              abortSignal
-            ),
-          }
+          const described = await describeComputerDriver(
+            context,
+            typeof name === "string" ? name : undefined,
+            abortSignal
+          )
+          // The first call may be the one that started the computer.
+          const note = startNote(described.started)
+          return { text: described.text, ...(note ? { note } : {}) }
         }
         if (input.tool === "open_tab") {
           const url = typeof args.url === "string" ? args.url : ""

@@ -68,6 +68,8 @@ export function useComputerPreview(
       stopped = true
       clearInterval(timer)
       if (current) URL.revokeObjectURL(current)
+      // With it: the tile must not go on showing a URL that no longer works.
+      setUrl(null)
     }
   }, [socket, channelId, agentId, awake])
   return url

@@ -42,6 +42,10 @@ type ViewSocket<Data extends { user: { id: string; name: string } }> = Socket<
 type View = {
   socketId: string
   computerId: string
+  // The chat it was opened from, and when this person's place in it was
+  // last checked: taken out of the chat, they lose the view.
+  channelId: string
+  accessAt: number
   person: ComputerPerson
   // The screen shown, and the ones this person may pick from.
   screenId: string
@@ -57,6 +61,11 @@ const viewBySocket = new Map<string, View>()
 const viewsByComputer = new Map<string, Set<View>>()
 // Who drives each computer with a view open here; null: the agent.
 const controllers = new Map<string, ComputerPerson | null>()
+// Raised by every take and hand-back here, so a refresh that read the
+// database before one does not write its older answer over it.
+const controlChanges = new Map<string, number>()
+const controlChanged = (computerId: string) =>
+  controlChanges.set(computerId, (controlChanges.get(computerId) ?? 0) + 1)
 // Each computer's screens and whose they are, as last read: a change means
 // the viewers' choices have to be named again.
 const screensRead = new Map<string, string>()
@@ -72,6 +81,8 @@ const DATA_MAX_BYTES = 1024 * 1024
 // A closed view hands control back unless the person opens the computer
 // again within this (another of its screens, a reconnect).
 const RELEASE_AFTER_MS = 5_000
+// A viewer's place in the chat is checked again this often.
+const ACCESS_EVERY_MS = 30_000
 
 function stateOf(view: View): ComputerViewState {
   const seen = new Set<string>()
@@ -108,6 +119,7 @@ function releaseSoon(computerId: string, person: ComputerPerson) {
       .then(() => {
         if (controllers.get(computerId)?.userId !== person.userId) return
         controllers.set(computerId, null)
+        controlChanged(computerId)
         broadcast(computerId)
       })
       .catch((err: unknown) =>
@@ -125,7 +137,16 @@ async function refresh() {
     refreshing = null
     return
   }
+  const changes = new Map(ids.map((id) => [id, controlChanges.get(id) ?? 0]))
   const controls = await computerControls(ids)
+  const now = Date.now()
+  for (const view of [...viewBySocket.values()]) {
+    if (view.accessAt > now - ACCESS_EVERY_MS) continue
+    view.accessAt = now
+    await assertUserCanAccessChannel(view.person.userId, view.channelId).catch(
+      () => view.end("lost")
+    )
+  }
   for (const id of ids) {
     const control = controls.get(id)
     if (!control?.running) {
@@ -146,10 +167,12 @@ async function refresh() {
         )
       }
     }
-    if (rescreened || before?.userId !== control.controller?.userId) {
+    // A take or hand-back since the read is newer than what was read.
+    const stale = (controlChanges.get(id) ?? 0) !== changes.get(id)
+    if (!stale && before?.userId !== control.controller?.userId) {
       controllers.set(id, control.controller)
       broadcast(id)
-    }
+    } else if (rescreened) broadcast(id)
   }
 }
 
@@ -175,6 +198,7 @@ function closeView(socketId: string) {
   if (views && views.size === 0) {
     viewsByComputer.delete(computerId)
     controllers.delete(computerId)
+    controlChanges.delete(computerId)
     screensRead.delete(computerId)
   } else broadcast(computerId)
 }
@@ -262,6 +286,8 @@ export function registerComputerView<
       const view: View = {
         socketId: socket.id,
         computerId,
+        channelId,
+        accessAt: Date.now(),
         person,
         screenId: target.screenId,
         screens,
@@ -323,22 +349,39 @@ export function registerComputerView<
   })
 
   socket.on("computer:control", async (payload, ack) => {
+    const view = viewBySocket.get(socket.id)
     try {
       const { take } = computerControlPayloadSchema.parse(payload)
-      const view = viewBySocket.get(socket.id)
       if (!view) throw new Error("The computer's view is not open")
       const { computerId } = view
       if (take) {
+        // Still in the chat: control is not for someone taken out of it.
+        await assertUserCanAccessChannel(person.userId, view.channelId)
+        view.accessAt = Date.now()
         await takeComputerControl(computerId, person.userId)
+        // The view closed while it was being taken: nobody is left to hand
+        // it back, unless they opened the computer again.
+        if (viewBySocket.get(socket.id) !== view) {
+          releaseSoon(computerId, person)
+          ack?.({ ok: true })
+          return
+        }
         view.touchedAt = Date.now()
         controllers.set(computerId, person)
+        controlChanged(computerId)
       } else if (controllers.get(computerId)?.userId === person.userId) {
         await releaseComputerControl(computerId, person.userId)
         controllers.set(computerId, null)
+        controlChanged(computerId)
       }
       ack?.({ ok: true })
       broadcast(computerId)
     } catch (error) {
+      // Who really has it, before the refusal: the asker showed themselves
+      // in control already.
+      if (view && viewBySocket.get(socket.id) === view) {
+        view.emitState(stateOf(view))
+      }
       ack?.({ ok: false, error: toErrorMessage(error) })
     }
   })

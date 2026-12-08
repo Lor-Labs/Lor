@@ -90,16 +90,22 @@ function portableTurn(messages: ModelMessage[]): ModelMessage[] {
       continue
     }
     if (message.role === "tool") {
-      const results = (message.content as Part[])
-        .filter(
-          (part) =>
-            part.type === "tool-result" &&
-            keptCallIds.has(String(part.toolCallId))
-        )
+      const all = (message.content as Part[]).filter(
+        (part) => part.type === "tool-result"
+      )
+      const results = all
+        .filter((part) => keptCallIds.has(String(part.toolCallId)))
         .map(({ providerOptions: _, ...part }) => part)
       if (results.length) {
         out.push({ role: "tool", content: results } as ModelMessage)
       }
+      // A result whose call is not in this turn can't stay a tool result (a
+      // provider refuses one without its call): kept as text, not dropped.
+      const loose = all
+        .filter((part) => !keptCallIds.has(String(part.toolCallId)))
+        .map(renderPart)
+        .filter(Boolean)
+      if (loose.length) out.push({ role: "user", content: loose.join("\n") })
       continue
     }
     out.push(message)

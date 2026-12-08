@@ -586,9 +586,11 @@ async function bootstrap() {
   await maintenanceQueue.upsertJobScheduler("sweep-agent-computers", {
     every: 60_000,
   })
-  // Their nightly backups, when the US is asleep (1 am Pacific).
+  // Their nightly backups, when the US is asleep (1 am Pacific). The two
+  // later runs only take what the first left: a worker restarted mid-run
+  // keeps its list in memory, and a computer is backed up once a night.
   await maintenanceQueue.upsertJobScheduler("backup-agent-computers", {
-    pattern: "0 9 * * *",
+    pattern: "0 9,11,13 * * *",
     tz: "UTC",
   })
   await maintenanceQueue.upsertJobScheduler("sweep-voice-sessions", {

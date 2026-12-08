@@ -18,9 +18,11 @@ export const computerOfUsageName = (name: string) =>
 // open, so every slow start may call it.
 export async function openComputerUsage(
   computer: Pick<Computer, "id" | "memoryGb">,
-  workspaceId: string
+  workspaceId: string,
+  // The transaction that marks the computer running.
+  executor: Pick<typeof db, "insert"> = db
 ): Promise<void> {
-  await db
+  await executor
     .insert(schema.computerUsage)
     .values({
       computerId: computer.id,
@@ -33,9 +35,10 @@ export async function openComputerUsage(
 // The computer stopped at `at`. A no-op when no stretch is open.
 export async function closeComputerUsage(
   computerId: string,
-  at: Date
+  at: Date,
+  executor: Pick<typeof db, "update"> = db
 ): Promise<void> {
-  await db
+  await executor
     .update(schema.computerUsage)
     .set({
       stoppedAt: sql`greatest(${schema.computerUsage.startedAt}, ${at.toISOString()}::timestamp)`,

@@ -90,11 +90,16 @@ const PLAIN: Record<string, string> = {
 
 // Text as key presses, one after the other. With `control`, each key is
 // pressed with Ctrl held (ctrl+c), as its unshifted letter.
-export function typeText(text: string, control = false) {
-  const parts: Uint8Array[] = []
-  const plain = Array.from(text.replace(/\r\n?/g, "\n"), (char) =>
+// Text as the computer gets it: one line end, and plain punctuation.
+export function plainText(text: string) {
+  return Array.from(text.replace(/\r\n?/g, "\n"), (char) =>
     char in PLAIN ? PLAIN[char] : char
   ).join("")
+}
+
+export function typeText(text: string, control = false) {
+  const parts: Uint8Array[] = []
+  const plain = plainText(text)
   for (const char of control ? plain.toLowerCase() : plain) {
     const keysym = keysymOf(char)
     if (keysym === null) continue

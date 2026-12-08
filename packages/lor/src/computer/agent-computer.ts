@@ -22,6 +22,7 @@ import type { Computer, ComputerScreen } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { logger } from "../logger"
 import {
+  BackupNotFetchedError,
   backupComputer,
   type ComputerRestore,
   computerBackupsConfigured,
@@ -169,17 +170,33 @@ async function chatKeyOf(conversationId: string): Promise<string> {
 
 const idleMs = () => env.LOR_AGENT_COMPUTER_IDLE_MINUTES * 60_000
 
+const LOCK_WAIT_MS = 6 * 60_000
+const LOCK_RETRY_MS = 750
+
 // Starting, stopping and screen claims for one computer happen one at a time.
 // The transaction only holds the lock (and one connection, for as long as a
 // start takes): row writes go through `db` and commit at once, so a failed
-// start never forgets a machine Orgo already made.
-function withComputerLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  return db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`computer:${key}`}, 0))`
-    )
-    return fn()
-  })
+// start never forgets a machine Orgo already made. Whoever waits asks again
+// in a transaction of its own each time and holds no connection meanwhile:
+// waiting ones would otherwise use up the pool the holder's writes need.
+async function withComputerLock<T>(
+  key: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  const deadline = Date.now() + LOCK_WAIT_MS
+  for (;;) {
+    const held = await db.transaction(async (tx) => {
+      const locked = await tx.execute<{ locked: boolean }>(
+        sql`select pg_try_advisory_xact_lock(hashtextextended(${`computer:${key}`}, 0)) as locked`
+      )
+      return locked[0]?.locked ? { value: await fn() } : null
+    })
+    if (held) return held.value
+    if (Date.now() > deadline) {
+      throw new Error("The computer is busy starting or stopping; try again")
+    }
+    await sleep(LOCK_RETRY_MS)
+  }
 }
 
 async function computerOf(agentId: string): Promise<Computer | null> {
@@ -191,8 +208,11 @@ async function computerOf(agentId: string): Promise<Computer | null> {
   return row ?? null
 }
 
-async function insertRow(owner: AgentComputerOwner): Promise<Computer> {
-  const [row] = await db
+async function insertRow(
+  owner: AgentComputerOwner,
+  executor: Pick<typeof db, "insert"> = db
+): Promise<Computer> {
+  const [row] = await executor
     .insert(schema.computer)
     .values({
       agentId: owner.agentId,
@@ -210,9 +230,10 @@ const machineName = (row: Computer) => `lor-${row.id}`
 
 async function update(
   id: string,
-  values: Partial<typeof schema.computer.$inferInsert>
+  values: Partial<typeof schema.computer.$inferInsert>,
+  executor: Pick<typeof db, "update"> = db
 ): Promise<Computer> {
-  const [row] = await db
+  const [row] = await executor
     .update(schema.computer)
     .set(values)
     .where(eq(schema.computer.id, id))
@@ -306,6 +327,8 @@ async function openAgentComputer(
     const [row] = await db
       .update(schema.computer)
       .set({
+        // Read before this statement's own write: the use before this one.
+        usedBeforeAt: sql`${schema.computer.lastUsedAt}`,
         lastUsedAt: new Date(),
         ...(browser ? { browserUsedAt: browserUsedNow(browser) } : {}),
       })
@@ -353,22 +376,29 @@ async function openAgentComputer(
           { agentId: owner.agentId, computerId: row.id },
           "Agent computer: its machine is gone, making a new one"
         )
-        await closeComputerUsage(row.id, row.lastUsedAt)
         const lostId = row.id
+        const usedAt = row.usedBeforeAt ?? row.lastUsedAt
         const backup = computerBackupsConfigured()
           ? await latestComputerBackup(lostId)
           : null
-        await db.delete(schema.computer).where(eq(schema.computer.id, lostId))
-        row = await insertRow(owner)
+        // Together: a failure leaves the old row with its backups, and the
+        // new row is never without the backup it is to be rebuilt from.
         // Kept on the row: a start that fails from here on still restores.
-        await moveComputerBackups(lostId, row.id)
-        if (backup) row = await update(row.id, { restoreBackupId: backup.id })
-        else lost = true
+        row = await db.transaction(async (tx) => {
+          await closeComputerUsage(lostId, usedAt, tx)
+          await tx.delete(schema.computer).where(eq(schema.computer.id, lostId))
+          const made = await insertRow(owner, tx)
+          await moveComputerBackups(lostId, made.id, tx)
+          return backup
+            ? update(made.id, { restoreBackupId: backup.id }, tx)
+            : made
+        })
+        if (!backup) lost = true
         machineId = null
       } else if (actual !== "running") {
         // Stopped from Orgo's side with its time still counting: it is
-        // charged up to its last use.
-        await closeComputerUsage(row.id, row.lastUsedAt)
+        // charged up to its last use before the one that found it stopped.
+        await closeComputerUsage(row.id, row.usedBeforeAt ?? row.lastUsedAt)
         // Marked first: when the rest fails, the sweep still stops a machine
         // this started.
         row = await update(row.id, {
@@ -400,7 +430,10 @@ async function openAgentComputer(
         row.restoreBackupId,
         abortSignal
       ).catch((err: unknown) => {
-        if (abortSignal?.aborted) throw err
+        // Not fetched, nothing written: the next use tries again.
+        if (abortSignal?.aborted || err instanceof BackupNotFetchedError) {
+          throw err
+        }
         logger.error(
           { err, agentId: owner.agentId, computerId: row.id },
           "Agent computer: restoring its backup failed"
@@ -436,30 +469,40 @@ async function openAgentComputer(
       abortSignal
     )
     const now = new Date()
-    row = await update(row.id, {
-      status: "running",
-      setupVersion: COMPUTER_SETUP_VERSION,
-      lastUsedAt: now,
-      ...(started
-        ? {
-            startedAt: now,
-            stoppedAt: null,
-            // A boot closed every app, so no chat holds a screen or a tab.
-            screens: row.screens.map((screen) => ({
-              id: screen.id,
-              display: screen.display,
-              chatKey: null,
-              usedAt: null,
-            })),
-            browserUsedAt: {},
-            controllerId: null,
-            controlAt: null,
-          }
-        : {}),
+    const before = row
+    // Together: a computer marked running always has its stretch open, so
+    // its time is charged and the blocked sweep finds it. Charged from
+    // here: usable. A start that failed before this costs the team nothing.
+    row = await db.transaction(async (tx) => {
+      const running = await update(
+        before.id,
+        {
+          status: "running",
+          setupVersion: COMPUTER_SETUP_VERSION,
+          lastUsedAt: now,
+          usedBeforeAt: null,
+          ...(started
+            ? {
+                startedAt: now,
+                stoppedAt: null,
+                // A boot closed every app, so no chat holds a screen or a tab.
+                screens: before.screens.map((screen) => ({
+                  id: screen.id,
+                  display: screen.display,
+                  chatKey: null,
+                  usedAt: null,
+                })),
+                browserUsedAt: {},
+                controllerId: null,
+                controlAt: null,
+              }
+            : {}),
+        },
+        tx
+      )
+      await openComputerUsage(running, owner.workspaceId, tx)
+      return running
     })
-    // Charged from here: usable. A start that failed before this costs the
-    // team nothing.
-    await openComputerUsage(row, owner.workspaceId)
     if (browser) {
       await db
         .update(schema.computer)
@@ -486,10 +529,12 @@ export async function wakeAgentComputer(agentId: string): Promise<{
 } | null> {
   const row = await computerOf(agentId)
   if (!row?.workspaceId || !row.providerComputerId) return null
-  const opened = await openAgentComputer({
-    agentId,
-    workspaceId: row.workspaceId,
-  })
+  // Asked of Orgo: a machine stopped from its side while the row says
+  // running would show a view that never connects.
+  const opened = await openAgentComputer(
+    { agentId, workspaceId: row.workspaceId },
+    { verify: true }
+  )
   return {
     computerId: opened.computer.id,
     machineId: opened.machineId,
@@ -570,6 +615,21 @@ async function claimScreen(
   })
 }
 
+// One statement, and only while the screen is still that chat's.
+async function touchScreen(
+  computerId: string,
+  screenId: string,
+  chatKey: string
+): Promise<void> {
+  const usedAt = new Date().toISOString()
+  await db
+    .update(schema.computer)
+    .set({
+      screens: sql`(select coalesce(jsonb_agg(case when s->>'id' = ${screenId} and s->>'chatKey' = ${chatKey} then s || jsonb_build_object('usedAt', ${usedAt}::text) else s end), '[]'::jsonb) from jsonb_array_elements(${schema.computer.screens}) s)`,
+    })
+    .where(eq(schema.computer.id, computerId))
+}
+
 // The end of a long output is what says how a command went.
 const OUTPUT_MAX_CHARS = 30_000
 
@@ -604,6 +664,9 @@ export async function runOnAgentComputer(
     // On the chat's own screen when it has one, so a program it starts from
     // the shell shows up where its other apps are.
     const screen = opened.computer.screens.find((s) => s.chatKey === chatKey)
+    // Noted as in use, so another chat does not take it for idle while the
+    // command runs. A chat with no screen gets none from the shell.
+    if (screen) await touchScreen(opened.computer.id, screen.id, chatKey)
     const result = await runOrgoCommand(opened.machineId, {
       command: `cd /root\n${input.command}`,
       timeoutSec: input.timeoutSec,
@@ -969,7 +1032,7 @@ export async function describeComputerDriver(
   owner: AgentComputerOwner,
   tool: string | undefined,
   abortSignal?: AbortSignal
-): Promise<string> {
+): Promise<{ text: string; started: ComputerStart }> {
   if (tool !== undefined && !DRIVER_TOOL_NAME.test(tool)) {
     throw new Error(`"${tool}" is not a tool name`)
   }
@@ -979,7 +1042,7 @@ export async function describeComputerDriver(
       timeoutSec: 30,
       ...(abortSignal ? { abortSignal } : {}),
     })
-    return clip(result.output.trim())
+    return { text: clip(result.output.trim()), started: opened.started }
   })
 }
 
@@ -1028,15 +1091,24 @@ async function stopComputer(
       await stopOrgoComputer(machineId)
     }
     const stoppedAt = new Date()
-    await update(id, {
-      status: "stopped",
-      stoppedAt,
-      ...(machineId ? { providerComputerId: machineId } : {}),
+    // Together: a failure leaves the row "stopping" for the next sweep.
+    await db.transaction(async (done) => {
+      await update(
+        id,
+        {
+          status: "stopped",
+          stoppedAt,
+          ...(machineId ? { providerComputerId: machineId } : {}),
+        },
+        done
+      )
+      await closeComputerUsage(id, stoppedAt, done)
     })
-    await closeComputerUsage(id, stoppedAt)
     logger.info({ computerId: id, why }, "Agent computer: stopped")
   })
 }
+
+let stoppingBlocked = false
 
 // Computers still running in beta workspaces that are out of credits,
 // expired or halted, from the usage sweep: stopped with their disks kept. A
@@ -1060,20 +1132,34 @@ export async function stopBlockedComputers(
     )
   for (const row of rows) {
     if (row.workspaceId) allowedUntil.delete(row.workspaceId)
-    await stopComputer(row.id, row.agentId ?? row.id, "blocked").catch(
-      (err: unknown) =>
-        logger.error(
-          { err, computerId: row.id },
-          "Agent computer: stopping a blocked one failed; the next sweep retries"
-        )
-    )
   }
+  // In the background, one after another, like the idle sweep: a stop takes
+  // 30 to 110 seconds, and the caller's queue has other work.
+  if (stoppingBlocked) return
+  stoppingBlocked = true
+  void (async () => {
+    for (const row of rows) {
+      await stopComputer(row.id, row.agentId ?? row.id, "blocked").catch(
+        (err: unknown) =>
+          logger.error(
+            { err, computerId: row.id },
+            "Agent computer: stopping a blocked one failed; the next sweep retries"
+          )
+      )
+    }
+  })().finally(() => {
+    stoppingBlocked = false
+  })
 }
 
 async function deleteOrphan(row: Computer): Promise<void> {
-  if (row.providerComputerId) {
+  // A create that never saved its machine's id, as in stopComputer. A
+  // lookup or a delete that fails keeps the row for the next sweep.
+  const machineId =
+    row.providerComputerId ?? (await findOrgoComputer(machineName(row)))?.id
+  if (machineId) {
     try {
-      await deleteOrgoComputer(row.providerComputerId)
+      await deleteOrgoComputer(machineId)
     } catch (err) {
       if (!isGone(err)) throw err
     }
@@ -1229,6 +1315,8 @@ async function backupOne(id: string, key: string): Promise<void> {
 }
 
 let backingUp = false
+// A computer is backed up again only this long after its last backup.
+const BACKUP_AGAIN_AFTER_MS = 20 * 60 * 60_000
 
 // The worker's nightly run: backs up every computer used since its last
 // backup. In the background, like the sweep: it can take hours.
@@ -1245,7 +1333,15 @@ export async function backupAgentComputers(): Promise<void> {
         gt(schema.computer.setupVersion, 0),
         or(
           isNull(schema.computer.backedUpAt),
-          gt(schema.computer.lastUsedAt, schema.computer.backedUpAt)
+          and(
+            gt(schema.computer.lastUsedAt, schema.computer.backedUpAt),
+            // Once a night each: the later runs of a night only take what
+            // an earlier one left (a worker restarted mid-run).
+            lt(
+              schema.computer.backedUpAt,
+              new Date(Date.now() - BACKUP_AGAIN_AFTER_MS)
+            )
+          )
         )
       )
     )

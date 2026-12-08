@@ -7,7 +7,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
-import { asc, db, desc, eq, schema } from "@repo/db"
+import { and, asc, db, desc, eq, schema } from "@repo/db"
 import type { ComputerBackup } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { logger } from "../logger"
@@ -74,16 +74,21 @@ async function runJob(
   script: string,
   abortSignal?: AbortSignal
 ): Promise<{ exitCode: number; output: string }> {
-  const base = `/run/lor/${name}`
+  // The pid file is the name's, so the next run ends this one; the script
+  // and its exit code are this run's own, so a retry never reads an earlier
+  // attempt's.
+  const pid = `/run/lor/${name}.pid`
+  const base = `/run/lor/${name}-${randomUUID().slice(0, 8)}`
   const signal = abortSignal ? { abortSignal } : {}
+  const end = `[ -e ${pid} ] && kill -- "-$(cat ${pid})" 2>/dev/null`
   const started = await runOrgoCommand(machineId, {
     command: `mkdir -p /run/lor /var/log/lor
-[ -e ${base}.pid ] && kill -- "-$(cat ${base}.pid)" 2>/dev/null
-rm -f ${base}.exit
+${end}
+rm -f /run/lor/${name}-*.sh /run/lor/${name}-*.exit
 cat > ${base}.sh <<'LOR_JOB_END'
 ${script}LOR_JOB_END
 chmod 700 ${base}.sh
-(setsid nohup bash -c 'echo $$ > ${base}.pid; bash ${base}.sh; echo $? > ${base}.exit; rm -f ${base}.sh ${base}.pid' </dev/null >/var/log/lor/${name}.log 2>&1 &)`,
+(setsid nohup bash -c 'echo $$ > ${pid}; bash ${base}.sh; echo $? > ${base}.exit; rm -f ${base}.sh ${pid}' </dev/null >/var/log/lor/${name}.log 2>&1 &)`,
     timeoutSec: 30,
     ...signal,
   })
@@ -91,21 +96,33 @@ chmod 700 ${base}.sh
     throw new Error(`The ${name} did not start: ${started.output.slice(-300)}`)
   }
   const deadline = Date.now() + JOB_MAX_MS
-  for (;;) {
-    const waited = await runOrgoCommand(machineId, {
-      command: `for _ in $(seq 1 240); do [ -e ${base}.exit ] && break; sleep 1; done
+  try {
+    for (;;) {
+      const waited = await runOrgoCommand(machineId, {
+        command: `for _ in $(seq 1 240); do [ -e ${base}.exit ] && break; sleep 1; done
 cat ${base}.exit 2>/dev/null || echo running
 tail -c 1500 /var/log/lor/${name}.log`,
-      timeoutSec: 280,
-      ...signal,
-    })
-    const [first = "", ...rest] = waited.output.split("\n")
-    if (/^\d+$/.test(first.trim())) {
-      return { exitCode: Number(first.trim()), output: rest.join("\n").trim() }
+        timeoutSec: 280,
+        ...signal,
+      })
+      const [first = "", ...rest] = waited.output.split("\n")
+      if (/^\d+$/.test(first.trim())) {
+        return {
+          exitCode: Number(first.trim()),
+          output: rest.join("\n").trim(),
+        }
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`The ${name} did not finish in time`)
+      }
     }
-    if (Date.now() > deadline) {
-      throw new Error(`The ${name} did not finish in time`)
-    }
+  } catch (err) {
+    // Given up on (cancelled, or out of time): ended on the machine too,
+    // before the caller lets go of the computer.
+    await runOrgoCommand(machineId, { command: end, timeoutSec: 20 }).catch(
+      () => {}
+    )
+    throw err
   }
 }
 
@@ -189,7 +206,10 @@ echo "size=$size"
 // packages the old machine had installed by hand and this one lacks, one by
 // one when the lot is refused (a package its sources no longer have).
 const restoreScript = (downloadUrl: string) => `in=/var/tmp/lor-restore.tgz
-curl -sS -f --retry 2 -m 1500 -o "$in" '${downloadUrl}' || { echo "the download failed"; exit 4; }
+curl -sS -f --retry 2 -m 1500 -o "$in" '${downloadUrl}' || { rm -f "$in"; echo "the download failed"; exit 4; }
+# Read through before anything is written: a broken archive leaves the
+# machine as it was.
+tar -tzf "$in" >/dev/null 2>&1 || { rm -f "$in"; echo "the archive is broken"; exit 5; }
 tar -xzf "$in" -C /
 rc=$?
 rm -f "$in"
@@ -238,6 +258,13 @@ export async function backupComputer(
     }),
     { expiresIn: LINK_SECONDS, signableHeaders: new Set(["content-type"]) }
   )
+  // Its row first, not ready: whatever happens from here, the archive has a
+  // row, so retention and the agent's deletion find it.
+  const [pending] = await db
+    .insert(schema.computerBackup)
+    .values({ computerId, key, sizeBytes: 0, ready: false, createdAt: takenAt })
+    .returning()
+  if (!pending) throw new Error("The backup's row was not saved")
   const job = await runJob(machineId, "backup", backupScript(uploadUrl))
   if (job.exitCode !== 0) {
     throw new Error(`The backup failed: ${job.output.slice(-400)}`)
@@ -247,13 +274,9 @@ export async function backupComputer(
     new HeadObjectCommand({ Bucket: name, Key: key })
   )
   const [saved] = await db
-    .insert(schema.computerBackup)
-    .values({
-      computerId,
-      key,
-      sizeBytes: stored.ContentLength ?? 0,
-      createdAt: takenAt,
-    })
+    .update(schema.computerBackup)
+    .set({ sizeBytes: stored.ContentLength ?? 0, ready: true })
+    .where(eq(schema.computerBackup.id, pending.id))
     .returning()
   if (!saved) throw new Error("The backup's row was not saved")
   // From its start: a use during the backup is in the next one.
@@ -261,13 +284,21 @@ export async function backupComputer(
     .update(schema.computer)
     .set({ backedUpAt: takenAt })
     .where(eq(schema.computer.id, computerId))
-  const old = (
-    await db
-      .select({ id: schema.computerBackup.id, key: schema.computerBackup.key })
-      .from(schema.computerBackup)
-      .where(eq(schema.computerBackup.computerId, computerId))
-      .orderBy(desc(schema.computerBackup.createdAt))
-  ).slice(BACKUPS_KEPT)
+  const all = await db
+    .select({
+      id: schema.computerBackup.id,
+      key: schema.computerBackup.key,
+      ready: schema.computerBackup.ready,
+    })
+    .from(schema.computerBackup)
+    .where(eq(schema.computerBackup.computerId, computerId))
+    .orderBy(desc(schema.computerBackup.createdAt))
+  // Past the newest kept, and every earlier one that never finished (this
+  // run holds the computer's lock, so none is still uploading).
+  const old = [
+    ...all.filter((backup) => backup.ready).slice(BACKUPS_KEPT),
+    ...all.filter((backup) => !backup.ready),
+  ]
   if (old.length > 0) {
     // The archive first: a row left over is tried again the next night.
     await deleteObjects(old.map((backup) => backup.key))
@@ -286,7 +317,12 @@ export async function latestComputerBackup(
   const [row] = await db
     .select()
     .from(schema.computerBackup)
-    .where(eq(schema.computerBackup.computerId, computerId))
+    .where(
+      and(
+        eq(schema.computerBackup.computerId, computerId),
+        eq(schema.computerBackup.ready, true)
+      )
+    )
     .orderBy(desc(schema.computerBackup.createdAt))
     .limit(1)
   return row ?? null
@@ -295,13 +331,19 @@ export async function latestComputerBackup(
 // A lost machine's backups now belong to the row of its replacement.
 export async function moveComputerBackups(
   fromComputerId: string,
-  toComputerId: string
+  toComputerId: string,
+  // The transaction that replaces the computer's row.
+  executor: Pick<typeof db, "update"> = db
 ): Promise<void> {
-  await db
+  await executor
     .update(schema.computerBackup)
     .set({ computerId: toComputerId })
     .where(eq(schema.computerBackup.computerId, fromComputerId))
 }
+
+// The archive is there but could not be fetched onto the machine, and
+// nothing was written: worth another try on the next use.
+export class BackupNotFetchedError extends Error {}
 
 export type ComputerRestore = {
   // When the backup was taken.
@@ -325,6 +367,19 @@ export async function restoreComputerBackup(
     .where(eq(schema.computerBackup.id, backupId))
     .limit(1)
   if (!backup) return null
+  // Gone from the bucket: nothing to wait for.
+  const there = await s3()
+    .send(new HeadObjectCommand({ Bucket: name, Key: backup.key }))
+    .then(
+      () => true,
+      (err: unknown) => {
+        const status = (err as { $metadata?: { httpStatusCode?: number } })
+          .$metadata?.httpStatusCode
+        if (status === 404) return false
+        throw new BackupNotFetchedError("The backup could not be looked up")
+      }
+    )
+  if (!there) return null
   const downloadUrl = await getSignedUrl(
     s3(),
     new GetObjectCommand({ Bucket: name, Key: backup.key }),
@@ -336,6 +391,13 @@ export async function restoreComputerBackup(
     restoreScript(downloadUrl),
     abortSignal
   )
+  if (job.exitCode === 4) {
+    throw new BackupNotFetchedError(
+      `The backup was not fetched: ${job.output.slice(-400)}`
+    )
+  }
+  // Broken, and nothing of it was written: an empty computer, as with none.
+  if (job.exitCode === 5) return null
   if (job.exitCode !== 0) {
     throw new Error(`The restore failed: ${job.output.slice(-400)}`)
   }

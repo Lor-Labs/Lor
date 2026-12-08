@@ -66,6 +66,7 @@ import {
   KEYSYM,
   keyEvent,
   keyPress,
+  plainText,
   typeText,
 } from "@/lib/rfb-input"
 import wallpaper from "../../../assets/images/computer-wallpaper.jpg"
@@ -424,6 +425,10 @@ export function ComputerView({
         return
       }
       if (shown.current) shown.current.live = false
+      // Over: its page is taken down, and nothing late from it (a screen
+      // that came just now) brings the view back.
+      feed.current = null
+      setSession(0)
       setPhase({ at: "ended", reason })
     }
     socket.on("computer:view:data", onData)
@@ -513,6 +518,8 @@ export function ComputerView({
       return
     }
     if (shown.current) shown.current.live = false
+    feed.current = null
+    setSession(0)
     setPhase({ at: "ended", reason: "lost" })
   }, [])
   const onFeel = useCallback(async () => triggerHaptic("medium"), [])
@@ -581,11 +588,15 @@ export function ComputerView({
   const keys = typing && driving
 
   const control = (take: boolean) => {
+    const asked = view?.computerId
     socket?.emit("computer:control", { take }, (result) => {
       if (result.ok) return
       toast.show({ variant: "danger", label: result.error })
-      // Not theirs after all.
-      setView((state) => (state ? { ...state, controller } : state))
+      // Not theirs after all, on the computer it was asked of: another
+      // one's view has its own answer.
+      setView((state) =>
+        state && state.computerId === asked ? { ...state, controller } : state
+      )
     })
     // Shown at once; the server's word follows.
     setView((state) =>
@@ -612,7 +623,8 @@ export function ComputerView({
     ) {
       same += 1
     }
-    const parts: Uint8Array[] = Array.from(before.slice(same), () =>
+    // As the computer got them: a long dash went there as two hyphens.
+    const parts: Uint8Array[] = Array.from(plainText(before.slice(same)), () =>
       keyPress(KEYSYM.backspace)
     )
     const added = next.slice(same)
@@ -641,12 +653,16 @@ export function ComputerView({
   }
   const paste = async () => {
     triggerHaptic("selection")
+    // For the view it was started on: reading the clipboard can wait on the
+    // phone's own prompt, and the view may be another computer's by then.
+    const started = feed.current?.session
+    if (!started) return
     const text = await Clipboard.getStringAsync().catch(() => "")
     // By character, so a piece never ends inside one (an emoji, a line end).
     const chars = Array.from(text.replace(/\r\n?/g, "\n")).slice(0, PASTE_MAX)
     // In pieces, so a long paste is not one burst of keys.
     for (let at = 0; at < chars.length; at += 64) {
-      if (!drivingRef.current) return
+      if (!drivingRef.current || feed.current?.session !== started) return
       send(typeText(chars.slice(at, at + 64).join("")))
       await new Promise((resolve) => setTimeout(resolve, 25))
     }

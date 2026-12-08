@@ -630,8 +630,7 @@ export function MessageComposer({
     }
   }
 
-  const send = async () => {
-    if (!canSend) return
+  const sendNow = async () => {
     const next = (await inputRef.current?.getMarkdown()) ?? content
     const nextPlainText = plainText
     const storedContent = toStoredMessageMarkdown(next).trim()
@@ -717,6 +716,18 @@ export function MessageComposer({
           ? cause.message
           : "Could not send this message. Please try again."
       )
+    }
+  }
+  // One send at a time, held from before the first wait: a second press
+  // while the text is still being read would send it twice.
+  const sendingRef = useRef(false)
+  const send = async () => {
+    if (!canSend || sendingRef.current) return
+    sendingRef.current = true
+    try {
+      await sendNow()
+    } finally {
+      sendingRef.current = false
     }
   }
 
@@ -1051,9 +1062,11 @@ export function MessageComposer({
         channelId={channelId}
         connector={attachSource}
         onAttach={(record) => {
+          // Picked again while its earlier send is still going: the new
+          // one takes its place, so that send's cleanup leaves it.
           setRecords((current) =>
             current.some((item) => item.key === record.key)
-              ? current
+              ? current.map((item) => (item.key === record.key ? record : item))
               : [...current, record]
           )
           setAttachSource(null)

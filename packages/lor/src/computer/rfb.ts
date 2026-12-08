@@ -201,6 +201,9 @@ const INPUT = new Set([4, 5, 6, 255])
 const NEVER = new Set([251, 252])
 // The most one message may be (a pasted clipboard).
 const MESSAGE_MAX_BYTES = 1024 * 1024
+// How long Orgo has to let the relay in. A machine that accepts the
+// connection and then says nothing would hold the view open for good.
+const HANDSHAKE_MS = 20_000
 
 export type RfbRelayEnd =
   // Orgo says the machine is not running.
@@ -233,6 +236,9 @@ export class RfbRelay {
   // The browser's ClientInit, held until Orgo has let the relay in.
   private clientInit = false
   private ended = false
+  private readonly handshake: NodeJS.Timeout
+  // Where this viewer last had a mouse button down on the computer.
+  private pressed: { x: number; y: number } | null = null
 
   constructor(private readonly options: RfbRelayOptions) {
     this.upstream = new WebSocket(options.url, ["binary"])
@@ -247,15 +253,29 @@ export class RfbRelay {
       )
     })
     this.upstream.addEventListener("error", () => this.end("lost"))
+    this.handshake = setTimeout(() => this.end("lost"), HANDSHAKE_MS)
     // After the constructor: the caller's callback may use this relay.
     queueMicrotask(() => {
       if (!this.ended) options.toClient(VERSION)
     })
   }
 
+  // A viewer who stops driving mid-drag (a teammate took over, the view
+  // closed) lets the button go: nothing else would until the next click.
+  private letGo() {
+    const at = this.pressed
+    if (!at) return
+    this.pressed = null
+    this.sendUpstream(
+      Buffer.from([5, 0, at.x >> 8, at.x & 0xff, at.y >> 8, at.y & 0xff])
+    )
+  }
+
   private end(why: RfbRelayEnd) {
     if (this.ended) return
     this.ended = true
+    clearTimeout(this.handshake)
+    this.letGo()
     try {
       this.upstream.close()
     } catch {
@@ -266,6 +286,8 @@ export class RfbRelay {
 
   close() {
     this.ended = true
+    clearTimeout(this.handshake)
+    this.letGo()
     try {
       this.upstream.close()
     } catch {
@@ -315,6 +337,7 @@ export class RfbRelay {
         const rest = buffer.subarray(4)
         this.upstreamBuffer = Buffer.alloc(0)
         this.upstreamStep = "open"
+        clearTimeout(this.handshake)
         this.sendClientInit()
         if (rest.length > 0) this.options.toClient(rest)
         return
@@ -363,8 +386,17 @@ export class RfbRelay {
         const type = message[0] ?? 0
         if (NEVER.has(type)) continue
         if (INPUT.has(type)) {
-          if (!this.options.mayInput()) continue
+          if (!this.options.mayInput()) {
+            this.letGo()
+            continue
+          }
           this.options.onInput()
+          if (type === 5 && message.length >= 6) {
+            this.pressed =
+              (message[1] ?? 0) & 7
+                ? { x: message.readUInt16BE(2), y: message.readUInt16BE(4) }
+                : null
+          }
         }
         // Messages sent before Orgo let the relay in would arrive ahead of
         // the ClientInit; a client sends none that early.

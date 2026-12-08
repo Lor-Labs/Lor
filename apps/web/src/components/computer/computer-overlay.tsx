@@ -132,6 +132,18 @@ export function ComputerOverlay({
       if (shown.current) shown.current.live = false
       setPhase({ at: "ended", reason })
     }
+    // The server closes the view of a socket that drops, and says nothing:
+    // shown as opening until the socket is back, then opened again.
+    const onDisconnect = () => {
+      if (closed) return
+      if (shown.current) shown.current.live = false
+      setPhase({ at: "opening", switching: true })
+    }
+    const onReconnect = () => {
+      if (!closed) setAttempt((n) => n + 1)
+    }
+    socket.on("disconnect", onDisconnect)
+    socket.on("connect", onReconnect)
     socket.on("computer:view:state", onState)
     socket.on("computer:view:ended", onEnded)
     socket.emit(
@@ -175,6 +187,8 @@ export function ComputerOverlay({
     )
     return () => {
       closed = true
+      socket.off("disconnect", onDisconnect)
+      socket.off("connect", onReconnect)
       socket.off("computer:view:state", onState)
       socket.off("computer:view:ended", onEnded)
       socket.emit("computer:view:close")

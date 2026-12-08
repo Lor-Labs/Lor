@@ -24,7 +24,7 @@ export function describeProfilePermissions(
         group.kind === "customTools" && group.id === CUSTOM_TOOLS_GROUP_ID
     )?.tools ?? []
   const lines = [
-    "Anything not listed uses all its tools, including tools added later. An agent's computer stays off unless listed.",
+    "Anything not listed uses all its tools, including tools added later, an agent's computer among them.",
   ]
   for (const { kind, id, selection } of profileOverrides(profile.toolAccess)) {
     const group = groups.find((item) => item.kind === kind && item.id === id)
