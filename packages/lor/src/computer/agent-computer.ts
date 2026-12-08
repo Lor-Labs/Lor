@@ -16,10 +16,12 @@ import {
 } from "@repo/db"
 import {
   assertBetaSandbox,
+  BetaAccessError,
   hostedBetaEnabled,
 } from "@repo/db/queries/beta-access"
 import type { Computer, ComputerScreen } from "@repo/db/schema"
 import { env } from "@repo/env/server"
+import { resolveAgentCapabilities } from "../capabilities"
 import { logger } from "../logger"
 import {
   BackupNotFetchedError,
@@ -284,6 +286,27 @@ async function runOrThrow(
   }
 }
 
+// Lor's setup on a machine that answers (./setup.ts), then its wallpaper.
+async function setUpComputer(
+  machineId: string,
+  computerId: string,
+  abortSignal?: AbortSignal
+): Promise<void> {
+  await runOrThrow(
+    machineId,
+    COMPUTER_SETUP_COMMAND,
+    "Setting up the computer",
+    abortSignal
+  )
+  // Not worth failing a start over.
+  const wallpaper = computerWallpaperCommand()
+  if (!wallpaper) return
+  await runOrgoCommand(machineId, { command: wallpaper, timeoutSec: 60 }).catch(
+    (err: unknown) =>
+      logger.warn({ err, computerId }, "Agent computer: wallpaper")
+  )
+}
+
 type Opened = { computer: Computer; machineId: string; started: ComputerStart }
 
 // Hosted beta: a computer runs only for an active workspace with credits
@@ -387,6 +410,8 @@ async function openAgentComputer(
         )
         const lostId = row.id
         const usedAt = usedUntil(row)
+        // One made ahead that nobody used yet held nothing to lose.
+        const everUsed = row.startedAt !== null
         const backup = computerBackupsConfigured()
           ? await latestComputerBackup(lostId)
           : null
@@ -402,7 +427,7 @@ async function openAgentComputer(
             ? update(made.id, { restoreBackupId: backup.id }, tx)
             : made
         })
-        if (!backup) lost = true
+        if (!backup) lost = everUsed
         machineId = null
       } else if (actual !== "running") {
         // Stopped from Orgo's side with its time still counting: it is
@@ -427,8 +452,14 @@ async function openAgentComputer(
       row = await update(row.id, { providerComputerId: machineId })
       started = "first"
     }
-    // Its setup never finished: still new to the agent.
-    if (row.setupVersion === 0) started = lost ? "lost" : "first"
+    // Its setup never finished, or it was made ahead of its first use
+    // (provisionComputer) and never started since: still new to the agent.
+    if (
+      row.setupVersion === 0 ||
+      (started === "restarted" && row.startedAt === null)
+    ) {
+      started = lost ? "lost" : "first"
+    }
     await untilAnswers(machineId, abortSignal)
     if (row.restoreBackupId) {
       // Before the setup, which then has the last word on Lor's own files.
@@ -453,22 +484,7 @@ async function openAgentComputer(
       started = restored ? { rebuilt: restored } : "lost"
     }
     if (row.setupVersion !== COMPUTER_SETUP_VERSION) {
-      await runOrThrow(
-        machineId,
-        COMPUTER_SETUP_COMMAND,
-        "Setting up the computer",
-        abortSignal
-      )
-      // Not worth failing a start over.
-      const wallpaper = computerWallpaperCommand()
-      if (wallpaper) {
-        await runOrgoCommand(machineId, {
-          command: wallpaper,
-          timeoutSec: 60,
-        }).catch((err: unknown) =>
-          logger.warn({ err, computerId: row.id }, "Agent computer: wallpaper")
-        )
-      }
+      await setUpComputer(machineId, row.id, abortSignal)
     }
     // Nothing starts by itself after a boot; a no-op when all of it is up.
     await runOrThrow(
@@ -529,15 +545,17 @@ async function openAgentComputer(
 }
 
 // For a person's live view (./view.ts): the agent's computer, started when it
-// was asleep, as a use by the agent would. Null: the agent has none yet, and
-// a person looking does not make one.
+// was asleep, as a use by the agent would. Null: the agent has none, and a
+// person looking does not make one. One whose machine was never made (it was
+// being made ahead and that failed) is shown in the chat, so opening it
+// makes the machine.
 export async function wakeAgentComputer(agentId: string): Promise<{
   computerId: string
   machineId: string
   screens: ComputerScreen[]
 } | null> {
   const row = await computerOf(agentId)
-  if (!row?.workspaceId || !row.providerComputerId) return null
+  if (!row?.workspaceId) return null
   // Asked of Orgo: a machine stopped from its side while the row says
   // running would show a view that never connects.
   const opened = await openAgentComputer(
@@ -1346,6 +1364,8 @@ export async function backupAgentComputers(): Promise<void> {
         isNotNull(schema.computer.agentId),
         isNotNull(schema.computer.providerComputerId),
         gt(schema.computer.setupVersion, 0),
+        // Made ahead and never used: nothing on it yet.
+        isNotNull(schema.computer.startedAt),
         or(
           isNull(schema.computer.backedUpAt),
           and(
@@ -1383,4 +1403,93 @@ export async function backupAgentComputers(): Promise<void> {
       logger.info({ computers: count, failed }, "Agent computer: backups done")
     }
   )
+}
+
+// A new agent's computer is made ahead of its first use (Jacob, 2026-12-08),
+// so the people who made the agent see it in the chat and can open it:
+// created, set up and stopped again. No usage is opened, so the team pays
+// nothing until someone uses it.
+async function provisionComputer(owner: AgentComputerOwner): Promise<void> {
+  await guardComputer(owner.workspaceId)
+  await db.transaction(async (tx) => {
+    // Held already: another worker heard of the agent too, or its first use
+    // is making the computer. Theirs, so skip, not wait.
+    const locked = await tx.execute<{ locked: boolean }>(
+      sql`select pg_try_advisory_xact_lock(hashtextextended(${`computer:${owner.agentId}`}, 0)) as locked`
+    )
+    if (!locked[0]?.locked) return
+    // A use got there first.
+    if (await computerOf(owner.agentId)) return
+    let row = await insertRow(owner)
+    const machine = await createOrgoComputer({
+      name: machineName(row),
+      memoryGb: row.memoryGb,
+    })
+    row = await update(row.id, { providerComputerId: machine.id })
+    let setupVersion = 0
+    try {
+      await untilAnswers(machine.id)
+      await setUpComputer(machine.id, row.id)
+      setupVersion = COMPUTER_SETUP_VERSION
+    } finally {
+      // Stopped whatever came of it: its first use finishes a setup that
+      // failed. A stop that fails leaves the row "starting", and the idle
+      // sweep stops the machine.
+      await runOrgoCommand(machine.id, {
+        command: COMPUTER_TRIM_COMMAND,
+        timeoutSec: 60,
+      }).catch(() => {})
+      await stopOrgoComputer(machine.id)
+      // `startedAt` stays empty: it has not run for the agent yet.
+      await update(row.id, {
+        status: "stopped",
+        stoppedAt: new Date(),
+        setupVersion,
+      })
+    }
+    logger.info(
+      { agentId: owner.agentId, computerId: row.id },
+      "Agent computer: made ahead of its first use"
+    )
+  })
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// One after another: each holds a connection for the few minutes it takes.
+let provisionQueue: Promise<void> = Promise.resolve()
+
+// Kicked off when an agent is created (AGENT_CREATED_CHANNEL, heard by the
+// worker). An agent that gets none here (its profile has no computer, its
+// team may not run one, Orgo failed, the worker missed the publish) gets its
+// computer on first use, as before.
+export function provisionAgentComputer(agentId: string): void {
+  if (!agentComputerAvailable() || !UUID.test(agentId)) return
+  provisionQueue = provisionQueue.then(async () => {
+    try {
+      const [agent] = await db
+        .select({ workspaceId: schema.agent.workspaceId })
+        .from(schema.agent)
+        .where(eq(schema.agent.id, agentId))
+        .limit(1)
+      if (!agent) return
+      const owner = { agentId, workspaceId: agent.workspaceId }
+      const grants = await resolveAgentCapabilities(agentId, owner.workspaceId)
+      // Its tool profile turned the Computer group off.
+      if (
+        !grants.builtinTools.some(
+          (tool) => tool === "use_computer" || tool === "computer_action"
+        )
+      ) {
+        return
+      }
+      await provisionComputer(owner)
+    } catch (err) {
+      // Its team may not run one now.
+      if (err instanceof BetaAccessError) return
+      logger.error(
+        { err, agentId },
+        "Agent computer: making one ahead failed; its first use makes it"
+      )
+    }
+  })
 }

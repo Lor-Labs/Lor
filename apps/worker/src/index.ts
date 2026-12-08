@@ -1,10 +1,12 @@
 import "./instrumentation"
 import { sweepBetaBilling } from "@repo/billing"
+import { AGENT_CREATED_CHANNEL } from "@repo/db/constants"
 import { env } from "@repo/env/server"
 import { flushErrorReports } from "@repo/logger"
 import { claimOverdueActWindows } from "@repo/lor/act-runs"
 import {
   backupAgentComputers,
+  provisionAgentComputer,
   sweepAgentComputers,
 } from "@repo/lor/agent-computer"
 import { shutdownAiObservability } from "@repo/lor/ai-observability"
@@ -138,6 +140,11 @@ async function bootstrap() {
   await stopSubscriber.connect()
   await stopSubscriber.subscribe(AGENT_RUN_STOP_CHANNEL, (runId) => {
     signalRunStop(runId)
+  })
+  // An agent was just made: its computer is made ahead of its first use, in
+  // the background (reference/agent-computer.md).
+  await stopSubscriber.subscribe(AGENT_CREATED_CHANNEL, (agentId) => {
+    provisionAgentComputer(agentId)
   })
 
   // BullMQ uses ioredis internally — pass connection options, not an instance

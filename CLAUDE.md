@@ -430,7 +430,10 @@ can have one computer of its own: an Orgo machine (orgo.ai, `ORGO_API_KEY`)
 with a desktop, kept in the `computer` table and started by a tool call,
 never a turn. It stops 15 minutes after its last use with its disk kept
 (files, installed apps, browser logins) and boots again on the next call in
-30 to 60 seconds (`packages/lor/src/computer/`). It is on unless the Computer
+30 to 60 seconds (`packages/lor/src/computer/`). A new agent's is made
+ahead by the worker when the agent is created (`AGENT_CREATED_CHANNEL`),
+set up and stopped, uncharged, so people can open it before the agent has
+used it (2026-12-08; agents from before get theirs on first use). It is on unless the Computer
 group is turned off in the agent's tool profile (2026-12-06; opt-in before) and
 runs through two tools (`packages/lor/src/agent-computer-tool.ts`):
 `use_computer` for shell commands and `computer_action` for websites and
