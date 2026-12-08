@@ -3,7 +3,6 @@ import { redisStorage } from "@better-auth/redis-storage"
 import { ensureCustomer, grantSignupPromo, syncSeats } from "@repo/billing"
 import { getBetaAvailability, hostedBetaConfig } from "@repo/billing/beta"
 import { and, db, eq, LOR_USER_ID, ne, schema } from "@repo/db"
-import { AGENT_CREATED_CHANNEL } from "@repo/db/constants"
 import { assertWorkspaceActive } from "@repo/db/queries/beta-access"
 import { joinVisibleChats } from "@repo/db/queries/chat-members"
 import { env } from "@repo/env/server"
@@ -20,6 +19,7 @@ import { betterAuth } from "better-auth/minimal"
 import { admin, organization, twoFactor } from "better-auth/plugins"
 import Redis from "ioredis"
 import { Resend } from "resend"
+import { enqueueAgentComputer } from "./agent-computer-queue"
 import { betaAdapter } from "./beta-adapter"
 import { invitationUrl, verifyInvitationSignature } from "./invitations"
 import { logger } from "./logger"
@@ -737,11 +737,7 @@ export const auth = betterAuth({
             const agentId = await seedWorkspaceTemplate(organization.id)
             // The worker makes the new agent's computer ahead of its first
             // use (reference/agent-computer.md).
-            await redis
-              .publish(AGENT_CREATED_CHANNEL, agentId)
-              .catch((err) =>
-                logger.warn({ err }, "Agent created notification failed")
-              )
+            await enqueueAgentComputer(agentId)
           } catch (error) {
             logger.error(
               { err: error, workspaceId: organization.id },

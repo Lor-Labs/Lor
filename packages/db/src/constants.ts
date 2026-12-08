@@ -16,9 +16,3 @@ export const LOR_EMBED_DIMENSIONS = 2560 as const
 // decision 32). Each has its own mention and conversations, and a message
 // that names none goes to every one's inbox, so the cap is on cost and noise.
 export const MAX_CHANNEL_AGENTS = 8
-
-// Redis pub/sub channel: whoever makes an agent publishes its id, and the
-// worker makes its computer ahead of its first use
-// (reference/agent-computer.md). A missed publish only means the computer
-// is made on first use.
-export const AGENT_CREATED_CHANNEL = "lor:agent-created"

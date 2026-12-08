@@ -1,5 +1,5 @@
+import { enqueueAgentComputer } from "@repo/auth/agent-computer-queue"
 import { db, schema } from "@repo/db"
-import { AGENT_CREATED_CHANNEL } from "@repo/db/constants"
 import {
   agentChannelIds,
   agentChatIds,
@@ -22,7 +22,6 @@ import {
   assertWorkspaceAuthority,
   hasWorkspaceAuthority,
 } from "@/lib/permissions"
-import { getRedisClient } from "@/lib/redis"
 import type { AppRouteHandler } from "@/lib/types/app-types"
 import type {
   CreateAgentRoute,
@@ -255,11 +254,7 @@ export const createAgent: AppRouteHandler<CreateAgentRoute> = async (c) => {
   emitAgentsUpdated(workspace.id)
   // The worker makes its computer ahead of its first use
   // (reference/agent-computer.md).
-  void getRedisClient()
-    .then((redis) => redis.publish(AGENT_CREATED_CHANNEL, made.id))
-    .catch((err: unknown) =>
-      logger.warn({ err }, "Agent created notification failed")
-    )
+  void enqueueAgentComputer(made.id)
   return c.json(serializeAgent(agent, []), HttpStatusCodes.OK)
 }
 

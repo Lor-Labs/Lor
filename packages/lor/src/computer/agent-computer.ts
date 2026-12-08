@@ -1454,42 +1454,32 @@ async function provisionComputer(owner: AgentComputerOwner): Promise<void> {
   })
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-// One after another: each holds a connection for the few minutes it takes.
-let provisionQueue: Promise<void> = Promise.resolve()
-
-// Kicked off when an agent is created (AGENT_CREATED_CHANNEL, heard by the
-// worker). An agent that gets none here (its profile has no computer, its
-// team may not run one, Orgo failed, the worker missed the publish) gets its
-// computer on first use, as before.
-export function provisionAgentComputer(agentId: string): void {
-  if (!agentComputerAvailable() || !UUID.test(agentId)) return
-  provisionQueue = provisionQueue.then(async () => {
-    try {
-      const [agent] = await db
-        .select({ workspaceId: schema.agent.workspaceId })
-        .from(schema.agent)
-        .where(eq(schema.agent.id, agentId))
-        .limit(1)
-      if (!agent) return
-      const owner = { agentId, workspaceId: agent.workspaceId }
-      const grants = await resolveAgentCapabilities(agentId, owner.workspaceId)
-      // Its tool profile turned the Computer group off.
-      if (
-        !grants.builtinTools.some(
-          (tool) => tool === "use_computer" || tool === "computer_action"
-        )
-      ) {
-        return
-      }
-      await provisionComputer(owner)
-    } catch (err) {
-      // Its team may not run one now.
-      if (err instanceof BetaAccessError) return
-      logger.error(
-        { err, agentId },
-        "Agent computer: making one ahead failed; its first use makes it"
-      )
-    }
-  })
+// The worker's agent-computer job, queued when an agent is created. An agent
+// that gets none here (its profile has no computer, its team may not run
+// one, every attempt failed) gets its computer on first use, as before.
+export async function provisionAgentComputer(agentId: string): Promise<void> {
+  if (!agentComputerAvailable()) return
+  const [agent] = await db
+    .select({ workspaceId: schema.agent.workspaceId })
+    .from(schema.agent)
+    .where(eq(schema.agent.id, agentId))
+    .limit(1)
+  if (!agent) return
+  const owner = { agentId, workspaceId: agent.workspaceId }
+  const grants = await resolveAgentCapabilities(agentId, owner.workspaceId)
+  // Its tool profile turned the Computer group off.
+  if (
+    !grants.builtinTools.some(
+      (tool) => tool === "use_computer" || tool === "computer_action"
+    )
+  ) {
+    return
+  }
+  try {
+    await provisionComputer(owner)
+  } catch (err) {
+    // Its team may not run one now.
+    if (err instanceof BetaAccessError) return
+    throw err
+  }
 }

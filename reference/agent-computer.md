@@ -504,14 +504,15 @@ computer only existed once its agent had used one. From now on a new
 agent's computer is made ahead, so the people who made the agent see it in
 the chat and can open it.
 
-- **What happens.** Whoever makes an agent publishes its id on a Redis
-  channel (`AGENT_CREATED_CHANNEL`): the API's create handler, and the
-  auth package after a new workspace's template made its first agent. The
-  worker hears it (`provisionAgentComputer`) and, one agent after another:
-  makes the machine, runs Lor's setup, stops it (`provisionComputer`). The
-  chat shows it starting within a second or two, then asleep; opening it
-  wakes it like any other. It was a minute sweep for a few hours; Jacob
-  asked for it to start when the agent is made.
+- **What happens.** Whoever makes an agent queues a BullMQ job with its id
+  (`enqueueAgentComputer` in `packages/auth`, queue `agent-computer`): the
+  API's create handler, and the auth package after a new workspace's
+  template made its first agent. The worker runs it
+  (`provisionAgentComputer`), one agent after another: makes the machine,
+  runs Lor's setup, stops it (`provisionComputer`). The chat shows it
+  starting within a second or two, then asleep; opening it wakes it like
+  any other. It was a minute sweep, then a Redis publish, for a few hours;
+  Jacob picked a job so one made while the worker is down is not lost.
 - **Not charged.** No usage is opened, so the team pays from the first use
   (the agent's, or a person opening it). Lor pays Orgo for the setup run
   and the stopped disk, about $2 a month for each agent, used or not.
@@ -521,14 +522,14 @@ the chat and can open it.
   lost.
 - **Who gets none.** An agent whose tool profile has the Computer group
   off when it is made, a team that may not run one (hosted beta, out of
-  credits), every agent from before this, and an agent made in the moment
-  no worker was listening (a publish is not kept). Theirs is made on first
-  use as before.
-- **When it fails.** One try. A setup that failed is finished by the first
-  use, and a machine that was never made is made when someone opens the
-  computer or the agent uses it (`wakeAgentComputer` no longer refuses a
-  row without a machine). With several workers each hears the publish; the
-  computer's lock lets one make it and the others skip.
+  credits), every agent from before this, and one whose job could not be
+  queued (Redis down). Theirs is made on first use as before.
+- **When it fails.** The job tries three times, a minute apart and longer,
+  but only until the computer's row exists. A setup that failed is
+  finished by the first use, and a machine that was never made is made
+  when someone opens the computer or the agent uses it
+  (`wakeAgentComputer` no longer refuses a row without a machine). The
+  computer's lock skips the job when a first use is already making it.
 
 Checked: type check and lint. Not run.
 
