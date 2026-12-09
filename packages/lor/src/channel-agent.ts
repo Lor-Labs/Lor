@@ -664,7 +664,7 @@ export function channelAgentPromptSection(
       `@${sanitizeInlineLabel(other.name)}${other.role ? ` (${sanitizeInlineLabel(other.role)})` : ""}, mentioned as <@${other.id}>, in ${other.channels.map((shared) => `#${sanitizeInlineLabel(shared)}`).join(", ")}`
   )
   const where = own
-    ? `This is your own conversation: nobody talks to you here. It is where you keep watch for the team, in ${[channel, ...others].join(", ")}. Your regular check-in, the Loops the team set for you, events from the tools they connected and the wake-ups you set all wake you here. When a person addresses you, that request runs in a conversation of its own, at the same time as this one, so its history is not in this one.`
+    ? `This is your own conversation: nobody talks to you here. It is where you keep watch for the team, in ${[channel, ...others].join(", ")}. Your regular check-in, the Loops the team set for you, events from the tools they connected, automated posts in your chats that are yours to handle (an alert, a report) and the wake-ups you set all wake you here. When a person addresses you, that request runs in a conversation of its own, at the same time as this one, so its history is not in this one.`
     : `This conversation is one request: someone addressed you in ${channel}, and this is the conversation about it. Other requests, and the watch you keep in your own conversation (your check-in, Loops and events), each run in a conversation of their own at the same time, so their history is not in this one.${others.length > 0 ? ` You are also in ${others.join(", ")}.` : ""}`
   return `${AGENT_SECTION_HEADING}${name}
 
@@ -969,14 +969,19 @@ export async function addInboxMessage(input: {
 }
 
 // A message that waited unread for an agent reads as meant for it after all
-// (the inbox classifier, LOR-171): it wakes a request of its own now and
-// leaves the agent's own conversation, so the check-in doesn't show it
-// again. The conversation to flush, or null when the agent already read it.
+// (the inbox classifier, LOR-171). A person's wakes a request of its own now
+// and leaves the agent's own conversation, so the check-in doesn't show it
+// again. An automated post (an alert, a webhook, a Discord bot) is nobody's
+// request: it wakes the agent's own conversation, like an event (decision
+// 28), so a burst of alerts is one turn with one history, not a conversation
+// each that can't see the others. The conversation to flush, or null when the
+// agent already read it.
 export async function wakeForWaitingMessage(input: {
   workspaceId: string
   channelId: string
   agentId: string
   messageId: string
+  automated?: boolean
 }): Promise<string | null> {
   const own = await ownConversation({
     workspaceId: input.workspaceId,
@@ -993,10 +998,20 @@ export async function wakeForWaitingMessage(input: {
     .from(schema.agentInbox)
     .where(waiting)
   if (!row) return null
+  if (input.automated) {
+    await db
+      .update(schema.agentInbox)
+      .set({ lane: "wake", inferred: true })
+      .where(waiting)
+    return own.id
+  }
   // The wake first: a crash in between shows the message twice, never not
   // at all.
   const conversationId = await addInboxMessage({
-    ...input,
+    workspaceId: input.workspaceId,
+    channelId: input.channelId,
+    agentId: input.agentId,
+    messageId: input.messageId,
     lane: "wake",
     inferred: true,
   })

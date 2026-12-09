@@ -811,9 +811,16 @@ bot user of its own (decision 37, built 2026-11-25):
   does the same). The worker (`classifyInboxMessage`) asks Jev one yes/no
   question per agent (`packages/lor/src/inbox-address.ts`), given the chat's
   last 12 messages, each agent's role, brief and open sessions in the chat,
-  and who wrote the message. An agent at or above `INBOX_ADDRESSED_MIN`
-  (0.5) is woken in a request of its own (`wakeForWaitingMessage`,
-  `agent_inbox.inferred`); the rest keep it for the check-in. The woken
+  and who wrote the message. It reads the whole brief (2026-12-09; the
+  first 400 characters before, which cut a team's "only wake for SEV1 and
+  SEV2" off), and a brief that says what needs the agent at once and what
+  waits decides. An agent at or above `INBOX_ADDRESSED_MIN`
+  (0.5) is woken (`wakeForWaitingMessage`, `agent_inbox.inferred`): in a
+  request of its own for a person's message, in its own conversation for
+  an automated post (2026-12-09, decision 28: nobody asked, so a burst of
+  alerts is one turn with one history; each alert was a conversation of
+  its own before, and they posted over each other). Not run against live
+  Jev or a live chat. The rest keep it for the check-in. The woken
   agent reads "not addressed to you by name" on the message and may end the
   turn quiet. Such a turn shows no typing, posts no out-of-credits notice,
   and never runs on the writer's own plan. A failed or slow call (5 s)
