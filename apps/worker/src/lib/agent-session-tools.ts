@@ -207,7 +207,7 @@ async function sessionOptions(
   workspaceId: string,
   agentId: string,
   requestUserId: string | null,
-  personalOnly: boolean
+  noCredits: boolean
 ) {
   const resolve = (wanted?: (typeof CODE_SESSION_HARNESSES)[number]) =>
     resolveCodeSessionPayer({
@@ -215,7 +215,7 @@ async function sessionOptions(
       agentId,
       requestUserId,
       wanted,
-      personalOnly,
+      noCredits,
     })
   const fallback = await resolve().catch((err: unknown) => routeError(err))
   if (typeof fallback === "string") return { unavailable: fallback }
@@ -440,20 +440,15 @@ export function agentSessionExecutors(
       harness: wanted,
       ...picks
     }) => {
-      // From Discord (decision 51) only a person with a linked Lor account
-      // starts one, and it runs on that person's own plan: they own it.
+      // From Discord (decision 51) a person with a linked Lor account starts
+      // one on their own plan and owns it. With nobody asking (an alert, a
+      // check-in, a Loop), or a person with no plan, it runs on the agent's
+      // own Runs accounts when it has any (Jacob, 12-09): an account given
+      // to an agent works wherever the agent is. Never on Lor credits.
       const place = await isPlace(channelId)
-      let requestUserId = args.requestUserId
-      if (place) {
-        const owner = await personAsking(args.askerId)
-        if (!owner) {
-          return {
-            error:
-              "Code sessions from Discord need the person asking to link their Lor account. Tell them to run /lor connect-account in Discord, then ask again.",
-          }
-        }
-        requestUserId = owner
-      }
+      const requestUserId = place
+        ? await personAsking(args.askerId)
+        : args.requestUserId
       const available = await reposForAgent(workspaceId, args.agentId)
       if ("error" in available) return available
       const { repos } = available
@@ -511,7 +506,7 @@ export function agentSessionExecutors(
           agentId: args.agentId,
           requestUserId,
           wanted: wanted ?? undefined,
-          personalOnly: place,
+          noCredits: place,
         })
       } catch (err) {
         return { error: routeError(err) }
@@ -634,6 +629,7 @@ export function agentSessionExecutors(
           agentId: args.agentId,
           threadRootId: args.turn?.threadRootId ?? null,
           triggerMessageId: args.turn?.triggerMessageId ?? null,
+          ownersPlan: resolved.payer === "requester",
         }).catch((err: unknown) => {
           logger.warn({ err, sessionId }, "Discord session card failed")
           return null
@@ -781,11 +777,11 @@ export function agentSessionExecutors(
             "The session is working. Wait for its report, or stop it first.",
         }
       }
-      // A session from Discord goes on on its owner's plan, wherever the
-      // follow-up comes from. One the agent joined goes on as a person's
-      // message there does: on the asking person's own plan.
+      // A session from Discord goes on as it started, wherever the follow-up
+      // comes from: on its owner's plan, or on the agent's own accounts when
+      // nobody with a plan started it. One the agent joined goes on as a
+      // person's message there does: on the asking person's own plan.
       const place = await isPlace(session.channelId)
-      const personal = place || session.joined
       // An earlier Pi session keeps running on Pi; nothing to resolve.
       let route: TaskRoute
       if (isCodeSessionHarness(session.harness)) {
@@ -795,11 +791,12 @@ export function agentSessionExecutors(
               workspaceId,
               agentId: args.agentId,
               requestUserId: place
-                ? session.creatorId
+                ? await personAsking(session.creatorId)
                 : (args.requestUserId ??
                   (session.joined ? session.creatorId : null)),
               wanted: session.harness,
-              personalOnly: personal,
+              personalOnly: session.joined,
+              noCredits: place,
             })
           ).route
         } catch (err) {

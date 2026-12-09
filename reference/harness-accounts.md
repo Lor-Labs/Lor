@@ -49,7 +49,11 @@ in one, in this order:
    agent to pass on verbatim.
 
 Loops, connector events, check-ins and Act sessions have no requester and start
-at step 2. A Discord place is personal only: step 1 or a refusal.
+at step 2. A Discord place never reaches step 3 (2026-12-09, Jacob; it was
+step 1 or a refusal before): a linked person's own plan, else the agent's own
+Runs accounts, so an agent that was given an account starts sessions there
+with nobody asking (an alert, a check-in) or for a person with no plan; with
+neither, a refusal (`noCredits`). Not run against a live Discord server.
 `start_session` without a repo lists each coding agent with who would pay, marks
 the one the resolver would pick as the default, and returns `unavailable` when
 nothing can pay. Its `runsOn` names the harness and payer it started on.

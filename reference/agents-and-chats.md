@@ -339,7 +339,13 @@ other and Loops on the agent were first and are built, see below):
    Lor and GitHub, the agent's answers move into that thread, and its
    approvals are asked there with buttons (an answer or a plan links to Lor).
    Follow-ups go through the agent, on the owner's plan. Not run against a
-   real Discord server either. Then (Jacob, 11-26): cards in Components V2
+   real Discord server either. Since 2026-12-09 (Jacob) an agent with
+   accounts of its own in its Runs settings starts one there too, with
+   nobody asking (an alert, a check-in, a Loop) or for a person with no
+   plan, on those accounts and never on Lor credits: an account given to an
+   agent works wherever the agent is. Its card names an owner only when a
+   person with a Lor account asked, and "on their plan" only when theirs
+   pays (`reference/harness-accounts.md`). Then (Jacob, 11-26): cards in Components V2
    (`packages/lor/src/discord-ui.ts`: the hello, the session card with a
    "Follow up" form, approvals), a mention in a channel with no agent
    answered with an "Add an agent" button that opens a private menu of

@@ -49,6 +49,9 @@ const CREDITS_EMPTY =
 const PERSONAL_ONLY =
   "This code session must run on the asker's own plan, and they have no Claude Code or Codex account linked. Tell them to link one in Lor's Settings → Linked accounts, then ask again."
 
+const NO_ACCOUNT_HERE =
+  "No code session can start from here: it runs on the asker's own Claude Code or Codex plan, or on an account of this agent's own, and neither is set up. A person links a plan in Lor's Settings → Linked accounts (from Discord, after /lor connect-account) and asks again; an admin gives this agent an account in its settings → Runs."
+
 const PERSONAL_OPTED_OUT =
   "This code session must run on the asker's own plan, and their Settings → Linked accounts say requests in this workspace use Lor's API billing instead. Tell them to pick Claude Code, Codex or Automatic there, then ask again."
 
@@ -124,8 +127,11 @@ export async function resolveCodeSessionPayer(args: {
   // which never spend a person's plan.
   requestUserId: string | null
   wanted?: CodeSessionHarness
-  // Only the requester's own plan may pay (a Discord place).
+  // Only the requester's own plan may pay (a session the agent joined).
   personalOnly?: boolean
+  // Lor credits never pay (a Discord place): the requester's own plan or
+  // the agent's own Runs accounts, else a refusal.
+  noCredits?: boolean
 }): Promise<CodeSessionRoute> {
   const { workspaceId, agentId, requestUserId, wanted } = args
   if (harnessOrder(wanted, null).length === 0)
@@ -188,6 +194,7 @@ export async function resolveCodeSessionPayer(args: {
     }
   }
 
+  if (args.noCredits) throw new CodeSessionUnavailableError(NO_ACCOUNT_HERE)
   const harness = order[0]
   if (!harness)
     throw new CodeSessionUnavailableError(CODE_SESSIONS_UNCONFIGURED)
