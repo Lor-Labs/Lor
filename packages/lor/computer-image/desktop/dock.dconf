@@ -1,0 +1,7 @@
+[net/launchpad/plank/docks/dock1]
+dock-items=['1-chrome.dockitem', '2-files.dockitem', '3-terminal.dockitem', '4-editor.dockitem', '5-settings.dockitem']
+hide-mode='intelligent'
+icon-size=48
+pinned-only=false
+theme='Lor'
+zoom-enabled=false

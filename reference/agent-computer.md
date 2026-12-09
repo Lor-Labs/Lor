@@ -561,16 +561,34 @@ in mouse and keys. Run against Blaxel and the dev database on 2026-12-09
   `screen-<n>`. The Cua driver's installer keeps its binary in
   `/root/.cua-driver`, which the volume hides, so the image copies it to
   `/usr/local/bin`; on an image without that, the setup installs it again
-  (onto the volume). The image also has Xfce's icon and window themes
-  (`elementary-xfce`, Greybird; without them the panel's icons are blank)
-  and CJK fonts, and sends every way a person opens the browser (the
-  dock's icon, the menu's Chrome entry) to `lor-chrome`, since Chrome
-  started bare refuses to run as root. Lor's setup (`setup.ts`) skips what the image has and
+  (onto the volume). The image also has CJK fonts, and sends every way a
+  person opens the browser (the dock's icon, the menu's Chrome entry) to
+  `lor-chrome`, since Chrome started bare refuses to run as root. Lor's setup (`setup.ts`) skips what the image has and
   writes Lor's own scripts, which live in memory and are written again on
-  a new sandbox (setup version 7: Chrome starts maximized, and the
+  a new sandbox (setup version 8: Chrome starts maximized and is tied to
+  its dock icon, and the
   wallpaper script waits for Xfce's desktop: run before `xfdesktop` is up,
   `xfdesktop --reload` became the desktop itself and never returned, seen
   on a local run of the image).
+- **The desktop's look (Jacob, 2026-12-09: clean, like a Mac, not stock
+  Linux):** `packages/lor/computer-image/desktop/`. A thin see-through bar
+  on top (Lor's mark opens the menu, then the tray and the clock), a dock
+  at the bottom (Plank: Chrome, Files, Terminal, Text Editor, Settings;
+  it hides under a maximized window), round red, yellow and green window
+  buttons on the left (Orchis's light frame with buttons drawn at build by
+  `window-buttons.sh`), elementary's icons, Inter, no desktop icons, one
+  workspace, and xfwm4's compositor for shadows and transparency. All
+  system defaults (`/etc/xdg`, a system dconf database for the dock), since
+  a computer's own settings are on its volume, which starts empty. Apple's
+  layout and polish, none of Apple's own artwork. `librsvg2-common` draws
+  SVG icons: without it they are silently blank. bamf's index is rebuilt
+  with Lor's dock entries, and Chrome gets `BAMF_DESKTOP_FILE_HINT` from
+  `lor-chrome`, or a running app shows in the dock a second time. A backup
+  does not carry the look (`DESKTOP_LOOK` in `backup.ts`): a computer
+  restored from an Orgo backup would get Orgo's panel beside the dock.
+  Seen on a local run of the image from an empty volume; not yet on
+  Blaxel. Still stock: Chrome's "--no-sandbox" bar and Thunar's root
+  warning.
 - **Asleep, not stopped:** the idle sweep stops the charge and saves the
   apt package list to `/root/.lor/packages`; nothing is stopped. Blaxel
   keeps the sandbox on standby with its memory, so a use or a person

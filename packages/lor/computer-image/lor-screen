@@ -17,6 +17,12 @@ if [ ! -S "/tmp/.X11-unix/X$n" ]; then
   [ -S "/tmp/.X11-unix/X$n" ] || { echo "screen $n did not start" >&2; exit 1; }
 fi
 if [ "$n" = 99 ]; then
+  # The dock's icons, kept by Plank in the home folder: put there once, so
+  # what a person adds or takes out stays.
+  if [ ! -d /root/.config/plank/dock1/launchers ]; then
+    mkdir -p /root/.config/plank/dock1/launchers
+    cp /usr/local/share/lor/desktop/dock/*.dockitem /root/.config/plank/dock1/launchers/ 2>/dev/null || true
+  fi
   if ! pgrep -x xfce4-session >/dev/null; then
     (DISPLAY=":$n" setsid nohup dbus-launch --exit-with-session xfce4-session \
       </dev/null >/var/log/lor/xfce.log 2>&1 &)

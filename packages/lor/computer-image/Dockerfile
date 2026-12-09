@@ -17,7 +17,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     feh imagemagick x11-utils xdotool \
     curl ca-certificates gnupg python3 procps sudo less nano unzip \
     fonts-dejavu fonts-liberation fonts-noto-color-emoji fonts-noto-cjk \
-    elementary-xfce-icon-theme greybird-gtk-theme \
     && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
       | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
     && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
@@ -52,6 +51,48 @@ COPY lor-chrome.desktop /usr/share/xfce4/helpers/lor-chrome.desktop
 RUN printf 'WebBrowser=lor-chrome\n' > /etc/xdg/xfce4/helpers.rc \
     && sed -i 's#^Exec=/usr/bin/google-chrome-stable#Exec=/usr/local/bin/lor-chrome#' \
       /usr/share/applications/google-chrome.desktop
+
+# The desktop's look (Jacob, 2026-12-09: clean, like a Mac, not stock
+# Linux): a see-through bar on top with Lor's mark, a dock (Plank), round
+# window buttons, elementary's icons and Inter. All of it system defaults:
+# a computer's own settings are in /root, its volume, which starts empty.
+# librsvg2-common is what draws SVG icons; without it they are blank.
+COPY desktop/ /usr/local/share/lor/desktop/
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      plank xfce4-whiskermenu-plugin mousepad elementary-icon-theme \
+      orchis-gtk-theme fonts-inter librsvg2-common \
+      dconf-cli dconf-gsettings-backend \
+    && rm -rf /var/lib/apt/lists/* \
+    && find /usr/share/themes -maxdepth 1 -name 'Orchis-*' \
+      ! -name Orchis-Light ! -name Orchis-Dark -exec rm -rf {} + \
+    && cd /usr/local/share/lor/desktop \
+    && bash window-buttons.sh \
+    && install -D -m644 lor-menu.svg /usr/share/icons/hicolor/scalable/apps/lor-menu.svg \
+    && (gtk-update-icon-cache -f /usr/share/icons/hicolor || true) \
+    && install -D -m644 dock.theme /usr/share/plank/themes/Lor/dock.theme \
+    && install -m644 lor-files.desktop lor-terminal.desktop lor-editor.desktop \
+      lor-settings.desktop /usr/share/applications/ \
+    # The dock matches a window to its icon through bamf's index: built again
+    # with Lor's entries, and without Chrome's second entry, which a running
+    # Chrome matched instead of the one in the dock.
+    && rm -f /usr/share/applications/com.google.Chrome.desktop \
+    && sh /var/lib/dpkg/info/bamfdaemon.postinst triggered \
+    && install -D -m644 plank.desktop /etc/xdg/autostart/plank.desktop \
+    && install -m644 panel.xml /etc/xdg/xfce4/panel/default.xml \
+    && install -m644 xfwm4.xml xfce4-desktop.xml \
+      /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/ \
+    && sed -i \
+      -e 's#\("ThemeName" type="string" value="\)[^"]*#\1Orchis-Light#' \
+      -e 's#\("IconThemeName" type="string" value="\)[^"]*#\1elementary#' \
+      -e 's#\("CursorThemeName" type="string" value="\)[^"]*#\1elementary#' \
+      -e 's#\("FontName" type="string" value="\)[^"]*#\1Inter 10#' \
+      -e 's#\("Antialias" type="int" value="\)[^"]*#\11#' \
+      -e 's#\("HintStyle" type="string" value="\)[^"]*#\1hintslight#' \
+      /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml \
+    && mkdir -p /etc/dconf/profile /etc/dconf/db/local.d \
+    && printf 'user-db:user\nsystem-db:local\n' > /etc/dconf/profile/user \
+    && cp dock.dconf /etc/dconf/db/local.d/00-lor-dock \
+    && dconf update
 
 COPY --from=sandbox-api /sandbox-api /usr/local/bin/sandbox-api
 COPY lor-desktop lor-screen entrypoint.sh /usr/local/bin/

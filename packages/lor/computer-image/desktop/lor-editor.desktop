@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+Exec=mousepad %U
+Icon=accessories-text-editor
+StartupWMClass=Mousepad
+Terminal=false
+Categories=System;

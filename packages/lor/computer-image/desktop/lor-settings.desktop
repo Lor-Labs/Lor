@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Exec=xfce4-settings-manager
+Icon=preferences-system
+StartupWMClass=Xfce4-settings-manager
+Terminal=false
+Categories=System;

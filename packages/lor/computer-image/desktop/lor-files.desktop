@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Exec=thunar %U
+Icon=system-file-manager
+StartupWMClass=Thunar
+Terminal=false
+Categories=System;

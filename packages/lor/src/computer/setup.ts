@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs"
 
 // Raise when anything below changes: a computer on an older version is set up
 // again on its next use.
-export const COMPUTER_SETUP_VERSION = 7
+export const COMPUTER_SETUP_VERSION = 8
 
 // Pinned: the driver's tool names and answers are part of the agent's prompt.
 const CUA_DRIVER_VERSION = "0.73.0"
@@ -147,7 +147,10 @@ rm -f /root/.config/google-chrome-orgo/Singleton*
   done
   load
 ) </dev/null >>/var/log/lor/chrome.log 2>&1 &
-exec /usr/bin/google-chrome-stable --no-sandbox --disable-gpu --no-first-run \\
+# The hint ties Chrome's window to its icon in the dock (bamf): started
+# through this script, it would show there a second time.
+exec env BAMF_DESKTOP_FILE_HINT=/usr/share/applications/google-chrome.desktop \\
+  /usr/bin/google-chrome-stable --no-sandbox --disable-gpu --no-first-run \\
   --no-default-browser-check --remote-debugging-port=${CHROME_DEVTOOLS_PORT} \\
   --user-data-dir=/root/.config/google-chrome-orgo \\
   --disable-background-timer-throttling --disable-backgrounding-occluded-windows \\

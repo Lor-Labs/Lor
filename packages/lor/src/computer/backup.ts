@@ -126,9 +126,20 @@ tail -c 1500 /var/log/lor/${name}.log`,
   }
 }
 
+// The desktop's look (panel, window frame, theme) comes from the image, not
+// from a backup: one taken on Orgo would bring its panel back beside the
+// dock. Left out of new backups and skipped when an older one is restored.
+const DESKTOP_LOOK = [
+  "root/.config/xfce4/panel",
+  "root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml",
+  "root/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml",
+  "root/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml",
+]
+
 // What a new machine has anyway, what is another machine's own, and caches.
 // Paths are from /, as tar sees them.
 const NOT_BACKED_UP = [
+  ...DESKTOP_LOOK,
   "root/.cache",
   "root/.vnc_password",
   "root/.local/share/Trash",
@@ -167,6 +178,7 @@ const NOT_BACKED_UP = [
   "usr/local/bin/sandbox-api",
   "usr/local/bin/entrypoint.sh",
   "usr/local/lib/lor",
+  "usr/local/share/lor",
   "root/.lor/packages",
   "root/.lor/screens",
   "root/.lor/tmp",
@@ -221,7 +233,9 @@ curl -sS -f --retry 2 -m 1500 -o "$in" '${downloadUrl}' || { rm -f "$in"; echo "
 # Read through before anything is written: a broken archive leaves the
 # machine as it was.
 tar -tzf "$in" >/dev/null 2>&1 || { rm -f "$in"; echo "the archive is broken"; exit 5; }
-tar -xzf "$in" -C /
+tar -xzf "$in" --anchored \\
+${DESKTOP_LOOK.map((path) => `  --exclude='${path}' \\`).join("\n")}
+  -C /
 rc=$?
 rm -f "$in"
 [ "$rc" = 0 ] || { echo "tar failed ($rc)"; exit 1; }
