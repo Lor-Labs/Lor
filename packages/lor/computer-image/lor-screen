@@ -23,6 +23,9 @@ if [ "$n" = 99 ]; then
     mkdir -p /root/.config/plank/dock1/launchers
     cp /usr/local/share/lor/desktop/dock/*.dockitem /root/.config/plank/dock1/launchers/ 2>/dev/null || true
   fi
+  # Made ahead: xfdesktop and xdg-user-dirs creating it at the same moment
+  # on the volume showed a "Could not create the desktop folder" dialog.
+  mkdir -p /root/Desktop
   if ! pgrep -x xfce4-session >/dev/null; then
     (DISPLAY=":$n" setsid nohup dbus-launch --exit-with-session xfce4-session \
       </dev/null >/var/log/lor/xfce.log 2>&1 &)

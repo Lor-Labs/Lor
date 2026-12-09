@@ -15,3 +15,8 @@ protocol = "HTTP"
 name = "vnc"
 target = 6080
 protocol = "HTTP"
+
+# Blaxel slims an image by default, dropping files its build probe never
+# touched: the desktop's app entries, icons and the dock's launchers went.
+[build]
+slim = false

@@ -50,6 +50,7 @@ import { AgentCreature } from "@/components/agent-creature"
 import ComputerScreen, {
   type ComputerScreenRef,
 } from "@/components/computer/computer-screen"
+import { ViewerPointers } from "@/components/computer/viewer-pointers"
 import { Avatar } from "@/components/ui/avatar"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { PressableScale } from "@/components/ui/pressable-scale"
@@ -1088,6 +1089,7 @@ export function ComputerView({
               ref={screenRef}
               session={session}
             />
+            <ViewerPointers active={live} />
             {live ? null : (
               <Animated.View
                 entering={SWAP_ENTER}

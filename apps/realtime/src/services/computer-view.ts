@@ -15,9 +15,11 @@ import {
 } from "@repo/lor/computer-view"
 import {
   type ClientToServerEvents,
+  type ComputerViewerPointer,
   type ComputerViewState,
   computerControlPayloadSchema,
   computerListPayloadSchema,
+  computerPointerPayloadSchema,
   computerViewPayloadSchema,
   type InterServerEvents,
   type ServerToClientEvents,
@@ -52,6 +54,10 @@ type View = {
   screens: ComputerScreenChoice[]
   relay: RfbRelay
   emitState: (state: ComputerViewState) => void
+  emitPointer: (pointer: ComputerViewerPointer) => void
+  // When this viewer's pointer was last passed on, and whether it is shown.
+  pointerAt: number
+  pointing: boolean
   end: (reason: "asleep" | "idle" | "lost") => void
   // When this person's input last pushed their control forward.
   touchedAt: number
@@ -83,6 +89,18 @@ const DATA_MAX_BYTES = 1024 * 1024
 const RELEASE_AFTER_MS = 5_000
 // A viewer's place in the chat is checked again this often.
 const ACCESS_EVERY_MS = 30_000
+// A viewer's pointer is passed on at most this often (about 30 a second).
+const POINTER_EVERY_MS = 33
+
+// Named pointers (Jacob, 2026-12-09): each viewer's pointer goes to the
+// others looking at the same screen of the same computer.
+function sendPointer(from: View, pointer: ComputerViewerPointer) {
+  for (const other of viewsByComputer.get(from.computerId) ?? []) {
+    if (other === from || other.screenId !== from.screenId) continue
+    if (other.person.userId === from.person.userId) continue
+    other.emitPointer(pointer)
+  }
+}
 
 function stateOf(view: View): ComputerViewState {
   const seen = new Set<string>()
@@ -189,6 +207,9 @@ function closeView(socketId: string) {
   if (!view) return
   viewBySocket.delete(socketId)
   view.relay.close()
+  if (view.pointing) {
+    sendPointer(view, { userId: view.person.userId, gone: true })
+  }
   const views = viewsByComputer.get(view.computerId)
   views?.delete(view)
   const { computerId, person } = view
@@ -294,6 +315,9 @@ export function registerComputerView<
         screens,
         touchedAt: 0,
         emitState: (state) => socket.emit("computer:view:state", state),
+        emitPointer: (pointer) => socket.emit("computer:view:pointer", pointer),
+        pointerAt: 0,
+        pointing: false,
         end: (reason) => {
           if (viewBySocket.get(socket.id) !== view) return
           socket.emit("computer:view:ended", { reason })
@@ -343,6 +367,24 @@ export function registerComputerView<
     if (!view || !(data instanceof Uint8Array)) return
     if (data.byteLength > DATA_MAX_BYTES) return view.end("lost")
     view.relay.fromClient(data)
+  })
+
+  socket.on("computer:view:pointer", (payload) => {
+    const view = viewBySocket.get(socket.id)
+    const parsed = computerPointerPayloadSchema.safeParse(payload)
+    if (!view || !parsed.success) return
+    const { userId, name } = view.person
+    if ("gone" in parsed.data) {
+      if (!view.pointing) return
+      view.pointing = false
+      sendPointer(view, { userId, gone: true })
+      return
+    }
+    const now = Date.now()
+    if (now - view.pointerAt < POINTER_EVERY_MS) return
+    view.pointerAt = now
+    view.pointing = true
+    sendPointer(view, { userId, name, x: parsed.data.x, y: parsed.data.y })
   })
 
   socket.on("computer:view:close", () => {

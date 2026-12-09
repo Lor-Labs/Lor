@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs"
 
 // Raise when anything below changes: a computer on an older version is set up
 // again on its next use.
-export const COMPUTER_SETUP_VERSION = 8
+export const COMPUTER_SETUP_VERSION = 9
 
 // Pinned: the driver's tool names and answers are part of the agent's prompt.
 const CUA_DRIVER_VERSION = "0.73.0"
@@ -147,6 +147,7 @@ rm -f /root/.config/google-chrome-orgo/Singleton*
   done
   load
 ) </dev/null >>/var/log/lor/chrome.log 2>&1 &
+# --test-type hides the warning bar --no-sandbox brings on every start.
 # The hint ties Chrome's window to its icon in the dock (bamf): started
 # through this script, it would show there a second time.
 exec env BAMF_DESKTOP_FILE_HINT=/usr/share/applications/google-chrome.desktop \\
@@ -155,7 +156,7 @@ exec env BAMF_DESKTOP_FILE_HINT=/usr/share/applications/google-chrome.desktop \\
   --user-data-dir=/root/.config/google-chrome-orgo \\
   --disable-background-timer-throttling --disable-backgrounding-occluded-windows \\
   --disable-renderer-backgrounding --hide-crash-restore-bubble \\
-  --start-maximized "$@"
+  --start-maximized --test-type "$@"
 `
 
 export const CHROME_COMMAND = "/usr/local/bin/lor-chrome"

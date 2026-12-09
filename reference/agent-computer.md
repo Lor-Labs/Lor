@@ -540,9 +540,8 @@ Checked: type check and lint. Not run.
 Jacob, after using computers in production: a person clicking a computer
 that is still booting waits 30 to 60 s on Orgo. Agent computers moved to
 Blaxel, which wakes from standby in under 25 ms with memory kept. Coding
-sessions' dev boxes are to move to Orgo (16 GB is $0.11/h on any plan;
-Starter needs added RAM past 8 GB), where the box is usually up already for
-its dev servers; not started. Boat drops out of both: its EU latency shows
+sessions' dev boxes were to move to Orgo; dropped on 2026-12-09 over its
+$399-a-month plan for a custom image. Boat drops out of both: its EU latency shows
 in mouse and keys. Run against Blaxel and the dev database on 2026-12-09
 (below, "Measured on Blaxel").
 
@@ -586,9 +585,10 @@ in mouse and keys. Run against Blaxel and the dev database on 2026-12-09
   `lor-chrome`, or a running app shows in the dock a second time. A backup
   does not carry the look (`DESKTOP_LOOK` in `backup.ts`): a computer
   restored from an Orgo backup would get Orgo's panel beside the dock.
-  Seen on a local run of the image from an empty volume; not yet on
-  Blaxel. Still stock: Chrome's "--no-sandbox" bar and Thunar's root
-  warning.
+  Run on Blaxel 2026-12-09. The image must be pushed with `slim = false`
+  (`blaxel.toml`): Blaxel's default slimming dropped the app entries,
+  icons and dock launchers. Chrome's "--no-sandbox" bar is hidden with
+  `--test-type` (setup version 9); Thunar's root warning is still there.
 - **Asleep, not stopped:** the idle sweep stops the charge and saves the
   apt package list to `/root/.lor/packages`; nothing is stopped. Blaxel
   keeps the sandbox on standby with its memory, so a use or a person
@@ -718,27 +718,29 @@ Lor's own servers each figure below is lower.
   the tools' reach.
 - When the tab-group extension fails to load, tabs still work, ungrouped, and
   a "close" leaves one stray tab.
-- The live view has no named pointers (the session Preview draws
-  everyone's and Lor's): viewers see the computer's one cursor, moved by
-  whoever has control. The agent's website actions go through Chrome's
-  DevTools and move no pointer.
+- Named pointers show the other viewers on the same screen (web sends
+  and shows them, a phone only shows them); the agent's website actions
+  go through Chrome's DevTools and move no pointer.
 
 ### What is left
 
-1. **Before production (2026-12-09):** the image pushed again (Blaxel still
-   has the first push, without the driver fix and the desktop's look); a
-   run of that image on Blaxel with a backup and a restore, which is how
-   Orgo's computers move over; `LOR_AGENT_COMPUTER_IMAGE` on the API, the
+1. **Before production (2026-12-09):** done: the image pushed with the
+   look and `slim = false`, and a run of it on Blaxel with a backup and a
+   restore (the machine deleted, rebuilt in 19 s with its file back). Left:
+   `LOR_AGENT_COMPUTER_IMAGE` on the API, the
    worker and realtime, with `ORGO_API_KEY` kept until the Orgo computers
    have moved and `LOR_COMPUTER_BACKUP_BUCKET` set, or they come back
    empty; the first charged hour checked in Autumn; and the price (5
    credits an hour at 4 GB against Blaxel's $0.17 active).
 2. **The view's second pass:** live QA with two people; the phone's view
    run on real phones; each agent's own state on mobile; opening a
-   computer from a notification; named live pointers like the session
-   Preview's (asked 2026-12-09, not decided).
-3. **Dev boxes on Orgo** for coding sessions: decided 2026-12-09, not
-   started.
+   computer from a notification. Named pointers built 2026-12-09 and run
+   with two viewers (web, and a second viewer's socket), with a control
+   handoff between them.
+3. **Dev boxes on Orgo:** dropped (Jacob, 2026-12-09): Orgo builds a custom
+   image only on its Scale plan ($399 a month), and the workbench image is
+   far too large to install on every new box. Coding sessions stay where
+   they are (`LOR_SANDBOX_PRIMARY`, Blaxel first with Boat for overflow).
 4. **A restore a person starts:** on hold; Jacob does not want backups in
    the UI.
 5. **Later:** usage limits, a person's own machine through the Cua driver, a
