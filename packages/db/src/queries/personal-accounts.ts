@@ -139,13 +139,16 @@ export async function planAccessFor(
 }
 
 // Another conversation of the agent waits on a plan access card still
-// asking (Embed.planAccess.alsoWake): Allow wakes it as well as the one
-// that posted the card.
+// asking (Embed.planAccess.alsoWake), in `threadRootId` (null: the chat):
+// Allow wakes it as well as the one that posted the card. Under the card's
+// row lock, so it is in the wake list an answer reads or sees that answer.
+// "waiting": it will be woken. "allowed" or "declined": answered meanwhile.
+// "gone": the card was deleted.
 export async function addPlanCardWake(
   messageId: string,
-  conversationId: string
-): Promise<void> {
-  await db.transaction(async (tx) => {
+  target: { conversationId: string; threadRootId: string | null }
+): Promise<"waiting" | "allowed" | "declined" | "gone"> {
+  return db.transaction(async (tx) => {
     const [row] = await tx
       .select({ embeds: message.embeds })
       .from(message)
@@ -154,13 +157,14 @@ export async function addPlanCardWake(
     const embeds = (row?.embeds ?? []) as Embed[]
     const index = embeds.findIndex((embed) => embed.planAccess)
     const card = embeds[index]?.planAccess
-    if (!card || card.state !== "asking") return
-    const waiting = [card.wake.conversationId, ...(card.alsoWake ?? [])]
-    if (waiting.includes(conversationId)) return
-    const next = {
-      ...card,
-      alsoWake: [...(card.alsoWake ?? []), conversationId],
-    }
+    if (!card) return "gone"
+    if (card.state !== "asking") return card.state
+    const waiting = [
+      card.wake.conversationId,
+      ...(card.alsoWake ?? []).map((other) => other.conversationId),
+    ]
+    if (waiting.includes(target.conversationId)) return "waiting"
+    const next = { ...card, alsoWake: [...(card.alsoWake ?? []), target] }
     await tx
       .update(message)
       .set({
@@ -169,6 +173,7 @@ export async function addPlanCardWake(
         ),
       })
       .where(eq(message.id, messageId))
+    return "waiting"
   })
 }
 

@@ -413,11 +413,12 @@ export function agentSessionExecutors(
     home?: () => Promise<string>
     // Asks the person who asked, with a card in the chat, to let this agent
     // use their own plan (decision 62). What the agent reads while it waits;
-    // "declined" when they said not now; null when there is nowhere to ask.
+    // "declined" when they said not now; "retry" when the card was answered
+    // or deleted meanwhile; null when there is nowhere to ask.
     askPlan?: (needed: {
       userId: string
       providers: PlanProvider[]
-    }) => Promise<PlanAsked | "declined" | null>
+    }) => Promise<PlanAsked | "declined" | "retry" | null>
     channelId: string
     channelName: string | null
     // Who woke the agent: they follow the sessions it starts for them.
@@ -449,25 +450,30 @@ export function agentSessionExecutors(
   const payerFor = async (
     input: Omit<Parameters<typeof resolveCodeSessionPayer>[0], "consent">
   ): Promise<CodeSessionRoute | PlanAsked | { error: string }> => {
-    try {
-      return await resolveCodeSessionPayer(input)
-    } catch (err) {
-      if (!(err instanceof PlanConsentNeededError)) {
-        return { error: routeError(err) }
-      }
-      const asked =
-        (await args
-          .askPlan?.({ userId: err.userId, providers: err.providers })
-          .catch((failed: unknown) => {
-            logger.warn({ err: failed }, "Plan access card failed")
-            return null
-          })) ?? null
-      if (asked && asked !== "declined") return asked
+    // A card answered while this turn read it is resolved again, once.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        return await resolveCodeSessionPayer({ ...input, consent: "declined" })
-      } catch (again) {
-        return { error: routeError(again) }
+        return await resolveCodeSessionPayer(input)
+      } catch (err) {
+        if (!(err instanceof PlanConsentNeededError)) {
+          return { error: routeError(err) }
+        }
+        const asked =
+          (await args
+            .askPlan?.({ userId: err.userId, providers: err.providers })
+            .catch((failed: unknown) => {
+              logger.warn({ err: failed }, "Plan access card failed")
+              return null
+            })) ?? null
+        if (asked === "retry") continue
+        if (asked && asked !== "declined") return asked
+        break
       }
+    }
+    try {
+      return await resolveCodeSessionPayer({ ...input, consent: "declined" })
+    } catch (again) {
+      return { error: routeError(again) }
     }
   }
 

@@ -708,8 +708,9 @@ export type PlanAccessCard = {
   // The conversation of the agent that asked, which goes on after Allow.
   wake: { kind: "conversation"; conversationId: string }
   // Other conversations of the agent in this chat that waited on the same
-  // card (a thread, the chat): Allow wakes them too.
-  alsoWake?: string[]
+  // card, each with the thread it waits in (null: the chat): Allow wakes
+  // them too, each with the person's line in its own place.
+  alsoWake?: { conversationId: string; threadRootId: string | null }[]
 }
 
 export type LorToolCall = {

@@ -1,4 +1,4 @@
-import { and, db, eq, schema } from "@repo/db"
+import { and, db, eq, inArray, schema } from "@repo/db"
 import { resolveChannelAccess } from "@repo/db/queries/channel-access"
 import type { Embed, PlanAccessCard } from "@repo/db/schema"
 import {
@@ -6,7 +6,7 @@ import {
   editAgentDiscordMessage,
 } from "@repo/lor/discord"
 import { decidedPlanAccessCard } from "@repo/lor/discord-ui"
-import { channelEventContent } from "@repo/messaging"
+import { channelEventContent, loadThreadSummary } from "@repo/messaging"
 import type { RealtimeMessage } from "@repo/realtime-types"
 import { channelRoom, threadRoom } from "@repo/realtime-types/rooms"
 import { flushAgentInbox } from "@/lib/agent-inbox-queue"
@@ -173,11 +173,11 @@ export async function answerPlanAccessCard(
       )
     }
     notifyWorkspaceActivity(row.workspaceId)
-    await getEmitter()
-      .then((io) => io.to(room).emit("message:created", allowed.message))
-      .catch((err) =>
+    for (const line of allowed.lines) {
+      await broadcastLine(line).catch((err) =>
         logger.warn({ err, messageId }, "Plan access line broadcast failed")
       )
+    }
   }
   return { status: "ok", state: decided.state }
 }
@@ -220,11 +220,24 @@ async function closeDiscordCard(messageId: string) {
   })
 }
 
-// The person's line under the card, which is also what wakes the agent: it
-// reads as their go-ahead, and the turn it wakes is theirs, so the session
-// it starts runs on their plan. Written in the Allow's transaction, with a
-// wake row for each conversation that waits on the card; returns the line to
-// broadcast and the conversations to flush.
+async function broadcastLine(line: RealtimeMessage) {
+  const io = await getEmitter()
+  if (!line.threadRootId) {
+    io.to(channelRoom(line.channelId)).emit("message:created", line)
+    return
+  }
+  io.to(threadRoom(line.threadRootId)).emit("message:created", line)
+  const summary = await loadThreadSummary(line.channelId, line.threadRootId)
+  io.to(channelRoom(line.channelId)).emit("message:thread:updated", summary)
+}
+
+// The person's line, which is also what wakes the agent: it reads as their
+// go-ahead, and the turn it wakes is theirs, so the session it starts runs
+// on their plan. One under the card, and one in each other place (a thread,
+// the chat) a conversation of the agent waits on the card, so each turn
+// answers where it was asked. Conversations deleted since (a thread whose
+// root was deleted) are left out. Written in the Allow's transaction;
+// returns the lines to broadcast and the conversations to flush.
 async function recordGoAhead(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   person: Person,
@@ -236,7 +249,7 @@ async function recordGoAhead(
   card: PlanAccessCard,
   provider: Provider,
   cardMessageId: string
-): Promise<{ message: RealtimeMessage; wake: string[] } | null> {
+): Promise<{ lines: RealtimeMessage[]; wake: string[] }> {
   const eventPayload = {
     agentId: card.agentId,
     agentName: card.agentName,
@@ -249,42 +262,80 @@ async function recordGoAhead(
     agentName: card.agentName,
     planName: PLAN_NAMES[provider],
   })
-  const [line] = await tx
-    .insert(schema.message)
-    .values({
-      channelId: place.channelId,
-      authorId: person.id,
+  const targets = [
+    {
+      conversationId: card.wake.conversationId,
       threadRootId: place.threadRootId,
-      type: "event",
-      eventType: "plan_access_allowed",
-      eventPayload,
-      content,
-      excludedFromMemory: true,
-      clientKey: `plan_access_allowed:${cardMessageId}`,
-    })
-    .onConflictDoNothing()
-    .returning({ id: schema.message.id, createdAt: schema.message.createdAt })
-  if (!line) return null
-  const wake = [
-    ...new Set([card.wake.conversationId, ...(card.alsoWake ?? [])]),
+    },
+    ...(card.alsoWake ?? []),
   ]
-  await tx
-    .insert(schema.agentInbox)
-    .values(
-      wake.map((conversationId) => ({
-        workspaceId: place.workspaceId,
-        conversationId,
+  const live = new Set(
+    (
+      await tx
+        .select({ id: schema.agentConversation.id })
+        .from(schema.agentConversation)
+        .where(
+          and(
+            inArray(
+              schema.agentConversation.id,
+              targets.map((target) => target.conversationId)
+            ),
+            eq(schema.agentConversation.agentId, card.agentId)
+          )
+        )
+    ).map((row) => row.id)
+  )
+  // The card's own place always gets its line; the others only for a live
+  // conversation waiting there.
+  const places = new Map<string | null, Set<string>>([
+    [place.threadRootId, new Set()],
+  ])
+  for (const target of targets) {
+    if (!live.has(target.conversationId)) continue
+    const waiting = places.get(target.threadRootId) ?? new Set<string>()
+    waiting.add(target.conversationId)
+    places.set(target.threadRootId, waiting)
+  }
+  const lines: RealtimeMessage[] = []
+  const wake: string[] = []
+  for (const [threadRootId, conversations] of places) {
+    const [line] = await tx
+      .insert(schema.message)
+      .values({
         channelId: place.channelId,
-        source: "message" as const,
-        sourceId: line.id,
-        messageId: line.id,
-        lane: "wake" as const,
-      }))
-    )
-    .onConflictDoNothing()
-  return {
-    wake,
-    message: {
+        authorId: person.id,
+        threadRootId,
+        type: "event",
+        eventType: "plan_access_allowed",
+        eventPayload,
+        content,
+        excludedFromMemory: true,
+        clientKey:
+          threadRootId === place.threadRootId
+            ? `plan_access_allowed:${cardMessageId}`
+            : `plan_access_allowed:${cardMessageId}:${threadRootId ?? "chat"}`,
+      })
+      .onConflictDoNothing()
+      .returning({ id: schema.message.id, createdAt: schema.message.createdAt })
+    if (!line) continue
+    if (conversations.size > 0) {
+      await tx
+        .insert(schema.agentInbox)
+        .values(
+          [...conversations].map((conversationId) => ({
+            workspaceId: place.workspaceId,
+            conversationId,
+            channelId: place.channelId,
+            source: "message" as const,
+            sourceId: line.id,
+            messageId: line.id,
+            lane: "wake" as const,
+          }))
+        )
+        .onConflictDoNothing()
+      wake.push(...conversations)
+    }
+    lines.push({
       id: line.id,
       channelId: place.channelId,
       content,
@@ -301,7 +352,8 @@ async function recordGoAhead(
       attachments: [],
       embeds: [],
       referencedMessage: null,
-      threadRootId: place.threadRootId,
-    },
+      threadRootId,
+    })
   }
+  return { lines, wake }
 }

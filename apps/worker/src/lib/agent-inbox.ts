@@ -1357,7 +1357,7 @@ function agentHooks(
   const askPlan = async (needed: {
     userId: string
     providers: PlanProvider[]
-  }): Promise<PlanAsked | "declined" | null> => {
+  }): Promise<PlanAsked | "declined" | "retry" | null> => {
     const [asker] = await db
       .select({ name: schema.user.name })
       .from(schema.user)
@@ -1385,8 +1385,13 @@ function agentHooks(
       .orderBy(desc(schema.message.createdAt))
       .limit(1)
     if (recent?.state === "asking") {
-      await addPlanCardWake(recent.id, conversation.id)
-      return planAccessAsked(asker.name, true)
+      const registered = await addPlanCardWake(recent.id, {
+        conversationId: conversation.id,
+        threadRootId: turn.threadRootId,
+      })
+      // Answered or deleted since it was read: resolve the payer again.
+      if (registered === "waiting") return planAccessAsked(asker.name, true)
+      return registered === "declined" ? "declined" : "retry"
     }
     // A "not now" holds until the person asks again: a turn their own new
     // message woke posts a fresh card.
