@@ -28,6 +28,18 @@ export const answerGithubAccessResponseSchema = z.object({
   state: z.enum(["asking", "allowed", "declined"]),
 })
 
+export const answerPlanAccessBodySchema = z.object({
+  // The message with the card (Embed.planAccess).
+  messageId: z.string().uuid(),
+  allow: z.boolean(),
+  // The plan to use, when the card offers several.
+  provider: z.enum(["claude", "chatgpt"]).optional(),
+})
+
+export const answerPlanAccessResponseSchema = z.object({
+  state: z.enum(["asking", "allowed", "declined"]),
+})
+
 // What agents did on GitHub as the person, newest first (LOR-201).
 export const githubAgentActivitySchema = z.object({
   items: z.array(

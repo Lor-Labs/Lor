@@ -37,9 +37,11 @@ import {
 } from "@/lib/harness-accounts"
 import * as HttpStatusCodes from "@/lib/helpers/http/status-codes"
 import { logger } from "@/lib/logger"
+import { answerPlanAccessCard } from "@/lib/plan-access-card"
 import type { AppRouteHandler } from "@/lib/types/app-types"
 import type {
   AnswerGithubAccessRoute,
+  AnswerPlanAccessRoute,
   ConnectChatgptAccountRoute,
   ConnectClaudeAccountRoute,
   ConnectGithubAccountRoute,
@@ -540,4 +542,39 @@ export const getGithubAgentActivity: AppRouteHandler<
     return []
   })
   return c.json({ items }, HttpStatusCodes.OK)
+}
+
+export const answerPlanAccess: AppRouteHandler<AnswerPlanAccessRoute> = async (
+  c
+) => {
+  const { messageId, allow, provider } = c.req.valid("json")
+  const user = c.var.user
+  const answer = await answerPlanAccessCard(
+    { id: user.id, name: user.name, image: user.image ?? null },
+    messageId,
+    allow,
+    provider
+  )
+  switch (answer.status) {
+    case "ok":
+      return c.json({ state: answer.state }, HttpStatusCodes.OK)
+    case "not_found":
+      return c.json(
+        { success: false as const, message: "That card is gone" },
+        HttpStatusCodes.NOT_FOUND
+      )
+    case "not_yours":
+      return c.json(
+        {
+          success: false as const,
+          message: "Only the person it asks can answer it",
+        },
+        HttpStatusCodes.FORBIDDEN
+      )
+    case "not_linked":
+      return c.json(
+        { success: false as const, message: "Link that plan first" },
+        HttpStatusCodes.CONFLICT
+      )
+  }
 }

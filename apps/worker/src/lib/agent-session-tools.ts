@@ -40,6 +40,9 @@ import {
 } from "@repo/lor/code-repo"
 import {
   type CodeSessionRoute,
+  type PlanAsked,
+  PlanConsentNeededError,
+  type PlanProvider,
   payerLabel,
   resolveCodeSessionPayer,
 } from "@repo/lor/code-session-payer"
@@ -216,6 +219,8 @@ async function sessionOptions(
       requestUserId,
       wanted,
       noCredits,
+      // What it would run on once the person allows it; starting one asks.
+      consent: "assumed",
     })
   const fallback = await resolve().catch((err: unknown) => routeError(err))
   if (typeof fallback === "string") return { unavailable: fallback }
@@ -403,6 +408,16 @@ export function agentSessionExecutors(
     agentId: string
     // The conversation that starts a session, which its turns report to.
     conversationId: string
+    // Where what the turn starts belongs once it answers in a thread: that
+    // thread's conversation, for a chat's conversation (decision 61).
+    home?: () => Promise<string>
+    // Asks the person who asked, with a card in the chat, to let this agent
+    // use their own plan (decision 62). What the agent reads while it waits;
+    // "declined" when they said not now; null when there is nowhere to ask.
+    askPlan?: (needed: {
+      userId: string
+      providers: PlanProvider[]
+    }) => Promise<PlanAsked | "declined" | null>
     channelId: string
     channelName: string | null
     // Who woke the agent: they follow the sessions it starts for them.
@@ -426,6 +441,34 @@ export function agentSessionExecutors(
     return workspace
       ? `${env.APP_BASE_URL}/${workspace.slug}/session/${sessionId}`
       : null
+  }
+
+  // Who pays. A person's plan they haven't allowed this agent to use is
+  // asked for with a card, once per agent, before Lor credits are spent
+  // (decision 62); after a "not now" it goes on without their plan.
+  const payerFor = async (
+    input: Omit<Parameters<typeof resolveCodeSessionPayer>[0], "consent">
+  ): Promise<CodeSessionRoute | PlanAsked | { error: string }> => {
+    try {
+      return await resolveCodeSessionPayer(input)
+    } catch (err) {
+      if (!(err instanceof PlanConsentNeededError)) {
+        return { error: routeError(err) }
+      }
+      const asked =
+        (await args
+          .askPlan?.({ userId: err.userId, providers: err.providers })
+          .catch((failed: unknown) => {
+            logger.warn({ err: failed }, "Plan access card failed")
+            return null
+          })) ?? null
+      if (asked && asked !== "declined") return asked
+      try {
+        return await resolveCodeSessionPayer({ ...input, consent: "declined" })
+      } catch (again) {
+        return { error: routeError(again) }
+      }
+    }
   }
 
   return {
@@ -499,18 +542,14 @@ export function agentSessionExecutors(
         return {
           error: `A code session runs on ${CODE_SESSION_HARNESSES.map((h) => HARNESS_LABELS[h]).join(" or ")}.`,
         }
-      let resolved: CodeSessionRoute
-      try {
-        resolved = await resolveCodeSessionPayer({
-          workspaceId,
-          agentId: args.agentId,
-          requestUserId,
-          wanted: wanted ?? undefined,
-          noCredits: place,
-        })
-      } catch (err) {
-        return { error: routeError(err) }
-      }
+      const resolved = await payerFor({
+        workspaceId,
+        agentId: args.agentId,
+        requestUserId,
+        wanted: wanted ?? undefined,
+        noCredits: place,
+      })
+      if (!("route" in resolved)) return resolved
       const { harness, route } = resolved
       const picksIssue = checkPicks(
         await sessionModelCatalog(harness, route, workspaceId),
@@ -637,6 +676,19 @@ export function agentSessionExecutors(
         if (card?.threadRootId && args.turn) {
           args.turn.threadRootId = card.threadRootId
         }
+      }
+      // A chat's turn that answers in a thread (one it started, or the
+      // card's) hands the session to that thread's conversation: its reports
+      // are answered there, and replies in the thread find it.
+      const home = await args.home?.().catch((err: unknown) => {
+        logger.warn({ err, sessionId }, "Session hand-off to its thread failed")
+        return null
+      })
+      if (home && home !== args.conversationId) {
+        await db
+          .update(schema.agentSession)
+          .set({ conversationId: home })
+          .where(eq(schema.agentSession.id, sessionId))
       }
       const started = await runTask(
         deps,
@@ -785,23 +837,19 @@ export function agentSessionExecutors(
       // An earlier Pi session keeps running on Pi; nothing to resolve.
       let route: TaskRoute
       if (isCodeSessionHarness(session.harness)) {
-        try {
-          route = (
-            await resolveCodeSessionPayer({
-              workspaceId,
-              agentId: args.agentId,
-              requestUserId: place
-                ? await personAsking(session.creatorId)
-                : (args.requestUserId ??
-                  (session.joined ? session.creatorId : null)),
-              wanted: session.harness,
-              personalOnly: session.joined,
-              noCredits: place,
-            })
-          ).route
-        } catch (err) {
-          return { error: routeError(err) }
-        }
+        const paid = await payerFor({
+          workspaceId,
+          agentId: args.agentId,
+          requestUserId: place
+            ? await personAsking(session.creatorId)
+            : (args.requestUserId ??
+              (session.joined ? session.creatorId : null)),
+          wanted: session.harness,
+          personalOnly: session.joined,
+          noCredits: place,
+        })
+        if (!("route" in paid)) return paid
+        route = paid.route
       }
       if (picks.model || picks.effort || picks.fast) {
         const picksIssue = checkPicks(

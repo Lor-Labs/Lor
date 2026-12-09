@@ -5,7 +5,7 @@ import {
 import { and, asc, eq, inArray, sql } from "drizzle-orm"
 import { LOR_USER_ID } from "../constants"
 import { db } from "../index"
-import { agent, agentHarnessSettings } from "../schemas/agents"
+import { agent, agentHarnessSettings, agentPlanAccess } from "../schemas/agents"
 import { channel } from "../schemas/channels"
 import { message } from "../schemas/messages"
 import {
@@ -118,6 +118,24 @@ export async function hasPersonalAccount(
     )
     .limit(1)
   return Boolean(row)
+}
+
+// The plan a person lets this agent run code sessions on (decision 62), or
+// null when they have not allowed it.
+export async function planAccessFor(
+  userId: string,
+  agentId: string
+): Promise<"claude" | "chatgpt" | null> {
+  const [row] = await db
+    .select({ provider: agentPlanAccess.provider })
+    .from(agentPlanAccess)
+    .where(
+      and(
+        eq(agentPlanAccess.userId, userId),
+        eq(agentPlanAccess.agentId, agentId)
+      )
+    )
+  return row?.provider ?? null
 }
 
 const DEFAULT_HARNESS_SETTINGS: HarnessSettings = {

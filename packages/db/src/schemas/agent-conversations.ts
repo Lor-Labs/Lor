@@ -14,18 +14,21 @@ import { user } from "./users"
 import { workspace } from "./workspaces"
 
 // "own": the one conversation an agent has with itself, for what nobody
-// asked for (its check-in, loops, events, its wake-ups). "request": one
-// thing a person addressed to it.
+// asked for (its check-in, loops, events, its wake-ups). "channel": its one
+// running conversation in a chat, for everything said to it there outside a
+// thread (decision 61). "request": a side conversation, one per thread or
+// session, and each top-level message from before decision 61.
 export const agentConversationKindEnum = pgEnum("agent_conversation_kind", [
   "own",
+  "channel",
   "request",
 ])
 
-// An agent's conversations (reference/agents-and-chats.md, decision 28).
-// Each has its own inbox, stored steps, context and queue, so requests run
-// side by side and nobody waits behind background work. What makes them one
-// agent is the memory under all of them (agent-memory.ts), not a shared
-// transcript.
+// An agent's conversations (reference/agents-and-chats.md, decisions 28 and
+// 61). Each has its own inbox, stored steps, context and queue, so a chat,
+// each thread and each session run side by side and none waits behind
+// another or behind background work. What makes them one agent is the
+// memory under all of them (agent-memory.ts), not a shared transcript.
 export const agentConversation = pgTable(
   "agent_conversation",
   {
@@ -38,8 +41,8 @@ export const agentConversation = pgTable(
       .notNull()
       .references(() => agent.id, { onDelete: "cascade" }),
     kind: agentConversationKindEnum("kind").notNull(),
-    // A request's channel. Null for the agent's own conversation, which
-    // spans every channel it is in.
+    // The channel of a chat's conversation or of a request. Null for the
+    // agent's own conversation, which spans every channel it is in.
     channelId: uuid("channel_id").references(() => channel.id, {
       onDelete: "cascade",
     }),
@@ -61,6 +64,11 @@ export const agentConversation = pgTable(
     uniqueIndex("agent_conversation_own_uidx")
       .on(table.agentId)
       .where(sql`kind = 'own'`),
+    // Compared as text: Postgres refuses a new enum value in the push that
+    // adds it, and `channel` is added with this index.
+    uniqueIndex("agent_conversation_channel_uidx")
+      .on(table.agentId, table.channelId)
+      .where(sql`kind::text = 'channel'`),
     uniqueIndex("agent_conversation_root_uidx")
       .on(table.agentId, table.rootMessageId)
       .where(sql`root_message_id is not null`),

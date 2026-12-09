@@ -54,11 +54,10 @@ function speakerKind(line: {
 }
 
 // A chat message that named no agent waits in every agent's inbox. This
-// asks Jev which of them it is meant for and wakes those now: for a person's
-// message each in a request of its own, for an automated post in the agent's
-// own conversation. The rest keep it for their check-in (LOR-171,
-// reference/agents-and-chats.md). The woken agent is told the message did
-// not name it and may stay quiet.
+// asks Jev which of them it is meant for and wakes those now, each in its
+// conversation for the chat (decision 61); the rest keep it for their
+// check-in (LOR-171, reference/agents-and-chats.md). The woken agent is told
+// the message did not name it and may stay quiet.
 export async function classifyInboxMessage(
   deps: Pick<AgentDeps, "queue">,
   data: AgentInboxClassifyJobData
@@ -140,14 +139,12 @@ export async function classifyInboxMessage(
     )
   }
   const woken: string[] = []
-  const automated = speakerKind(message) === "bot"
   for (const agentId of decision.agentIds) {
     const conversationId = await wakeForWaitingMessage({
       workspaceId,
       channelId: data.channelId,
       agentId,
       messageId: message.id,
-      automated,
     })
     if (!conversationId) continue
     woken.push(agentId)

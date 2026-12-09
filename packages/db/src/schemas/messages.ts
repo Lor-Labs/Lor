@@ -120,6 +120,10 @@ export const channelEventTypeEnum = pgEnum("channel_event_type", [
   // posted when it couldn't yet (LOR-201). Authored by the person; it wakes
   // the agent that asked, which goes on with the work.
   "github_access_allowed",
+  // A person allowed an agent to run code sessions on their own plan, from
+  // the card it posted (decision 62). Authored by the person; it wakes the
+  // agent that asked, which starts the session.
+  "plan_access_allowed",
   // An agent commented on a GitHub issue or pull request as the line's
   // author, who allowed it (LOR-201).
   "github_commented",
@@ -553,6 +557,14 @@ export type GithubAccessAllowedPayload = {
   cardMessageId: string
 }
 
+export type PlanAccessAllowedPayload = {
+  agentId: string
+  agentName: string
+  provider: "claude" | "chatgpt"
+  // The card it answered.
+  cardMessageId: string
+}
+
 export type GithubCommentedPayload = {
   repoFullName: string
   number: number
@@ -565,6 +577,7 @@ export type GithubCommentedPayload = {
 export type ChannelEventPayload =
   | AgentTaskPayload
   | GithubAccessAllowedPayload
+  | PlanAccessAllowedPayload
   | GithubCommentedPayload
   | AgentMessagedPayload
   | AgentSessionStartedPayload
@@ -649,6 +662,10 @@ export type Embed = {
   // An agent asking a person to let agents act on GitHub as them (LOR-201).
   // Only that person answers; Allow wakes `wake` to go on.
   githubAccess?: GithubAccessCard
+  // An agent asking a person to let it run code sessions on their own Claude
+  // Code or Codex plan (decision 62). Only that person answers; Allow is
+  // remembered for that agent and wakes `wake` to start the session.
+  planAccess?: PlanAccessCard
 }
 
 // A still of a code session's preview (agent_session.preview_picture).
@@ -674,6 +691,22 @@ export type GithubAccessCard = {
   wake:
     | { kind: "conversation"; conversationId: string }
     | { kind: "session"; sessionId: string; threadRootId: string }
+}
+
+export type PlanAccessCard = {
+  userId: string
+  // Their name when asked, for the line everyone else sees.
+  name: string
+  agentId: string
+  agentName: string
+  // The plans they have linked, to pick from when there are several.
+  providers: ("claude" | "chatgpt")[]
+  state: "asking" | "allowed" | "declined"
+  // The plan they picked.
+  provider?: "claude" | "chatgpt"
+  decidedAt?: string
+  // The conversation of the agent that asked, which goes on after Allow.
+  wake: { kind: "conversation"; conversationId: string }
 }
 
 export type LorToolCall = {

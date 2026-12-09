@@ -13,6 +13,8 @@ import { sessionAuthMiddleware } from "@/middleware/session-auth"
 import {
   answerGithubAccessBodySchema,
   answerGithubAccessResponseSchema,
+  answerPlanAccessBodySchema,
+  answerPlanAccessResponseSchema,
   connectChatgptAccountBodySchema,
   connectChatgptAccountResponseSchema,
   connectClaudeAccountBodySchema,
@@ -177,6 +179,35 @@ export const answerGithubAccess = createRoute({
 })
 
 export type AnswerGithubAccessRoute = typeof answerGithubAccess
+
+export const answerPlanAccess = createRoute({
+  path: "/personal-accounts/plan-access/answer",
+  method: "post",
+  summary: "Answer an agent asking to use your own plan",
+  description:
+    "Allow or Not now on the card an agent posted in a chat when a code session you asked for would run on your own Claude Code or Codex plan and you hadn't allowed that agent to use it. Allow is remembered for that agent, with the plan you pick, and lets it start the session. Only the person the card asks can answer it.",
+  tags: ["Personal Accounts"],
+  middleware: [sessionAuthMiddleware] as const,
+  request: {
+    body: jsonContent({
+      schema: answerPlanAccessBodySchema,
+      description: "The card and the answer",
+    }),
+  },
+  responses: {
+    [HttpStatusCodes.OK]: jsonContent({
+      schema: answerPlanAccessResponseSchema,
+      description: "The card's state",
+    }),
+    [HttpStatusCodes.BAD_REQUEST]: badRequestSchema,
+    [HttpStatusCodes.UNAUTHORIZED]: unauthorizedSchema,
+    [HttpStatusCodes.FORBIDDEN]: forbiddenSchema,
+    [HttpStatusCodes.NOT_FOUND]: notFoundSchema,
+    [HttpStatusCodes.CONFLICT]: conflictSchema,
+  },
+})
+
+export type AnswerPlanAccessRoute = typeof answerPlanAccess
 
 export const getGithubAgentActivity = createRoute({
   path: "/personal-accounts/github/agent-activity",

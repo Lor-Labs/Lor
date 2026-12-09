@@ -85,26 +85,22 @@ export const messageEmbedSchema = z.object({
       picture: previewPictureSchema.optional(),
     })
     .optional(),
+  // What clients show of the two access cards; the stored cards
+  // (GithubAccessCard, PlanAccessCard) also say when they were answered and
+  // whom to wake. Kept short: this schema is repeated in every route that
+  // returns messages, and the API client's type is at the size the compiler
+  // will write out (TS7056 in @repo/api-client).
   githubAccess: z
     .object({
       userId: z.string(),
       name: z.string(),
       login: z.string().nullable(),
       state: z.enum(["asking", "allowed", "declined"]),
-      decidedAt: z.string().optional(),
-      wake: z.discriminatedUnion("kind", [
-        z.object({
-          kind: z.literal("conversation"),
-          conversationId: z.string(),
-        }),
-        z.object({
-          kind: z.literal("session"),
-          sessionId: z.string(),
-          threadRootId: z.string(),
-        }),
-      ]),
     })
     .optional(),
+  // PlanAccessCard in @repo/db, untyped here for the same reason: clients
+  // read it through their own type of what they show.
+  planAccess: z.unknown().optional(),
 })
 
 // Mirrors LorToolTask in @repo/db/schema.
