@@ -88,6 +88,23 @@ export function formatDateDivider(date: Date | string): string {
 }
 
 /**
+ * The day on a chat's time line: "Today", "Yesterday", the weekday inside the
+ * last week, then "Mon, Dec 7" (with the year once it differs).
+ */
+export function formatTimeLineDay(date: Date | string): string {
+  const dt = toDateTime(date).toLocal()
+  const now = DateTime.now().toLocal()
+
+  if (dt.hasSame(now, "day")) return "Today"
+  if (dt.hasSame(now.minus({ days: 1 }), "day")) return "Yesterday"
+  const daysAgo = now.startOf("day").diff(dt.startOf("day"), "days").days
+  if (daysAgo > 0 && daysAgo < 7) return dt.toFormat("cccc")
+  return dt.toFormat(
+    dt.hasSame(now, "year") ? "ccc, LLL d" : "ccc, LLL d, yyyy"
+  )
+}
+
+/**
  * Groups timestamps by day label ("Today", "Yesterday", "Jan 1, 2024").
  */
 export function getDayLabel(date: Date | string): string {

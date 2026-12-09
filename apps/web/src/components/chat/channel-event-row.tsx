@@ -872,7 +872,8 @@ interface ChannelEventRowProps {
   events: Message[]
   resolveUserName?: ResolveUserName
   // A session's document rows have a 28px avatar gutter, chat's 40px.
-  layout?: "chat" | "document"
+  // "bubble": a chat's thread, where an event is a centred line.
+  layout?: "chat" | "document" | "bubble"
 }
 
 // Session events (Jacob 2026-10-24): the person's avatar before their name
@@ -1049,15 +1050,32 @@ export function ChannelEventRow({
             key={message.id}
             className={cn(
               "group/event flex items-center gap-3 px-4 py-1",
-              layout === "document" ? "mt-3" : "my-2 hover:bg-muted/40"
+              layout === "document"
+                ? "mt-3"
+                : layout === "bubble"
+                  ? "mt-3 justify-center text-center"
+                  : "my-2 hover:bg-muted/40"
             )}
           >
-            <div
-              className={cn("shrink-0", layout === "document" ? "w-7" : "w-10")}
-            />
-            <div className="min-w-0 text-xs text-muted-foreground">
+            {layout !== "bubble" && (
+              <div
+                className={cn(
+                  "shrink-0",
+                  layout === "document" ? "w-7" : "w-10"
+                )}
+              />
+            )}
+            <div className="relative min-w-0 text-xs text-muted-foreground">
               {text} {expandHint}
-              <span className="ml-1.5 text-[11px] text-muted-foreground/50 opacity-0 transition-opacity group-hover/event:opacity-100">
+              <span
+                className={cn(
+                  "text-[11px] text-muted-foreground/50 opacity-0 transition-opacity group-hover/event:opacity-100",
+                  // Out of the flow, so the line stays centred.
+                  layout === "bubble"
+                    ? "absolute top-0 left-full ml-1.5 whitespace-nowrap"
+                    : "ml-1.5"
+                )}
+              >
                 {time}
               </span>
             </div>
@@ -1080,8 +1098,17 @@ function GithubAllowedLine({
   layout: ChannelEventRowProps["layout"]
 }) {
   return (
-    <div className="group/event flex items-center gap-3 px-4 py-1">
-      <div className={cn("shrink-0", layout === "document" ? "w-7" : "w-10")} />
+    <div
+      className={cn(
+        "group/event flex items-center gap-3 px-4 py-1",
+        layout === "bubble" && "mt-3 justify-center"
+      )}
+    >
+      {layout !== "bubble" && (
+        <div
+          className={cn("shrink-0", layout === "document" ? "w-7" : "w-10")}
+        />
+      )}
       <div className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground">
         <HugeiconsIcon
           icon={CheckmarkCircle02Icon}
@@ -1089,9 +1116,16 @@ function GithubAllowedLine({
           strokeWidth={2}
           className="shrink-0 text-emerald-500"
         />
-        <span className="min-w-0">
+        <span className="relative min-w-0">
           {eventText(message, resolveUserName)}
-          <span className="ml-1.5 text-[11px] text-muted-foreground/50 opacity-0 transition-opacity group-hover/event:opacity-100">
+          <span
+            className={cn(
+              "text-[11px] text-muted-foreground/50 opacity-0 transition-opacity group-hover/event:opacity-100",
+              layout === "bubble"
+                ? "absolute top-0 left-full ml-1.5 whitespace-nowrap"
+                : "ml-1.5"
+            )}
+          >
             {formatTime(message.createdAt)}
           </span>
         </span>

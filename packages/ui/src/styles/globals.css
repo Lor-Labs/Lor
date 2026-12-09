@@ -50,6 +50,8 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-agent: var(--agent);
   --color-agent-foreground: var(--agent-foreground);
+  --color-bubble: var(--bubble);
+  --color-bubble-own: var(--bubble-own);
   --color-mention: var(--mention);
   --color-gold: var(--gold);
   --color-success: var(--success);

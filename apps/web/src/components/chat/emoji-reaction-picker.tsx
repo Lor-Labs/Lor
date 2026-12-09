@@ -37,6 +37,9 @@ export function EmojiReactionPicker({
   const handleSelect = (emoji: string) => {
     onSelect?.(emoji)
     setOpen(false)
+    // Closing here skips the popover's own onOpenChange: without this the
+    // message's action bar stays pinned open after a reaction is picked.
+    onOpenChange?.(false)
     setShowFullPicker(false)
   }
 

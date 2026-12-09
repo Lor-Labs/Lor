@@ -1,0 +1,241 @@
+import { Pin02Icon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { LOR_USER_ID } from "@repo/db/constants"
+import { cn } from "@repo/ui/lib/utils"
+import { getAvatarColorStyle } from "@repo/utils/avatar-colors"
+import { faceColor } from "@repo/utils/faces"
+import type { ReactNode } from "react"
+import { useMessageAgent } from "@/components/agent/channel-agent"
+import type { Message } from "@/lib/api-types"
+
+// A chat message as a bubble (the chat thread's layout; sessions stay
+// documents). Others sit on the left behind a 28px face lane, yours on the
+// right a step stronger. A sender's messages inside five minutes are one
+// group: the name once above it, the face beside its last surface, 2px
+// between its bubbles and a tighter corner where two of them meet. Talk goes
+// in the bubble; cards (files, previews, approvals) hang under it.
+
+// The widest a bubble gets: about 62 characters a line at 15px.
+const BUBBLE_MAX = "max-w-[520px]"
+// The face lane and the gap to the bubble.
+const LANE = "pl-[38px]"
+
+export function BubbleRow({
+  messageId,
+  own,
+  first,
+  last,
+  name,
+  avatar,
+  time,
+  pinned,
+  bubble,
+  edit,
+  cards,
+  meta,
+  actions,
+  actionsOpen,
+  tone,
+}: {
+  messageId: string
+  own: boolean
+  // First and last of the sender's group.
+  first: boolean
+  last: boolean
+  // Others only: said once, above the group.
+  name?: ReactNode
+  avatar?: ReactNode
+  time: string
+  pinned?: boolean
+  // What was said. Absent for a message that is only cards.
+  bubble?: ReactNode
+  // The edit box, in the bubble's place.
+  edit?: ReactNode
+  // Surfaces under the bubble.
+  cards?: ReactNode
+  // Reactions, the thread chip, an ask's pill.
+  meta?: ReactNode
+  actions?: ReactNode
+  // A menu of the action bar is open: it stays while the pointer is away.
+  actionsOpen?: boolean
+  tone?: "reply-target" | "broadcast"
+}) {
+  const lead = Boolean(bubble || edit)
+  // The open side of the first surface: the action bar and the minute sit
+  // there on hover, absolutely placed so nothing moves. With no room beside
+  // a wide bubble they ride its top corner instead.
+  const controls = (
+    <div className="@container relative min-w-0 flex-1 self-stretch">
+      <div
+        className={cn(
+          "pointer-events-none absolute top-1 z-20 flex items-center gap-2 opacity-0 transition-opacity duration-100 ease-out",
+          // Keyboard focus shows them too; a mouse press leaves no bar behind.
+          "group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
+          "@max-[200px]:top-0 @max-[200px]:-translate-y-1/2",
+          own
+            ? "right-2 @max-[200px]:right-auto @max-[200px]:left-0 flex-row-reverse"
+            : "left-2 @max-[200px]:right-0 @max-[200px]:left-auto",
+          actionsOpen && "pointer-events-auto opacity-100"
+        )}
+      >
+        {actions}
+        <span className="select-none whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
+          {time}
+        </span>
+      </div>
+    </div>
+  )
+  return (
+    <div
+      data-message-id={messageId}
+      className={cn(
+        "group/msg relative rounded-xl px-4",
+        first ? "mt-4" : "mt-0.5"
+      )}
+    >
+      {first && name && (
+        <div className="flex items-baseline gap-1.5 pb-1 pl-[51px] text-[12.5px] text-muted-foreground leading-4">
+          {name}
+        </div>
+      )}
+      {pinned && (
+        <div
+          className={cn(
+            "flex items-center gap-1 pb-0.5 text-[11px] text-muted-foreground leading-4",
+            own ? "justify-end pr-[13px]" : "pl-[51px]"
+          )}
+        >
+          <HugeiconsIcon icon={Pin02Icon} size={11} />
+          <span>Pinned</span>
+        </div>
+      )}
+      <div
+        className={cn(
+          "group/stack relative flex flex-col",
+          own ? "items-end" : cn("items-start", LANE)
+        )}
+      >
+        {!own && last && avatar && (
+          <div className="absolute bottom-0 left-0 flex size-7 items-center justify-center">
+            {avatar}
+          </div>
+        )}
+        {lead && (
+          <div className={cn("flex w-full min-w-0", own && "flex-row-reverse")}>
+            {edit ? (
+              <div className={cn("w-full min-w-0", BUBBLE_MAX)}>{edit}</div>
+            ) : (
+              <div
+                className={cn(
+                  "min-w-0 px-[13px] py-2 text-[15px] text-foreground leading-[22px]",
+                  // The markdown inside sets its own size and line height.
+                  "[--chat-leading:22px] [&_.message-markdown]:text-[15px] [&_.message-markdown_.prose]:text-[15px]",
+                  BUBBLE_MAX,
+                  own ? "bg-bubble-own" : "bg-bubble",
+                  "rounded-[18px]",
+                  // Tighter where it meets the same sender's next bubble, or
+                  // a card that did render under it.
+                  own
+                    ? [
+                        !first && "rounded-tr-[6px]",
+                        !last && "rounded-br-[6px]",
+                        "group-has-[[data-slot=bubble-cards]:not(:empty)]/stack:rounded-br-[6px]",
+                      ]
+                    : [
+                        !first && "rounded-tl-[6px]",
+                        !last && "rounded-bl-[6px]",
+                        "group-has-[[data-slot=bubble-cards]:not(:empty)]/stack:rounded-bl-[6px]",
+                      ],
+                  tone === "reply-target" && "ring-2 ring-primary/45",
+                  tone === "broadcast" && "ring-1 ring-gold/55 ring-inset"
+                )}
+              >
+                {bubble}
+              </div>
+            )}
+            {controls}
+          </div>
+        )}
+        {cards && (
+          <div className={cn("flex w-full min-w-0", own && "flex-row-reverse")}>
+            <div
+              data-slot="bubble-cards"
+              className={cn(
+                "flex w-full min-w-0 flex-col",
+                BUBBLE_MAX,
+                own ? "items-end" : "items-start"
+              )}
+            >
+              {cards}
+            </div>
+            {!lead && controls}
+          </div>
+        )}
+      </div>
+      {meta && (
+        <div
+          className={cn(
+            "flex flex-col",
+            own ? "items-end" : cn("items-start", LANE)
+          )}
+        >
+          {meta}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// The message a reply answers, quoted at the top of its bubble: a bar in the
+// sender's colour, who said it and how it began. Pressing it jumps there.
+export function ReplyQuote({
+  referencedMessage,
+  excerpt,
+  onJumpToMessage,
+}: {
+  referencedMessage: Message["referencedMessage"]
+  // The quoted text, cut short, mentions already written out.
+  excerpt: string
+  onJumpToMessage?: (messageId: string) => void
+}) {
+  const repliedAgent = useMessageAgent(referencedMessage?.agentId)
+  if (!referencedMessage) {
+    return (
+      <div className="-mx-[7px] -mt-0.5 mb-1.5 rounded-[13px] bg-foreground/[0.05] px-3 py-1.5 text-[13px] text-muted-foreground italic leading-[19px]">
+        Original message was deleted
+      </div>
+    )
+  }
+  const author = referencedMessage.author
+  const agent =
+    author.id === LOR_USER_ID || referencedMessage.agentId ? repliedAgent : null
+  const name = agent?.name ?? referencedMessage.overrideName ?? author.name
+  const color = agent
+    ? faceColor(agent.creature)
+    : getAvatarColorStyle(author.avatarColor, name).backgroundColor
+  return (
+    <button
+      type="button"
+      onClick={() => onJumpToMessage?.(referencedMessage.id)}
+      // Sized by the bubble, not by the quoted text: it asks for 180px and
+      // otherwise takes the width the reply itself needs.
+      className="-mx-[7px] -mt-0.5 mb-1.5 flex w-[calc(100%+14px)] min-w-[180px] cursor-pointer gap-2 rounded-[13px] bg-foreground/[0.05] py-1.5 pr-3 pl-1.5 text-left outline-none transition-colors duration-150 ease-out [contain:inline-size] hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      <span
+        aria-hidden
+        className="w-[3px] shrink-0 rounded-full"
+        style={{ backgroundColor: color }}
+      />
+      <span className="min-w-0">
+        <span className="block truncate font-medium text-[12.5px] text-foreground/85 leading-4">
+          {name}
+        </span>
+        {excerpt && (
+          <span className="block truncate text-[13.5px] text-muted-foreground leading-[19px]">
+            {excerpt}
+          </span>
+        )}
+      </span>
+    </button>
+  )
+}

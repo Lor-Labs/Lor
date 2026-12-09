@@ -48,6 +48,7 @@ import {
 } from "@/components/chat/lor-work-time"
 import { MessageActionBar } from "@/components/chat/message-action-bar"
 import { AttachmentGrid } from "@/components/chat/message-attachment"
+import { BubbleRow, ReplyQuote } from "@/components/chat/message-bubble"
 import { MessageEditInput } from "@/components/chat/message-edit-input"
 import { MessageEmbeds } from "@/components/chat/message-embeds"
 import { MessageMarkdown } from "@/components/chat/message-markdown"
@@ -107,8 +108,11 @@ interface MessageItemProps {
   mentionCandidates?: MentionCandidate[]
   onJumpToMessage?: (messageId: string) => void
   // Session transcript: reads as a document. Each turn has a small avatar in
-  // a narrow gutter and no name row.
-  layout?: "chat" | "document"
+  // a narrow gutter and no name row. A chat's own thread is bubbles
+  // (message-bubble.tsx).
+  layout?: "chat" | "document" | "bubble"
+  // Bubble layout: the last of its sender's group, which wears the face.
+  endsGroup?: boolean
   // Another conversation's message shown for context (a session's starting
   // context fold): no action bar or reply actions.
   readOnly?: boolean
@@ -237,22 +241,28 @@ function ReplyPreview({
 function ThreadFooter({
   summary,
   onClick,
+  chip = false,
 }: {
   summary: NonNullable<Message["threadSummary"]>
   onClick: () => void
+  // Bubble layout: a pill that hangs off the bubble, on its side.
+  chip?: boolean
 }) {
   const replyLabel =
     summary.replyCount === 1 ? "1 reply" : `${summary.replyCount} replies`
   const agentById = useAgentById()
+  const faceSize = chip ? 20 : 22
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
-        "group/thread mt-1.5 flex w-full max-w-[480px] items-center gap-2 rounded-lg border border-transparent py-1 pr-2 pl-1 text-[12.5px]",
-        // `bg-sidebar` is the one token below `--background` in the surface
-        // hierarchy — gives a "deeper / pressed-in" hover in both themes.
-        "transition-colors hover:border-border/70 hover:bg-sidebar/50 cursor-pointer"
+        "group/thread items-center gap-2 text-[12.5px]",
+        chip
+          ? "mt-0.5 inline-flex max-w-full cursor-pointer rounded-full border border-border/70 py-[3px] pr-2.5 pl-[3px] outline-none transition-[background-color,scale] duration-150 ease-out hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.98]"
+          : // `bg-sidebar` is the one token below `--background` in the surface
+            // hierarchy — gives a "deeper / pressed-in" hover in both themes.
+            "mt-1.5 flex w-full max-w-[480px] cursor-pointer rounded-lg border border-transparent py-1 pr-2 pl-1 transition-colors hover:border-border/70 hover:bg-sidebar/50"
       )}
     >
       <div className="flex shrink-0 -space-x-1.5">
@@ -262,15 +272,18 @@ function ThreadFooter({
             <AgentAvatar
               key={p.id}
               creature={agent.creature}
-              size={22}
+              size={faceSize}
               label={agent.name}
             />
           ) : (
             <span
               key={p.id}
-              className="rounded-full ring-2 ring-background transition-[box-shadow] group-hover/thread:ring-card"
+              className={cn(
+                "rounded-full ring-2 ring-background",
+                !chip && "transition-[box-shadow] group-hover/thread:ring-card"
+              )}
             >
-              <Avatar size="sm" className="size-[22px]">
+              <Avatar size="sm" className={chip ? "size-5" : "size-[22px]"}>
                 {p.image && <AvatarImage src={p.image} alt={p.name} />}
                 <AvatarFallback
                   avatarColor={p.avatarColor}
@@ -284,17 +297,30 @@ function ThreadFooter({
           )
         })}
       </div>
-      <span className="shrink-0 font-semibold text-primary group-hover/thread:underline">
-        {replyLabel}
-      </span>
-      <span className="truncate text-muted-foreground">
-        Last reply {timeAgo(summary.lastReplyAt)}
-      </span>
-      <HugeiconsIcon
-        icon={ArrowRight01Icon}
-        className="-mr-0.5 ml-auto size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread:opacity-100"
-        strokeWidth={2.25}
-      />
+      {chip ? (
+        <>
+          <span className="shrink-0 font-medium text-foreground">
+            {replyLabel}
+          </span>
+          <span className="truncate text-muted-foreground">
+            {timeAgo(summary.lastReplyAt)}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="shrink-0 font-semibold text-primary group-hover/thread:underline">
+            {replyLabel}
+          </span>
+          <span className="truncate text-muted-foreground">
+            Last reply {timeAgo(summary.lastReplyAt)}
+          </span>
+          <HugeiconsIcon
+            icon={ArrowRight01Icon}
+            className="-mr-0.5 ml-auto size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread:opacity-100"
+            strokeWidth={2.25}
+          />
+        </>
+      )}
     </button>
   )
 }
@@ -379,6 +405,7 @@ export const MessageItem = memo(function MessageItem({
   mentionCandidates,
   onJumpToMessage,
   layout = "chat",
+  endsGroup = true,
   readOnly = false,
   asked = false,
 }: MessageItemProps) {
@@ -592,6 +619,216 @@ export const MessageItem = memo(function MessageItem({
     )
   }
 
+  const inFlight = Boolean(message.streaming) || message.status === "pending"
+  // What a message shows, top to bottom. Every layout draws these in this
+  // order; the bubble layout puts the talk in a bubble and the rest under it.
+  // The empty in-flight reply already shows ThinkingIndicator.
+  const workingFor =
+    message.authorId === LOR_USER_ID &&
+    inFlight &&
+    !isEditing &&
+    (message.content ||
+      message.lorReasoning ||
+      hasReasoningSegments ||
+      hasToolCalls) ? (
+      <LorWorkingFor
+        since={lorWorkStart(message)}
+        background={runningTasksNote(message.lorToolCalls)}
+      />
+    ) : null
+  const reasoning =
+    message.lorReasoning && !hasReasoningSegments && !hasToolCalls ? (
+      <LorReasoning
+        text={message.lorReasoning}
+        active={!!message.streaming && !message.content}
+      />
+    ) : null
+  // Which form the body takes: the edit box, an in-flight or failed notice,
+  // Lor's body with its tool trail, a connector's card, nothing, or text.
+  const bodyKind = isEditing
+    ? "edit"
+    : inFlight &&
+        !message.content &&
+        !message.lorReasoning &&
+        !hasReasoningSegments &&
+        !hasToolCalls
+      ? "thinking"
+      : message.status === "failed" &&
+          message.authorId === LOR_USER_ID &&
+          !hasToolCalls &&
+          !hasReasoningSegments
+        ? "failed"
+        : hasToolCalls || hasReasoningSegments
+          ? "lor"
+          : connectorKey && message.embeds.length > 0
+            ? "none"
+            : connectorKey && message.content
+              ? "card"
+              : lorStopped && !lorContent
+                ? "none"
+                : "text"
+  const body =
+    bodyKind === "edit" ? (
+      <MessageEditInput
+        initialContent={message.content ?? ""}
+        mentions={message.mentions}
+        onSave={handleEditSave}
+        onCancel={endEdit}
+        mentionCandidates={mentionCandidates}
+      />
+    ) : bodyKind === "thinking" ? (
+      // In-flight Lor reply: `streaming` covers the live client, while
+      // `status === "pending"` survives a reload / late thread join. Once
+      // reasoning starts, that block takes over the "thinking" affordance.
+      <ThinkingIndicator />
+    ) : bodyKind === "failed" ? (
+      <LorFailureNotice
+        arrived={wasInFlight.current}
+        text={message.content || "Lor couldn't respond to that."}
+      />
+    ) : bodyKind === "lor" ? (
+      <LorMessageBody
+        content={lorContent}
+        toolCalls={message.lorToolCalls ?? []}
+        reasoningSegments={message.lorReasoningSegments ?? []}
+        streaming={inFlight}
+        failed={message.status === "failed"}
+        stopped={Boolean(lorStopped)}
+        workedMs={lorWorkedMs(message)}
+        legacyReasoning={!hasReasoningSegments ? message.lorReasoning : null}
+        mentions={message.mentions}
+        onCitationJump={onJumpToMessage}
+      />
+    ) : bodyKind === "card" && connectorKey ? (
+      <EmbedCard
+        embed={connectorMessageEmbed(
+          connectorKey,
+          message.content ?? "",
+          displayName
+        )}
+      />
+    ) : bodyKind === "text" ? (
+      <MessageMarkdown
+        content={lorContent}
+        mentions={message.mentions}
+        editedAt={message.editedAt}
+        onCitationJump={onJumpToMessage}
+      />
+    ) : null
+  const stoppedNote =
+    lorStopped && !isEditing ? (
+      <LorStoppedNote by={lorStopped.by} arrived={wasInFlight.current} />
+    ) : null
+  const forwardedCard =
+    message.type === "forward" && message.forwarded ? (
+      <ForwardedMessageCard forwarded={message.forwarded} />
+    ) : null
+  // Policy-gated approval parked on this run's reply (LOR-81).
+  // lorTriggerMessageId marks run replies live and on reload; an agent turn
+  // woken by a note (a session's report) has none.
+  const approvalCard =
+    (message.lorTriggerMessageId || message.agentId) && !isEditing ? (
+      <MessageApprovalCard
+        channelId={message.channelId}
+        messageId={message.id}
+        threadRootId={isDocument ? message.threadRootId : null}
+      />
+    ) : null
+  const steeredChip =
+    message.routedOutcome === "steered" ? (
+      <span className="mt-1 inline-flex w-fit items-center gap-1 rounded-md bg-agent/10 px-1.5 py-0.5 text-[11px] text-agent">
+        Steering Lor's current answer
+      </span>
+    ) : null
+  const rememberedChips =
+    message.remembered && message.remembered.length > 0 ? (
+      <div className="mt-3.5 flex flex-wrap gap-1.5">
+        {message.remembered.map((r) => (
+          <span
+            key={r.path}
+            className="inline-flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 py-1 pr-2.5 pl-2 text-xs text-muted-foreground"
+          >
+            <HugeiconsIcon
+              icon={BrainIcon}
+              className="size-3.5 shrink-0 text-primary"
+              strokeWidth={2}
+            />
+            <span>
+              {r.action === "created" ? "Saved to memory" : "Updated memory"}
+              <span className="ml-1.5 font-mono text-[11px] text-foreground/85">
+                {r.path}
+              </span>
+            </span>
+          </span>
+        ))}
+      </div>
+    ) : null
+  const attachmentGrid =
+    message.attachments && message.attachments.length > 0 ? (
+      <AttachmentGrid
+        messageId={message.id}
+        attachments={message.attachments}
+      />
+    ) : null
+  // No link previews on session messages sent to Lor (LOR-167).
+  const linkEmbeds =
+    message.embeds.length > 0 && message.routedToLor !== true ? (
+      <MessageEmbeds
+        message={message}
+        isOwnMessage={isOwnMessage}
+        readOnly={readOnly}
+      />
+    ) : null
+  const askMarker =
+    asked && onReply && !readOnly ? (
+      <AgentAskMarker
+        messageId={message.id}
+        channelId={message.channelId}
+        onReply={handleReply}
+      />
+    ) : null
+  const reactionPills =
+    message.reactions.length > 0 ? (
+      <ReactionPills
+        reactions={message.reactions}
+        currentUserId={currentUserId}
+        onReact={handleReact}
+      />
+    ) : null
+  const threadFooter =
+    message.threadSummary && message.threadSummary.replyCount > 0 ? (
+      <ThreadFooter
+        summary={message.threadSummary}
+        onClick={handleOpenThread}
+        chip={layout === "bubble"}
+      />
+    ) : null
+  const deleteDialog = (
+    <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete message</AlertDialogTitle>
+          <AlertDialogDescription>
+            Are you sure you want to delete this message? This action cannot be
+            undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="outline" />}>
+            Cancel
+          </AlertDialogClose>
+          <AlertDialogClose
+            render={
+              <Button variant="destructive" onClick={handleDeleteConfirm} />
+            }
+          >
+            Delete
+          </AlertDialogClose>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+
   // Document layout: the first message of each turn wears a small avatar in
   // the gutter (Lor's too) instead of a name row; name and time on hover.
   const documentGutter = (
@@ -638,6 +875,195 @@ export const MessageItem = memo(function MessageItem({
       )}
     </div>
   )
+
+  // A chat's thread: bubbles. Talk goes in the bubble, everything else hangs
+  // under it as cards (message-bubble.tsx).
+  if (layout === "bubble") {
+    const isCard =
+      message.type === "plan_card" ||
+      message.type === "loop_card" ||
+      message.type === "loop_fire" ||
+      message.type === "proposal_card"
+    const own = isOwnMessage && !isApp
+    const person = (
+      <Avatar className="size-7">
+        {avatarUrl && <AvatarImage src={avatarUrl} alt={displayName} />}
+        <AvatarFallback
+          avatarColor={author.avatarColor}
+          className={cn(
+            "font-semibold text-[11px]",
+            connectorKey && connectorAvatarClassName(connectorKey)
+          )}
+          fallbackSeed={isApp ? displayName : author.name}
+        >
+          {ConnectorMark ? (
+            <ConnectorMark className="size-4" />
+          ) : (
+            getAvatarInitials(isApp ? displayName : author.name)
+          )}
+        </AvatarFallback>
+      </Avatar>
+    )
+    const avatar = agent ? (
+      // A face fills about five eighths of its box: drawn larger than the
+      // lane, it reads the same size as a 28px photo.
+      <AgentCreature
+        creature={agent.creature}
+        size={38}
+        state={agentInFlight ? "working" : "idle"}
+        still={!agentInFlight}
+        label={agent.name}
+        className="-m-[5px]"
+      />
+    ) : isApp ? (
+      person
+    ) : (
+      <UserProfilePopover
+        align="start"
+        avatarColor={author.avatarColor}
+        side="right"
+        userId={author.id}
+      >
+        <button
+          type="button"
+          className="cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          {person}
+        </button>
+      </UserProfilePopover>
+    )
+    const name = own ? null : (
+      <>
+        {plainAuthor ? (
+          <span>{displayName}</span>
+        ) : (
+          <UserProfilePopover
+            avatarColor={author.avatarColor}
+            userId={author.id}
+            side="right"
+            align="start"
+          >
+            <button
+              type="button"
+              className="cursor-pointer rounded-sm outline-none transition-colors duration-150 ease-out hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              {displayName}
+            </button>
+          </UserProfilePopover>
+        )}
+        {isApp && (
+          <span className="self-center rounded-sm bg-primary/15 px-1 py-px font-semibold text-[10px] text-primary">
+            {fromDiscord ? "DISCORD" : "APP"}
+          </span>
+        )}
+      </>
+    )
+    // Text with nothing in it (a message that is only files) has no bubble.
+    const says =
+      !isCard &&
+      (bodyKind === "thinking" ||
+        bodyKind === "failed" ||
+        bodyKind === "lor" ||
+        (bodyKind === "text" && Boolean(lorContent?.trim())))
+    const bubble =
+      !isCard && (says || isReply || workingFor || reasoning) ? (
+        <>
+          {isReply && (
+            <ReplyQuote
+              referencedMessage={message.referencedMessage}
+              excerpt={
+                message.referencedMessage
+                  ? replyPreviewText(
+                      message.referencedMessage,
+                      mentionCandidates
+                    )
+                  : ""
+              }
+              onJumpToMessage={onJumpToMessage}
+            />
+          )}
+          {workingFor}
+          {reasoning}
+          {says ? body : null}
+        </>
+      ) : null
+    return (
+      <>
+        <BubbleRow
+          messageId={message.id}
+          own={own}
+          first={showHeader}
+          last={endsGroup}
+          name={name}
+          avatar={avatar}
+          time={formatTime(message.createdAt)}
+          pinned={message.pinned}
+          bubble={bodyKind === "edit" ? null : bubble}
+          edit={bodyKind === "edit" ? body : null}
+          cards={
+            isCard ? (
+              message.type === "proposal_card" ? (
+                <ProposalCard message={message} />
+              ) : message.type === "plan_card" ? (
+                <PlanCard message={message} />
+              ) : (
+                <LoopCard message={message} />
+              )
+            ) : (
+              <>
+                {bodyKind === "card" ? body : null}
+                {stoppedNote}
+                {forwardedCard}
+                {approvalCard}
+                {steeredChip}
+                {rememberedChips}
+                {attachmentGrid}
+                {linkEmbeds}
+              </>
+            )
+          }
+          meta={
+            <>
+              {askMarker}
+              {reactionPills}
+              {threadFooter}
+            </>
+          }
+          actions={
+            readOnly ? null : (
+              <MessageActionBar
+                onReact={handleReact}
+                onReply={handleReply}
+                onReplyInThread={
+                  canStartThread ? handleReplyInThread : undefined
+                }
+                onForward={canForward ? handleForward : undefined}
+                onCopyText={handleCopyText}
+                onEdit={isOwnMessage && onEdit ? handleEditRequest : undefined}
+                onDelete={
+                  isOwnMessage && onDelete ? handleDeleteRequest : undefined
+                }
+                onTogglePin={canPin ? handleTogglePin : undefined}
+                isPinned={message.pinned}
+                canManageMessage={isOwnMessage}
+                canPin={canPin}
+                onOverlayOpenChange={setIsActionBarPinned}
+              />
+            )
+          }
+          actionsOpen={isActionBarPinned}
+          tone={
+            isReplyTarget
+              ? "reply-target"
+              : hasBroadcastMention
+                ? "broadcast"
+                : undefined
+          }
+        />
+        {deleteDialog}
+      </>
+    )
+  }
 
   // Plan, loop and proposal cards (and per-fire loop chips) render as their
   // own surface, but inside the normal message row — so they keep Lor's
@@ -947,155 +1373,18 @@ export const MessageItem = memo(function MessageItem({
               </span>
             </div>
           )}
-          {/* The empty in-flight reply already shows ThinkingIndicator. */}
-          {message.authorId === LOR_USER_ID &&
-            (message.streaming || message.status === "pending") &&
-            !isEditing &&
-            (message.content ||
-              message.lorReasoning ||
-              hasReasoningSegments ||
-              hasToolCalls) && (
-              <LorWorkingFor
-                since={lorWorkStart(message)}
-                background={runningTasksNote(message.lorToolCalls)}
-              />
-            )}
-          {message.lorReasoning && !hasReasoningSegments && !hasToolCalls ? (
-            <LorReasoning
-              text={message.lorReasoning}
-              active={!!message.streaming && !message.content}
-            />
-          ) : null}
-          {isEditing ? (
-            <MessageEditInput
-              initialContent={message.content ?? ""}
-              mentions={message.mentions}
-              onSave={handleEditSave}
-              onCancel={endEdit}
-              mentionCandidates={mentionCandidates}
-            />
-          ) : (message.streaming || message.status === "pending") &&
-            !message.content &&
-            !message.lorReasoning &&
-            !hasReasoningSegments &&
-            !hasToolCalls ? (
-            // In-flight Lor reply: `streaming` covers the live client, while
-            // `status === "pending"` survives a reload / late thread join. Once
-            // reasoning starts, that block takes over the "thinking" affordance.
-            <ThinkingIndicator />
-          ) : message.status === "failed" &&
-            message.authorId === LOR_USER_ID &&
-            !hasToolCalls &&
-            !hasReasoningSegments ? (
-            <LorFailureNotice
-              arrived={wasInFlight.current}
-              text={message.content || "Lor couldn't respond to that."}
-            />
-          ) : hasToolCalls || hasReasoningSegments ? (
-            <LorMessageBody
-              content={lorContent}
-              toolCalls={message.lorToolCalls ?? []}
-              reasoningSegments={message.lorReasoningSegments ?? []}
-              streaming={message.streaming || message.status === "pending"}
-              failed={message.status === "failed"}
-              stopped={Boolean(lorStopped)}
-              workedMs={lorWorkedMs(message)}
-              legacyReasoning={
-                !hasReasoningSegments ? message.lorReasoning : null
-              }
-              mentions={message.mentions}
-              onCitationJump={onJumpToMessage}
-            />
-          ) : connectorKey && message.embeds.length > 0 ? null : connectorKey &&
-            message.content ? (
-            <EmbedCard
-              embed={connectorMessageEmbed(
-                connectorKey,
-                message.content,
-                displayName
-              )}
-            />
-          ) : lorStopped && !lorContent ? null : (
-            <MessageMarkdown
-              content={lorContent}
-              mentions={message.mentions}
-              editedAt={message.editedAt}
-              onCitationJump={onJumpToMessage}
-            />
-          )}
-          {lorStopped && !isEditing && (
-            <LorStoppedNote by={lorStopped.by} arrived={wasInFlight.current} />
-          )}
-          {message.type === "forward" && message.forwarded && (
-            <ForwardedMessageCard forwarded={message.forwarded} />
-          )}
-          {/* Policy-gated approval parked on this run's reply (LOR-81).
-              lorTriggerMessageId marks run replies live and on reload; an
-              agent turn woken by a note (a session's report) has none. */}
-          {(message.lorTriggerMessageId || message.agentId) && !isEditing && (
-            <MessageApprovalCard
-              channelId={message.channelId}
-              messageId={message.id}
-              threadRootId={isDocument ? message.threadRootId : null}
-            />
-          )}
-          {message.routedOutcome === "steered" && (
-            <span className="mt-1 inline-flex w-fit items-center gap-1 rounded-md bg-agent/10 px-1.5 py-0.5 text-[11px] text-agent">
-              Steering Lor's current answer
-            </span>
-          )}
-          {message.remembered && message.remembered.length > 0 && (
-            <div className="mt-3.5 flex flex-wrap gap-1.5">
-              {message.remembered.map((r) => (
-                <span
-                  key={r.path}
-                  className="inline-flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 py-1 pr-2.5 pl-2 text-xs text-muted-foreground"
-                >
-                  <HugeiconsIcon
-                    icon={BrainIcon}
-                    className="size-3.5 shrink-0 text-primary"
-                    strokeWidth={2}
-                  />
-                  <span>
-                    {r.action === "created"
-                      ? "Saved to memory"
-                      : "Updated memory"}
-                    <span className="ml-1.5 font-mono text-[11px] text-foreground/85">
-                      {r.path}
-                    </span>
-                  </span>
-                </span>
-              ))}
-            </div>
-          )}
-          {message.attachments && message.attachments.length > 0 && (
-            <AttachmentGrid
-              messageId={message.id}
-              attachments={message.attachments}
-            />
-          )}
-          {/* No link previews on session messages sent to Lor (LOR-167). */}
-          {message.embeds.length > 0 && message.routedToLor !== true && (
-            <MessageEmbeds
-              message={message}
-              isOwnMessage={isOwnMessage}
-              readOnly={readOnly}
-            />
-          )}
-          {asked && onReply && !readOnly && (
-            <AgentAskMarker
-              messageId={message.id}
-              channelId={message.channelId}
-              onReply={handleReply}
-            />
-          )}
-          {message.reactions.length > 0 && (
-            <ReactionPills
-              reactions={message.reactions}
-              currentUserId={currentUserId}
-              onReact={handleReact}
-            />
-          )}
+          {workingFor}
+          {reasoning}
+          {body}
+          {stoppedNote}
+          {forwardedCard}
+          {approvalCard}
+          {steeredChip}
+          {rememberedChips}
+          {attachmentGrid}
+          {linkEmbeds}
+          {askMarker}
+          {reactionPills}
           {lorReplyRow && turnFinished && !isEditing && !readOnly && (
             <LorReplyActions
               timeAlwaysVisible={isLatestLorReply}
@@ -1114,12 +1403,7 @@ export const MessageItem = memo(function MessageItem({
               isPinned={message.pinned}
             />
           )}
-          {message.threadSummary && message.threadSummary.replyCount > 0 && (
-            <ThreadFooter
-              summary={message.threadSummary}
-              onClick={handleOpenThread}
-            />
-          )}
+          {threadFooter}
         </div>
       </div>
       {lorReplyRow && turnFinished && canRewind && onRewind && (
@@ -1128,32 +1412,7 @@ export const MessageItem = memo(function MessageItem({
           onRewind={handleRewind}
         />
       )}
-      <AlertDialog
-        open={isDeleteDialogOpen}
-        onOpenChange={setIsDeleteDialogOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete message</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete this message? This action cannot
-              be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              Cancel
-            </AlertDialogClose>
-            <AlertDialogClose
-              render={
-                <Button variant="destructive" onClick={handleDeleteConfirm} />
-              }
-            >
-              Delete
-            </AlertDialogClose>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {deleteDialog}
     </div>
   )
 })

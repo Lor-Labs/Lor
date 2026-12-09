@@ -7,7 +7,7 @@ import { ChatSkeleton } from "@/components/chat/chat-skeleton"
 import { MessageInput } from "@/components/chat/composer/message-input"
 import { DropZoneOverlay } from "@/components/chat/drop-zone-overlay"
 import { ChatHeader } from "@/components/chat/header"
-import { MessageList } from "@/components/chat/message-list"
+import { CHAT_DOCK_COLUMN, MessageList } from "@/components/chat/message-list"
 import { TypingIndicator } from "@/components/chat/typing-indicator"
 import { useSocket } from "@/context/socket-context"
 import { useAutoMarkRead } from "@/hooks/use-auto-mark-read"
@@ -280,28 +280,30 @@ function DMConversation() {
         mentionCandidates={mentionCandidates}
         isLoading={messagesLoading}
       />
-      <TypingIndicator users={typingUsers} />
-      <MessageInput
-        // One editor, draft and undo history per DM. Prefixed: the
-        // sibling MessageList is keyed by the same id, and duplicate keys
-        // leave every visited DM's message list mounted.
-        key={`composer:${dmId}`}
-        draftKey={`dm:${dmId}`}
-        context={context}
-        onSend={sendAndPreview}
-        currentUserId={currentUserId}
-        mentionCandidates={mentionCandidates}
-        replyingTo={replyingTo}
-        onCancelReply={clearReply}
-        pendingAttachments={fileUpload.attachments}
-        addFiles={fileUpload.addFiles}
-        removeAttachment={fileUpload.removeAttachment}
-        clearAttachments={fileUpload.clearAttachments}
-        getUploadedAttachments={fileUpload.getUploadedAttachments}
-        isUploading={fileUpload.isUploading}
-        onTyping={emitTyping}
-        onEditLast={editLastOwnMessage}
-      />
+      <div className={CHAT_DOCK_COLUMN}>
+        <TypingIndicator users={typingUsers} />
+        <MessageInput
+          // One editor, draft and undo history per DM. Prefixed: the
+          // sibling MessageList is keyed by the same id, and duplicate keys
+          // leave every visited DM's message list mounted.
+          key={`composer:${dmId}`}
+          draftKey={`dm:${dmId}`}
+          context={context}
+          onSend={sendAndPreview}
+          currentUserId={currentUserId}
+          mentionCandidates={mentionCandidates}
+          replyingTo={replyingTo}
+          onCancelReply={clearReply}
+          pendingAttachments={fileUpload.attachments}
+          addFiles={fileUpload.addFiles}
+          removeAttachment={fileUpload.removeAttachment}
+          clearAttachments={fileUpload.clearAttachments}
+          getUploadedAttachments={fileUpload.getUploadedAttachments}
+          isUploading={fileUpload.isUploading}
+          onTyping={emitTyping}
+          onEditLast={editLastOwnMessage}
+        />
+      </div>
     </div>
   )
 }

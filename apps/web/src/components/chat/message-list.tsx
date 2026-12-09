@@ -31,7 +31,6 @@ import {
   isCollapsibleChannelEvent,
 } from "@/components/chat/channel-event-row"
 import type { MentionCandidate } from "@/components/chat/composer/mention-types"
-import { DateDivider } from "@/components/chat/date-divider"
 import type { ChatContext } from "@/components/chat/header"
 import { MessageItem } from "@/components/chat/message-item"
 import {
@@ -47,6 +46,7 @@ import {
   useRegisteredMessageScroller,
 } from "@/components/chat/message-scroller-controls"
 import { ThreadActivityDock } from "@/components/chat/thread-activity"
+import { TimeLine } from "@/components/chat/time-line"
 import { LorHuddle } from "@/components/lor-huddle"
 import { PrivateHashIcon } from "@/components/ui/private-hash-icon"
 import { ARRIVE_IN, useAppendedIds } from "@/hooks/use-appended-ids"
@@ -112,7 +112,9 @@ function EmptyState({
 }) {
   const channelAgent = useChannelAgentContext()
   return (
-    <div className="flex flex-1 flex-col justify-end px-6 pb-4">
+    <div
+      className={`flex flex-1 flex-col justify-end px-6 pb-4 ${THREAD_COLUMN}`}
+    >
       <div className="flex flex-col items-start gap-3">
         {context.type === "channel" ? (
           <div className="flex size-14 items-center justify-center rounded-full bg-accent text-foreground">
@@ -177,15 +179,29 @@ function EmptyState({
 }
 
 const MESSAGE_SKELETON_GROUPS = [
-  { key: "a", nameWidth: "5rem", lines: ["80%", "45%"] },
-  { key: "b", nameWidth: "6.5rem", lines: ["60%"] },
-  { key: "c", nameWidth: "4rem", lines: ["90%", "70%", "35%"] },
-  { key: "d", nameWidth: "5.5rem", lines: ["50%"] },
-  { key: "e", nameWidth: "7rem", lines: ["75%", "55%"] },
-  { key: "f", nameWidth: "4.5rem", lines: ["65%"] },
-  { key: "g", nameWidth: "6rem", lines: ["85%", "40%"] },
+  { key: "a", lines: ["80%", "45%"] },
+  { key: "b", lines: ["60%"] },
+  { key: "c", lines: ["90%", "70%", "35%"] },
+  { key: "d", lines: ["50%"] },
+  { key: "e", lines: ["75%", "55%"] },
+  { key: "f", lines: ["65%"] },
+  { key: "g", lines: ["85%", "40%"] },
 ]
 const MESSAGE_GROUP_WINDOW_MINUTES = 5
+// A quiet stretch this long (or a new day) is said by a time line.
+const TIME_LINE_GAP_MINUTES = 15
+// The thread reads as one centred column: 720px of messages plus the rows'
+// own side padding.
+const THREAD_COLUMN = "mx-auto w-full max-w-[752px]"
+// What sits under the thread (the typing line, the composer, a chat's bars)
+// shares the column, the composer 12px wider each side.
+export const CHAT_DOCK_COLUMN = "mx-auto w-full max-w-[776px] shrink-0"
+
+// Who a message is from, for grouping: an agent posts as itself, and a
+// webhook's name is its sender.
+function senderKey(message: Message) {
+  return `${message.authorId}:${message.agentId ?? ""}:${message.overrideName ?? ""}`
+}
 
 let activeMessageScrollCommand: MessageScrollCommand | null = null
 let activeMessageScrollViewport: HTMLElement | null = null
@@ -291,6 +307,37 @@ export function MessageList({
   )
   const contentVersion = `${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}`
   const oldestMessageId = orderedMessages[0]?.id
+  // Each message's place in its sender's group: the first carries the name,
+  // the last the face. A group is one sender inside the five-minute window,
+  // unbroken by an event line, a new day or the unread mark.
+  const groupEdges = useMemo(() => {
+    const edges = new Map<string, { first: boolean; last: boolean }>()
+    let previous: Message | undefined
+    let previousEdge: { first: boolean; last: boolean } | undefined
+    for (const message of orderedMessages) {
+      // Not drawn (MessageItem returns nothing for it).
+      if (message.type === "agent_session") continue
+      if (message.type === "event") {
+        previous = message
+        previousEdge = undefined
+        continue
+      }
+      const first =
+        !previous ||
+        !previousEdge ||
+        message.id === firstUnreadMessageId ||
+        senderKey(previous) !== senderKey(message) ||
+        !isSameDay(message.createdAt, previous.createdAt) ||
+        differenceInMinutes(message.createdAt, previous.createdAt) >
+          MESSAGE_GROUP_WINDOW_MINUTES
+      if (!first && previousEdge) previousEdge.last = false
+      const edge = { first, last: true }
+      edges.set(message.id, edge)
+      previous = message
+      previousEdge = edge
+    }
+    return edges
+  }, [orderedMessages, firstUnreadMessageId])
 
   const scrollToLocalMessage = useCallback(
     (messageId: string) => {
@@ -449,29 +496,34 @@ export function MessageList({
   if (isLoading) {
     return (
       <div className="flex flex-1 flex-col justify-end overflow-hidden py-4">
-        {MESSAGE_SKELETON_GROUPS.map((group) => (
-          <div key={group.key} className="px-4 py-0.5">
-            <div className="flex gap-3">
-              <Skeleton className="mt-0.5 size-10 shrink-0 rounded-full" />
-              <div className="flex-1 space-y-2">
-                <div className="flex items-baseline gap-2">
-                  <Skeleton
-                    className="h-3.5 rounded"
-                    style={{ width: group.nameWidth }}
-                  />
-                  <Skeleton className="h-3 w-10 rounded" />
+        <div className={THREAD_COLUMN}>
+          {MESSAGE_SKELETON_GROUPS.map((group, index) => {
+            // Every third group is yours: on the right, no face.
+            const own = index % 3 === 1
+            return (
+              <div key={group.key} className="mt-4 px-4">
+                <div
+                  className={
+                    own
+                      ? "flex flex-col items-end gap-0.5"
+                      : "relative flex flex-col items-start gap-0.5 pl-[38px]"
+                  }
+                >
+                  {!own && (
+                    <Skeleton className="absolute bottom-0 left-0 size-7 rounded-full" />
+                  )}
+                  {group.lines.map((width, i) => (
+                    <Skeleton
+                      key={`${group.key}-${i}`}
+                      className="h-[38px] max-w-full rounded-[18px]"
+                      style={{ width: `calc(${width} * 0.6)` }}
+                    />
+                  ))}
                 </div>
-                {group.lines.map((width, i) => (
-                  <Skeleton
-                    key={`${group.key}-${i}`}
-                    className="h-3.5 rounded"
-                    style={{ width }}
-                  />
-                ))}
               </div>
-            </div>
-          </div>
-        ))}
+            )
+          })}
+        </div>
       </div>
     )
   }
@@ -527,10 +579,12 @@ export function MessageList({
           onPointerDown={handleReaderPointerDown}
           data-message-scroll
           aria-label={`${context.name} messages`}
-          className="select-text"
+          // A gutter both sides keeps the centred column still when the
+          // list first grows a scrollbar.
+          className="select-text [scrollbar-gutter:stable_both-edges]"
         >
           <MessageScrollerContent
-            className={`relative justify-end pb-4 ${hasOlder ? "pt-16" : "pt-4"}`}
+            className={`relative justify-end pb-4 ${THREAD_COLUMN} ${hasOlder ? "pt-16" : "pt-4"}`}
           >
             {orderedMessages.map((msg, i) => {
               // Prepend detection needs the first content child to be a message.
@@ -548,10 +602,13 @@ export function MessageList({
               const previous = orderedMessages[i - 1]
               const isDateBoundary =
                 !previous || !isSameDay(msg.createdAt, previous.createdAt)
+              const minutesSincePrevious = previous
+                ? differenceInMinutes(msg.createdAt, previous.createdAt)
+                : Number.POSITIVE_INFINITY
               const isWithinGroupWindow =
-                !!previous &&
-                differenceInMinutes(msg.createdAt, previous.createdAt) <=
-                  MESSAGE_GROUP_WINDOW_MINUTES
+                minutesSincePrevious <= MESSAGE_GROUP_WINDOW_MINUTES
+              const showTimeLine =
+                isDateBoundary || minutesSincePrevious >= TIME_LINE_GAP_MINUTES
 
               if (msg.type === "event") {
                 // Consecutive same-kind membership events collapse into one
@@ -594,25 +651,17 @@ export function MessageList({
                     className={appended.has(msg.id) ? ARRIVE_IN : undefined}
                   >
                     {olderLoader}
-                    {isDateBoundary && <DateDivider date={msg.createdAt} />}
+                    {showTimeLine && <TimeLine date={msg.createdAt} />}
                     <ChannelEventRow
                       events={group}
                       resolveUserName={resolveUserName}
+                      layout="bubble"
                     />
                   </MessageScrollerItem>
                 )
               }
 
-              const showHeader =
-                msg.id === firstUnreadMessageId ||
-                isDateBoundary ||
-                !previous ||
-                previous.authorId !== msg.authorId ||
-                !isWithinGroupWindow ||
-                msg.type === "reply" ||
-                // An event row interrupts the visual group — re-anchor the
-                // next message with its header.
-                previous.type === "event"
+              const edge = groupEdges.get(msg.id)
 
               return (
                 <MessageScrollerItem
@@ -621,9 +670,9 @@ export function MessageList({
                   className={appended.has(msg.id) ? ARRIVE_IN : undefined}
                 >
                   {olderLoader}
-                  {isDateBoundary && <DateDivider date={msg.createdAt} />}
+                  {showTimeLine && <TimeLine date={msg.createdAt} />}
                   {msg.id === firstUnreadMessageId && (
-                    <div className="mx-4 my-3 flex items-center gap-2 text-red-500">
+                    <div className="mx-4 mt-4 flex items-center gap-2 text-red-500">
                       <hr
                         aria-label="New messages"
                         className="flex-1 border-current"
@@ -638,7 +687,9 @@ export function MessageList({
                   )}
                   <MessageItem
                     message={msg}
-                    showHeader={showHeader}
+                    layout="bubble"
+                    showHeader={edge?.first ?? true}
+                    endsGroup={edge?.last ?? true}
                     currentUserId={currentUserId}
                     isBlocked={blockedUserIds?.has(msg.authorId) ?? false}
                     onReact={onReact}
