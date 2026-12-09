@@ -982,6 +982,8 @@ async function readConversation(
   if (!head) return null
   if (saved && text === saved.log) return null
   const appended = saved !== null && text.startsWith(saved.log)
+  // A rewritten or pre-pruning file goes as "prune", so the store keeps each
+  // earlier chunk's run instead of one chunk under this run.
   return {
     binding: CLAUDE_CODE_BINDING,
     expected: saved?.head ?? null,
@@ -989,7 +991,7 @@ async function readConversation(
     log: appended
       ? { kind: "append", text: text.slice(saved.log.length) }
       : saved
-        ? { kind: "replace", text }
+        ? { kind: "prune", text }
         : { kind: "append", text },
   }
 }

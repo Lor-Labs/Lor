@@ -3,6 +3,7 @@ import { loadHarnessState, ownerWhere } from "@repo/lor/harness-store"
 import {
   type HarnessOwner,
   type HarnessStateStore,
+  pruneClaudeLog,
   type SaveHarnessStateInput,
   SessionCoreError,
 } from "@repo/lor/session-core"
@@ -87,6 +88,53 @@ export async function savedTurnText(runId: string): Promise<string | null> {
   return text
 }
 
+// A "prune" save (Claude Code, LOR-209): each saved chunk pruned in place,
+// keeping its run and with its offset recalculated, when together they start
+// the new log; the rest appends under this run. Null: store it as "replace".
+async function prunedChunks(
+  tx: Tx,
+  input: SaveHarnessStateInput,
+  expected: NonNullable<SaveHarnessStateInput["expected"]>
+) {
+  const chunks = await tx
+    .select({
+      seq: schema.harnessLog.seq,
+      byteOffset: schema.harnessLog.byteOffset,
+      content: schema.harnessLog.content,
+    })
+    .from(schema.harnessLog)
+    .innerJoin(
+      schema.harnessState,
+      eq(schema.harnessLog.harnessStateId, schema.harnessState.id)
+    )
+    .where(
+      and(
+        ownerWhere(input.owner),
+        eq(schema.harnessState.workspaceId, input.workspaceId),
+        eq(schema.harnessState.kind, input.binding.kind),
+        eq(schema.harnessState.sha256, expected.sha256)
+      )
+    )
+    .orderBy(asc(schema.harnessLog.seq))
+  let prefix = ""
+  let byteOffset = 0
+  const updates: { seq: number; byteOffset: number; content: string }[] = []
+  for (const chunk of chunks) {
+    const content = pruneClaudeLog(chunk.content)
+    if (content !== chunk.content || byteOffset !== chunk.byteOffset) {
+      updates.push({ seq: chunk.seq, byteOffset, content })
+    }
+    prefix += content
+    byteOffset += Buffer.byteLength(content, "utf8")
+  }
+  if (chunks.length === 0 || !input.log.text.startsWith(prefix)) return null
+  return {
+    updates,
+    priorBytes: byteOffset,
+    rest: input.log.text.slice(prefix.length),
+  }
+}
+
 // Writes one save inside the caller's transaction, so the turn's counters and
 // stop reason commit with it. Guards: the claiming run still holds its lease
 // at the same attempt, and the saved head is still the one this turn loaded.
@@ -96,10 +144,12 @@ export async function writeHarnessState(
   input: SaveHarnessStateInput
 ): Promise<void> {
   const { log, expected } = input
-  const replace = log.kind === "replace"
-  const textBytes = Buffer.byteLength(log.text, "utf8")
-  const priorBytes = replace ? 0 : (expected?.byteLength ?? 0)
-  if (priorBytes + textBytes !== input.head.byteLength) {
+  const whole = log.kind !== "append"
+  if (
+    (whole ? 0 : (expected?.byteLength ?? 0)) +
+      Buffer.byteLength(log.text, "utf8") !==
+    input.head.byteLength
+  ) {
     throw new SessionCoreError(
       "corrupt_state",
       "Harness log bytes do not match the new head length"
@@ -138,7 +188,18 @@ export async function writeHarnessState(
     continuation: input.continuation,
     lastRunId: input.claim.runId,
   }
-  const addedChunks = textBytes > 0 ? 1 : 0
+  const pruned =
+    log.kind === "prune" && expected
+      ? await prunedChunks(tx, input, expected)
+      : null
+  const replace = whole && !pruned
+  const text = pruned ? pruned.rest : log.text
+  const priorBytes = pruned
+    ? pruned.priorBytes
+    : replace
+      ? 0
+      : (expected?.byteLength ?? 0)
+  const addedChunks = text.length > 0 ? 1 : 0
   const returning = {
     id: schema.harnessState.id,
     chunkCount: schema.harnessState.chunkCount,
@@ -188,12 +249,23 @@ export async function writeHarnessState(
       .delete(schema.harnessLog)
       .where(eq(schema.harnessLog.harnessStateId, state.id))
   }
+  for (const update of pruned?.updates ?? []) {
+    await tx
+      .update(schema.harnessLog)
+      .set({ content: update.content, byteOffset: update.byteOffset })
+      .where(
+        and(
+          eq(schema.harnessLog.harnessStateId, state.id),
+          eq(schema.harnessLog.seq, update.seq)
+        )
+      )
+  }
   if (addedChunks > 0) {
     await tx.insert(schema.harnessLog).values({
       harnessStateId: state.id,
       seq: state.chunkCount - 1,
       byteOffset: priorBytes,
-      content: log.text,
+      content: text,
       runId: input.claim.runId,
     })
   }

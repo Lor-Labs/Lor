@@ -42,7 +42,7 @@ function imageData(o: Rec): { data: string; mediaType: unknown } | null {
   return null
 }
 
-const DATA_URI = /^data:([\w/+.-]+);base64,/
+const DATA_URI = /^data:(image\/[\w+.-]+);base64,/
 
 function pruneString(text: string): string {
   if (text.length <= IMAGE_LIMIT) return text
