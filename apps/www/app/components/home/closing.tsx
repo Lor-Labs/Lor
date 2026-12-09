@@ -1,7 +1,7 @@
+import { GetStarted } from "@/app/components/get-started"
 import { RUNE } from "@/app/components/home/cast"
 import { LiveFace } from "@/app/components/home/live-face"
 import { Reveal } from "@/app/components/reveal"
-import { WaitlistForm } from "@/app/components/waitlist-form"
 
 const POINTS = [
   {
@@ -57,12 +57,7 @@ export function Closing() {
             Start with one job and add the rest.
           </p>
         </div>
-        <div className="flex w-full flex-col items-center">
-          <WaitlistForm align="center" />
-          <p className="-mt-1 text-[#8F8B85] text-[13px] leading-4">
-            Private beta. Teams are invited in order.
-          </p>
-        </div>
+        <GetStarted align="center" />
       </Reveal>
     </section>
   )

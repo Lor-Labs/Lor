@@ -5,6 +5,7 @@ import {
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { GitHubLogo } from "@repo/ui/components/logos/github"
+import { GetStarted } from "@/app/components/get-started"
 import { BOLT, RUNE, stillSrc } from "@/app/components/home/cast"
 import { LiveFace } from "@/app/components/home/live-face"
 import { DiscordMark } from "@/app/components/home/marks"
@@ -14,7 +15,6 @@ import {
   PullRequestIcon,
 } from "@/app/components/home/parts"
 import { PaintedStage } from "@/app/components/home/stage"
-import { WaitlistForm } from "@/app/components/waitlist-form"
 
 const MONO = "font-mono"
 
@@ -31,19 +31,17 @@ export function Hero() {
           </h1>
           <div
             id="early-access"
-            className="flex w-full max-w-[440px] scroll-mt-24 flex-col gap-5 xl:max-w-[392px] xl:pb-2"
+            className="flex w-full max-w-[440px] scroll-mt-24 flex-col gap-7 xl:max-w-[392px] xl:pb-2"
           >
-            <p className="text-pretty text-[#B4B0A9] text-[16px] leading-[26px]">
+            <p className="text-pretty text-[#A19D96] text-[16px] leading-[26px]">
               Always-on agents that answer customers, keep your CRM current,
               watch your alerts, ship fixes on a branch, and remember
-              everything. With your team in control.
+              everything.{" "}
+              <span className="whitespace-nowrap text-[#F2F0EC]">
+                With your team in control.
+              </span>
             </p>
-            <div>
-              <WaitlistForm />
-              <p className="-mt-1 px-5 text-[#8F8B85] text-[13px] leading-4">
-                Private beta. Teams are invited in order.
-              </p>
-            </div>
+            <GetStarted />
           </div>
         </div>
         <div className="-mx-5 mt-10 sm:mx-0 md:mt-14">

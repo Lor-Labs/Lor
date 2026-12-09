@@ -189,7 +189,7 @@ What the build touches:
 - [ ] **People limit.** Ten on the $50 plan. The only cap today is the trial's (`assertBetaMemberCapacity`, `memberLimit` in `packages/billing/src/beta-policy.ts`), which subscribing lifts.
 - [ ] **Self-signup.** `selfSignups` in `packages/utils/src/features.ts` (checked in `packages/auth/src/lib/auth.ts` and `apps/api/src/routes/beta.ts`), or hosted beta with its cohort and enrollment window widened. The rollout gates below still apply.
 - [ ] **Computer size.** `LOR_AGENT_COMPUTER_MEMORY_GB` (8 by default) goes to 4 with the move to Blaxel.
-- [ ] **Site.** The waitlist form and "Private beta" copy (`apps/www/app/components/home/hero.tsx`, `home/closing.tsx`, `faq.tsx`, `waitlist-form.tsx`, `app/api/waitlist/route.ts`), `LOR.price` in `apps/www/app/lib/seo/compare.ts`, and a pricing section (`components/pricing.tsx` is unused and says per user).
+- [x] **Site** (2026-12-09). The home page has a pricing section (`apps/www/app/components/home/pricing.tsx`) and the compare and guide pages state the price; every figure comes from `apps/www/app/lib/pricing.ts`. The waitlist follows `selfSignups` (`apps/www/app/lib/signup.ts`): while the flag is off the site still shows the waitlist, and once it is on and www is rebuilt every form becomes "Get started" (the app's signup), `/download` serves the Mac app and the "private beta" lines go. The old per-user `components/pricing.tsx` is deleted. Left: a contact for teams over 10 people (the card says a larger plan is coming) and a line about the free start once that is decided.
 
 ### Earlier seat plan (2026-10-28, replaced 2026-12-09)
 

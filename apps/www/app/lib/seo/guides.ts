@@ -1,4 +1,6 @@
+import { PLAN, PRICE_SENTENCE } from "@/app/lib/pricing"
 import type { SeoPage } from "@/app/lib/seo/types"
+import { HOW_TO_TRY } from "@/app/lib/signup"
 
 const sharedWorkspace: SeoPage = {
   slug: "what-is-a-shared-ai-workspace",
@@ -208,8 +210,7 @@ const sharedWorkspace: SeoPage = {
     },
     {
       question: "How do we try Lor?",
-      answer:
-        "Lor is in private beta. [Join the waitlist](/#early-access) and we'll email you when your team's invite is ready.",
+      answer: HOW_TO_TRY,
     },
   ],
   sources: [
@@ -293,7 +294,7 @@ const slackAlternative: SeoPage = {
             "Approval rules hold writes and sends until the right person approves. Loops run work on a schedule.",
             "Code sessions show files and diffs, and people commit and push with their own GitHub accounts.",
             "Good for: small teams that want shared, steerable AI work without moving their chat.",
-            "Watch for: Lor is in private beta, can't read Slack history yet, and has no SAML SSO or SCIM.",
+            "Watch for: Lor is new, can't read Slack history yet, and has no SAML SSO or SCIM.",
           ],
         },
       ],
@@ -351,8 +352,8 @@ const slackAlternative: SeoPage = {
             ],
             [
               "Slack plus Lor",
-              "Slack's plan plus Lor",
-              "Lor is in private beta, so there's no public price yet",
+              `Slack's plan plus $${PLAN.priceUsd} a month for Lor`,
+              `Lor is priced per workspace (up to ${PLAN.people} people) plus usage, not per user`,
             ],
             [
               "ChatGPT Business",
@@ -412,8 +413,7 @@ const slackAlternative: SeoPage = {
     },
     {
       question: "Is Lor free?",
-      answer:
-        "Lor is in private beta and doesn't have a public price yet. [Join the waitlist](/#early-access) to get an invite.",
+      answer: `No. ${PRICE_SENTENCE} [See pricing](/#pricing).`,
     },
   ],
   sources: [
@@ -573,7 +573,7 @@ const smallTeamPlatforms: SeoPage = {
         },
         {
           type: "p",
-          text: "The tradeoff: Lor is in private beta, has fewer integrations than the big suites, and doesn't have SAML SSO or SCIM yet.",
+          text: "The tradeoff: Lor is new, has fewer integrations than the big suites, and doesn't have SAML SSO or SCIM yet.",
         },
       ],
     },
@@ -629,8 +629,7 @@ const smallTeamPlatforms: SeoPage = {
     },
     {
       question: "How do we try Lor?",
-      answer:
-        "Lor is in private beta. [Join the waitlist](/#early-access) and we'll email you when your team's invite is ready.",
+      answer: HOW_TO_TRY,
     },
   ],
   sources: [

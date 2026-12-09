@@ -1,5 +1,7 @@
 import { MinusSignIcon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { BOX_USD_PER_HOUR, PLAN } from "@/app/lib/pricing"
+import { SIGNUP_OPEN } from "@/app/lib/signup"
 
 const QUESTIONS = [
   {
@@ -29,14 +31,21 @@ const QUESTIONS = [
   },
   {
     question: "Which models does it run on, and who pays for them?",
-    answer:
-      "You pick a model for each agent. Pay with Lor credits, or bring your own Anthropic, OpenAI, Azure OpenAI, Google Vertex AI or AWS Bedrock key. Claude Code and Codex can run on your own Claude or ChatGPT plan.",
+    answer: `You pick a model for each agent. Pay with Lor credits at the provider's price plus ${PLAN.aiMarginPercent}%, or bring your own Anthropic, OpenAI, Azure OpenAI, Google Vertex AI or AWS Bedrock key for a ${PLAN.ownKeyFeePercent}% fee. Claude Code and Codex can run on your own Claude or ChatGPT plan.`,
   },
   {
-    question: "When can we try it?",
-    answer:
-      "Lor is in private beta. Join the waitlist and we will invite teams in order, and email you when it is your turn.",
+    question: "What does it cost?",
+    answer: `$${PLAN.priceUsd} a month for the workspace, with up to ${PLAN.people} people and as many agents as you need. That includes ${PLAN.credits.toLocaleString("en-US")} credits of usage, and a credit is one cent. Past that you pay for what your agents use: $${BOX_USD_PER_HOUR} an hour of computer time, and AI at the provider's price plus ${PLAN.aiMarginPercent}%.`,
   },
+  ...(SIGNUP_OPEN
+    ? []
+    : [
+        {
+          question: "When can we try it?",
+          answer:
+            "Lor is in private beta. Join the waitlist and we will invite teams in order, and email you when it is your turn.",
+        },
+      ]),
 ]
 
 export function FAQ() {

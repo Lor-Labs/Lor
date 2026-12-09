@@ -6,6 +6,7 @@ import {
 import { Closing, Points } from "@/app/components/home/closing"
 import { AlwaysOn, Control, Memory } from "@/app/components/home/features"
 import { Hero } from "@/app/components/home/hero"
+import { Pricing } from "@/app/components/home/pricing"
 import { WorksWith } from "@/app/components/home/works-with"
 import { SiteFooter } from "@/app/components/site-footer"
 
@@ -21,6 +22,7 @@ export default function Home() {
         <ComputerAndChats />
         <Control />
         <Points />
+        <Pricing />
         <FAQ />
         <Closing />
       </main>

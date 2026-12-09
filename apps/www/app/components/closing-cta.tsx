@@ -1,5 +1,5 @@
-import { WaitlistForm } from "@/app/components/waitlist-form"
-import { BETA_INVITES_DATE, BETA_INVITES_LABEL } from "@/app/lib/launch"
+import { GetStarted } from "@/app/components/get-started"
+import { PLAN } from "@/app/lib/pricing"
 
 export function ClosingCTA() {
   return (
@@ -10,11 +10,11 @@ export function ClosingCTA() {
             Bring your team along.
           </h2>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-            Beta invites start{" "}
-            <time dateTime={BETA_INVITES_DATE}>{BETA_INVITES_LABEL}</time>.
+            One price for up to {PLAN.people} people and as many agents as you
+            need.
           </p>
         </div>
-        <WaitlistForm />
+        <GetStarted />
       </div>
     </section>
   )

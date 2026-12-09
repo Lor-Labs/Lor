@@ -2,13 +2,19 @@ import Link from "next/link"
 import { Suspense } from "react"
 import { GitHubStarLink, GitHubStars } from "@/app/components/github-stars"
 import { LorHuddle } from "@/app/components/lor-mark"
+import { CTA } from "@/app/lib/signup"
+import { LOGIN_URL } from "@/app/lib/urls"
 
 const NAV = [
   { href: "/#agents", label: "Agents" },
   { href: "/#always-on", label: "Always on" },
   { href: "/#coding", label: "Coding" },
   { href: "/#control", label: "Control" },
+  { href: "/#pricing", label: "Pricing" },
 ]
+
+const NAV_LINK =
+  "min-h-11 items-center text-[#B5B1AA] text-sm transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-agent focus-visible:outline-offset-4"
 
 export function SiteHeader() {
   return (
@@ -38,7 +44,7 @@ export function SiteHeader() {
             <Link
               key={href}
               href={href}
-              className="hidden min-h-11 items-center text-[#B5B1AA] text-sm transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-agent focus-visible:outline-offset-4 lg:inline-flex"
+              className={`hidden lg:inline-flex ${NAV_LINK}`}
             >
               {label}
             </Link>
@@ -46,11 +52,14 @@ export function SiteHeader() {
           <Suspense fallback={<GitHubStarLink />}>
             <GitHubStars />
           </Suspense>
+          <a href={LOGIN_URL} className={`hidden sm:inline-flex ${NAV_LINK}`}>
+            Sign in
+          </a>
           <Link
-            href="/#early-access"
+            href={CTA.href}
             className="inline-flex min-h-11 items-center whitespace-nowrap rounded-full bg-foreground px-4 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-agent sm:px-5"
           >
-            Join the waitlist
+            {CTA.label}
           </Link>
         </nav>
       </div>

@@ -1,4 +1,6 @@
+import { PLAN, PRICE_SENTENCE } from "@/app/lib/pricing"
 import type { SeoPage } from "@/app/lib/seo/types"
+import { SIGNUP_OPEN } from "@/app/lib/signup"
 
 // Lor's side of every comparison table. Keep in step with built features
 // (reference/positioning.md capability boundaries).
@@ -19,7 +21,7 @@ const LOR = {
     "Searches the team's chat, earlier sessions and connected tools, and shows where it found things",
   openSource: "Yes, AGPL-3.0",
   controls: "Custom roles and approval rules. No SAML SSO or SCIM yet",
-  price: "Private beta. [Join the waitlist](/#early-access)",
+  price: `$${PLAN.priceUsd} a month per workspace for up to ${PLAN.people} people, plus usage. [See pricing](/#pricing)`,
 }
 
 const CHECKED_ON = "2026-11-05"
@@ -40,7 +42,7 @@ const slack: SeoPage = {
   summary: [
     "Slack is a team chat app with AI added on top. Business+ ($15 per user per month paid yearly) adds Slackbot, Slack's personal AI agent, along with AI search and recaps.",
     "Lor is built around AI work. Each piece of work is a session that anyone in the channel can open, add to and continue, with the channel's tools, instructions and memory already loaded.",
-    "Slack leads on maturity: a huge app directory, SAML SSO, SCIM, data residency and enterprise compliance. Lor is in private beta and has none of the enterprise identity features yet.",
+    "Slack leads on maturity: a huge app directory, SAML SSO, SCIM, data residency and enterprise compliance. Lor is new and has none of the enterprise identity features yet.",
     "Lor leads on doing shared work with AI: scheduled runs, per-tool approvals, a sandbox per session, code sessions with personal GitHub commits, and open source code.",
     "You don't have to choose. Keep Slack for conversation and use Lor for the work you want the team and AI to do together.",
   ],
@@ -143,7 +145,7 @@ const slack: SeoPage = {
         },
         {
           type: "p",
-          text: "Third-party agents in Slack, such as Claude Tag or coding agents in Slack Code channels, bill separately through their own vendors. Lor is in private beta, so we don't list a price here yet.",
+          text: `Third-party agents in Slack, such as Claude Tag or coding agents in Slack Code channels, bill separately through their own vendors. ${PRICE_SENTENCE}`,
         },
       ],
     },
@@ -212,7 +214,9 @@ const slack: SeoPage = {
         },
         {
           type: "p",
-          text: "Lor can't read your Slack messages yet. If that matters to you, tell us when you [join the waitlist](/#early-access).",
+          text: SIGNUP_OPEN
+            ? "Lor can't read your Slack messages yet."
+            : "Lor can't read your Slack messages yet. If that matters to you, tell us when you [join the waitlist](/#early-access).",
         },
       ],
     },
@@ -395,7 +399,7 @@ const microsoftTeams: SeoPage = {
         },
         {
           type: "p",
-          text: "Microsoft also bills some newer Copilot features, such as Cowork, Code and Autopilot, in Copilot Credits on top of the seat. Lor is in private beta, so we don't list a price here yet.",
+          text: `Microsoft also bills some newer Copilot features, such as Cowork, Code and Autopilot, in Copilot Credits on top of the seat. ${PRICE_SENTENCE}`,
         },
       ],
     },
@@ -616,7 +620,7 @@ const chatgptBusiness: SeoPage = {
         },
         {
           type: "p",
-          text: "You can mix seat types and buy workspace credits for usage beyond the included limits. OpenAI says plan usage will share one limit across ChatGPT and Codex starting in December. Lor is in private beta, so we don't list a price here yet.",
+          text: `You can mix seat types and buy workspace credits for usage beyond the included limits. OpenAI says plan usage will share one limit across ChatGPT and Codex starting in December. ${PRICE_SENTENCE}`,
         },
       ],
     },
@@ -835,7 +839,7 @@ const claudeTeam: SeoPage = {
         },
         {
           type: "p",
-          text: "The Team plan is for teams of 2 to 150, and seat types can be mixed. Claude Tag bills the organization by usage rather than per seat. Lor is in private beta, so we don't list a price here yet.",
+          text: `The Team plan is for teams of 2 to 150, and seat types can be mixed. Claude Tag bills the organization by usage rather than per seat. ${PRICE_SENTENCE}`,
         },
       ],
     },

@@ -4,6 +4,7 @@ import "@repo/ui/globals.css"
 import { Grain } from "@/app/components/grain"
 import { SiteHeader } from "@/app/components/site-header"
 import { ThemeProvider } from "@/app/components/theme-provider"
+import { META_SUFFIX } from "@/app/lib/signup"
 
 const geistSans = localFont({
   src: "./fonts/GeistVF.woff",
@@ -20,8 +21,7 @@ export const revalidate = 3600
 export const metadata: Metadata = {
   metadataBase: new URL("https://lor.chat"),
   title: "Lor | AI teammates for your whole team",
-  description:
-    "Always-on AI agents that answer customers, keep your CRM current, watch your alerts and ship fixes on a branch, with your team in control. Join the waitlist for the private beta.",
+  description: `Always-on AI agents that answer customers, keep your CRM current, watch your alerts and ship fixes on a branch, with your team in control.${META_SUFFIX}`,
   icons: {
     icon: [
       { url: "/lor-icon.svg", type: "image/svg+xml" },
@@ -32,8 +32,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "Lor | AI teammates for your whole team",
-    description:
-      "Always-on AI agents that answer customers, keep your CRM current, watch your alerts and ship fixes on a branch. Join the waitlist for the private beta.",
+    description: `Always-on AI agents that answer customers, keep your CRM current, watch your alerts and ship fixes on a branch.${META_SUFFIX}`,
     url: "https://lor.chat",
     siteName: "Lor",
     type: "website",

@@ -3,13 +3,13 @@
 import { ArrowRight02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { type FormEvent, useEffect, useId, useRef, useState } from "react"
+import { BUTTON_ARROW, PRIMARY_BUTTON } from "@/app/lib/buttons"
 
 const REQUEST_TIMEOUT_MS = 12_000
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const INVALID_EMAIL = "That email doesn't look right."
 const REQUEST_ERROR = "Something went wrong on our end. Please try again."
 const TIMEOUT_ERROR = "That took too long. Please try again."
-const EASE = "ease-[cubic-bezier(0.32,0.72,0,1)]"
 
 type FormState =
   | { status: "idle" | "submitting" | "success" | "duplicate" }
@@ -157,13 +157,13 @@ export function WaitlistForm({
               setState({ status: "idle" })
             }
           }}
-          className="h-12 min-h-12 w-full min-w-0 flex-none rounded-full border border-foreground/[0.12] bg-foreground/[0.03] px-5 text-base text-foreground outline-none transition-colors duration-300 placeholder:text-muted-foreground/70 read-only:opacity-60 focus:border-agent/60 focus:bg-foreground/[0.05] sm:w-auto sm:flex-1"
+          className="h-11 min-h-11 w-full min-w-0 flex-none rounded-full border border-foreground/[0.12] bg-foreground/[0.03] px-5 text-base text-foreground outline-none transition-colors duration-300 placeholder:text-muted-foreground/70 read-only:opacity-60 focus:border-agent/60 focus:bg-foreground/[0.05] sm:w-auto sm:flex-1"
         />
         <button
           type="submit"
           disabled={isSubmitting || isComplete}
           aria-busy={isSubmitting}
-          className={`group inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-gradient-to-b from-agent to-primary pr-5 pl-6 font-medium text-[15px] text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_1px_2px_rgba(0,0,0,0.3),0_4px_10px_-2px_rgba(97,60,214,0.4),0_10px_24px_-6px_rgba(97,60,214,0.3)] transition-all duration-300 ${EASE} hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-60`}
+          className={`h-11 ${PRIMARY_BUTTON}`}
         >
           {isSubmitting
             ? "Adding you…"
@@ -172,9 +172,9 @@ export function WaitlistForm({
               : "Join the waitlist"}
           <HugeiconsIcon
             icon={ArrowRight02Icon}
-            size={16}
-            strokeWidth={1.75}
-            className={`transition-transform duration-300 ${EASE} group-hover:translate-x-0.5`}
+            size={15}
+            strokeWidth={2}
+            className={BUTTON_ARROW}
           />
         </button>
       </form>

@@ -1,10 +1,15 @@
 # Lor marketing site
 
-The site is waitlist-only. Both email forms submit through `/api/waitlist` to
-the existing API and waitlist table. Set `NEXT_PUBLIC_API_URL` to the API base
-URL in the www deployment. `/download` temporarily redirects to the waitlist.
-Beta invitations start November 6, 2026; the site does not automatically open
-signup on that date.
+The site follows the `selfSignups` launch flag (`packages/utils/src/features.ts`,
+read in `app/lib/signup.ts`). While it is off, every call to action is the
+waitlist: the email forms submit through `/api/waitlist` to the existing API
+and waitlist table (set `NEXT_PUBLIC_API_URL` to the API base URL in the www
+deployment), and `/download` redirects to the waitlist. Once it is on and www
+is rebuilt, the forms become "Get started" links to the app's signup and
+`/download` serves the Mac app.
+
+The prices the site states live in `app/lib/pricing.ts`. Keep them in step with
+"Workspace pricing plan" in `reference/beta-pricing-runbook.md`.
 
 ## Adding the walkthrough
 

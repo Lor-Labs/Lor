@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og"
+import { SHARE_LINE } from "@/app/lib/signup"
 
-export const alt =
-  "Lor: AI teammates for your whole team. Private beta, join the waitlist."
+export const alt = `Lor: AI teammates for your whole team. ${SHARE_LINE}`
 export const size = { width: 1200, height: 630 }
 export const contentType = "image/png"
 
@@ -46,7 +46,7 @@ export default function OpengraphImage() {
           letterSpacing: "-0.01em",
         }}
       >
-        Private beta. Join the waitlist at lor.chat.
+        {SHARE_LINE}
       </div>
     </div>,
     size
