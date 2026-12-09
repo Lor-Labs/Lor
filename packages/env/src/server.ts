@@ -133,8 +133,9 @@ const serverSchema = z.object({
     .int()
     .refine((gb) => [2, 4, 8, 16, 32].includes(gb), "must be 2, 4, 8, 16 or 32")
     .default(4),
-  // The computer's Blaxel volume, its /root (files, browser logins).
-  LOR_AGENT_COMPUTER_DISK_GB: z.coerce.number().int().min(1).default(10),
+  // The computer's Blaxel volume, its /root (files, browser logins). 8 GB is
+  // the most Blaxel allowed one volume on our tier (2026-12-09).
+  LOR_AGENT_COMPUTER_DISK_GB: z.coerce.number().int().min(1).default(8),
   // A computer unused this long has its sandbox deleted by Blaxel, memory
   // and all; its volume stays, and the next use boots a new sandbox on it.
   LOR_AGENT_COMPUTER_ASLEEP_TTL: z

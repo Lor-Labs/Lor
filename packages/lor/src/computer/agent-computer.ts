@@ -496,7 +496,9 @@ async function openAgentComputer(
       started = "restarted"
       reboot = true
     }
-    await untilAnswers(machineId, abortSignal)
+    // A sandbox made just now can read as missing for a moment; one that was
+    // there answers computerUp below.
+    if (started || reboot) await untilAnswers(machineId, abortSignal)
     if (row.restoreBackupId) {
       // Before the setup, which then has the last word on Lor's own files.
       // A backup that can't be put back leaves an empty computer the agent

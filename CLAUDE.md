@@ -429,7 +429,7 @@ measurements and what is left are in `reference/agent-computer.md`. An agent
 can have one computer of its own: a Blaxel sandbox from
 `LOR_AGENT_COMPUTER_IMAGE` (`packages/lor/computer-image`, 4 GB) with a
 volume of its own as `/root`, kept in the `computer` table and woken by a
-tool call, never a turn (moved from Orgo 2026-12-09, built, not yet run:
+tool call, never a turn (moved from Orgo 2026-12-09, run against Blaxel:
 "On Blaxel, as built"). It goes to sleep 15 minutes after its last use:
 Lor stops charging and Blaxel keeps it on standby with its memory, so the
 next use is instant; unused for 3 days its sandbox is deleted and the next
@@ -446,8 +446,9 @@ computer (2026-12-04), and its desktop apps on a screen of its own; the
 first screen is Chrome's alone, and both belong to the chat, not to the
 conversation (`chatKeyOf`, 2026-12-05). The worker's minute sweep puts idle
 computers to sleep, closes idle conversations' tab groups and deletes a deleted
-agent's computer. Its awake time is charged like sandbox time (5 credits
-an hour at 4 GB, from `computer_usage`, by the sandbox charging jobs), and
+agent's computer. Its active seconds are charged like sandbox time, from
+Blaxel's billing under `agc-<computer id>` (5 credits an hour at 4 GB;
+`computer_usage` only names the workspace, none before first use), and
 in hosted beta a team out of credits has it refused and stopped
 (2026-12-04). Every night the worker backs up each computer used since its
 last backup (home folder, apps, the list of packages) to a private bucket,

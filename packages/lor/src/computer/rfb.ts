@@ -260,6 +260,7 @@ export class RfbRelay {
   // Between a dropped stream and its replacement: the old socket's later
   // error or close is the same drop.
   private reconnecting = false
+  private wasOpen = false
 
   constructor(private readonly options: RfbRelayOptions) {
     this.upstream = this.connect(options.url)
@@ -290,16 +291,16 @@ export class RfbRelay {
     return socket
   }
 
-  // Only once the view was open: a first connection that fails is lost.
+  // Only once the view was open: a first connection that fails is lost. A
+  // retry that fails tries again after a pause, up to the limit.
   private reconnect() {
     if (this.ended) return
     const now = Date.now()
     this.reconnects = this.reconnects.filter(
       (at) => at > now - RECONNECT_WINDOW_MS
     )
-    const opened = this.upstreamStep === "open"
     if (
-      !opened ||
+      !this.wasOpen ||
       !this.options.reconnect ||
       this.reconnects.length >= RECONNECTS_MAX
     ) {
@@ -317,14 +318,18 @@ export class RfbRelay {
     this.upstreamBuffer = Buffer.alloc(0)
     clearTimeout(this.handshake)
     this.handshake = setTimeout(() => this.end("lost"), HANDSHAKE_MS)
-    this.options.reconnect().then(
-      (url) => {
-        if (this.ended) return
-        this.upstream = this.connect(url)
-        this.reconnecting = false
-      },
-      () => this.end("lost")
-    )
+    const pause = (this.reconnects.length - 1) * 1_000
+    setTimeout(() => {
+      if (this.ended) return
+      this.options.reconnect?.().then(
+        (url) => {
+          if (this.ended) return
+          this.upstream = this.connect(url)
+          this.reconnecting = false
+        },
+        () => this.end("lost")
+      )
+    }, pause)
   }
 
   // A viewer who stops driving mid-drag (a teammate took over, the view
@@ -411,6 +416,7 @@ export class RfbRelay {
         }
         this.upstreamBuffer = Buffer.alloc(0)
         this.upstreamStep = "open"
+        this.wasOpen = true
         clearTimeout(this.handshake)
         this.sendClientInit()
         if (rest.length > 0) this.options.toClient(rest)

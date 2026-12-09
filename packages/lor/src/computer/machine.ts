@@ -22,19 +22,12 @@ const VNC_PORT = 6080
 const VNC_PREVIEW = "vnc"
 // The most one command may run, as on Orgo before.
 export const MACHINE_COMMAND_MAX_SEC = 300
-// What Blaxel charges for an active GB-hour (blaxel.ai/pricing, read
-// 2026-12-09); nothing on standby but the snapshot's storage.
-const BLAXEL_GB_HOUR_USD = 0.0414
-export const computerHourlyUsd = (memoryGb: number) =>
-  memoryGb * BLAXEL_GB_HOUR_USD
-
 export function computerMachinesConfigured(): boolean {
   return blaxelConfigured() && Boolean(env.LOR_AGENT_COMPUTER_IMAGE)
 }
 
-// The sandbox and its volume share the name. Not `cmp-`: that prefix is the
-// computer's charge (computer_usage), and Blaxel's own billing names would
-// charge it twice.
+// The sandbox and its volume share the name; Blaxel's billing reports the
+// computer's active seconds under it (./usage.ts).
 export const machineNameOf = (computerId: string) => `agc-${computerId}`
 
 // The machine's sandbox, or its volume, is gone.
@@ -163,6 +156,7 @@ export type MachineCommandResult = {
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 const WAIT_START_MS = 50
 const WAIT_MAX_MS = 1_000
+const INLINE_MAX_CHARS = 16_000
 
 // One shell command as root. `display`: the screen whose DISPLAY it gets.
 // Exit code -1: killed, usually by the timeout. A sandbox on standby wakes
@@ -184,6 +178,15 @@ export async function runOnMachine(
     MACHINE_COMMAND_MAX_SEC
   )
   const processName = `lor-${randomUUID().slice(0, 12)}`
+  // Short ones are answered in the same request: every round trip is felt
+  // in a click.
+  const waitInRequest = timeout <= 50
+  let answered = null as {
+    status?: string
+    exitCode?: number
+    stdout?: string
+    stderr?: string
+  } | null
   const signal = input.abortSignal ? { abortSignal: input.abortSignal } : {}
   const onAbort = () => {
     void sandbox.process.kill(processName).catch(() => {})
@@ -193,7 +196,7 @@ export async function runOnMachine(
     await whileSandboxStarts(
       async () => {
         try {
-          await sandbox.process.exec({
+          answered = await sandbox.process.exec({
             name: processName,
             command: `bash -c ${shellQuote(input.command)}`,
             workingDir: COMPUTER_HOME,
@@ -207,8 +210,17 @@ export async function runOnMachine(
             // No standby mid-command; Blaxel ends it at the timeout.
             keepAlive: true,
             timeout,
+            ...(waitInRequest ? { waitForCompletion: true } : {}),
           })
         } catch (err) {
+          // Waited in the request past its timeout: Blaxel killed it.
+          if (
+            waitInRequest &&
+            (hasCode(err, [422]) || /status 422/.test(String(err)))
+          ) {
+            answered = { status: "killed" }
+            return
+          }
           if (!isSandboxGatewayError(err)) throw err
           // Maybe dispatched: started only if Blaxel knows the name.
           const started = await sandbox.process.get(processName).then(
@@ -227,9 +239,9 @@ export async function runOnMachine(
     if (input.abortSignal?.aborted) onAbort()
     const deadline = Date.now() + (timeout + 15) * 1000
     let delay = WAIT_START_MS
-    let status: string | undefined
-    let exitCode: number | undefined
-    for (;;) {
+    let status = answered?.status
+    let exitCode = answered?.exitCode
+    while (status === undefined || status === "running") {
       input.abortSignal?.throwIfAborted()
       const proc = await sandbox.process.get(processName)
       status = proc.status
@@ -245,13 +257,27 @@ export async function runOnMachine(
     }
     // The summary can hold truncation notices: the full logs, apart, since
     // driver answers are JSON on stdout.
-    const [stdout, stderr] = await Promise.all([
-      sandbox.process.logs(processName, "stdout").catch(() => ""),
-      sandbox.process.logs(processName, "stderr").catch(() => ""),
-    ])
+    // A short answer in the request's own summary is whole.
+    const out = answered?.status === status ? answered?.stdout : undefined
+    const err = answered?.status === status ? answered?.stderr : undefined
+    const inline: [string, string] | null =
+      typeof out === "string" &&
+      typeof err === "string" &&
+      out.length + err.length < INLINE_MAX_CHARS
+        ? [out, err]
+        : null
+    const [stdout, stderr]: [string, string] =
+      inline ??
+      (await Promise.all([
+        sandbox.process.logs(processName, "stdout").catch(() => ""),
+        sandbox.process.logs(processName, "stderr").catch(() => ""),
+      ]))
     const done = status === "completed" || status === "failed"
     return {
-      output: [stdout, stderr].filter(Boolean).join("\n"),
+      output:
+        stdout && stderr
+          ? `${stdout.replace(/\n?$/, "\n")}${stderr}`
+          : stdout || stderr,
       stdout,
       exitCode: done && typeof exitCode === "number" ? exitCode : -1,
     }

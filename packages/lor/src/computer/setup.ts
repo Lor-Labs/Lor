@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs"
 
 // Raise when anything below changes: a computer on an older version is set up
 // again on its next use.
-export const COMPUTER_SETUP_VERSION = 6
+export const COMPUTER_SETUP_VERSION = 7
 
 // Pinned: the driver's tool names and answers are part of the agent's prompt.
 const CUA_DRIVER_VERSION = "0.73.0"
@@ -69,15 +69,28 @@ const WALLPAPER_FILE = "/opt/lor/wallpaper.jpg"
 const WALLPAPER_SCRIPT = `#!/bin/bash
 export PATH=/usr/local/bin:/usr/bin:/bin HOME=/root DISPLAY=:${BOOT_DISPLAY}
 [ -s ${WALLPAPER_FILE} ] || exit 0
-wm=$(pgrep -x xfwm4 | head -1)
-[ -n "$wm" ] && export "$(tr '\\0' '\\n' < "/proc/$wm/environ" | grep '^DBUS_SESSION_BUS_ADDRESS=')"
-for p in $(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E '/(last-image|image-path)$'); do
+# Xfce's desktop starts a moment after the session, and only then has its
+# settings: waited for, up to 15 seconds.
+props=
+for _ in $(seq 1 75); do
+  wm=$(pgrep -x xfwm4 | head -1)
+  bus=$([ -n "$wm" ] && tr '\\0' '\\n' < "/proc/$wm/environ" 2>/dev/null | grep '^DBUS_SESSION_BUS_ADDRESS=')
+  if [ -n "$bus" ] && pgrep -x xfdesktop >/dev/null; then
+    export "$bus"
+    props=$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E '/(last-image|image-path)$')
+    [ -n "$props" ] && break
+  fi
+  sleep 0.2
+done
+for p in $props; do
   now=$(xfconf-query -c xfce4-desktop -p "$p" 2>/dev/null)
   case "$now" in
     ""|/usr/share/backgrounds/*) xfconf-query -c xfce4-desktop -p "$p" -s ${WALLPAPER_FILE} ;;
   esac
 done
-xfdesktop --reload >/dev/null 2>&1
+# Only a running desktop is told: with none, --reload becomes the desktop
+# itself and never returns.
+pgrep -x xfdesktop >/dev/null && xfdesktop --reload >/dev/null 2>&1
 true
 `
 
@@ -117,7 +130,10 @@ load() {
 }
 if curl -sf -m 2 "$devtools/version" >/dev/null 2>&1; then
   [ -e ${CHROME_READY_FILE} ] || load >>/var/log/lor/chrome.log 2>&1
-  curl -sf -m 10 -X PUT "$devtools/new?\${1:-chrome://newtab/}" >/dev/null
+  # The first address given; a menu entry's flags (--incognito) are not one.
+  url=chrome://newtab/
+  for a in "$@"; do case "$a" in -*) ;; *) url=$a; break ;; esac; done
+  curl -sf -m 10 -X PUT "$devtools/new?$url" >/dev/null
   exit
 fi
 rm -f ${CHROME_READY_FILE}
@@ -135,7 +151,8 @@ exec /usr/bin/google-chrome-stable --no-sandbox --disable-gpu --no-first-run \\
   --no-default-browser-check --remote-debugging-port=${CHROME_DEVTOOLS_PORT} \\
   --user-data-dir=/root/.config/google-chrome-orgo \\
   --disable-background-timer-throttling --disable-backgrounding-occluded-windows \\
-  --disable-renderer-backgrounding --hide-crash-restore-bubble "$@"
+  --disable-renderer-backgrounding --hide-crash-restore-bubble \\
+  --start-maximized "$@"
 `
 
 export const CHROME_COMMAND = "/usr/local/bin/lor-chrome"
@@ -369,7 +386,8 @@ if ! dpkg -s at-spi2-core feh imagemagick >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq at-spi2-core feh imagemagick
 fi
-if [ "$(cat /usr/local/lib/lor/cua-driver-version 2>/dev/null)" != ${CUA_DRIVER_VERSION} ]; then
+if [ "$(cat /usr/local/lib/lor/cua-driver-version 2>/dev/null)" != ${CUA_DRIVER_VERSION} ] \\
+  || ! cua-driver --version >/dev/null 2>&1; then
   curl -fsSL https://cua.ai/driver/install.sh -o /tmp/cua-install.sh
   CUA_DRIVER_RS_VERSION=${CUA_DRIVER_VERSION} CUA_DRIVER_BIN_DIR=/usr/local/bin \\
     CUA_DRIVER_NO_CONNECT=1 CUA_DRIVER_NO_TEST=1 CUA_DRIVER_NO_MODIFY_PATH=1 \\

@@ -1,13 +1,13 @@
-import { and, db, eq, gt, isNull, lt, or, schema, sql } from "@repo/db"
+import { and, db, eq, isNull, schema, sql } from "@repo/db"
 import type { Computer } from "@repo/db/schema"
-import type { SandboxUsageBucket } from "../sandbox/blaxel-usage"
-import { computerHourlyUsd } from "./machine"
 
-// What an agent's computer costs a team (reference/agent-computer.md): its
-// running time, counted by Lor in `computer_usage` and charged by the same
-// hourly job as sandbox time, under the name `cmp-<computer id>`.
+// What an agent's computer costs a team (reference/agent-computer.md): the
+// seconds its sandbox was active, from Blaxel's billing like any sandbox,
+// under the sandbox's name `agc-<computer id>`. `computer_usage` keeps the
+// stretches Lor counts it awake: the workspace each computer charges, and
+// nothing is charged for a computer before its first use.
 
-export const COMPUTER_USAGE_PREFIX = "cmp-"
+export const COMPUTER_USAGE_PREFIX = "agc-"
 
 export const computerOfUsageName = (name: string) =>
   name.startsWith(COMPUTER_USAGE_PREFIX)
@@ -49,50 +49,4 @@ export async function closeComputerUsage(
         isNull(schema.computerUsage.stoppedAt)
       )
     )
-}
-
-const HOUR_MS = 3_600_000
-
-// Running time per computer and hour between `start` and `end` (both on the
-// hour), in the shape of Blaxel's billing buckets (GB-seconds), so
-// chargeSandboxUsage prices all three alike. One bucket per computer-hour:
-// the charge's key names both.
-export async function computerUsage(
-  start: Date,
-  end: Date
-): Promise<SandboxUsageBucket[]> {
-  const stretches = await db
-    .select()
-    .from(schema.computerUsage)
-    .where(
-      and(
-        lt(schema.computerUsage.startedAt, end),
-        or(
-          isNull(schema.computerUsage.stoppedAt),
-          gt(schema.computerUsage.stoppedAt, start)
-        )
-      )
-    )
-  const now = Date.now()
-  const buckets = new Map<string, SandboxUsageBucket>()
-  for (const stretch of stretches) {
-    const from = stretch.startedAt.getTime()
-    const to = stretch.stoppedAt?.getTime() ?? now
-    for (let hour = start.getTime(); hour < end.getTime(); hour += HOUR_MS) {
-      const seconds =
-        (Math.min(to, hour + HOUR_MS) - Math.max(from, hour)) / 1000
-      if (seconds <= 0) continue
-      const key = `${stretch.computerId}:${hour}`
-      const bucket = buckets.get(key) ?? {
-        sandboxName: `${COMPUTER_USAGE_PREFIX}${stretch.computerId}`,
-        hourStart: new Date(hour),
-        usageGbs: 0,
-        costUsd: 0,
-      }
-      bucket.usageGbs += seconds * stretch.memoryGb
-      bucket.costUsd += (seconds / 3600) * computerHourlyUsd(stretch.memoryGb)
-      buckets.set(key, bucket)
-    }
-  }
-  return [...buckets.values()]
 }

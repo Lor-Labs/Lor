@@ -543,25 +543,34 @@ Blaxel, which wakes from standby in under 25 ms with memory kept. Coding
 sessions' dev boxes are to move to Orgo (16 GB is $0.11/h on any plan;
 Starter needs added RAM past 8 GB), where the box is usually up already for
 its dev servers; not started. Boat drops out of both: its EU latency shows
-in mouse and keys. Built without a live run (the session's sandbox can't
-reach Blaxel's API); type check and lint only.
+in mouse and keys. Run against Blaxel and the dev database on 2026-12-09
+(below, "Measured on Blaxel").
 
 - **The machine:** `packages/lor/src/computer/machine.ts`. One sandbox and
-  one volume per computer, both named `agc-<computer id>` (not `cmp-`, the
-  charge's name, which Blaxel's billing would charge again), in
+  one volume per computer, both named `agc-<computer id>`, in
   `BL_REGION`, from `LOR_AGENT_COMPUTER_IMAGE`. Unset image: no computers
   and no Computer group. 4 GB (2 vCPUs) by default
-  (`LOR_AGENT_COMPUTER_MEMORY_GB`, Jacob: start small), a 10 GB volume
-  (`LOR_AGENT_COMPUTER_DISK_GB`) as `/root`, since a sandbox's own writes
-  live in its memory.
+  (`LOR_AGENT_COMPUTER_MEMORY_GB`, Jacob: start small), an 8 GB volume
+  (`LOR_AGENT_COMPUTER_DISK_GB`; Blaxel refused 10 GB on our tier) as
+  `/root`, since a sandbox's own writes live in its memory.
 - **The image:** `packages/lor/computer-image` (`bl push` from that
   folder). Ubuntu 24.04, Xfce, TigerVNC, websockify, Chrome and the Cua
   driver, all as root like Orgo's. `lor-desktop` starts the boot screen
   (`:99`) and websockify on 6080; `lor-screen <n>` adds a screen: its own
   Xvnc on 5900 + n and an xfwm4, listed in websockify's token file as
-  `screen-<n>`. Lor's setup (`setup.ts`) skips what the image has and
+  `screen-<n>`. The Cua driver's installer keeps its binary in
+  `/root/.cua-driver`, which the volume hides, so the image copies it to
+  `/usr/local/bin`; on an image without that, the setup installs it again
+  (onto the volume). The image also has Xfce's icon and window themes
+  (`elementary-xfce`, Greybird; without them the panel's icons are blank)
+  and CJK fonts, and sends every way a person opens the browser (the
+  dock's icon, the menu's Chrome entry) to `lor-chrome`, since Chrome
+  started bare refuses to run as root. Lor's setup (`setup.ts`) skips what the image has and
   writes Lor's own scripts, which live in memory and are written again on
-  a new sandbox (setup version 6).
+  a new sandbox (setup version 7: Chrome starts maximized, and the
+  wallpaper script waits for Xfce's desktop: run before `xfdesktop` is up,
+  `xfdesktop --reload` became the desktop itself and never returned, seen
+  on a local run of the image).
 - **Asleep, not stopped:** the idle sweep stops the charge and saves the
   apt package list to `/root/.lor/packages`; nothing is stopped. Blaxel
   keeps the sandbox on standby with its memory, so a use or a person
@@ -573,35 +582,80 @@ reach Blaxel's API); type check and lint only.
 - **Screens:** up to four, the boot screen included, as on Orgo. A chat's
   screen is display 100 and up, listed on the volume (`/root/.lor/screens`)
   so a new sandbox brings it back.
-- **Commands:** each is a named Blaxel process, waited on by polling
-  (`waitForCompletion` stops at 60 s), with stdout and stderr read apart
-  (driver answers are JSON on stdout). Backups and restores stage their
+- **Commands:** each is a named Blaxel process. One with a timeout of 50 s
+  or less waits in the request and takes its output from the answer when
+  it is short (one round trip); a longer one is polled, since
+  `waitForCompletion` stops at 60 s. Blaxel answers 422 to a waited command
+  past its timeout, which reads as killed (-1). Stdout and stderr are kept
+  apart (driver answers are JSON on stdout). Backups and restores stage their
   archive in `/root/.lor/tmp`, on the volume, not in the sandbox's memory.
 - **The live view:** one private preview of port 6080 (`vnc`), its token in
   the address the relay connects to (`?token=<screen>&bl_preview_token=…`),
   with a VNC password derived from `BETTER_AUTH_SECRET` and the computer's
   name, never stored and never sent to a browser. Blaxel closes long
   connections, so the relay reconnects by itself (`rfb.ts`): three times a
-  minute at most, signing in again, dropping the new ServerInit, sending
+  minute at most, a second apart and more, signing in again, dropping the new ServerInit, sending
   the client's pixel format and encodings again and asking for the whole
   screen. The picture in the chat is an ImageMagick capture of the boot
   screen.
-- **Charging:** unchanged, from `computer_usage`, while awake: 5 credits an
-  hour at 4 GB. Blaxel costs about $0.17 an hour active at 4 GB
-  ($0.0414/GB-hour), so an awake hour loses about 12 cents; asleep costs
-  only the snapshot's storage ($0.20/GB-month) and the volume
-  ($0.12/GB-month, $1.20 at 10 GB). A person watching keeps Blaxel active
-  without a charge until the idle limit.
+- **Charging (Jacob, 2026-12-09):** the seconds the sandbox was active,
+  from Blaxel's billing like any sandbox (1.25 credits per GB-hour, 5 an
+  hour at 4 GB), under its `agc-` name. Blaxel puts it on standby a few
+  seconds after its last request, so a team pays for use, not for the
+  15 minutes Lor still counts it awake (status, tab groups, the view).
+  A command keeps it active while it runs (`keepAlive`), and so does a
+  person watching, whose view keeps asking for screen updates.
+  `computer_usage` now only says which workspace a computer charges: none
+  before its first use, so one made ahead is not charged for its setup;
+  the nightly backup's minutes are. A blocked team's computer is put to
+  sleep, never has its processes killed like a session sandbox. Blaxel
+  costs $0.0414 per GB-hour active ($0.17 an hour at 4 GB, against 5
+  credits charged); asleep costs the snapshot's storage ($0.20/GB-month)
+  and the volume ($0.12/GB-month, about $1 at 8 GB).
 - **Computers from Orgo:** a row whose `provider` is not `blaxel` counts as
   gone on its next use: rebuilt on Blaxel from its newest backup (the
   Chrome profile keeps Orgo's folder name, so logins survive) and its Orgo
   machine deleted. The sweep stops one still running on Orgo. Without a
   backup bucket it comes back empty. `ORGO_API_KEY` is only needed for
   this cleanup.
-- **To check on the first run:** the image builds and `lor-desktop` brings
-  up a screen, the relay's sign-in and reconnect through the preview,
-  volume reattachment after the sandbox is deleted, the wake time with
-  Chrome open, memory as the profile grows, and a real day's cost.
+
+### Measured on Blaxel (2026-12-09, 4 GB, us-pdx-1)
+
+Run from a Lor session sandbox in Europe against Blaxel in Oregon and the
+Railway dev database, so every round trip is about 125 to 180 ms; from
+Lor's own servers each figure below is lower.
+
+| What | Time |
+|---|---|
+| First use: sandbox and volume made, setup (driver installed again: image from before the fix) | 43 s |
+| A short command on an awake computer | 1.0 s (Blaxel itself: 0.2 to 0.3 s) |
+| Waking from standby, Chrome still open, first command | 5.1 to 5.5 s |
+| Opening the live view (wake, preview, token) | 3.4 to 5.1 s, then the relay signs in |
+| The chat's picture | 1.6 to 2 s |
+| A new sandbox on the volume after the old was deleted | 43 s (apt reinstall included) |
+
+- A 75 s command finished; one past its 5 s timeout came back -1 with its
+  output so far; a failing one kept its exit code and both streams.
+- Chrome opened a tab in the chat's group; a chat got screen 100 with
+  its own driver; the relay signed in to both screens through the
+  preview and got 1280x800.
+- Asleep and woken: Chrome was still running (memory kept).
+- Sandbox deleted: the next use made a new one on the volume, with the
+  file left in `/root`, the apt package installed again and screen 100
+  back.
+- websockify killed mid-view: the relay reconnected once and got the
+  whole screen again.
+- A view asking for the whole screen every 5 s stayed up 20 minutes
+  (980 MB) with no drop and no reconnect: Blaxel's 15-minute limit did not
+  close a connection in use.
+- Blaxel's billing reported the computer under `agc-<id>` (0.42 GB-hours
+  in the test hour).
+- In the app (web, API and realtime run locally): the chat showed the
+  computer's picture; the view opened on the desktop; Chrome appeared as
+  the agent opened a tab, in the chat's tab group; Take control, a click
+  and key presses reached Chrome; the agent's screen action was refused
+  with the person's name meanwhile and its shell command still ran; Hand
+  back returned it.
 
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 

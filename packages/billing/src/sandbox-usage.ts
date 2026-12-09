@@ -19,9 +19,9 @@ export type SandboxUsage = {
 }
 
 // Session sandboxes are `ses-<session id>`, voice calls `call-<call id>`,
-// and an agent's computer is `cmp-<computer id>` (its running time comes
-// from `computer_usage`, which keeps the workspace after the computer's row
-// is gone).
+// and an agent's computer is `agc-<computer id>`: its workspace comes from
+// `computer_usage`, which outlives the computer's row and has none before
+// the computer's first use, so setting one up ahead is never charged.
 async function sandboxWorkspaces(names: string[]) {
   const ids = (prefix: string) =>
     names
@@ -31,7 +31,7 @@ async function sandboxWorkspaces(names: string[]) {
   const sessionIds = ids("ses-")
   const callIds = ids("call-")
   const runIds = ids("run-")
-  const computerIds = ids("cmp-")
+  const computerIds = ids("agc-")
   const sessions = sessionIds.length
     ? await db
         .select({
@@ -69,7 +69,7 @@ async function sandboxWorkspaces(names: string[]) {
         .where(inArray(schema.computerUsage.computerId, computerIds))
     : []
   return new Map<string, string>([
-    ...computers.map((c): [string, string] => [`cmp-${c.id}`, c.workspaceId]),
+    ...computers.map((c): [string, string] => [`agc-${c.id}`, c.workspaceId]),
     ...runs.map((r): [string, string] => [`run-${r.id}`, r.workspaceId]),
     ...sessions.map((s): [string, string] => [`ses-${s.id}`, s.workspaceId]),
     ...calls.map((c): [string, string] => [`call-${c.id}`, c.workspaceId]),
