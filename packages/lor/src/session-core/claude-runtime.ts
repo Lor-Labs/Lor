@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import {
   HarnessAgent,
@@ -22,6 +23,7 @@ import type {
 import { aiRuntimeContext, aiTelemetry } from "../ai-observability"
 import { logger } from "../logger"
 import { claudeHeadOf, pendingRewind } from "./claude-branch"
+import { pruneClaudeLog } from "./claude-transcript"
 import { HarnessTurnError } from "./harness-error"
 import {
   checkCompatibility,
@@ -117,6 +119,12 @@ const CLAUDE_CODE_INACTIVE_TOOLS = [
 // not waited for; any other command that never exits delays its turn's end
 // by this long.
 const CLAUDE_CODE_BACKGROUND_WAIT_MS = 5 * 60_000
+
+// The adapter's bound on bridge startup and on its WebSocket bridge-hello,
+// 120s by default: a resume of a large session in a busy sandbox ran past it
+// (LOR-209). An unreachable preview also waits this long before
+// withHarnessBridge moves the bridge.
+const CLAUDE_CODE_BRIDGE_STARTUP_MS = 240_000
 
 type ClaudeEffort = NonNullable<ClaudeCodeHarnessSettings["effort"]>
 // The adapter's effort names; which ones a model takes comes from Claude
@@ -576,13 +584,20 @@ async function runClaudeCodeAttempt(
   const claudeHome = `${await sandboxHome(sandbox)}/.claude`
   // Postgres is the authority: put the saved file back unless it matches. A
   // paused turn's bridge still holds the file and appends to it, so it stays.
+  // A file saved before pruning (LOR-209) goes back pruned; the turn's save
+  // then replaces the stored copy.
   if (saved && !paused) {
     const path = `${claudeHome}/${saved.head.logFileName}`
+    const log = pruneClaudeLog(saved.log)
+    const sha =
+      log === saved.log
+        ? saved.head.sha256
+        : createHash("sha256").update(log, "utf8").digest("hex")
     const current = await sandbox.run({
       command: `sha256sum ${shellQuote(path)} 2>/dev/null | cut -d' ' -f1`,
     })
-    if (current.stdout.trim() !== saved.head.sha256) {
-      await sandbox.writeTextFile({ path, content: saved.log })
+    if (current.stdout.trim() !== sha) {
+      await sandbox.writeTextFile({ path, content: log })
     }
   }
 
@@ -610,6 +625,7 @@ async function runClaudeCodeAttempt(
       ...(effort ? { effort } : {}),
       ...(input.fast ? { fastMode: true } : {}),
       backgroundWaitMs: CLAUDE_CODE_BACKGROUND_WAIT_MS,
+      startupTimeoutMs: CLAUDE_CODE_BRIDGE_STARTUP_MS,
     }),
     model: input.model ?? CLAUDE_CODE_DEFAULT_MODEL,
     instructions: input.instructions,
@@ -944,9 +960,12 @@ async function readConversation(
             command: `cd ${shellQuote(claudeHome)} && ${find}`,
           })
         ).stdout.trim()
-  const text = logFileName
+  const raw = logFileName
     ? await sandbox.readTextFile({ path: `${claudeHome}/${logFileName}` })
     : null
+  // Saved pruned of large tool payloads; the next turn's restore writes the
+  // pruned file back over the sandbox's.
+  const text = raw === null ? null : pruneClaudeLog(raw)
   if (text === null) {
     // Claude Code never wrote: a turn stopped before it started.
     if (!saved) return null
