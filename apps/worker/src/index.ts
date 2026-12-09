@@ -232,7 +232,7 @@ async function bootstrap() {
   })
 
   // A new agent's computer, made ahead of its first use. One at a time:
-  // each takes a few minutes of Orgo calls.
+  // each holds a connection while the sandbox is made and set up.
   const agentComputerWorker = new Worker<AgentComputerJobData>(
     AGENT_COMPUTER_QUEUE,
     (job) => provisionAgentComputer(job.data.agentId),

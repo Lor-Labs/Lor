@@ -30,7 +30,7 @@ import { assertUserCanAccessChannel } from "@/services/channel-access"
 // A person's live view of an agent's computer (reference/agent-computer.md,
 // "The live view"): anyone in a chat with the agent may watch and take
 // control. The screen's VNC bytes travel over this socket; the relay signs
-// in to Orgo here, so the computer's password never reaches a browser.
+// in to the computer here, so its password never reaches a browser.
 
 type ViewSocket<Data extends { user: { id: string; name: string } }> = Socket<
   ClientToServerEvents,
@@ -302,6 +302,7 @@ export function registerComputerView<
         relay: new RfbRelay({
           url: target.url,
           password: target.password,
+          reconnect: target.reconnect,
           toClient: (bytes) => socket.emit("computer:view:data", bytes),
           mayInput: () => controllers.get(computerId)?.userId === person.userId,
           onInput: () => {

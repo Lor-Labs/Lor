@@ -4,11 +4,12 @@ import type { ComputerScreen } from "@repo/db/schema"
 import sharp from "sharp"
 import { logger } from "../logger"
 import { COMPUTER_CONTROL_IDLE_MS, wakeAgentComputer } from "./agent-computer"
-import { getOrgoVncPassword, orgoScreenshot, orgoViewUrl } from "./orgo"
+import { machineScreenshot, machineViewTarget } from "./machine"
+import { BOOT_DISPLAY } from "./setup"
 
 // A person's live view of an agent's computer and who has control of it
 // (reference/agent-computer.md, "The live view"). The realtime server relays
-// the screen (./rfb.ts); this is what it asks the database and Orgo.
+// the screen (./rfb.ts); this is what it asks the database and Blaxel.
 
 export type ComputerPerson = { userId: string; name: string }
 
@@ -72,6 +73,7 @@ export type ComputerViewTarget = {
   // For RfbRelay. Never sent to a browser.
   url: string
   password: string
+  reconnect: () => Promise<string>
 }
 
 export const BROWSER_SCREEN_ID = "default"
@@ -86,16 +88,21 @@ export async function openComputerView(
 ): Promise<ComputerViewTarget | null> {
   const woken = await wakeAgentComputer(agentId)
   if (!woken) return null
-  const password = await getOrgoVncPassword(woken.machineId)
-  // A boot frees every screen: one nothing is on any more shows Chrome's.
+  // A new sandbox frees every screen: one nothing is on any more shows
+  // Chrome's.
   const screen = woken.screens.find(
     (item) => item.id === screenId && item.chatKey
   )
+  const target = await machineViewTarget(woken.machineId, screen?.id)
   return {
     computerId: woken.computerId,
     screenId: screen?.id ?? BROWSER_SCREEN_ID,
-    url: orgoViewUrl(woken.machineId, password, screen?.id),
-    password,
+    url: target.url,
+    password: target.password,
+    // The preview's token runs out and Blaxel closes long connections: the
+    // relay asks again to reconnect.
+    reconnect: () =>
+      machineViewTarget(woken.machineId, screen?.id).then((again) => again.url),
   }
 }
 
@@ -255,7 +262,7 @@ export async function touchComputerControl(
 }
 
 // The small picture of a running computer's screen beside its agent in a
-// chat. One Orgo screenshot serves every viewer for this long.
+// chat. One screenshot serves every viewer for this long.
 const PREVIEW_FRESH_MS = 15_000
 const PREVIEW_WIDTH = 272
 const previews = new Map<
@@ -271,12 +278,14 @@ export function computerPreview(computerId: string): Promise<Buffer | null> {
       .select({
         machineId: schema.computer.providerComputerId,
         status: schema.computer.status,
+        provider: schema.computer.provider,
       })
       .from(schema.computer)
       .where(eq(schema.computer.id, computerId))
       .limit(1)
     if (!row?.machineId || row.status !== "running") return null
-    const shot = await orgoScreenshot(row.machineId)
+    if (row.provider !== "blaxel") return null
+    const shot = await machineScreenshot(row.machineId, BOOT_DISPLAY)
     return sharp(shot)
       .resize({ width: PREVIEW_WIDTH })
       .jpeg({ quality: 72 })

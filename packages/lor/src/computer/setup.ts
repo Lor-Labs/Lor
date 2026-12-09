@@ -4,18 +4,19 @@ import { readFileSync } from "node:fs"
 // What Lor puts on an agent's computer (reference/agent-computer.md): the
 // Cua driver, which drives both the browser and desktop apps, a few small
 // scripts, and a Chrome extension that keeps each conversation's tabs in a
-// group of its own. Orgo's image has no systemd, so nothing here starts by
-// itself: COMPUTER_UP_COMMAND runs after every start. A custom Orgo image
-// would save the setup time but needs Orgo's Scale plan.
+// group of its own. The image (packages/lor/computer-image) has the desktop,
+// Chrome and the driver already; this writes Lor's own files, which live in
+// the sandbox's memory and are written again on a new sandbox. Nothing here
+// starts by itself: COMPUTER_UP_COMMAND runs after every start.
 
 // Raise when anything below changes: a computer on an older version is set up
 // again on its next use.
-export const COMPUTER_SETUP_VERSION = 5
+export const COMPUTER_SETUP_VERSION = 6
 
 // Pinned: the driver's tool names and answers are part of the agent's prompt.
 const CUA_DRIVER_VERSION = "0.73.0"
 
-// The boot screen's X display on an Orgo computer.
+// The boot screen's X display (Chrome's), as on Orgo before.
 export const BOOT_DISPLAY = 99
 
 // Brings back what a stop ended: the accessibility bus (apps expose their
@@ -24,6 +25,11 @@ export const BOOT_DISPLAY = 99
 const COMPUTER_UP_SCRIPT = `#!/bin/bash
 export PATH=/usr/local/bin:/usr/bin:/bin HOME=/root
 mkdir -p /run/lor /var/log/lor
+# The screens and their VNC (the image's lor-desktop, given LOR_VNC_PASSWORD),
+# with the chats' screens listed on the volume by lor-screen.
+/usr/local/bin/lor-desktop || exit 1
+for n in $(cat /root/.lor/screens 2>/dev/null); do /usr/local/bin/lor-screen "$n" || exit 1; done
+for _ in $(seq 1 100); do pgrep -x xfwm4 >/dev/null && break; sleep 0.1; done
 if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
   wm=$(pgrep -x xfwm4 | head -1)
   [ -n "$wm" ] && export "$(tr '\\0' '\\n' < "/proc/$wm/environ" | grep '^DBUS_SESSION_BUS_ADDRESS=')"
@@ -57,7 +63,7 @@ echo "a Cua driver did not start" >&2
 exit 1
 `
 
-// Lor's wallpaper on the boot screen's desktop (Xfce), only where Orgo's
+// Lor's wallpaper on the boot screen's desktop (Xfce), only where Xfce's
 // default still is: one the agent or a person picked since is kept.
 const WALLPAPER_FILE = "/opt/lor/wallpaper.jpg"
 const WALLPAPER_SCRIPT = `#!/bin/bash
@@ -80,7 +86,7 @@ const CUA_CALL_SCRIPT = `#!/bin/bash
 exec env DISPLAY=":$1" cua-driver call --socket "/run/lor/cua-$1.sock" "$2"
 `
 
-// The DevTools port Orgo's own Chrome wrapper uses.
+// Chrome's DevTools port, the one Orgo's own Chrome wrapper used.
 export const CHROME_DEVTOOLS_PORT = 9223
 
 // Chrome runs an extension's old code when the same folder is loaded again,
@@ -97,8 +103,10 @@ const CHROME_READY_FILE = "/run/lor/chrome-ready"
 // (checked 2026-12-03). Tabs are not brought back after a stop: no
 // conversation would own them. Background tabs are not slowed down, since
 // each conversation works in a tab of its own. Chrome refuses to run as
-// root, which everything on an Orgo computer is, without --no-sandbox. It
-// forgets the tab-group extension when it exits, so every start loads it.
+// root, which everything on the computer is, without --no-sandbox. It
+// forgets the tab-group extension when it exits, so every start loads it. The
+// profile folder keeps Orgo's name, so a computer rebuilt from an Orgo
+// backup keeps its logins.
 const CHROME_SCRIPT = `#!/bin/sh
 devtools=http://127.0.0.1:${CHROME_DEVTOOLS_PORT}/json
 # Ready only once the tab-group extension is in: a load that failed is
@@ -113,6 +121,9 @@ if curl -sf -m 2 "$devtools/version" >/dev/null 2>&1; then
   exit
 fi
 rm -f ${CHROME_READY_FILE}
+# Locks left by a Chrome on a sandbox since deleted (the profile is on the
+# volume) would make this one refuse the profile.
+rm -f /root/.config/google-chrome-orgo/Singleton*
 (
   for _ in $(seq 1 150); do
     curl -sf -m 2 "$devtools/version" >/dev/null 2>&1 && break
@@ -351,13 +362,22 @@ const file = (path: string, content: string) =>
 const data = (path: string, content: string) =>
   `cat > ${path} <<'LOR_FILE_END'\n${content}LOR_FILE_END`
 
+// What the image has is skipped: an image built before a change of driver
+// version still works, installing it on each new sandbox.
 const SETUP_SCRIPT = `export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq at-spi2-core feh
-curl -fsSL https://cua.ai/driver/install.sh -o /tmp/cua-install.sh
-CUA_DRIVER_RS_VERSION=${CUA_DRIVER_VERSION} CUA_DRIVER_BIN_DIR=/usr/local/bin \\
-  CUA_DRIVER_NO_CONNECT=1 CUA_DRIVER_NO_TEST=1 CUA_DRIVER_NO_MODIFY_PATH=1 \\
-  bash /tmp/cua-install.sh
+if ! dpkg -s at-spi2-core feh imagemagick >/dev/null 2>&1; then
+  apt-get update -qq
+  apt-get install -y -qq at-spi2-core feh imagemagick
+fi
+if [ "$(cat /usr/local/lib/lor/cua-driver-version 2>/dev/null)" != ${CUA_DRIVER_VERSION} ]; then
+  curl -fsSL https://cua.ai/driver/install.sh -o /tmp/cua-install.sh
+  CUA_DRIVER_RS_VERSION=${CUA_DRIVER_VERSION} CUA_DRIVER_BIN_DIR=/usr/local/bin \\
+    CUA_DRIVER_NO_CONNECT=1 CUA_DRIVER_NO_TEST=1 CUA_DRIVER_NO_MODIFY_PATH=1 \\
+    bash /tmp/cua-install.sh
+  mkdir -p /usr/local/lib/lor
+  echo ${CUA_DRIVER_VERSION} > /usr/local/lib/lor/cua-driver-version
+fi
+# Its settings are in /root, the volume, which hides what the image wrote.
 cua-driver telemetry disable
 ${file("/usr/local/bin/lor-computer-up", COMPUTER_UP_SCRIPT)}
 ${file("/usr/local/bin/lor-cua", CUA_CALL_SCRIPT)}
@@ -376,8 +396,8 @@ for f in /root/.config/xfce4/panel/launcher-*/*.desktop; do
 done
 `
 
-// 15 to 20 seconds on a new computer (measured 2026-12-03); apt's mirrors
-// decide. Run as a file with
+// A few seconds on the image; 15 to 20 when it has to install (measured on
+// Orgo 2026-12-03). Run as a file with
 // `bash -e`, since errexit is off inside an `||` list.
 export const COMPUTER_SETUP_COMMAND = `mkdir -p /var/log/lor
 cat > /tmp/lor-setup.sh <<'LOR_SETUP_END'
@@ -386,10 +406,10 @@ bash -e /tmp/lor-setup.sh >/var/log/lor/setup.log 2>&1 || { tail -c 1500 /var/lo
 
 export const COMPUTER_UP_COMMAND = "/usr/local/bin/lor-computer-up"
 
-// After the setup, as a command of its own: Orgo passes a command as one
+// After the setup, as a command of its own: a command is passed as one
 // argument, which Linux caps at 128 KB, and the picture alone is 90 KB of
 // base64 (wallpaper.jpg is 1280x720 for that reason). Null: the file is not
-// in this deployment, and the computer keeps Orgo's wallpaper.
+// in this deployment, and the computer keeps Xfce's wallpaper.
 export function computerWallpaperCommand(): string | null {
   try {
     const picture = readFileSync(
@@ -405,10 +425,19 @@ LOR_FILE_END
   }
 }
 
-// Before a stop: Orgo saves every block ever written, deleted files
-// included, until the disk is trimmed, and a start then fetches them all
-// (13 GB took 66 s to start untrimmed, 36 s trimmed, measured 2026-12-03).
-export const COMPUTER_TRIM_COMMAND = "sync; /usr/sbin/fstrim / || true"
+// The packages installed by hand, kept on the volume when the computer goes
+// to sleep: a new sandbox on that volume (after days unused) installs them
+// again (REINSTALL_PACKAGES_COMMAND).
+export const SAVE_PACKAGES_COMMAND =
+  "mkdir -p /root/.lor && apt-mark showmanual > /root/.lor/packages.new && mv /root/.lor/packages.new /root/.lor/packages"
+
+export const REINSTALL_PACKAGES_COMMAND = `[ -s /root/.lor/packages ] || exit 0
+export DEBIAN_FRONTEND=noninteractive
+missing=$(comm -23 <(sort -u /root/.lor/packages) <(apt-mark showmanual | sort -u))
+[ -n "$missing" ] || exit 0
+apt-get update -qq >/dev/null 2>&1
+apt-get install -y -qq $missing >/dev/null 2>&1 && exit 0
+for p in $missing; do apt-get install -y -qq "$p" >/dev/null 2>&1 || echo "$p"; done`
 
 // A driver call with its JSON arguments, which may hold any characters.
 export function cuaCallCommand(

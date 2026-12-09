@@ -57,7 +57,10 @@ export async function workspaceProfileToolGroups(
   const builtins: ProfileToolGroup[] = BUILTIN_TOOL_GROUPS.filter(
     (group) =>
       (group !== "web" || Boolean(env.EXA_API_KEY)) &&
-      (group !== "computer" || Boolean(env.ORGO_API_KEY)) &&
+      (group !== "computer" ||
+        Boolean(
+          env.BL_API_KEY && env.BL_WORKSPACE && env.LOR_AGENT_COMPUTER_IMAGE
+        )) &&
       STANDALONE_TOOLS.some((tool) => tool.group === group)
   ).map((group) => ({
     kind: "builtin",

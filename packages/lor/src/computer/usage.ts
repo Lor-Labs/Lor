@@ -1,7 +1,7 @@
 import { and, db, eq, gt, isNull, lt, or, schema, sql } from "@repo/db"
 import type { Computer } from "@repo/db/schema"
 import type { SandboxUsageBucket } from "../sandbox/blaxel-usage"
-import { orgoHourlyUsd } from "./orgo"
+import { computerHourlyUsd } from "./machine"
 
 // What an agent's computer costs a team (reference/agent-computer.md): its
 // running time, counted by Lor in `computer_usage` and charged by the same
@@ -90,7 +90,7 @@ export async function computerUsage(
         costUsd: 0,
       }
       bucket.usageGbs += seconds * stretch.memoryGb
-      bucket.costUsd += (seconds / 3600) * orgoHourlyUsd(stretch.memoryGb)
+      bucket.costUsd += (seconds / 3600) * computerHourlyUsd(stretch.memoryGb)
       buckets.set(key, bucket)
     }
   }

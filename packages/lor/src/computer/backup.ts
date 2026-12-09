@@ -11,7 +11,7 @@ import { and, asc, db, desc, eq, schema } from "@repo/db"
 import type { ComputerBackup } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { logger } from "../logger"
-import { runOrgoCommand } from "./orgo"
+import { runOnMachine } from "./machine"
 
 // Backups of agents' computers (reference/agent-computer.md): one archive a
 // night of what a new machine lacks, kept in a private bucket, and put back
@@ -66,7 +66,7 @@ function s3(): S3Client {
 
 // Starts a script on the machine apart from the command that sent it, and
 // waits for its end: a backup or a restore can take longer than the
-// 5 minutes Orgo gives one command. A run of the same name still going is
+// 5 minutes one command may run. A run of the same name still going is
 // ended first. Returns its exit code and the end of its output.
 async function runJob(
   machineId: string,
@@ -81,7 +81,7 @@ async function runJob(
   const base = `/run/lor/${name}-${randomUUID().slice(0, 8)}`
   const signal = abortSignal ? { abortSignal } : {}
   const end = `[ -e ${pid} ] && kill -- "-$(cat ${pid})" 2>/dev/null`
-  const started = await runOrgoCommand(machineId, {
+  const started = await runOnMachine(machineId, {
     command: `mkdir -p /run/lor /var/log/lor
 ${end}
 rm -f /run/lor/${name}-*.sh /run/lor/${name}-*.exit
@@ -98,7 +98,7 @@ chmod 700 ${base}.sh
   const deadline = Date.now() + JOB_MAX_MS
   try {
     for (;;) {
-      const waited = await runOrgoCommand(machineId, {
+      const waited = await runOnMachine(machineId, {
         command: `for _ in $(seq 1 240); do [ -e ${base}.exit ] && break; sleep 1; done
 cat ${base}.exit 2>/dev/null || echo running
 tail -c 1500 /var/log/lor/${name}.log`,
@@ -119,7 +119,7 @@ tail -c 1500 /var/log/lor/${name}.log`,
   } catch (err) {
     // Given up on (cancelled, or out of time): ended on the machine too,
     // before the caller lets go of the computer.
-    await runOrgoCommand(machineId, { command: end, timeoutSec: 20 }).catch(
+    await runOnMachine(machineId, { command: end, timeoutSec: 20 }).catch(
       () => {}
     )
     throw err
@@ -148,7 +148,7 @@ const NOT_BACKED_UP = [
   "root/.config/google-chrome*/WasmTtsEngine",
   "root/.config/google-chrome*/CertificateRevocation",
   "root/.config/google-chrome*/BrowserMetrics*",
-  // Orgo's image (looked at 2026-12-05) and Lor's setup.
+  // Orgo's image (looked at 2026-12-05), Lor's computer image and setup.
   "opt/google",
   "opt/sublime_text",
   "opt/desktop-api",
@@ -164,6 +164,14 @@ const NOT_BACKED_UP = [
   "usr/local/sbin/orgo-*",
   "usr/local/bin/lor-*",
   "usr/local/bin/cua-driver*",
+  "usr/local/bin/sandbox-api",
+  "usr/local/bin/entrypoint.sh",
+  "usr/local/lib/lor",
+  "root/.lor/packages",
+  "root/.lor/screens",
+  "root/.lor/tmp",
+  "etc/apt/sources.list.d/google-chrome.list",
+  "usr/share/keyrings/google-chrome.gpg",
   "etc/apt/sources.list.d/ubuntu.sources",
   "etc/apt/sources.list.d/google-chrome.sources",
   "etc/apt/sources.list.d/sublime-text.list",
@@ -175,7 +183,9 @@ const NOT_BACKED_UP = [
 // installed outside the package manager go, the package sources an agent
 // added, and the list of packages installed by hand. tar's exit code 1 is a
 // file that changed while it was read, which a running computer always has.
-const backupScript = (uploadUrl: string) => `out=/var/tmp/lor-backup.tgz
+// Staged on the volume: the sandbox's own disk is its memory.
+const backupScript = (uploadUrl: string) => `mkdir -p /root/.lor/tmp
+out=/root/.lor/tmp/backup.tgz
 rm -f "$out"
 mkdir -p /var/lib/lor
 apt-mark showmanual > /var/lib/lor/packages 2>/dev/null || true
@@ -205,7 +215,8 @@ echo "size=$size"
 // Onto a new machine, before Lor's setup: the archive over /, then the
 // packages the old machine had installed by hand and this one lacks, one by
 // one when the lot is refused (a package its sources no longer have).
-const restoreScript = (downloadUrl: string) => `in=/var/tmp/lor-restore.tgz
+const restoreScript = (downloadUrl: string) => `mkdir -p /root/.lor/tmp
+in=/root/.lor/tmp/restore.tgz
 curl -sS -f --retry 2 -m 1500 -o "$in" '${downloadUrl}' || { rm -f "$in"; echo "the download failed"; exit 4; }
 # Read through before anything is written: a broken archive leaves the
 # machine as it was.

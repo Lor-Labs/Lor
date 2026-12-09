@@ -426,13 +426,16 @@ Step 3 is built; what is left is
 
 LOR-175, slice 1 built 2026-12-03, not deployed; decisions, what is built,
 measurements and what is left are in `reference/agent-computer.md`. An agent
-can have one computer of its own: an Orgo machine (orgo.ai, `ORGO_API_KEY`)
-with a desktop, kept in the `computer` table and started by a tool call,
-never a turn. It stops 15 minutes after its last use with its disk kept
-(files, installed apps, browser logins) and boots again on the next call in
-30 to 60 seconds (`packages/lor/src/computer/`). A new agent's is made
+can have one computer of its own: a Blaxel sandbox from
+`LOR_AGENT_COMPUTER_IMAGE` (`packages/lor/computer-image`, 4 GB) with a
+volume of its own as `/root`, kept in the `computer` table and woken by a
+tool call, never a turn (moved from Orgo 2026-12-09, built, not yet run:
+"On Blaxel, as built"). It goes to sleep 15 minutes after its last use:
+Lor stops charging and Blaxel keeps it on standby with its memory, so the
+next use is instant; unused for 3 days its sandbox is deleted and the next
+use boots a new one on the volume (`packages/lor/src/computer/`). A new agent's is made
 ahead by a worker job queued when the agent is created (`agent-computer`),
-set up and stopped, uncharged, so people can open it before the agent has
+set up and left asleep, uncharged, so people can open it before the agent has
 used it (2026-12-08; agents from before get theirs on first use). It is on unless the Computer
 group is turned off in the agent's tool profile (2026-12-06; opt-in before) and
 runs through two tools (`packages/lor/src/agent-computer-tool.ts`):
@@ -441,10 +444,10 @@ desktop apps through the Cua driver on the machine. Each chat's tabs sit
 in a Chrome tab group of its own, made by a small extension Lor puts on the
 computer (2026-12-04), and its desktop apps on a screen of its own; the
 first screen is Chrome's alone, and both belong to the chat, not to the
-conversation (`chatKeyOf`, 2026-12-05). The worker's minute sweep stops idle
-computers, closes idle conversations' tab groups and deletes a deleted
-agent's computer. Its running time is charged like sandbox time (10 credits
-an hour at 8 GB, from `computer_usage`, by the sandbox charging jobs), and
+conversation (`chatKeyOf`, 2026-12-05). The worker's minute sweep puts idle
+computers to sleep, closes idle conversations' tab groups and deletes a deleted
+agent's computer. Its awake time is charged like sandbox time (5 credits
+an hour at 4 GB, from `computer_usage`, by the sandbox charging jobs), and
 in hosted beta a team out of credits has it refused and stopped
 (2026-12-04). Every night the worker backs up each computer used since its
 last backup (home folder, apps, the list of packages) to a private bucket,
@@ -459,8 +462,9 @@ anyone in the chat can take control, which makes the agent wait, and
 switch between the browser's screen and each chat's
 (`apps/web/src/components/computer/`). The screen is VNC relayed by the
 realtime server (`packages/lor/src/computer/rfb.ts`,
-`apps/realtime/src/services/computer-view.ts`), so the computer's
-password, which is also a root shell, never reaches a browser. Mobile
+`apps/realtime/src/services/computer-view.ts`) from a private Blaxel
+preview, so neither the VNC password nor the preview's token reaches a
+browser, and the relay reconnects when Blaxel closes the stream. Mobile
 has the same view (2026-12-06, built, not yet run on a phone): the
 picture in a chat's details opens it, noVNC runs in a page inside the app
 fed from the app's socket, and touches and the phone's keyboard are sent

@@ -20,7 +20,7 @@ const COMPUTER_CHARGE_HOURS = 6
 
 // Hourly compute from all three: Blaxel's Billing API, Boat's per sandbox
 // usage for those that went there when Blaxel was full, and the running
-// time Lor counts for agents' computers (Orgo reports none).
+// time Lor counts for agents' computers (awake, not asleep).
 // A Boat or computer failure never holds up Blaxel's charges: its hours are
 // charged on a later run (each hour has a retry, and charges are idempotent).
 async function sandboxesUsage(start: Date, end: Date) {
