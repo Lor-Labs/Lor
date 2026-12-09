@@ -702,39 +702,48 @@ Lor's own servers each figure below is lower.
 
 ### Limits today
 
-- Everything on an Orgo computer runs as root, and Chrome runs with
-  `--no-sandbox` because of that.
-- There is no way yet for a person to sign in to a site on the agent's
-  computer from Lor: that is the live view in step 2. Until then a person
-  signs in from Orgo's own dashboard.
+- Everything on the computer runs as root, and Chrome runs with
+  `--no-sandbox` because of that; Chrome shows its warning bar for it at
+  every start.
 - Outside hosted beta nothing stops a computer for lack of credits: its
   time goes to the pool as overage, like a sandbox's.
-- A computer that was already running when charging was deployed is not
-  charged until its next start.
-- A start, a stop or a first setup holds one database connection for as
-  long as it takes (30 seconds to two minutes).
+- A first setup, or a new sandbox on the volume, holds one database
+  connection for as long as it takes (about 45 seconds).
+- The volume is 8 GB (Blaxel's cap on our tier). What is written outside
+  `/root` lives in the sandbox's memory (4 GB) and is gone with the
+  sandbox, after 3 days unused: apt packages are installed again, other
+  programs outside `/root` are not.
 - A conversation's tabs are closed only after it has been idle for the
-  limit, or when the computer stops. A person opening a second Chrome window
-  can leave new tabs out of the tools' reach.
+  limit. A person opening a second Chrome window can leave new tabs out of
+  the tools' reach.
 - When the tab-group extension fails to load, tabs still work, ungrouped, and
   a "close" leaves one stray tab.
-- A machine made by a create that crashed before its id was saved is only
-  found again by its next use or its idle stop.
-- A computer on a pay-as-you-go Orgo account is deleted 7 days after the
-  account's credit runs out, and such an account may make 10 starts and
-  stops a minute. Production needs its own Orgo account with a low-credit
-  alert.
+- The live view has no named pointers (the session Preview draws
+  everyone's and Lor's): viewers see the computer's one cursor, moved by
+  whoever has control. The agent's website actions go through Chrome's
+  DevTools and move no pointer.
 
 ### What is left
 
-1. **The view's second pass:** live QA with two people; the phone's view
+1. **Before production (2026-12-09):** the image pushed again (Blaxel still
+   has the first push, without the driver fix and the desktop's look); a
+   run of that image on Blaxel with a backup and a restore, which is how
+   Orgo's computers move over; `LOR_AGENT_COMPUTER_IMAGE` on the API, the
+   worker and realtime, with `ORGO_API_KEY` kept until the Orgo computers
+   have moved and `LOR_COMPUTER_BACKUP_BUCKET` set, or they come back
+   empty; the first charged hour checked in Autumn; and the price (5
+   credits an hour at 4 GB against Blaxel's $0.17 active).
+2. **The view's second pass:** live QA with two people; the phone's view
    run on real phones; each agent's own state on mobile; opening a
-   computer from a notification.
-2. **A restore a person starts:** on hold; Jacob does not want backups in
+   computer from a notification; named live pointers like the session
+   Preview's (asked 2026-12-09, not decided).
+3. **Dev boxes on Orgo** for coding sessions: decided 2026-12-09, not
+   started.
+4. **A restore a person starts:** on hold; Jacob does not want backups in
    the UI.
-3. **Later:** usage limits, a person's own machine through the Cua driver, a residential
-   IP (Orgo sells the data), a Git repository of the agent's own, sizes
-   above 8 GB (they need an Orgo plan).
+5. **Later:** usage limits, a person's own machine through the Cua driver, a
+   residential IP, a Git repository of the agent's own, hiding Chrome's
+   `--no-sandbox` bar (a non-root Chrome, or its test flag).
 
 ## A Mac for code sessions (2026-11-27)
 
