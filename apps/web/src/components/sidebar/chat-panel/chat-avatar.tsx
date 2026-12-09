@@ -58,12 +58,15 @@ export function ChatAvatar({
   total,
   size = 40,
   grow,
+  working,
 }: {
   agents: WorkspaceAgent[]
   people: ChatPerson[]
   total: number
   size?: number
   grow?: boolean
+  // The agents at work in the chat: their faces hold the working pose.
+  working?: ReadonlySet<string>
 }) {
   const faces = [
     ...agents.map((agent) => ({ kind: "agent" as const, agent })),
@@ -108,6 +111,7 @@ export function ChatAvatar({
               <AgentCreature
                 creature={agentCreature(face.agent)}
                 size={spot.size}
+                state={working?.has(face.agent.id) ? "working" : "idle"}
                 still
               />
             ) : (

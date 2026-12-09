@@ -9,8 +9,8 @@ import { toast } from "@repo/ui/components/toast"
 import { formatTime } from "@repo/utils/date"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useState } from "react"
-import { AgentCreature } from "@/components/agent/agent-creature"
 import {
+  type ChannelAgent,
   useChannelAgentContext,
   useChannelAgentNeeds,
   useChannelAgentNeedsWorkspaceId,
@@ -231,10 +231,20 @@ function useRefreshOnOwnPost(
   }, [socket, workspaceId, currentUserId, waiting, channelId, queryClient])
 }
 
-// A tab on the composer while what waits on this person is out of view: the
-// question's post or the approval card scrolled away, or in a thread.
-// Clicking it opens that message; Reply answers a question in this chat.
-export function AgentAskBar({
+// What the chat's dock shows while something waits on this person out of
+// view: the question's post or the approval card scrolled away, or in a
+// thread. Opening it shows that message; Reply answers a question here.
+export type AgentAsk = {
+  agent: ChannelAgent | null
+  title: string
+  text: string
+  action: "Reply" | "View" | "Open"
+  onOpen: () => void
+  onAct: () => void
+  onDismiss?: () => void
+}
+
+export function useAgentAsk({
   channelId,
   currentUserId,
   messagesVersion,
@@ -248,7 +258,7 @@ export function AgentAskBar({
   replyingToId: string | null
   onOpen: (need: AgentNeed) => void
   onReply?: (messageId: string) => void
-}) {
+}): AgentAsk | null {
   const needs = useChannelAgentNeeds()
   const agent = useChannelAgentContext()
   const dismiss = useDismissQuestion()
@@ -266,54 +276,24 @@ export function AgentAskBar({
   // A reply in progress has the composer's own strip.
   if (!need || replyingToId || (!need.threadRootId && onScreen)) return null
   const name = agent?.name ?? "An agent"
-  const title =
-    need.kind === "approval"
-      ? `${name} needs your approval`
-      : need.threadRootId
-        ? `${name} asked you in a thread`
-        : `${name} asked you · ${formatTime(need.createdAt)}`
   const reply =
     onReply && need.kind === "question" && !need.threadRootId
       ? () => onReply(need.messageId)
       : null
-  return (
-    <div className="shrink-0 px-4">
-      <div className="mx-3 flex items-center gap-2 rounded-t-lg border border-input border-b-0 bg-muted/60 py-1 pr-1 pl-3 text-sm">
-        <button
-          type="button"
-          onClick={() => onOpen(need)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-          title="Show the message"
-        >
-          {agent && <AgentCreature creature={agent.creature} size={16} still />}
-          <span className="shrink-0 font-medium text-foreground">{title}</span>
-          {need.text && (
-            <span className="truncate text-muted-foreground">{need.text}</span>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={reply ?? (() => onOpen(need))}
-          className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 font-medium text-agent transition-colors duration-150 ease-out hover:bg-agent/10"
-        >
-          {reply ? "Reply" : need.kind === "approval" ? "View" : "Open"}
-        </button>
-        {need.kind === "question" && (
-          <button
-            type="button"
-            onClick={() => dismiss(need.messageId)}
-            aria-label="Dismiss: no answer needed"
-            title="No answer needed"
-            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.06] hover:text-foreground"
-          >
-            <HugeiconsIcon
-              icon={Cancel01Icon}
-              className="size-3.5"
-              strokeWidth={2}
-            />
-          </button>
-        )}
-      </div>
-    </div>
-  )
+  const open = () => onOpen(need)
+  return {
+    agent,
+    title:
+      need.kind === "approval"
+        ? `${name} needs your approval`
+        : need.threadRootId
+          ? `${name} asked you in a thread`
+          : `${name} asked you · ${formatTime(need.createdAt)}`,
+    text: need.text,
+    action: reply ? "Reply" : need.kind === "approval" ? "View" : "Open",
+    onOpen: open,
+    onAct: reply ?? open,
+    onDismiss:
+      need.kind === "question" ? () => dismiss(need.messageId) : undefined,
+  }
 }

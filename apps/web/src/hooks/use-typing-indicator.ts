@@ -15,6 +15,8 @@ type TypingUser = {
   // for its face on the working line. Null and 0 until the worker says.
   work: AgentWork | null
   steps: number
+  // When the agent's turn began (epoch ms), once the worker says.
+  since: number | null
   expiresAt: number
 }
 
@@ -73,6 +75,7 @@ export function useTypingIndicator({
                   ...u,
                   work: payload.work ?? u.work,
                   steps: payload.steps ?? u.steps,
+                  since: payload.since ?? u.since,
                   expiresAt,
                 }
               : u
@@ -86,6 +89,7 @@ export function useTypingIndicator({
             name: payload.name,
             work: payload.work ?? null,
             steps: payload.steps ?? 0,
+            since: payload.since ?? null,
             expiresAt,
           },
         ]

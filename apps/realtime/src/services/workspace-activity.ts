@@ -100,10 +100,18 @@ export async function getWorkspaceActivity(
         // Set on an agent's own turn (agent-conversations.ts): the channel
         // is then the one the turn is about.
         conversationId: schema.agentRun.conversationId,
+        // Whose turn, and whether a person asked for it ("request") or it
+        // is the agent's own (a check-in, a Loop, an event).
+        agentId: schema.agentConversation.agentId,
+        conversationKind: schema.agentConversation.kind,
         // Set when the run's thread is an unarchived session.
         sessionId: schema.agentSession.id,
       })
       .from(schema.agentRun)
+      .leftJoin(
+        schema.agentConversation,
+        eq(schema.agentConversation.id, schema.agentRun.conversationId)
+      )
       .leftJoin(
         schema.agentSession,
         and(
@@ -249,12 +257,18 @@ export async function getWorkspaceActivity(
   // Per channel: a turn of its agent about it, in any of the agent's
   // conversations, and every session with a run in progress.
   const agentWorking = new Set<string>()
+  const agentsWorking = new Map<string, Set<string>>()
   const runningSessions = new Map<string, Set<string>>()
   for (const run of runs) {
     if (run.threadRootId) running.add(run.threadRootId)
     if (!run.channelId) continue
     if (run.conversationId) {
       agentWorking.add(run.channelId)
+      if (run.agentId && run.conversationKind === "request") {
+        const ids = agentsWorking.get(run.channelId) ?? new Set()
+        ids.add(run.agentId)
+        agentsWorking.set(run.channelId, ids)
+      }
     }
     if (run.sessionId) {
       const ids = runningSessions.get(run.channelId) ?? new Set()
@@ -318,6 +332,7 @@ export async function getWorkspaceActivity(
         sessions: [],
         agentNeeds: [],
         agentWorking: agentWorking.has(channelId),
+        agentsWorking: [...(agentsWorking.get(channelId) ?? [])],
         runningSessions: runningSessions.get(channelId)?.size ?? 0,
       }
       channels.set(channelId, activity)

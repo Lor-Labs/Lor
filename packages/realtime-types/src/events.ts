@@ -74,6 +74,10 @@ export type ChannelActivity = {
   // The channel agent has a turn in progress (the sidebar's creature state;
   // "agent:working" only reaches people with the channel open).
   agentWorking: boolean
+  // The agents in a turn someone asked for here (not their own check-ins,
+  // Loops or events, which say nothing unless they post): the chat's row
+  // in the sidebar names them as working. Absent from an older server.
+  agentsWorking?: string[]
   // Sessions with a run in progress here, the caller's or not: the count on
   // the channel row. The rows under it stay the caller's own.
   runningSessions: number
@@ -970,6 +974,9 @@ export type TypingIndicatorEvent = {
   // from the first signal, sent before the turn starts.
   work?: AgentWork
   steps?: number
+  // When the agent's turn began (epoch ms): the clock on the chat's dock,
+  // right for someone who opens the chat mid-turn too.
+  since?: number
 }
 
 export interface ClientToServerEvents extends ComputerClientEvents {

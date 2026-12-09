@@ -48,7 +48,11 @@ import {
 } from "@/components/chat/lor-work-time"
 import { MessageActionBar } from "@/components/chat/message-action-bar"
 import { AttachmentGrid } from "@/components/chat/message-attachment"
-import { BubbleRow, ReplyQuote } from "@/components/chat/message-bubble"
+import {
+  BubbleFold,
+  BubbleRow,
+  ReplyQuote,
+} from "@/components/chat/message-bubble"
 import { MessageEditInput } from "@/components/chat/message-edit-input"
 import { MessageEmbeds } from "@/components/chat/message-embeds"
 import { MessageMarkdown } from "@/components/chat/message-markdown"
@@ -329,15 +333,24 @@ function ReactionPills({
   reactions,
   currentUserId,
   onReact,
+  edge = false,
 }: {
   reactions: Message["reactions"]
   currentUserId: string | undefined
   onReact: (emoji: string) => void
+  // Bubble layout: the chips sit on the lower edge of the message's last
+  // surface, ringed in the thread's colour so they read as cut out of it.
+  edge?: boolean
 }) {
   const [tooltipHandle] = useState(() => TooltipCreateHandle<string>())
 
   return (
-    <div className="mt-1 flex flex-wrap gap-1">
+    <div
+      className={cn(
+        "flex flex-wrap gap-1",
+        edge ? "relative z-10 -mt-2 px-3" : "mt-1"
+      )}
+    >
       {reactions.map((reaction) => {
         const reactors = reaction.reactors ?? []
         const names = reactors.map((r) =>
@@ -359,10 +372,21 @@ function ReactionPills({
                 onClick={() => onReact(reaction.emoji)}
                 aria-pressed={reaction.reactedByCurrentUser}
                 className={cn(
-                  "relative inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors pointer-fine:after:absolute pointer-fine:after:left-full pointer-fine:after:h-full pointer-fine:after:w-1",
-                  reaction.reactedByCurrentUser
-                    ? "border-primary/40 bg-primary/15 text-primary hover:bg-primary/20"
-                    : "border-border/70 bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+                  "relative inline-flex cursor-pointer items-center gap-1 rounded-full pointer-fine:after:absolute pointer-fine:after:left-full pointer-fine:after:h-full pointer-fine:after:w-1",
+                  edge
+                    ? // Solid mixes, not alpha: a chip covers the bubble's edge.
+                      cn(
+                        "h-[22px] px-[7px] text-[12px] tabular-nums leading-none outline-none ring-2 ring-background transition-[background-color,scale] duration-150 ease-out focus-visible:ring-ring/60 active:scale-[0.96]",
+                        reaction.reactedByCurrentUser
+                          ? "bg-[color-mix(in_oklab,var(--primary)_28%,var(--background))] text-foreground hover:bg-[color-mix(in_oklab,var(--primary)_36%,var(--background))]"
+                          : "bg-[color-mix(in_oklab,var(--foreground)_12%,var(--background))] text-foreground/80 hover:bg-[color-mix(in_oklab,var(--foreground)_17%,var(--background))]"
+                      )
+                    : cn(
+                        "border px-2 py-0.5 text-xs transition-colors",
+                        reaction.reactedByCurrentUser
+                          ? "border-primary/40 bg-primary/15 text-primary hover:bg-primary/20"
+                          : "border-border/70 bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+                      )
                 )}
               />
             }
@@ -793,6 +817,7 @@ export const MessageItem = memo(function MessageItem({
         reactions={message.reactions}
         currentUserId={currentUserId}
         onReact={handleReact}
+        edge={layout === "bubble"}
       />
     ) : null
   const threadFooter =
@@ -984,7 +1009,7 @@ export const MessageItem = memo(function MessageItem({
           )}
           {workingFor}
           {reasoning}
-          {says ? body : null}
+          {says ? <BubbleFold disabled={inFlight}>{body}</BubbleFold> : null}
         </>
       ) : null
     return (
@@ -1024,8 +1049,8 @@ export const MessageItem = memo(function MessageItem({
           }
           meta={
             <>
-              {askMarker}
               {reactionPills}
+              {askMarker}
               {threadFooter}
             </>
           }
@@ -1048,6 +1073,7 @@ export const MessageItem = memo(function MessageItem({
                 canManageMessage={isOwnMessage}
                 canPin={canPin}
                 onOverlayOpenChange={setIsActionBarPinned}
+                pill
               />
             )
           }

@@ -174,6 +174,7 @@ function showTyping(
   // agent's face acts them out (LOR-179).
   let work: AgentWork = "thinking"
   let steps = 0
+  const since = Date.now()
   const emit = (beat: boolean) => {
     if (Date.now() < pausedUntil) return
     const threadRootId = place.threadRootId
@@ -190,6 +191,7 @@ function showTyping(
         agentId: agent.id,
         work,
         steps,
+        since,
       })
   }
   emit(true)

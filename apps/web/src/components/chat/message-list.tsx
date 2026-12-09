@@ -584,7 +584,7 @@ export function MessageList({
           className="select-text [scrollbar-gutter:stable_both-edges]"
         >
           <MessageScrollerContent
-            className={`relative justify-end pb-4 ${THREAD_COLUMN} ${hasOlder ? "pt-16" : "pt-4"}`}
+            className={`relative justify-end pb-1 ${THREAD_COLUMN} ${hasOlder ? "pt-16" : "pt-4"}`}
           >
             {orderedMessages.map((msg, i) => {
               // Prepend detection needs the first content child to be a message.

@@ -3,12 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import { useCallback, useEffect, useMemo } from "react"
 import { useDropzone } from "react-dropzone"
+import { ChatDock } from "@/components/chat/chat-dock"
 import { ChatSkeleton } from "@/components/chat/chat-skeleton"
 import { MessageInput } from "@/components/chat/composer/message-input"
 import { DropZoneOverlay } from "@/components/chat/drop-zone-overlay"
 import { ChatHeader } from "@/components/chat/header"
 import { CHAT_DOCK_COLUMN, MessageList } from "@/components/chat/message-list"
-import { TypingIndicator } from "@/components/chat/typing-indicator"
 import { useSocket } from "@/context/socket-context"
 import { useAutoMarkRead } from "@/hooks/use-auto-mark-read"
 import { useChannelMessages } from "@/hooks/use-channel-messages"
@@ -212,6 +212,15 @@ function DMConversation() {
       })),
     [dm?.members]
   )
+  const typingPersonOf = useCallback(
+    (userId: string) => {
+      const person = mentionCandidates.find((item) => item.id === userId)
+      return person
+        ? { name: person.name, image: person.image ?? null }
+        : undefined
+    },
+    [mentionCandidates]
+  )
 
   // Stable for the memoized composer, so typing indicators and new messages
   // don't re-render it.
@@ -281,7 +290,7 @@ function DMConversation() {
         isLoading={messagesLoading}
       />
       <div className={CHAT_DOCK_COLUMN}>
-        <TypingIndicator users={typingUsers} />
+        <ChatDock typers={typingUsers} personOf={typingPersonOf} />
         <MessageInput
           // One editor, draft and undo history per DM. Prefixed: the
           // sibling MessageList is keyed by the same id, and duplicate keys

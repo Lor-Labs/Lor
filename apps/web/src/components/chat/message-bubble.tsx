@@ -1,11 +1,22 @@
-import { Pin02Icon } from "@hugeicons/core-free-icons"
+import {
+  ArrowDown01Icon,
+  ArrowUp01Icon,
+  Pin02Icon,
+} from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { LOR_USER_ID } from "@repo/db/constants"
 import { cn } from "@repo/ui/lib/utils"
 import { getAvatarColorStyle } from "@repo/utils/avatar-colors"
 import { faceColor } from "@repo/utils/faces"
-import type { ReactNode } from "react"
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import { useMessageAgent } from "@/components/agent/channel-agent"
+import { BUBBLE_FOLD_OPEN } from "@/components/chat/message-scroller-controls"
 import type { Message } from "@/lib/api-types"
 
 // A chat message as a bubble (the chat thread's layout; sessions stay
@@ -131,7 +142,9 @@ export function BubbleRow({
                   // The markdown inside sets its own size and line height.
                   "[--chat-leading:22px] [&_.message-markdown]:text-[15px] [&_.message-markdown_.prose]:text-[15px]",
                   BUBBLE_MAX,
-                  own ? "bg-bubble-own" : "bg-bubble",
+                  own
+                    ? "bg-bubble-own [--bubble-surface:var(--bubble-own)]"
+                    : "bg-bubble [--bubble-surface:var(--bubble)]",
                   "rounded-[18px]",
                   // Tighter where it meets the same sender's next bubble, or
                   // a card that did render under it.
@@ -183,6 +196,123 @@ export function BubbleRow({
         </div>
       )}
     </div>
+  )
+}
+
+// A bubble's text line, and where a long one folds: past twelve lines it
+// shows its first eight behind "Show more". Twelve and eight, so opening
+// always brings at least four lines.
+const LINE_PX = 22
+const FOLD_PAST_LINES = 12
+const FOLDED_LINES = 8
+const FOLDED_PX = FOLDED_LINES * LINE_PX
+
+// One observer for every bubble in the thread.
+const foldSizes = new Map<Element, (height: number) => void>()
+let foldObserver: ResizeObserver | undefined
+
+function watchHeight(element: Element, onHeight: (height: number) => void) {
+  foldObserver ??= new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      foldSizes.get(entry.target)?.(entry.contentRect.height)
+    }
+  })
+  foldSizes.set(element, onHeight)
+  foldObserver.observe(element)
+  return () => {
+    foldSizes.delete(element)
+    foldObserver?.unobserve(element)
+  }
+}
+
+// What a bubble says, folded when it runs long (the "Show more" fold).
+// Agents are told to keep chat messages to a line or two; this is the
+// backstop, and it holds for people's messages too. The quote above it and
+// the cards under the bubble never fold.
+export function BubbleFold({
+  children,
+  disabled = false,
+}: {
+  children: ReactNode
+  // Still being written: its height isn't settled.
+  disabled?: boolean
+}) {
+  const clip = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  // Whole lines the content runs to, as far as folding cares.
+  const [lines, setLines] = useState(0)
+  const [open, setOpen] = useState(false)
+  // Just opened: the lines that were hidden fade in.
+  const [revealing, setRevealing] = useState(false)
+
+  // Measured before the first paint, so a long message arrives folded.
+  useLayoutEffect(() => {
+    const element = content.current
+    if (!element) return
+    const measure = (height: number) => setLines(Math.round(height / LINE_PX))
+    measure(element.offsetHeight)
+    return watchHeight(element, measure)
+  }, [])
+
+  useEffect(() => {
+    const element = clip.current
+    if (!element) return
+    const onOpen = () => setOpen(true)
+    element.addEventListener(BUBBLE_FOLD_OPEN, onOpen)
+    return () => element.removeEventListener(BUBBLE_FOLD_OPEN, onOpen)
+  }, [])
+
+  const folds = !disabled && lines > FOLD_PAST_LINES
+  const folded = folds && !open
+  return (
+    <>
+      <div
+        ref={clip}
+        data-bubble-fold={folds ? (open ? "open" : "closed") : undefined}
+        className={cn(
+          "relative",
+          // The last line it shows fades out.
+          folded &&
+            "overflow-hidden [mask-image:linear-gradient(to_bottom,black_calc(100%-30px),transparent)]"
+        )}
+        style={folded ? { maxHeight: FOLDED_PX } : undefined}
+      >
+        <div ref={content}>{children}</div>
+        {revealing && (
+          <div
+            aria-hidden
+            onAnimationEnd={() => setRevealing(false)}
+            className="fade-out-0 pointer-events-none absolute inset-x-0 bottom-0 animate-out bg-[var(--bubble-surface)] fill-mode-forwards duration-150 ease-out motion-reduce:hidden"
+            style={{ top: FOLDED_PX - LINE_PX }}
+          />
+        )}
+      </div>
+      {folds && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => {
+            setRevealing(!open)
+            setOpen(!open)
+          }}
+          className="group/fold -mx-1.5 mt-1 flex w-[calc(100%+12px)] cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <span className="font-medium text-foreground/85 transition-colors duration-150 ease-out group-hover/fold:text-foreground">
+            {open ? "Show less" : "Show more"}
+          </span>
+          <HugeiconsIcon
+            icon={open ? ArrowUp01Icon : ArrowDown01Icon}
+            className="size-3.5 text-muted-foreground"
+            strokeWidth={2}
+          />
+          {!open && (
+            <span className="ml-auto text-[12px] text-muted-foreground tabular-nums">
+              {lines - FOLDED_LINES} more lines
+            </span>
+          )}
+        </button>
+      )}
+    </>
   )
 }
 

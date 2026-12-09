@@ -17,8 +17,8 @@ import {
 } from "react"
 import { useDropzone } from "react-dropzone"
 import { ChannelAgentProvider } from "@/components/agent/channel-agent"
-import { AgentAskBar } from "@/components/chat/agent-ask"
 import { AgentsChatView } from "@/components/chat/agents-chat-view"
+import { ChannelChatDock } from "@/components/chat/chat-dock"
 import { ChatSkeleton } from "@/components/chat/chat-skeleton"
 import { MessageInput } from "@/components/chat/composer/message-input"
 import { DropZoneOverlay } from "@/components/chat/drop-zone-overlay"
@@ -29,7 +29,6 @@ import {
   pinMessageForPanelReflow,
   scrollToMessage,
 } from "@/components/chat/message-list"
-import { TypingIndicator } from "@/components/chat/typing-indicator"
 import { AskedComputerProvider } from "@/components/computer/asked-computer"
 import { JoinChatBar } from "@/components/sidebar/right-panel/chat-details-panel"
 import { useRightSidebar } from "@/components/sidebar/right-panel/right-sidebar-context"
@@ -725,6 +724,16 @@ function ChannelView() {
   })
 
   const mentionCandidates = useMentionCandidates(workspaceSlug, channelId)
+  // A typing person's picture, for the dock's pile.
+  const typingPersonOf = useCallback(
+    (userId: string) => {
+      const person = mentionCandidates.find((item) => item.id === userId)
+      return person
+        ? { name: person.name ?? person.label, image: person.image ?? null }
+        : undefined
+    },
+    [mentionCandidates]
+  )
 
   const channelName = data?.name ?? channelId
   const channelTopic = data?.topic ?? undefined
@@ -823,7 +832,17 @@ function ChannelView() {
             isLoading={messagesLoading}
           />
           <div className={CHAT_DOCK_COLUMN}>
-            <TypingIndicator users={typingUsers} />
+            <ChannelChatDock
+              typers={typingUsers}
+              personOf={typingPersonOf}
+              askable={!data.archivedAt && !discordUnknown && !discord?.link}
+              channelId={channelId}
+              currentUserId={currentUserId}
+              messagesVersion={`${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}`}
+              replyingToId={replyingTo?.id ?? null}
+              onOpen={openAsk}
+              onReply={replyToAsk}
+            />
             {data.archivedAt ? (
               <ArchivedChatBar
                 workspaceSlug={workspaceSlug}
@@ -886,14 +905,6 @@ function ChannelView() {
                     me={currentUserId}
                   />
                 )}
-                <AgentAskBar
-                  channelId={channelId}
-                  currentUserId={currentUserId}
-                  messagesVersion={`${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}`}
-                  replyingToId={replyingTo?.id ?? null}
-                  onOpen={openAsk}
-                  onReply={replyToAsk}
-                />
                 <MessageInput
                   // One editor, draft and undo history per channel. Prefixed: the
                   // sibling MessageList is keyed by the same id, and duplicate keys

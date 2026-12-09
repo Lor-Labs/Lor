@@ -27,6 +27,10 @@ export type MessageScrollToEndCommand = ReturnType<
 
 const JUMP_TO_LATEST_REVEAL_DISTANCE = 160
 const HIGHLIGHT_ANIMATION_ID = "message-highlight"
+// Sent to a jumped-to message's folded bubbles (message-bubble.tsx
+// BubbleFold): a reply's quote or a search hit may point into the hidden
+// part of a long message.
+export const BUBBLE_FOLD_OPEN = "bubble-fold:open"
 
 // Jumps to a message or the latest scroll smoothly, except under reduced
 // motion. The highlight is a color pulse, so it plays either way.
@@ -45,6 +49,10 @@ export function highlightMessage(
   ) as HTMLElement | null
   if (!element) return
 
+  // A long bubble shows what was jumped to, not its first lines only.
+  for (const fold of element.querySelectorAll("[data-bubble-fold]")) {
+    fold.dispatchEvent(new Event(BUBBLE_FOLD_OPEN))
+  }
   for (const animation of element.getAnimations()) {
     if (animation.id === HIGHLIGHT_ANIMATION_ID) animation.cancel()
   }

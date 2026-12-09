@@ -405,6 +405,7 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
   const chatBand = (chat: Chat): ActiveBand | null => {
     if (chat.archivedAt) return null
     if (activity.get(chat.id)?.agentNeeds.length) return "needs"
+    if (activity.get(chat.id)?.agentsWorking?.length) return "working"
     // A Discord channel is read in Discord: nothing in it is unread here.
     if (chat.place) return null
     // A muted chat only when it mentions the person.
@@ -471,7 +472,8 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
       ({ session }) => session.state === "unread" && session.id !== openId
     ).length +
     bands.review.chats.filter((chat) => chat.id !== openId).length
-  const working = bands.working.sessions.length > 0
+  const working =
+    bands.working.sessions.length > 0 || bands.working.chats.length > 0
   const activeEmpty = ACTIVE_BANDS.every(
     ({ band: name }) =>
       bands[name].sessions.length + bands[name].chats.length === 0
@@ -621,8 +623,8 @@ export function ChatList({ workspaceId }: { workspaceId?: string }) {
             {working && (
               <span
                 role="img"
-                aria-label="Sessions working"
-                title="Sessions working"
+                aria-label="Work in progress"
+                title="Work in progress"
                 className="size-2.5 shrink-0 rounded-full border-[1.5px] border-agent/20 border-t-agent motion-safe:animate-spin"
               />
             )}
@@ -740,6 +742,7 @@ function Preview({
   me,
   unread,
   question,
+  working,
 }: {
   chat: Chat
   // The agent that wrote the last message, when one did.
@@ -748,6 +751,9 @@ function Preview({
   unread: boolean
   // An agent's question waiting on this person replaces the last message.
   question?: string
+  // Who is working here, in the dock's own words: it replaces the last
+  // message too, until the answer lands.
+  working?: string
 }) {
   const last = chat.lastMessage
   const mine = last?.authorId === me
@@ -757,6 +763,13 @@ function Preview({
     return (
       <span className="min-w-0 flex-1 truncate text-[13px] text-agent">
         Asked you: {question}
+      </span>
+    )
+  }
+  if (working) {
+    return (
+      <span className="min-w-0 flex-1 truncate text-[13px] text-agent">
+        {working}
       </span>
     )
   }
@@ -861,6 +874,29 @@ function ChatRow({
       ? undefined
       : activity?.agentNeeds.find((need) => need.kind === "question")
   const running = archived ? 0 : (activity?.runningSessions ?? 0)
+  // Agents in a turn someone asked for here, named on the row so the list
+  // still says so once the person has left the chat (and its dock).
+  const workingAgents = useMemo(
+    () =>
+      archived
+        ? []
+        : (activity?.agentsWorking ?? []).flatMap(
+            (id) => agentsById.get(id) ?? []
+          ),
+    [archived, activity?.agentsWorking, agentsById]
+  )
+  const workingIds = useMemo(
+    () => new Set(workingAgents.map((agent) => agent.id)),
+    [workingAgents]
+  )
+  const workingText =
+    workingAgents.length === 0
+      ? undefined
+      : workingAgents.length === 1
+        ? `${workingAgents[0]?.name} is working`
+        : workingAgents.length === 2
+          ? `${workingAgents[0]?.name} and ${workingAgents[1]?.name} are working`
+          : `${workingAgents.length} agents working`
   const runningLabel = `${running} ${running === 1 ? "session" : "sessions"} running`
 
   const name = chatDisplayName(channel?.name ?? chat.name, Boolean(place))
@@ -893,6 +929,7 @@ function ChatRow({
             <ChatAvatar
               agents={agents}
               people={people}
+              working={workingIds}
               // The person is in every chat here but some archived ones.
               total={
                 agents.length +
@@ -979,6 +1016,7 @@ function ChatRow({
                 me={me}
                 unread={unread}
                 question={question?.text}
+                working={workingText}
               />
               {running > 0 && (
                 <span

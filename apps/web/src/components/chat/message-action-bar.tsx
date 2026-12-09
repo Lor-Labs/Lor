@@ -21,6 +21,7 @@ import {
   TooltipCreateHandle,
   TooltipTrigger,
 } from "@repo/ui/components/tooltip"
+import { cn } from "@repo/ui/lib/utils"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { EmojiReactionPicker } from "@/components/chat/emoji-reaction-picker"
 
@@ -38,6 +39,9 @@ interface MessageActionBarProps {
   canManageMessage?: boolean
   canPin?: boolean
   onOverlayOpenChange?: (open: boolean) => void
+  // Beside a bubble: a compact pill of react, reply and more. Reply in
+  // thread moves into the menu.
+  pill?: boolean
 }
 
 export function MessageActionBar({
@@ -53,6 +57,7 @@ export function MessageActionBar({
   canManageMessage = false,
   canPin = false,
   onOverlayOpenChange,
+  pill = false,
 }: MessageActionBarProps) {
   const [isEmojiOpen, setIsEmojiOpen] = useState(false)
   const [isMoreOpen, setIsMoreOpen] = useState(false)
@@ -84,7 +89,14 @@ export function MessageActionBar({
   }, [])
 
   return (
-    <div className="flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5 shadow-sm">
+    <div
+      className={cn(
+        "flex items-center border bg-background p-0.5",
+        pill
+          ? "rounded-full border-border/70 [&_button]:rounded-full"
+          : "gap-0.5 rounded-md border-border shadow-sm"
+      )}
+    >
       <EmojiReactionPicker
         tooltipHandle={tooltipHandle}
         onSelect={onReact}
@@ -112,7 +124,7 @@ export function MessageActionBar({
         />
       </TooltipTrigger>
 
-      {onReplyInThread && (
+      {onReplyInThread && !pill && (
         <TooltipTrigger
           handle={tooltipHandle}
           payload="Reply in thread"
@@ -181,6 +193,11 @@ export function MessageActionBar({
         </TooltipTrigger>
 
         <DropdownMenuContent side="top" align="end">
+          {pill && onReplyInThread && (
+            <DropdownMenuItem onClick={onReplyInThread}>
+              Reply in thread
+            </DropdownMenuItem>
+          )}
           {canManageMessage && (
             <DropdownMenuItem onClick={onEdit} disabled={!onEdit}>
               Edit message
