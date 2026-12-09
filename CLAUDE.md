@@ -152,6 +152,11 @@ pick, which decides the payer (LOR-190, built 2026-11-30, live QA owed, no
 `db:push`: `reference/harness-accounts.md`).
 `pnpm beta` manages policy/campaign records; `open`/`pause` change enrollment only.
 A purchase never starts a seat subscription or changes trial dates.
+Agreed 2026-12-09, not built ("Workspace pricing plan" in the runbook): the
+paid offer becomes $50 a workspace a month (up to 10 people, unlimited agents,
+2,000 credits included) in place of the $20 seat. Box time is 20 credits an
+hour per box on any provider (not per GB), AI on Lor credits is the Gateway
+price plus 10%, and a team's own keys stay at 5%.
 
 ### Launch feature flags
 

@@ -2,7 +2,7 @@
 
 Status: LOR-115 in flight, 2026-10-28. Admission, AI grants/top-ups, native Anthropic/OpenAI BYOK, estimated pooled sandbox usage, hosted harness restrictions (Lor and, since 2026-10-29, Claude Code on the person's own subscription) and expiry enforcement are implemented but not deployed. Keep hosted beta disabled until the remaining launch gates below are complete. This is the current launch direction and supersedes the commercial recommendations in [the earlier pricing research](planned/pricing-and-billing.md). Update the checklist as each slice lands.
 
-The beta exists to measure real costs, gather early feedback and win free users. Launch a useful free beta with a bounded subsidy. The seat subscription is the eventual business; inference and exceptional compute usage recover costs. Search, voice transcription, code storage, ingestion and embeddings remain included. The free beta requires Autumn for AI balances but no card, checkout or paid subscription; optional $25 credit purchases use Autumn and Stripe, while still enforcing admission, expiry and resource limits on the server.
+The beta exists to measure real costs, gather early feedback and win free users. Launch a useful free beta with a bounded subsidy. The seat subscription is the eventual business; inference and exceptional compute usage recover costs. (Changed 2026-12-09: the paid offer is a price per workspace plus usage, not per seat. See [Workspace pricing plan](#workspace-pricing-plan-2026-12-09); the rates in the tables here are as built until that plan is.) Search, voice transcription, code storage, ingestion and embeddings remain included. The free beta requires Autumn for AI balances but no card, checkout or paid subscription; optional $25 credit purchases use Autumn and Stripe, while still enforcing admission, expiry and resource limits on the server.
 
 ## Launch policy
 
@@ -22,7 +22,7 @@ These defaults follow the pricing discussion. Store a versioned policy and snaps
 | BYOS | Disabled for the hosted beta until the integration's provider eligibility is resolved. No risk-acceptance override. Preserve saved sessions and disconnect access. |
 | Exhaustion | When free and purchased credits run out, Lor-funded AI and sandbox work stop. When the free grant first runs out, email the workspace owner with a billing link offering Subscribe or a $25 pack. Buying credits does not start a seat subscription or extend the trial. No automatic refill or surprise charges. |
 | Expiry | Stop new paid-resource work, running agents and recurring work. Preserve access to saved data. Proposed retention default: 30 days of read/export access; no automatic deletion until the retention and export implementation is ready. An extension is explicit and audited. |
-| Future paid offer | See [Long-term pricing plan](#long-term-pricing-plan-2026-10-28). Paid activation is an explicit subscription, never automatic trial conversion. |
+| Future paid offer | See [Workspace pricing plan](#workspace-pricing-plan-2026-12-09), which replaced the seat plan on 2026-12-09. Paid activation is an explicit subscription, never automatic trial conversion. |
 
 The earlier spreadsheet assumes a 3× inference multiplier and mostly 4 GB sandboxes. Its margin results are historical scenarios, not launch economics. Fully consuming the revised AI and sandbox grants across 25 teams costs approximately $625 in inference plus $414 in Blaxel compute (50 hours), or $1,039 before other services. Retaining the earlier typical included-service assumptions, browser allowance, up to two months of shared hosting and 20% contingency gives a full-cohort planning estimate of roughly $3,250 (the earlier $3,000 at 25 hours, plus the extra $207 of compute with contingency). This is not a spending ceiling: BYOK moves user-requested inference to the customer's provider, while Lor still pays for hosted compute and included/background services. Select an operator budget before opening admission; track actual cost and reserve headroom for in-flight work and provider reconciliation.
 
@@ -142,9 +142,58 @@ Completion: beta purchases are explicit $25 credit packs; seat billing never sta
 
 ## Follow after the free beta launch
 
-### Long-term pricing plan (2026-10-28)
+### Workspace pricing plan (2026-12-09)
 
-Agreed with Jacob, not built. Vendor prices were checked on 2026-10-28.
+Agreed with Jacob on 2026-12-09, not built. It replaces the seat plan in the next section. Vendor prices are from `agent-computer.md` (Provider facts) and the provider swap agreed on 2026-12-08/09 (agent computers to Blaxel, dev boxes to Orgo; planned, not built).
+
+Why: agents do the work, not seats, so cost and value follow usage. A seat price makes every added teammate a cost decision and does not fit people who only meet an agent in Slack or Discord. Jacob's direction: price from where costs are going (Lor's own sandboxes at about $0.05 a box-hour), accept a small loss on Blaxel for now, take a small margin on AI, and be reasonable so teams sign up. The larger money comes later (bigger plans, hosted self-improving models) and none of it comes without users.
+
+| Decision | Plan |
+|---|---|
+| Plan | $50 per workspace per month: up to 10 people, unlimited agents. No seat price. |
+| Included | 2,000 credits a month in the one pool (100 box-hours, or about $18 of AI). The monthly grant does not roll over; top-ups do, as built. |
+| Box time | 20 credits ($0.20) for each hour a box is awake: a dev box or an agent's computer, the same on every provider. A 16 GB dev box is 40. Asleep is free. Charged per box-hour, not per GB, so a smaller box is Lor's saving (replaces 1.25 credits per GB-hour). |
+| Cost basis | The long-run target of about $0.05 a box-hour on Lor's own sandboxes: 75% margin at 20 credits. Until then Orgo at 8 GB is $0.055 (73%), Blaxel at 4 GB $0.17 (17%) and Blaxel at 8 GB $0.33 (a loss of 13¢ an hour, accepted for now). |
+| Box sizes | The agent's computer runs at 4 GB on Blaxel if that holds up. Dev boxes stay at 8 GB (16 GB on request) and move to Orgo. |
+| AI rate | Lor credits: the highest listed Gateway price plus 10%. A team's own provider keys: the 5% fee, unchanged. Coding sessions on a person's own Claude or ChatGPT plan: free, unchanged. |
+| Over the included credits | Top-ups at $1 = 100 credits and auto top-up, both built (`setAutoTopup`: a threshold, an amount, at most 20 purchases a month). |
+| Larger teams | More than 10 people is a Business plan. The larger commitment comes from team size and company features, never from discounted usage: usage is the thin-margin part, so a bigger bundle of cheaper credits earns less. Starting point, not settled: $250 a month for unlimited people, SSO, audit log, roles and approvals, and 10,000 credits. Not needed for the first teams. |
+| Signup | The waitlist goes and people sign up themselves. Jacob invites the first teams by DM before a public launch. |
+
+Unchanged from the seat plan: one pool for AI and box time, subscribing ends beta mode, published rates and formula, and the Gateway's actual cost recorded for every request.
+
+What the plan rests on (Lor's database, 30 days to 2026-12-08; both workspaces are Jacob's own teams):
+
+| | careCycle | Lor |
+|---|---|---|
+| People / agents | 6 / 4 | 5 / 1 |
+| Agent runs | 3,911 | 1,645 |
+| AI at list price: on Lor credits / on own keys | $71 / $77 | $18 / $10 |
+| Code-session run time (a floor for dev-box hours) | 76 h | 111 h |
+| Gross margin on this plan, dev boxes on Blaxel at 8 GB | about 26% | about 25% |
+| Gross margin on this plan, dev boxes on Orgo | about 40% | about 60% |
+
+AI resold at 10% is most of the gap to 80%; a team's AI on its own keys costs Lor nothing. Run time undercounts box time (a box also stays awake while its preview or terminal is open), agent-computer hours are not in the data yet, and the Orgo row allows roughly double for its 15-minute tail.
+
+Open:
+- [ ] An empty pool: agents stop until a top-up (as built), or auto top-up is on from the start. Lor recommends on, with the admin's limit, because a stopped agent misses the 2am alert. Auto top-up only fires after a first top-up purchase (`canAutoTopup`).
+- [ ] The free start for a self-signup: the built trial (30 days, 3,000 credits, five people, no card) or something smaller. That trial is a 25-team cohort with an enrollment window today.
+- [ ] Chat-session sandboxes (4 GB, 5 credits an hour today): one price says 20. Not discussed.
+- [ ] "$20 a seat for life" for beta teams: the beta never opened, so nobody should hold it. Jacob to confirm, then it is dropped.
+- [ ] The Business plan's price and contents.
+
+What the build touches:
+- [ ] **Plan.** `pro` in `autumn.config.ts` is $20 per 2,000-credit block with quantity = seats × 2,000; it becomes a flat $50 with 2,000 credits. The seat sync goes (`packages/billing/src/seats.ts`, called from `packages/auth/src/lib/auth.ts`, `apps/api/src/lib/workspace-membership.ts` and `apps/api/src/routes/v1/workspaces/handlers.ts`), with the seat quantity at checkout (`packages/billing/src/autumn.ts`), `SEAT_PRICE_USD`, `CREDITS_PER_SEAT` and the seat lines on the billing page (`apps/api/src/routes/v1/billing/handlers.ts`, `apps/web/src/components/workspace/billing-section.tsx`). Check Autumn for existing `pro` subscribers first.
+- [ ] **Box-hours.** A metered feature at 20 credits a box-hour replaces `sandbox_gb_hours` (1.25 a GB-hour) in `autumn.config.ts`. `chargeSandboxUsage` (`packages/billing/src/sandbox-usage.ts`) sends GB-seconds ÷ 3600 today; it needs awake seconds, so each bucket is divided by its box's memory (`agent_session.sandbox_memory_mb`, `computer_usage.memory_gb`), and 16 GB counts double. `SANDBOX_CREDITS_PER_GB_HOUR` also feeds the size picker (`apps/api/src/routes/v1/environments/handlers.ts`, web `session-setup-dialog.tsx` and `environment-dialog.tsx`, mobile `session-setup.tsx`).
+- [ ] **AI margin.** `CREDIT_CONVERSION_RATE` sets both the Lor-credit price (`creditsForCost`) and the own-key fee (`byokFeeShare`, the rate minus 1) in `packages/billing/src/ledger.ts`, `credits.ts`, `rates.ts` and `apps/worker/src/lib/agent-run.ts`. Split it: 1.10 for Lor credits and a separate 5% for own keys.
+- [ ] **People limit.** Ten on the $50 plan. The only cap today is the trial's (`assertBetaMemberCapacity`, `memberLimit` in `packages/billing/src/beta-policy.ts`), which subscribing lifts.
+- [ ] **Self-signup.** `selfSignups` in `packages/utils/src/features.ts` (checked in `packages/auth/src/lib/auth.ts` and `apps/api/src/routes/beta.ts`), or hosted beta with its cohort and enrollment window widened. The rollout gates below still apply.
+- [ ] **Computer size.** `LOR_AGENT_COMPUTER_MEMORY_GB` (8 by default) goes to 4 with the move to Blaxel.
+- [ ] **Site.** The waitlist form and "Private beta" copy (`apps/www/app/components/home/hero.tsx`, `home/closing.tsx`, `faq.tsx`, `waitlist-form.tsx`, `app/api/waitlist/route.ts`), `LOR.price` in `apps/www/app/lib/seo/compare.ts`, and a pricing section (`components/pricing.tsx` is unused and says per user).
+
+### Earlier seat plan (2026-10-28, replaced 2026-12-09)
+
+Replaced by the workspace plan above. Kept for the rows that still hold (One pool, Leaving the beta, Transparency, Cost data), the infrastructure notes and the build order. Its $20 seat is what the code still charges (`pro`, `syncSeats`). Agreed with Jacob on 2026-10-28; vendor prices were checked that day.
 
 | Decision | Plan |
 |---|---|
@@ -167,7 +216,7 @@ Build order:
 - [x] Actual Gateway cost per request (2026-10-28, see Cost data).
 - [x] Subscription exits beta mode (2026-10-28). `workspace_beta_trial.subscribed_at` mirrors an active `pro` subscription. `syncBetaCredits` sets or clears it from the Autumn customer it already fetches: on the minute sweep, on the billing page (so returning from checkout applies at once) and on a `subscription_changed` webhook. While set, the trial behaves like an exempt workspace: normal access, membership, credit billing and purchases, with no member cap, compute meter, expiry lock, banner or exhaustion email. Cancelling clears it and the trial's terms apply again (an expired trial is read-only). Trial teams may subscribe at any time; the web billing page makes Subscribe the main action when the trial has ended or the AI or sandbox allowance is used up, and expiry messages point to it. Leftover beta credits stay in Autumn until they expire.
 - [x] Autumn credit system (2026-10-28): the pool is the `credit_system` `lor_credits` in `autumn.config.ts` (new ID because the sandbox kept an archived metered `credits` feature from July that Autumn would not convert), with two metered features, `ai_usage` (1 credit per unit; Lor prices AI itself from Gateway prices and tracks fractional credits) and `sandbox_gb_hours` (1.25 credits per GB-hour; the sandbox rate lives only in the config). Plans, grants, balance reads and auto top-up stay on `credits`; `track` and `check` use the underlying feature, as Autumn requires. Autumn now reports usage per feature and is the only usage record for sandbox time (with Blaxel's own billing data); there is no Lor-side sandbox usage table. The hourly `charge-sandbox-hours` job sends each closed sandbox-hour's GB-hours once, 30 minutes after it closes, for the last two closed hours; the Autumn key `sandbox:<name>:<hour>` rejects the repeat. Sandbox charges therefore land up to about 1.5 hours late, so a team out of credits can overrun by up to that much sandbox time (Lor absorbs it); AI still stops at once. Not adopted: Autumn's `ai_credit_system` (`trackTokens`), which prices from models.dev rather than Lor's Gateway route rule. To verify in the Autumn sandbox before launch: `balances.create` grants and `overageBehavior: "cap"` on a credit-system feature, and that the top-up breakdown still carries `planId`. Push the new config to the sandbox first; Autumn creates new Stripe products and the July "Merlin credits" ones can be archived afterwards. Autumn's Balance Locking (reserve, then confirm or release) is a candidate for the open "durable reservations" item.
-- [ ] Lifetime $20: the current `pro` plan is $20. Before raising the seat price, version the Autumn plan so existing beta subscribers keep $20 (Autumn plan versioning is not yet verified).
+- [ ] Lifetime $20 (overtaken 2026-12-09 by the workspace plan, see its Open list): the current `pro` plan is $20. Before raising the seat price, version the Autumn plan so existing beta subscribers keep $20 (Autumn plan versioning is not yet verified).
 - [x] Sandbox time debits the shared credit pool, outside beta mode (2026-10-28, chunk A; its `sandbox_usage` table and 5-minute charging were later replaced by hourly charging to Autumn, see above). The original `sweep-sandbox-usage` worker job runs every 5 minutes: one paged Blaxel Billing API query (`GET /v0/accounts/{BL_ACCOUNT_ID}/metrics`, `sandbox_compute_runtime_gbs`, hourly, grouped by sandbox name, last 3 hours) returns each sandbox's GB-seconds and Blaxel cost. Rows for other Blaxel workspaces are dropped; `ses-`/`call-` names map to the workspace. `sandbox_usage` keeps one row per sandbox-hour (usage, Blaxel cost, credits charged). Credits = round(GB-seconds ÷ 3600 × 1.25); each sweep debits the increase through Autumn with a key naming the hour's charged total, so retries never double-charge. Idle time the box stays awake is charged (decided 2026-10-28). Data lags a few minutes, so a team can overshoot by minutes; Lor absorbs it. Unset `BL_ACCOUNT_ID` disables metering. Beta-mode workspaces are recorded but not charged until chunk B.
 - [x] Chunk B (2026-10-28): the beta is one 3,000-credit pool. `beta_compute_resource`, its queries and the 30-second Blaxel state poll are deleted (the worker removes the old `sweep-beta-compute` schedule). Beta sandbox time is charged by `sweep-sandbox-usage` like everyone else, with Autumn `cap` so a beta team never owes Lor. `syncBetaCredits` sets or clears `workspace_beta_trial.credits_empty_at` from the Autumn balance (minute sweep, billing page, webhook). `guardSandbox` and the run checks read that column (a 15-second in-process cache for allowed answers), so sandbox access never calls Autumn. Each usage sweep stops this hour's sandboxes in beta workspaces that are expired or out of credits: it requests run stops, revokes previews and kills running processes, without deleting the VM. Commands keep the normal runaway timeout. The exhaustion email offers subscribing or a $25 pack. Billing shows one balance in credits plus the published rates; the banner and mobile show "credits used up". `pnpm beta adjust --credits <total>` replaces `--ai-usd`/`--sandbox-hours`. The as-built `beta_compute_resource` note below is superseded.
 - [ ] Mobile subscribe: mobile points admins to web billing; no in-app checkout.
