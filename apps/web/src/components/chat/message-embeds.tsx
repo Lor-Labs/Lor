@@ -20,10 +20,7 @@ import {
   isMeetingCard,
   MeetingRecordingCard,
 } from "@/components/chat/meeting-recording-card"
-import {
-  isPlanAccess,
-  PlanAccessCard,
-} from "@/components/chat/plan-access-card"
+import { PlanAccessCard } from "@/components/chat/plan-access-card"
 import { SessionPreviewCard } from "@/components/chat/session-preview-card"
 import { toCustomRoleMap, useWorkspaceRoles } from "@/hooks/use-workspace-roles"
 import { apiClient } from "@/lib/api-client"
@@ -157,7 +154,7 @@ export function MessageEmbeds({
               card={embed.githubAccess}
               messageId={message.id}
             />
-          ) : isPlanAccess(embed.planAccess) ? (
+          ) : embed.planAccess ? (
             <PlanAccessCard
               key={keys[index]}
               card={embed.planAccess}

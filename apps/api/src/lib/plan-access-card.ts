@@ -1,6 +1,11 @@
 import { and, db, eq, schema } from "@repo/db"
 import { resolveChannelAccess } from "@repo/db/queries/channel-access"
 import type { Embed, PlanAccessCard } from "@repo/db/schema"
+import {
+  discordThreadForRoot,
+  editAgentDiscordMessage,
+} from "@repo/lor/discord"
+import { decidedPlanAccessCard } from "@repo/lor/discord-ui"
 import { channelEventContent } from "@repo/messaging"
 import type { RealtimeMessage } from "@repo/realtime-types"
 import { channelRoom, threadRoom } from "@repo/realtime-types/rooms"
@@ -135,6 +140,11 @@ export async function answerPlanAccessCard(
     }
   })
   if (decided.status !== "ok") return decided
+  // Its copy in a Discord place loses its buttons, whether it was answered
+  // there or in Lor; a card answered before closes a copy left open.
+  void closeDiscordCard(messageId).catch((err) =>
+    logger.warn({ err, messageId }, "Plan access card in Discord not closed")
+  )
   const { changed } = decided
   if (!changed) return { status: "ok", state: decided.state }
 
@@ -160,6 +170,44 @@ export async function answerPlanAccessCard(
     )
   }
   return { status: "ok", state: card.state }
+}
+
+// The card as a Discord place shows it (planAccessCard in @repo/lor), once
+// answered: the answer in place of its buttons.
+async function closeDiscordCard(messageId: string) {
+  const [row] = await db
+    .select({
+      channelId: schema.message.channelId,
+      threadRootId: schema.message.threadRootId,
+      embeds: schema.message.embeds,
+      discordMessageId: schema.discordMessage.discordMessageId,
+    })
+    .from(schema.message)
+    .innerJoin(
+      schema.discordMessage,
+      eq(schema.discordMessage.messageId, schema.message.id)
+    )
+    .where(eq(schema.message.id, messageId))
+  const plan = ((row?.embeds ?? []) as Embed[]).find(
+    (embed) => embed.planAccess
+  )?.planAccess
+  if (!row || !plan || plan.state === "asking") return
+  await editAgentDiscordMessage({
+    channelId: row.channelId,
+    agentId: plan.agentId,
+    discordMessageId: row.discordMessageId,
+    discordThreadId: row.threadRootId
+      ? await discordThreadForRoot(row.threadRootId)
+      : null,
+    components: decidedPlanAccessCard({
+      name: plan.name,
+      agentName: plan.agentName,
+      provider:
+        plan.state === "allowed"
+          ? (plan.provider ?? plan.providers[0] ?? null)
+          : null,
+    }),
+  })
 }
 
 // The person's line under the card, which is also what wakes the agent: it

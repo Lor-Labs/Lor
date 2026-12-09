@@ -2,31 +2,11 @@ import { useState } from "react"
 import { Alert, Pressable, Text, View } from "react-native"
 import { Button } from "@/components/ui/button"
 import { api, responseMessage } from "@/lib/api"
+import type { Message } from "@/lib/api-types"
 import { authClient } from "@/lib/auth-client"
 
-// The card as clients read it. The API declares it untyped (its message
-// schema is at the size the compiler will write out), so it is checked here.
-export type PlanAccess = {
-  userId: string
-  name: string
-  agentName: string
-  providers: ("claude" | "chatgpt")[]
-  state: "asking" | "allowed" | "declined"
-}
-type Provider = PlanAccess["providers"][number]
-
-export function isPlanAccess(value: unknown): value is PlanAccess {
-  if (!value || typeof value !== "object") return false
-  const card = value as Partial<PlanAccess>
-  return (
-    typeof card.userId === "string" &&
-    typeof card.name === "string" &&
-    typeof card.agentName === "string" &&
-    Array.isArray(card.providers) &&
-    typeof card.state === "string"
-  )
-}
-type Card = PlanAccess
+type Card = NonNullable<Message["embeds"][number]["planAccess"]>
+type Provider = Card["providers"][number]
 
 const PLAN_NAMES: Record<Provider, string> = {
   claude: "Claude Code",

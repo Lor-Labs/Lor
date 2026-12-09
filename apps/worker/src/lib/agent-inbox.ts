@@ -74,7 +74,7 @@ import {
   showDiscordTyping,
   startDiscordThread,
 } from "@repo/lor/discord"
-import { approvalCard } from "@repo/lor/discord-ui"
+import { approvalCard, planAccessCard } from "@repo/lor/discord-ui"
 import {
   ProposalRefusedError,
   type ProposeChangeExecutor,
@@ -1377,6 +1377,14 @@ function agentHooks(
       .limit(1)
     if (recent[0]?.state === "declined") return "declined"
     if (recent[0]?.state === "asking") return planAccessAsked(asker.name, true)
+    const [workspace] = await db
+      .select({ slug: schema.workspace.slug })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, channel.workspaceId))
+    const chatUrl =
+      workspace && channel.id
+        ? `${env.APP_BASE_URL}/${workspace.slug}/${channel.id}`
+        : null
     const posted = await send({
       content: PLAN_ACCESS_CARD_TEXT,
       embeds: [
@@ -1395,6 +1403,15 @@ function agentHooks(
         },
       ],
       discordContent: `${PLAN_ACCESS_CARD_TEXT} ${asker.name} can allow it in Lor, from the card in this chat.`,
+      // In Discord the card has its own buttons, and a link to this chat.
+      discordCard: (messageId) =>
+        planAccessCard({
+          messageId,
+          name: asker.name,
+          agentName: channel.agentName,
+          providers: needed.providers,
+          lorUrl: chatUrl,
+        }),
     })
     if ("error" in posted) return null
     return planAccessAsked(asker.name, false)
@@ -1422,6 +1439,7 @@ function agentHooks(
     embeds,
     discordContent,
     discordFiles,
+    discordCard,
   }) => {
     const attached = files?.length
       ? await resolveAgentFiles(channel.workspaceId, files)
@@ -1579,6 +1597,7 @@ function agentHooks(
         : said,
       files: [...forDiscord.files, ...(discordFiles ?? [])],
       threadRootId: threadNote ? null : threadRootId,
+      ...(discordCard ? { components: discordCard(posted.messageId) } : {}),
     }).then(
       () => undefined,
       (err: unknown) => {

@@ -37,7 +37,7 @@ import {
   MessageProseContext,
 } from "@/components/message-content"
 import { MessageEmbed } from "@/components/message-embed"
-import { isPlanAccess, PlanAccessCard } from "@/components/plan-access-card"
+import { PlanAccessCard } from "@/components/plan-access-card"
 import { PlanCard } from "@/components/plan-card"
 import { ProposalCard } from "@/components/proposal-card"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
@@ -355,7 +355,7 @@ function MessageRowBody({
             key={`github-access-${embed.githubAccess.userId}`}
             messageId={message.id}
           />
-        ) : isPlanAccess(embed.planAccess) ? (
+        ) : embed.planAccess ? (
           <PlanAccessCard
             card={embed.planAccess}
             key={`plan-access-${embed.planAccess.userId}`}

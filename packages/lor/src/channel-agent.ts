@@ -67,6 +67,9 @@ export type SendMessageExecutor = (input: {
   discordContent?: string
   // Images uploaded with the Discord post (a shared preview's picture).
   discordFiles?: DiscordFile[]
+  // A Components V2 card for the Discord post in place of its text, built
+  // from the Lor message's id (a card whose buttons answer that message).
+  discordCard?: (messageId: string) => unknown[]
   // What it waits on is done by a person on the agent's computer.
   onComputer?: boolean
 }) => Promise<
