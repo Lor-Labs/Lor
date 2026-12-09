@@ -31,11 +31,15 @@ export function PlanAccessCard({
   messageId: string
 }) {
   const { data: auth } = authClient.useSession()
+  // The saved answer shows here at once, whether or not the chat's embeds
+  // broadcast reaches this client; other clients change with the broadcast.
+  const answer = useAnswerPlanAccess()
+  const state = answer.data?.state ?? card.state
   const mine = auth?.user.id === card.userId
   const firstName = card.name.split(" ")[0] || card.name
 
-  if (card.state === "allowed") return null
-  if (card.state === "declined") {
+  if (state === "allowed") return null
+  if (state === "declined") {
     return (
       <p className="mt-1 text-muted-foreground text-xs">
         {mine ? "You" : firstName} said not now.
@@ -55,11 +59,18 @@ export function PlanAccessCard({
       </div>
     )
   }
-  return <AskingCard card={card} messageId={messageId} />
+  return <AskingCard card={card} messageId={messageId} answer={answer} />
 }
 
-function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
-  const answer = useAnswerPlanAccess()
+function AskingCard({
+  card,
+  messageId,
+  answer,
+}: {
+  card: Card
+  messageId: string
+  answer: ReturnType<typeof useAnswerPlanAccess>
+}) {
   const [picked, setPicked] = useState<Provider | undefined>(card.providers[0])
   const busy = answer.isPending
 

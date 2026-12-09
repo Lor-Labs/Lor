@@ -64,11 +64,11 @@ export const agentConversation = pgTable(
     uniqueIndex("agent_conversation_own_uidx")
       .on(table.agentId)
       .where(sql`kind = 'own'`),
-    // Compared as text: Postgres refuses a new enum value in the push that
-    // adds it, and `channel` is added with this index.
+    // `channel` is added before the push (agent-conversation-channel-kind.ts):
+    // Postgres refuses a new enum value in the transaction that adds it.
     uniqueIndex("agent_conversation_channel_uidx")
       .on(table.agentId, table.channelId)
-      .where(sql`kind::text = 'channel'`),
+      .where(sql`kind = 'channel'`),
     uniqueIndex("agent_conversation_root_uidx")
       .on(table.agentId, table.rootMessageId)
       .where(sql`root_message_id is not null`),

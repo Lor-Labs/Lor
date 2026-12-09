@@ -7,7 +7,7 @@ import { LOR_USER_ID } from "../constants"
 import { db } from "../index"
 import { agent, agentHarnessSettings, agentPlanAccess } from "../schemas/agents"
 import { channel } from "../schemas/channels"
-import { message } from "../schemas/messages"
+import { type Embed, message } from "../schemas/messages"
 import {
   type HarnessAccountRoute,
   type HarnessAccountScope,
@@ -136,6 +136,40 @@ export async function planAccessFor(
       )
     )
   return row?.provider ?? null
+}
+
+// Another conversation of the agent waits on a plan access card still
+// asking (Embed.planAccess.alsoWake): Allow wakes it as well as the one
+// that posted the card.
+export async function addPlanCardWake(
+  messageId: string,
+  conversationId: string
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ embeds: message.embeds })
+      .from(message)
+      .where(eq(message.id, messageId))
+      .for("update")
+    const embeds = (row?.embeds ?? []) as Embed[]
+    const index = embeds.findIndex((embed) => embed.planAccess)
+    const card = embeds[index]?.planAccess
+    if (!card || card.state !== "asking") return
+    const waiting = [card.wake.conversationId, ...(card.alsoWake ?? [])]
+    if (waiting.includes(conversationId)) return
+    const next = {
+      ...card,
+      alsoWake: [...(card.alsoWake ?? []), conversationId],
+    }
+    await tx
+      .update(message)
+      .set({
+        embeds: embeds.map((embed, at) =>
+          at === index ? { ...embed, planAccess: next } : embed
+        ),
+      })
+      .where(eq(message.id, messageId))
+  })
 }
 
 const DEFAULT_HARNESS_SETTINGS: HarnessSettings = {

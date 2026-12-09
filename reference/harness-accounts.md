@@ -40,7 +40,7 @@ in one, in this order:
    posts the plan access card in the chat (`askPlan`, `Embed.planAccess`),
    `start_session` returns that it is waiting, and the person's Allow
    (`POST /v1/personal-accounts/plan-access/answer`) saves the row and wakes
-   the agent to start again. After a "not now" (12 hours) it goes on to step
+   the agent to start again. After a "not now", until the person asks again (12 hours at most), it goes on to step
    3. A session a person starts themselves (no agent) is not gated. For a
    direct request only: the person's
    preferred agent (Settings → Linked accounts), then the other coding agent,

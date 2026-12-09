@@ -831,8 +831,9 @@ export function agentSessionExecutors(
       }
       // A session from Discord goes on as it started, wherever the follow-up
       // comes from: on its owner's plan, or on the agent's own accounts when
-      // nobody with a plan started it. One the agent joined goes on as a
-      // person's message there does: on the asking person's own plan.
+      // nobody with a plan started it (its first run's route says which).
+      // One the agent joined goes on as a person's message there does: on
+      // the asking person's own plan.
       const place = await isPlace(session.channelId)
       // An earlier Pi session keeps running on Pi; nothing to resolve.
       let route: TaskRoute
@@ -841,7 +842,7 @@ export function agentSessionExecutors(
           workspaceId,
           agentId: args.agentId,
           requestUserId: place
-            ? await personAsking(session.creatorId)
+            ? await startedOnPlanOf(session.threadRootId, session.creatorId)
             : (args.requestUserId ??
               (session.joined ? session.creatorId : null)),
           wanted: session.harness,
@@ -904,6 +905,30 @@ export function agentSessionExecutors(
       return { ok: true }
     },
   }
+}
+
+// Whose plan a session started on: the person whose plan paid its first
+// run, or null when the agent's own accounts did. A session with no run
+// recorded falls back to its creator.
+async function startedOnPlanOf(
+  threadRootId: string,
+  creatorId: string | null
+): Promise<string | null> {
+  const [first] = await db
+    .select({
+      userId: sql<string | null>`${schema.agentRun.harnessAccount}->>'userId'`,
+    })
+    .from(schema.agentRun)
+    .where(
+      and(
+        eq(schema.agentRun.scopeKey, threadRootId),
+        isNotNull(schema.agentRun.harnessAccount)
+      )
+    )
+    .orderBy(schema.agentRun.createdAt)
+    .limit(1)
+  if (!first) return personAsking(creatorId)
+  return first.userId ? personAsking(first.userId) : null
 }
 
 async function isPlace(channelId: string) {

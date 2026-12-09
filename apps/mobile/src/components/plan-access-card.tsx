@@ -92,6 +92,13 @@ export function PlanAccessCard({
           themselves.
         </Text>
       </View>
+      {card.providers.length === 1 && card.providers[0] && (
+        <View className="border-t border-border px-three py-two">
+          <Text className="text-[13px] text-foreground">
+            Uses your {PLAN_NAMES[card.providers[0]]} plan
+          </Text>
+        </View>
+      )}
       {card.providers.length > 1 && (
         <View className="gap-one border-t border-border px-three py-two">
           {card.providers.map((provider) => (

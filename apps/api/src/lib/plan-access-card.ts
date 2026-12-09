@@ -18,7 +18,10 @@ import { notifyWorkspaceActivity } from "@/lib/workspace-activity"
 // person who hasn't allowed that agent to use it (Embed.planAccess, decision
 // 62). Only that person answers. Allow is remembered for that agent
 // (agent_plan_access), with the plan they picked, and wakes the agent to
-// start the session; Not now only closes the card.
+// start the session; Not now only closes the card. The Allow, the person's
+// "allowed" line and the agent's wake rows commit together, so a failed
+// broadcast or flush never leaves the agent waiting (the stranded-inbox
+// sweep flushes a wake whose flush failed).
 
 type Provider = PlanAccessCard["providers"][number]
 
@@ -124,19 +127,18 @@ export async function answerPlanAccessCard(
       .update(schema.message)
       .set({ embeds: updated })
       .where(eq(schema.message.id, messageId))
+    const place = {
+      channelId: row.channelId,
+      threadRootId: row.threadRootId,
+      workspaceId,
+    }
+    const allowed = provider
+      ? await recordGoAhead(tx, person, place, next, provider, messageId)
+      : null
     return {
       status: "ok" as const,
       state: next.state,
-      changed: {
-        row: {
-          channelId: row.channelId,
-          threadRootId: row.threadRootId,
-          workspaceId,
-        },
-        card: next,
-        embeds: updated,
-        provider,
-      },
+      changed: { row: place, embeds: updated, allowed },
     }
   })
   if (decided.status !== "ok") return decided
@@ -148,7 +150,7 @@ export async function answerPlanAccessCard(
   const { changed } = decided
   if (!changed) return { status: "ok", state: decided.state }
 
-  const { row, card, embeds, provider } = changed
+  const { row, embeds, allowed } = changed
   const room = row.threadRootId
     ? threadRoom(row.threadRootId)
     : channelRoom(row.channelId)
@@ -164,12 +166,20 @@ export async function answerPlanAccessCard(
     .catch((err) =>
       logger.warn({ err, messageId }, "Plan access card broadcast failed")
     )
-  if (card.state === "allowed" && provider) {
-    await goAhead(person, row, card, provider, messageId).catch((err) =>
-      logger.error({ err, messageId }, "Plan access go-ahead failed")
-    )
+  if (allowed) {
+    for (const conversationId of allowed.wake) {
+      await flushAgentInbox(conversationId).catch((err) =>
+        logger.warn({ err, conversationId }, "Plan access wake flush failed")
+      )
+    }
+    notifyWorkspaceActivity(row.workspaceId)
+    await getEmitter()
+      .then((io) => io.to(room).emit("message:created", allowed.message))
+      .catch((err) =>
+        logger.warn({ err, messageId }, "Plan access line broadcast failed")
+      )
   }
-  return { status: "ok", state: card.state }
+  return { status: "ok", state: decided.state }
 }
 
 // The card as a Discord place shows it (planAccessCard in @repo/lor), once
@@ -212,8 +222,11 @@ async function closeDiscordCard(messageId: string) {
 
 // The person's line under the card, which is also what wakes the agent: it
 // reads as their go-ahead, and the turn it wakes is theirs, so the session
-// it starts runs on their plan.
-async function goAhead(
+// it starts runs on their plan. Written in the Allow's transaction, with a
+// wake row for each conversation that waits on the card; returns the line to
+// broadcast and the conversations to flush.
+async function recordGoAhead(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   person: Person,
   place: {
     channelId: string
@@ -223,7 +236,7 @@ async function goAhead(
   card: PlanAccessCard,
   provider: Provider,
   cardMessageId: string
-) {
+): Promise<{ message: RealtimeMessage; wake: string[] } | null> {
   const eventPayload = {
     agentId: card.agentId,
     agentName: card.agentName,
@@ -236,7 +249,7 @@ async function goAhead(
     agentName: card.agentName,
     planName: PLAN_NAMES[provider],
   })
-  const [line] = await db
+  const [line] = await tx
     .insert(schema.message)
     .values({
       channelId: place.channelId,
@@ -251,48 +264,44 @@ async function goAhead(
     })
     .onConflictDoNothing()
     .returning({ id: schema.message.id, createdAt: schema.message.createdAt })
-  if (!line) return
-  const message: RealtimeMessage = {
-    id: line.id,
-    channelId: place.channelId,
-    content,
-    type: "event",
-    eventType: "plan_access_allowed",
-    eventPayload,
-    pinned: false,
-    createdAt: line.createdAt.toISOString(),
-    author: { id: person.id, name: person.name, image: person.image },
-    overrideName: null,
-    overrideAvatarUrl: null,
-    mentions: [],
-    reactions: [],
-    attachments: [],
-    embeds: [],
-    referencedMessage: null,
-    threadRootId: place.threadRootId,
-  }
-  const io = await getEmitter()
-  io.to(
-    place.threadRootId
-      ? threadRoom(place.threadRootId)
-      : channelRoom(place.channelId)
-  ).emit("message:created", message)
-  notifyWorkspaceActivity(place.workspaceId)
-
-  // The conversation that asked, woken by the person's line like a message
-  // from them.
-  const added = await db
+  if (!line) return null
+  const wake = [
+    ...new Set([card.wake.conversationId, ...(card.alsoWake ?? [])]),
+  ]
+  await tx
     .insert(schema.agentInbox)
-    .values({
-      workspaceId: place.workspaceId,
-      conversationId: card.wake.conversationId,
-      channelId: place.channelId,
-      source: "message",
-      sourceId: line.id,
-      messageId: line.id,
-      lane: "wake",
-    })
+    .values(
+      wake.map((conversationId) => ({
+        workspaceId: place.workspaceId,
+        conversationId,
+        channelId: place.channelId,
+        source: "message" as const,
+        sourceId: line.id,
+        messageId: line.id,
+        lane: "wake" as const,
+      }))
+    )
     .onConflictDoNothing()
-    .returning({ id: schema.agentInbox.id })
-  if (added.length > 0) await flushAgentInbox(card.wake.conversationId)
+  return {
+    wake,
+    message: {
+      id: line.id,
+      channelId: place.channelId,
+      content,
+      type: "event",
+      eventType: "plan_access_allowed",
+      eventPayload,
+      pinned: false,
+      createdAt: line.createdAt.toISOString(),
+      author: { id: person.id, name: person.name, image: person.image },
+      overrideName: null,
+      overrideAvatarUrl: null,
+      mentions: [],
+      reactions: [],
+      attachments: [],
+      embeds: [],
+      referencedMessage: null,
+      threadRootId: place.threadRootId,
+    },
+  }
 }

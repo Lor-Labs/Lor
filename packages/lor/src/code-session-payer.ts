@@ -216,6 +216,13 @@ export async function resolveCodeSessionPayer(args: {
     const allowed = gated ? await planAccessFor(requestUserId, agentId) : null
     if (!gated || allowed) {
       own = await requesterRoute(workspaceId, requestUserId, wanted, allowed)
+      // The plan they allowed can't run the coding agent asked for: ask for
+      // one of theirs that can (its Allow replaces the one remembered).
+      if (own === null && allowed) {
+        const plans = await requesterPlans(workspaceId, requestUserId, wanted)
+        if (plans !== "opted_out")
+          askFor = plans.filter((plan) => plan !== allowed)
+      }
     } else {
       const plans = await requesterPlans(workspaceId, requestUserId, wanted)
       if (plans === "opted_out") own = "opted_out"

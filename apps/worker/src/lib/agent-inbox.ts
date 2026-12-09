@@ -28,6 +28,7 @@ import { findAgentSessionByThreadRoot } from "@repo/db/queries/agent-sessions"
 import { workspaceBetaAccess } from "@repo/db/queries/beta-access"
 import { resolveChannelAccess } from "@repo/db/queries/channel-access"
 import {
+  addPlanCardWake,
   channelRequestUserId,
   HarnessAccountLimitError,
 } from "@repo/db/queries/personal-accounts"
@@ -1361,22 +1362,50 @@ function agentHooks(
       .select({ name: schema.user.name })
       .from(schema.user)
       .where(eq(schema.user.id, needed.userId))
-    if (!asker) return null
-    const recent = await db
+    if (!asker || !channel.id) return null
+    // This person's card for this agent, in this chat.
+    const card = (field: string) =>
+      sql<
+        string | null
+      >`(select e->'planAccess'->>${field} from jsonb_array_elements(${schema.message.embeds}) e where e->'planAccess'->>'userId' = ${needed.userId} and e->'planAccess'->>'agentId' = ${channel.agentId} limit 1)`
+    const [recent] = await db
       .select({
-        state: sql<string>`(select e->'planAccess'->>'state' from jsonb_array_elements(${schema.message.embeds}) e where e->'planAccess'->>'userId' = ${needed.userId} and e->'planAccess'->>'agentId' = ${channel.agentId} limit 1)`,
+        id: schema.message.id,
+        state: card("state"),
+        decidedAt: card("decidedAt"),
       })
       .from(schema.message)
       .where(
         and(
+          eq(schema.message.channelId, channel.id),
           sql`${schema.message.createdAt} > ${new Date(Date.now() - PLAN_CARD_FRESH_MS)}`,
           sql`exists (select 1 from jsonb_array_elements(coalesce(${schema.message.embeds}, '[]'::jsonb)) e where e->'planAccess'->>'userId' = ${needed.userId} and e->'planAccess'->>'agentId' = ${channel.agentId} and e->'planAccess'->>'state' in ('asking', 'declined'))`
         )
       )
       .orderBy(desc(schema.message.createdAt))
       .limit(1)
-    if (recent[0]?.state === "declined") return "declined"
-    if (recent[0]?.state === "asking") return planAccessAsked(asker.name, true)
+    if (recent?.state === "asking") {
+      await addPlanCardWake(recent.id, conversation.id)
+      return planAccessAsked(asker.name, true)
+    }
+    // A "not now" holds until the person asks again: a turn their own new
+    // message woke posts a fresh card.
+    if (recent?.state === "declined") {
+      const [trigger] = turn.triggerMessageId
+        ? await db
+            .select({
+              authorId: schema.message.authorId,
+              createdAt: schema.message.createdAt,
+            })
+            .from(schema.message)
+            .where(eq(schema.message.id, turn.triggerMessageId))
+        : []
+      const askedAgain =
+        trigger?.authorId === needed.userId &&
+        recent.decidedAt !== null &&
+        trigger.createdAt > new Date(recent.decidedAt)
+      if (!askedAgain) return "declined"
+    }
     const [workspace] = await db
       .select({ slug: schema.workspace.slug })
       .from(schema.workspace)

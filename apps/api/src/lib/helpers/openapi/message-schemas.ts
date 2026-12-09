@@ -119,6 +119,7 @@ export const messageEmbedSchema = z.object({
         kind: z.literal("conversation"),
         conversationId: z.string(),
       }),
+      alsoWake: z.array(z.string()).optional(),
     })
     .optional(),
 })

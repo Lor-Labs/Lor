@@ -566,6 +566,7 @@ export type RealtimeEmbed = {
     provider?: "claude" | "chatgpt"
     decidedAt?: string
     wake: { kind: "conversation"; conversationId: string }
+    alsoWake?: string[]
   }
 }
 
