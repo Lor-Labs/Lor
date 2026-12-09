@@ -962,7 +962,7 @@ async function turnLoop(
     const long = keepsCacheAnHour(args.model, own, promptTokens)
     // Between tool calls the turn is thinking; with calls running side by
     // side, it is doing whichever one is still running.
-    const running = new Map<string, string>()
+    const running = new Map<string, { toolName: string; input: unknown }>()
     agent.onWork?.("thinking")
     const result = await generateText({
       model: withInferenceGuard(
@@ -987,14 +987,25 @@ async function turnLoop(
       ),
       abortSignal,
       onToolExecutionStart: ({ toolCall }) => {
-        running.set(toolCall.toolCallId, toolCall.toolName)
-        agent.onWork?.(agentWorkOf(toolCall.toolName))
+        const call = { toolName: toolCall.toolName, input: toolCall.input }
+        running.set(toolCall.toolCallId, call)
+        agent.onToolStart?.({ toolCallId: toolCall.toolCallId, ...call })
+        agent.onWork?.(agentWorkOf(call.toolName), call)
       },
       onToolExecutionEnd: ({ toolCall, toolOutput }) => {
         running.delete(toolCall.toolCallId)
+        agent.onToolEnd?.({
+          toolCallId: toolCall.toolCallId,
+          toolName: toolCall.toolName,
+          output:
+            toolOutput.type === "tool-error"
+              ? toolOutput.error
+              : toolOutput.output,
+          failed: toolOutput.type === "tool-error",
+        })
         agent.onStep?.()
         const still = [...running.values()].at(-1)
-        agent.onWork?.(still ? agentWorkOf(still) : "thinking")
+        agent.onWork?.(still ? agentWorkOf(still.toolName) : "thinking", still)
         if (!savedCalls.has(toolCall.toolCallId)) return
         ranApproved.push({
           type: "tool-result",

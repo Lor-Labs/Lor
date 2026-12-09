@@ -6,15 +6,32 @@ import type { Message } from "@/lib/api-types"
 
 // A Lor reply's work time runs from its run's start (the reply's creation
 // until a worker claims it) to its finish.
-export function lorWorkStart(message: Message): string {
+export function lorWorkStart(
+  message: Pick<Message, "createdAt" | "lorRun">
+): string {
   return message.lorRun?.startedAt ?? message.createdAt
 }
 
-export function lorWorkedMs(message: Message): number | null {
+export function lorWorkedMs(
+  message: Pick<Message, "createdAt" | "lorRun" | "lorToolCalls">
+): number | null {
   const finishedAt = message.lorRun?.finishedAt
-  if (!finishedAt) return null
+  if (!finishedAt) return agentPostWorkedMs(message)
   const ms = Date.parse(finishedAt) - Date.parse(lorWorkStart(message))
   return Number.isFinite(ms) ? ms : null
+}
+
+// An agent's post in a chat carries the tool calls made since its previous
+// post: it worked from the first of them until it posted.
+function agentPostWorkedMs(
+  message: Pick<Message, "createdAt" | "lorToolCalls">
+): number | null {
+  const first = (message.lorToolCalls ?? [])
+    .flatMap((call) => (call.startedAt ? [Date.parse(call.startedAt)] : []))
+    .sort((a, b) => a - b)[0]
+  if (first === undefined) return null
+  const ms = Date.parse(message.createdAt) - first
+  return Number.isFinite(ms) && ms > 0 ? ms : null
 }
 
 // "Working for 1m 12s" above an in-flight Lor reply, ticking each second.

@@ -40,6 +40,7 @@ export function BubbleRow({
   avatar,
   time,
   pinned,
+  work,
   bubble,
   edit,
   cards,
@@ -58,6 +59,8 @@ export function BubbleRow({
   avatar?: ReactNode
   time: string
   pinned?: boolean
+  // An agent's post: the fold of what it did first, above the bubble.
+  work?: ReactNode
   // What was said. Absent for a message that is only cards.
   bubble?: ReactNode
   // The edit box, in the bubble's place.
@@ -129,6 +132,11 @@ export function BubbleRow({
         {!own && last && avatar && (
           <div className="absolute bottom-0 left-0 flex size-7 items-center justify-center">
             {avatar}
+          </div>
+        )}
+        {work && (
+          <div className={cn("w-full min-w-0 px-[13px]", BUBBLE_MAX)}>
+            {work}
           </div>
         )}
         {lead && (

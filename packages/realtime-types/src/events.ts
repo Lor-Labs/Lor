@@ -639,6 +639,9 @@ export type RealtimeMessage = {
   // own (a session's, and in a chat one from before agents had bot users,
   // which is the chat's first agent's).
   agentId?: string | null
+  // An agent's chat post: what it did since its previous post, for the
+  // "Worked for" fold above it.
+  lorToolCalls?: RealtimeLorToolCall[]
 }
 
 export type RealtimeMessagePinToggled = {
@@ -827,6 +830,7 @@ export type RealtimeLorToolCall = {
   toolCallId: string
   toolName: string
   label: string
+  startedAt?: string
   at?: number
   order?: number
   detail?: {
@@ -977,6 +981,21 @@ export type TypingIndicatorEvent = {
   // When the agent's turn began (epoch ms): the clock on the chat's dock,
   // right for someone who opens the chat mid-turn too.
   since?: number
+  // The tool call running now, in words ("Reading the plan list"): the
+  // dock says it in place of the kind of work. Absent between calls.
+  label?: string
+  // The turn's calls since its last post, oldest first (the last few): the
+  // steps a press on the agent in the dock lists.
+  trail?: AgentTrailStep[]
+}
+
+// One of a turn's tool calls on the typing signal (the dock's live steps).
+export type AgentTrailStep = {
+  id: string
+  toolName: string
+  label: string
+  // Absent while it runs.
+  status?: "ok" | "error"
 }
 
 export interface ClientToServerEvents extends ComputerClientEvents {

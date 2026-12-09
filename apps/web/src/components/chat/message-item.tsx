@@ -31,6 +31,7 @@ import { AgentAvatar } from "@/components/agent/agent-avatar"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import { useAgentById, useMessageAgent } from "@/components/agent/channel-agent"
 import { AgentAskMarker } from "@/components/chat/agent-ask"
+import { AgentPostWork } from "@/components/chat/agent-post-work"
 import { MessageApprovalCard } from "@/components/chat/approval-card"
 import type { MentionCandidate } from "@/components/chat/composer/mention-types"
 import { EmbedCard } from "@/components/chat/embed-card"
@@ -493,6 +494,10 @@ export const MessageItem = memo(function MessageItem({
   const isReply = message.type === "reply"
   const hasToolCalls = (message.lorToolCalls?.length ?? 0) > 0
   const hasReasoningSegments = (message.lorReasoningSegments?.length ?? 0) > 0
+  // An agent's post in a chat's bubbles: what it did sits in a fold above
+  // the bubble, and the bubble holds only what it said.
+  const agentPostWork =
+    layout === "bubble" && message.type === "agent_post" && hasToolCalls
   // Someone pressed Stop: show who instead of the stock "Stopped." text.
   const lorStopped =
     message.authorId === LOR_USER_ID &&
@@ -682,7 +687,7 @@ export const MessageItem = memo(function MessageItem({
           !hasToolCalls &&
           !hasReasoningSegments
         ? "failed"
-        : hasToolCalls || hasReasoningSegments
+        : (hasToolCalls || hasReasoningSegments) && !agentPostWork
           ? "lor"
           : connectorKey && message.embeds.length > 0
             ? "none"
@@ -1023,6 +1028,7 @@ export const MessageItem = memo(function MessageItem({
           avatar={avatar}
           time={formatTime(message.createdAt)}
           pinned={message.pinned}
+          work={agentPostWork ? <AgentPostWork message={message} /> : null}
           bubble={bodyKind === "edit" ? null : bubble}
           edit={bodyKind === "edit" ? body : null}
           cards={

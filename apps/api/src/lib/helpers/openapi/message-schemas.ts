@@ -123,6 +123,7 @@ export const lorToolCallSchema = z.object({
   toolCallId: z.string(),
   toolName: z.string(),
   label: z.string(),
+  startedAt: z.string().optional(),
   at: z.number().optional(),
   order: z.number().int().nonnegative().optional(),
   detail: z

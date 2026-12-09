@@ -1,17 +1,24 @@
 import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { AgentWork } from "@repo/realtime-types"
+import type { AgentTrailStep, AgentWork } from "@repo/realtime-types"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@repo/ui/components/popover"
 import { EASE_OUT } from "@repo/ui/lib/motion"
 import { cn } from "@repo/ui/lib/utils"
 import { formatWorkTime } from "@repo/utils/date"
 import { faceColor } from "@repo/utils/faces"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
-import { useEffect, useRef, useState } from "react"
+import { type CSSProperties, useEffect, useRef, useState } from "react"
 import { AgentCreature } from "@/components/agent/agent-creature"
 import { type ChannelAgent, useAgentOf } from "@/components/agent/channel-agent"
 import { type AgentAsk, useAgentAsk } from "@/components/chat/agent-ask"
+import { LorToolTrail } from "@/components/chat/lor-tool-trail"
 import { UserAvatar } from "@/components/ui/user-avatar"
+import type { LorToolCallView } from "@/lib/api-types"
 
 // The dock on a chat's composer: who is at work or typing right now, in the
 // row where "is typing" used to be. It sits outside the scrolling thread, so
@@ -27,6 +34,10 @@ export type DockTyper = {
   name: string
   work?: AgentWork | null
   steps?: number
+  // The tool call running now, in words ("Reading a thread").
+  label?: string | null
+  // The turn's calls since its last post: the steps a press on it lists.
+  trail?: AgentTrailStep[]
   // When the agent's turn began (epoch ms), once the worker says.
   since?: number | null
 }
@@ -42,6 +53,8 @@ type AgentOf = (agentId: string | null | undefined) => ChannelAgent | null
 type DockAgent = {
   agent: ChannelAgent
   work: AgentWork | null
+  label: string | null
+  trail: AgentTrailStep[]
   steps: number
   since: number
 }
@@ -108,6 +121,8 @@ function useDockAgents(typers: DockTyper[], agentOf: AgentOf) {
     working.push({
       agent,
       work: typer.work ?? null,
+      label: typer.label ?? null,
+      trail: typer.trail ?? [],
       steps: typer.steps ?? 0,
       since: typer.since ?? since,
     })
@@ -188,10 +203,23 @@ function useDockAgents(typers: DockTyper[], agentOf: AgentOf) {
 
 function Clock({ since }: { since: number }) {
   const [, setTick] = useState(0)
+  // Ticks on the turn's own seconds, so its clock in the dock and the one
+  // in its steps panel change together.
   useEffect(() => {
-    const timer = setInterval(() => setTick((tick) => tick + 1), 1000)
-    return () => clearInterval(timer)
-  }, [])
+    let timer: ReturnType<typeof setTimeout>
+    const wait = () => {
+      const into = (((Date.now() - since) % 1000) + 1000) % 1000
+      timer = setTimeout(
+        () => {
+          setTick((tick) => tick + 1)
+          wait()
+        },
+        1000 - into + 5
+      )
+    }
+    wait()
+    return () => clearTimeout(timer)
+  }, [since])
   return (
     <span className="font-mono text-[11.5px] text-muted-foreground tabular-nums">
       {formatWorkTime(Date.now() - since)}
@@ -227,71 +255,167 @@ function DockFace({
   )
 }
 
+// An agent's colour for words: pulled toward the text colour, so a pale face
+// still reads on a light surface.
+function agentInk(agent: ChannelAgent) {
+  return `color-mix(in oklab, ${faceColor(agent.creature)} 62%, var(--foreground))`
+}
+
 // What one agent is doing: the word in its own colour, and its clock.
 function AgentWords({ item }: { item: DockAgent }) {
   return (
     <>
       <span
-        className="truncate font-medium"
-        // Pulled toward the text colour, so a pale face still reads on a
-        // light surface.
-        style={{
-          color: `color-mix(in oklab, ${faceColor(item.agent.creature)} 62%, var(--foreground))`,
-        }}
+        className="max-w-[340px] truncate font-medium"
+        style={{ color: agentInk(item.agent) }}
       >
-        {WORK_WORD[item.work ?? "thinking"]}
+        {item.label ?? WORK_WORD[item.work ?? "thinking"]}
       </span>
       <Clock since={item.since} />
     </>
   )
 }
 
+// An agent's steps so far, live, in the panel a press on it opens above the
+// dock: the rail its answer's "Worked for" fold keeps once it posts
+// (AgentPostWork). Between calls the last line is what it is doing.
+function AgentSteps({ item }: { item: DockAgent }) {
+  const calls = item.trail.map(
+    (step): LorToolCallView => ({
+      toolCallId: step.id,
+      toolName: step.toolName,
+      label: step.label,
+      ...(step.status ? { status: step.status } : {}),
+    })
+  )
+  const between = item.trail.every((step) => step.status)
+  return (
+    <div className="w-[280px] max-w-full">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="truncate font-medium text-[15px] text-foreground">
+          {item.agent.name}
+        </span>
+        <Clock since={item.since} />
+      </div>
+      <div
+        // The running call is lit in the agent's colour.
+        className="relative mt-2 pl-4 [&_[data-slot=chain-of-thought-step-title][data-active=true]]:text-(--ink)"
+        style={{ "--ink": agentInk(item.agent) } as CSSProperties}
+      >
+        <span
+          aria-hidden
+          className="absolute top-0.5 bottom-0.5 left-0.5 w-px bg-foreground/10"
+        />
+        <LorToolTrail toolCalls={calls} streaming embedded />
+        {between && (
+          <p
+            className={cn("text-sm leading-4.5", calls.length > 0 && "mt-1.5")}
+            style={{ color: agentInk(item.agent) }}
+          >
+            {WORK_WORD[item.work ?? "thinking"]}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // The pile spreads apart while the pointer rests on it, each face with its
 // own words. A short wait first, so passing over it on the way to the
-// composer does nothing; a tap or keyboard focus opens it at once.
+// composer does nothing; a tap or keyboard focus opens it at once, and it
+// stays apart while an agent's steps are open (`held`).
 const SPREAD_AFTER_MS = 120
 
-function useSpread(enabled: boolean) {
-  const [spread, setSpread] = useState(false)
+function useSpread(enabled: boolean, held: boolean) {
+  const [hovered, setHovered] = useState(false)
+  // Opened by a tap or by keyboard focus.
+  const [pinned, setPinned] = useState(false)
   const [node, setNode] = useState<HTMLElement | null>(null)
+  const spread = enabled && (hovered || pinned || held)
+  const spreadNow = useRef(spread)
+  spreadNow.current = spread
+  // A touch that landed on the gathered pile: it spreads the pile, and
+  // must not also open the steps of the face under it.
+  const touchedGathered = useRef(false)
   // Listened to on the element itself: a face redraws its shapes every
   // frame, so the pointer's last target is often gone from the page and
   // React never hears it leave.
   useEffect(() => {
     if (!node || !enabled) return
     let timer: ReturnType<typeof setTimeout> | undefined
+    let downSpread = false
     const enter = (event: PointerEvent) => {
       if (event.pointerType !== "mouse") return
       clearTimeout(timer)
-      timer = setTimeout(() => setSpread(true), SPREAD_AFTER_MS)
+      timer = setTimeout(() => setHovered(true), SPREAD_AFTER_MS)
     }
     const leave = (event: PointerEvent) => {
       clearTimeout(timer)
-      if (event.pointerType === "mouse") setSpread(false)
+      if (event.pointerType === "mouse") setHovered(false)
+    }
+    const down = (event: PointerEvent) => {
+      downSpread = spreadNow.current
+      touchedGathered.current = event.pointerType !== "mouse" && !downSpread
     }
     const up = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse") setSpread((now) => !now)
+      if (event.pointerType === "mouse") return
+      const onSteps =
+        event.target instanceof Element &&
+        event.target.closest("[data-dock-steps]")
+      // Spread apart, a tap on an agent opens its steps and leaves the rest.
+      if (downSpread && onSteps) return
+      setPinned((now) => !now)
     }
-    const focus = () => {
-      if (node.matches(":focus-visible")) setSpread(true)
+    const key = () => {
+      touchedGathered.current = false
     }
-    const blur = () => setSpread(false)
+    // A tap elsewhere gathers a pile a tap spread.
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !node.contains(event.target)) {
+        setPinned(false)
+      }
+    }
+    const focus = (event: FocusEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.matches(":focus-visible")
+      ) {
+        setPinned(true)
+      }
+    }
+    const blur = (event: FocusEvent) => {
+      if (
+        !(event.relatedTarget instanceof Node) ||
+        !node.contains(event.relatedTarget)
+      ) {
+        setPinned(false)
+      }
+    }
     node.addEventListener("pointerenter", enter)
     node.addEventListener("pointerleave", leave)
+    node.addEventListener("pointerdown", down, true)
     node.addEventListener("pointerup", up)
-    node.addEventListener("focus", focus)
-    node.addEventListener("blur", blur)
+    node.addEventListener("keydown", key, true)
+    node.addEventListener("focusin", focus)
+    node.addEventListener("focusout", blur)
+    document.addEventListener("pointerdown", outside, true)
     return () => {
       clearTimeout(timer)
       node.removeEventListener("pointerenter", enter)
       node.removeEventListener("pointerleave", leave)
+      node.removeEventListener("pointerdown", down, true)
       node.removeEventListener("pointerup", up)
-      node.removeEventListener("focus", focus)
-      node.removeEventListener("blur", blur)
+      node.removeEventListener("keydown", key, true)
+      node.removeEventListener("focusin", focus)
+      node.removeEventListener("focusout", blur)
+      document.removeEventListener("pointerdown", outside, true)
     }
   }, [node, enabled])
-  if (!enabled && spread) setSpread(false)
-  return { spread: enabled && spread, ref: setNode }
+  if (!enabled && (hovered || pinned)) {
+    setHovered(false)
+    setPinned(false)
+  }
+  return { spread, ref: setNode, touchedGathered }
 }
 
 function TypingDots() {
@@ -342,7 +466,20 @@ export function ChatDock({
   const more = faces.length - shown.length
   const lastPerson = [...shown].reverse().find((face) => face.kind === "person")
   const performer = working[0]?.agent.id
-  const { spread, ref: spreadRef } = useSpread(faces.length > 1)
+  // The agent whose steps are open, while it is still at work in view.
+  const [openId, setOpenId] = useState<string | null>(null)
+  if (openId && (ask || !working.some((item) => item.agent.id === openId))) {
+    setOpenId(null)
+  }
+  const {
+    spread,
+    ref: spreadRef,
+    touchedGathered,
+  } = useSpread(faces.length > 1, openId !== null)
+  // A lone agent has nothing to spread: its words sit beside its face, and
+  // the two are the button that opens its steps.
+  const solo = faces.length === 1 && working.length === 1
+  const apart = spread || solo
   const reducedMotion = useReducedMotion()
   // No bounce: nothing was thrown. Reduced motion keeps only the fades.
   const spreadMotion = reducedMotion
@@ -380,7 +517,7 @@ export function ChatDock({
               title="Show the message"
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             >
-              <span className="flex size-7 shrink-0 items-center justify-center">
+              <span className="pointer-events-none flex size-7 shrink-0 items-center justify-center">
                 {ask.agent && (
                   <AgentCreature
                     creature={ask.agent.creature}
@@ -431,27 +568,75 @@ export function ChatDock({
             className="absolute inset-x-7 bottom-0 flex h-8 items-center"
           >
             <output className="sr-only">{sentence}</output>
-            <button
-              type="button"
+            {/* biome-ignore lint/a11y/useSemanticElements: a row of faces, not a form's fieldset */}
+            <div
+              role="group"
               aria-label="Who is working and typing"
-              tabIndex={faces.length > 1 ? 0 : -1}
-              aria-expanded={spread}
               ref={spreadRef}
-              className={cn(
-                "flex h-8 min-w-0 max-w-full items-center rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                faces.length > 1 ? "cursor-default" : "pointer-events-none"
-              )}
+              className="flex h-8 min-w-0 max-w-full items-center"
             >
               <AnimatePresence initial={false} mode="popLayout">
                 {shown.map((face, index) => {
                   const agent = face.kind === "agent" ? face : null
+                  const id =
+                    face.kind === "agent"
+                      ? face.item.agent.id
+                      : face.typer.userId
+                  const picture = (
+                    // Not a pointer target: a face redraws its shapes every
+                    // frame, and a press that began on a shape since
+                    // removed never becomes a click on its button.
+                    <span className="pointer-events-none relative flex size-7 items-center justify-center">
+                      {agent ? (
+                        <DockFace
+                          item={agent.item}
+                          phase={agent.phase}
+                          // Spread apart, each acts out its own turn.
+                          performs={spread || id === performer}
+                        />
+                      ) : face.kind === "person" ? (
+                        <>
+                          <UserAvatar
+                            size="sm"
+                            name={face.typer.name}
+                            src={personOf(face.typer.userId)?.image}
+                            avatarColor={
+                              personOf(face.typer.userId)?.avatarColor
+                            }
+                            className="size-7 text-[11px] ring-2 ring-background"
+                          />
+                          {(spread || face === lastPerson) && <TypingDots />}
+                        </>
+                      ) : null}
+                    </span>
+                  )
+                  const words = apart ? (
+                    <motion.span
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1, transition: SLOT_IN }}
+                      className={cn(
+                        "relative flex items-baseline gap-1.5 whitespace-nowrap pr-2.5 text-[13.5px]",
+                        agent ? "pl-2" : "pl-3.5"
+                      )}
+                    >
+                      {agent ? (
+                        agent.phase === "working" ? (
+                          <AgentWords item={agent.item} />
+                        ) : agent.phase === "failed" ? (
+                          <span className="text-muted-foreground">
+                            couldn't finish
+                          </span>
+                        ) : null
+                      ) : face.kind === "person" ? (
+                        <span className="text-muted-foreground">
+                          {face.typer.name.split(" ")[0]} is typing
+                        </span>
+                      ) : null}
+                    </motion.span>
+                  ) : null
                   return (
                     <motion.span
-                      key={
-                        face.kind === "agent"
-                          ? face.item.agent.id
-                          : face.typer.userId
-                      }
+                      key={id}
                       layout="position"
                       initial={{ opacity: 0, scale: 0.9 }}
                       animate={{ opacity: 1, scale: 1, transition: SLOT_IN }}
@@ -463,55 +648,58 @@ export function ChatDock({
                       )}
                       style={{ zIndex: shown.length - index }}
                     >
-                      <span className="relative flex size-7 items-center justify-center">
-                        {agent ? (
-                          <DockFace
-                            item={agent.item}
-                            phase={agent.phase}
-                            // Spread apart, each acts out its own turn.
-                            performs={
-                              spread || agent.item.agent.id === performer
-                            }
-                          />
-                        ) : face.kind === "person" ? (
-                          <>
-                            <UserAvatar
-                              size="sm"
-                              name={face.typer.name}
-                              src={personOf(face.typer.userId)?.image}
-                              avatarColor={
-                                personOf(face.typer.userId)?.avatarColor
+                      <span
+                        className={cn(
+                          "flex h-7 items-center transition-opacity duration-150 ease-out",
+                          apart && "mr-2.5",
+                          // The others step back from the one whose steps
+                          // are open.
+                          openId && openId !== id && "opacity-45"
+                        )}
+                      >
+                        {agent?.phase === "working" ? (
+                          <Popover
+                            open={openId === id}
+                            onOpenChange={(open) => {
+                              if (open && touchedGathered.current) return
+                              setOpenId(open ? id : null)
+                            }}
+                          >
+                            <PopoverTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  data-dock-steps
+                                  aria-label={`${agent.item.agent.name}'s steps`}
+                                  className={cn(
+                                    "relative flex h-7 cursor-pointer items-center rounded-full text-left outline-none transition-[scale] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.98]",
+                                    apart &&
+                                      "before:absolute before:inset-y-0 before:right-0 before:-left-1 before:rounded-full before:bg-foreground/[0.06] before:opacity-0 before:transition-opacity before:duration-150 before:ease-out hover:before:opacity-100 data-popup-open:before:opacity-100"
+                                  )}
+                                />
                               }
-                              className="size-7 text-[11px] ring-2 ring-background"
-                            />
-                            {(spread || face === lastPerson) && <TypingDots />}
+                            >
+                              {picture}
+                              {words}
+                            </PopoverTrigger>
+                            <PopoverContent
+                              side="top"
+                              align="start"
+                              sideOffset={10}
+                              alignOffset={-4}
+                              className="rounded-2xl"
+                              viewportClassName="px-4 pt-3.5 pb-4"
+                            >
+                              <AgentSteps item={agent.item} />
+                            </PopoverContent>
+                          </Popover>
+                        ) : (
+                          <>
+                            {picture}
+                            {words}
                           </>
-                        ) : null}
+                        )}
                       </span>
-                      {spread && (
-                        <motion.span
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1, transition: SLOT_IN }}
-                          className={cn(
-                            "flex items-baseline gap-1.5 whitespace-nowrap pr-5 text-[13.5px]",
-                            agent ? "pl-2" : "pl-3.5"
-                          )}
-                        >
-                          {agent ? (
-                            agent.phase === "working" ? (
-                              <AgentWords item={agent.item} />
-                            ) : agent.phase === "failed" ? (
-                              <span className="text-muted-foreground">
-                                couldn't finish
-                              </span>
-                            ) : null
-                          ) : face.kind === "person" ? (
-                            <span className="text-muted-foreground">
-                              {face.typer.name.split(" ")[0]} is typing
-                            </span>
-                          ) : null}
-                        </motion.span>
-                      )}
                     </motion.span>
                   )
                 })}
@@ -521,7 +709,7 @@ export function ChatDock({
                   +{more}
                 </span>
               )}
-              {!spread && (
+              {!apart && (
                 <span
                   className={cn(
                     "flex min-w-0 items-baseline gap-2 text-[13.5px]",
@@ -542,7 +730,7 @@ export function ChatDock({
                   )}
                 </span>
               )}
-            </button>
+            </div>
           </motion.div>
         ) : null}
       </AnimatePresence>

@@ -23,6 +23,7 @@ export function LorActivity({
   toolCount,
   errorCount,
   workedMs = null,
+  where,
   children,
 }: {
   active: boolean
@@ -33,6 +34,9 @@ export function LorActivity({
   errorCount: number
   // The run's wall-clock time once it settled; null for older replies.
   workedMs?: number | null
+  // The services the work touched ("Stripe, Linear"), said in place of
+  // the count of tool calls: an agent's post in a chat.
+  where?: string
   children: ReactNode
 }) {
   const [wasActive, setWasActive] = useState(active)
@@ -102,7 +106,9 @@ export function LorActivity({
           <MorphText live={live}>{label}</MorphText>
           {toolCount > 0 && (
             <MorphText live={live} className="text-xs text-muted-foreground/70">
-              {`· ${toolCount} tool ${toolCount === 1 ? "call" : "calls"}`}
+              {where
+                ? `· ${where}`
+                : `· ${toolCount} tool ${toolCount === 1 ? "call" : "calls"}`}
             </MorphText>
           )}
           {errorCount > 0 && (

@@ -5,6 +5,7 @@ import type {
   ChannelEventType,
   ClaudeCodeMode,
   Embed,
+  LorToolCall,
 } from "@repo/db/schema"
 import {
   buildMessageFanout,
@@ -190,6 +191,9 @@ export async function postLorMessage(
     awaitsReply?: boolean
     // And the answer is something done on the agent's computer.
     awaitsComputer?: boolean
+    // An agent post: the tool calls made since its previous post, shown as
+    // the "Worked for" fold above it.
+    toolCalls?: LorToolCall[]
     // A session turn's picks, as a person's composer sends them: read by
     // the run this message triggers (an agent's brief to its session).
     turn?: {
@@ -222,6 +226,7 @@ export async function postLorMessage(
       ...(input.embeds?.length ? { embeds: input.embeds } : {}),
       ...(input.awaitsReply ? { awaitsReply: true } : {}),
       ...(input.awaitsComputer ? { awaitsComputer: true } : {}),
+      ...(input.toolCalls?.length ? { lorToolCalls: input.toolCalls } : {}),
       ...(input.turn
         ? {
             turnModel: input.turn.model ?? null,
@@ -278,6 +283,7 @@ export async function postLorMessage(
     ...(input.lorTriggerMessageId
       ? { lorTriggerMessageId: input.lorTriggerMessageId }
       : {}),
+    ...(input.toolCalls?.length ? { lorToolCalls: input.toolCalls } : {}),
   }
   if (!input.threadRootId) {
     deps.emitter

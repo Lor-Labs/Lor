@@ -241,8 +241,26 @@ export type RunAgentContext = {
   loadDecisions?: (pausedRunId: string) => Promise<ApprovalDecision[]>
   // What the turn is doing now, and each tool call as it finishes: the
   // agent's face acts them out on the working line (LOR-179).
-  onWork?: (work: AgentWork) => void
+  // `call`: the tool call that work is, to name it; none while thinking.
+  onWork?: (
+    work: AgentWork,
+    call?: { toolName: string; input: unknown }
+  ) => void
   onStep?: () => void
+  // Each tool call as it starts and ends, with what it was given and what
+  // came back: the worker's record of the turn's work, shown above the
+  // agent's next post and named on the working line.
+  onToolStart?: (call: {
+    toolCallId: string
+    toolName: string
+    input: unknown
+  }) => void
+  onToolEnd?: (call: {
+    toolCallId: string
+    toolName: string
+    output: unknown
+    failed: boolean
+  }) => void
   sessions?: AgentSessionTools
   // GitHub as a person who opted in, for the agent's sessions, and a
   // session's preview shared in the chat (LOR-201, session-git.ts).

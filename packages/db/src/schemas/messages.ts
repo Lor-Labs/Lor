@@ -681,6 +681,10 @@ export type LorToolCall = {
   toolName: string
   // Human status line, e.g. "Searching connected sources for …".
   label: string
+  // When the call began (ISO). Set on an agent's chat post, which carries
+  // the calls made since its previous post: the "Worked for" above it runs
+  // from the first of them to the post.
+  startedAt?: string
   // Character offset into the message `content` where this call occurred, so the
   // UI can render text and tool groups in the order the model produced them.
   at?: number

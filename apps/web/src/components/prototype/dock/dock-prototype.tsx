@@ -1,14 +1,19 @@
 import { LOR_USER_ID } from "@repo/db/constants"
-import type { AgentWork } from "@repo/realtime-types"
+import type { AgentTrailStep, AgentWork } from "@repo/realtime-types"
 import { faceRef } from "@repo/utils/faces"
 import { useCallback, useState } from "react"
+import { AgentCreature } from "@/components/agent/agent-creature"
 import type { ChannelAgent } from "@/components/agent/channel-agent"
+import { AgentPostWork } from "@/components/chat/agent-post-work"
 import { ChatDock, type DockTyper } from "@/components/chat/chat-dock"
+import { BubbleRow } from "@/components/chat/message-bubble"
 
 // Dev-only: the lab for the dock on a chat's composer (chat-dock.tsx). The
 // dock only shows with a live agent turn or someone typing, so this plays
 // those signals by hand: start a turn, change its work, land a step, finish
-// or fail it, add a second agent and people typing, and an ask.
+// or fail it, add a second agent and people typing, and an ask. Under it,
+// an agent's answer with the fold of what it did (agent-post-work.tsx),
+// which a chat only shows once a worker has run a turn with tool calls.
 
 const CAST = [
   { id: "rune", name: "Rune", creature: faceRef("lor", "#8e5bff") },
@@ -20,8 +25,87 @@ const PEOPLE = [
   { userId: "dana", name: "Dana Ruiz" },
 ]
 const WORKS: AgentWork[] = ["thinking", "reading", "writing", "computer"]
+// The calls each kind of work makes here, as the worker's signal names
+// them (toolLabel): none while thinking.
+const STEP_CALLS: Partial<
+  Record<AgentWork, { toolName: string; label: string }[]>
+> = {
+  reading: [
+    {
+      toolName: "search_linear",
+      label: "Searching Linear for failed payments",
+    },
+    { toolName: "fetch_github", label: "Reading acme/billing#412" },
+    { toolName: "search_messages", label: "Searching the chat for the plan" },
+  ],
+  writing: [{ toolName: "remember", label: "Saving a fact" }],
+  computer: [{ toolName: "computer_action", label: "Opening stripe.com" }],
+}
 
-type Turn = { work: AgentWork; steps: number; since: number }
+type Turn = {
+  work: AgentWork
+  steps: number
+  since: number
+  trail: AgentTrailStep[]
+}
+
+const landed = (trail: AgentTrailStep[]) =>
+  trail.map((step) => (step.status ? step : { ...step, status: "ok" as const }))
+
+// A turn moving to another kind of work: the running call lands and the
+// next one starts.
+function turnTo(turn: Turn | undefined, work: AgentWork): Turn {
+  const trail = landed(turn?.trail ?? [])
+  const calls = STEP_CALLS[work]
+  const call = calls?.[trail.length % calls.length]
+  return {
+    steps: turn?.steps ?? 0,
+    since: turn?.since ?? Date.now(),
+    work,
+    trail: call ? [...trail, { id: `call-${trail.length}`, ...call }] : trail,
+  }
+}
+
+// An agent's post as the worker saves it: the calls it made first.
+const POSTED_AT = Date.parse("2026-12-09T10:14:00Z")
+const WORKED = {
+  createdAt: new Date(POSTED_AT).toISOString(),
+  lorRun: null,
+  lorToolCalls: [
+    {
+      toolCallId: "1",
+      toolName: "search_linear",
+      label: "Searching Linear for failed payments",
+      startedAt: new Date(POSTED_AT - 252_000).toISOString(),
+      detail: {
+        summary: "3 issues",
+        items: [
+          { title: "BIL-212 Card update retry" },
+          { title: "BIL-198 Reminder email only reaches Scale" },
+          { title: "BIL-175 Northwind's bank blocks our descriptor" },
+        ],
+      },
+    },
+    {
+      toolCallId: "2",
+      toolName: "fetch_github",
+      label: "Reading acme/billing#412",
+      startedAt: new Date(POSTED_AT - 190_000).toISOString(),
+    },
+    {
+      toolCallId: "3",
+      toolName: "recall",
+      label: "Searching its memory",
+      startedAt: new Date(POSTED_AT - 60_000).toISOString(),
+    },
+    {
+      toolCallId: "4",
+      toolName: "remember",
+      label: "Saving a fact",
+      startedAt: new Date(POSTED_AT - 20_000).toISOString(),
+    },
+  ],
+}
 
 function Chip({
   children,
@@ -51,6 +135,7 @@ export function DockPrototype() {
   const [quiet, setQuiet] = useState<string[]>([])
   const [typing, setTyping] = useState<string[]>([])
   const [asking, setAsking] = useState(false)
+  const [named, setNamed] = useState(true)
 
   const agentOf = useCallback(
     (agentId: string | null | undefined): ChannelAgent | null => {
@@ -75,6 +160,10 @@ export function DockPrototype() {
         agentId,
         name: agentId,
         ...turn,
+        label: named
+          ? turn.trail.find((step) => !step.status)?.label
+          : undefined,
+        trail: named ? turn.trail : [],
       })),
     ...PEOPLE.filter((person) => typing.includes(person.userId)),
   ]
@@ -114,11 +203,7 @@ export function DockPrototype() {
                     onClick={() =>
                       setTurns((now) => ({
                         ...now,
-                        [agent.id]: {
-                          steps: now[agent.id]?.steps ?? 0,
-                          since: now[agent.id]?.since ?? Date.now(),
-                          work,
-                        },
+                        [agent.id]: turnTo(now[agent.id], work),
                       }))
                     }
                   >
@@ -134,7 +219,9 @@ export function DockPrototype() {
                             ...now,
                             [agent.id]: {
                               ...current,
+                              work: "thinking",
                               steps: current.steps + 1,
+                              trail: landed(current.trail),
                             },
                           }
                         : now
@@ -180,6 +267,9 @@ export function DockPrototype() {
             <Chip on={asking} onClick={() => setAsking((now) => !now)}>
               Rune asked you
             </Chip>
+            <Chip on={named} onClick={() => setNamed((now) => !now)}>
+              steps are named
+            </Chip>
           </div>
         </div>
 
@@ -211,6 +301,44 @@ export function DockPrototype() {
               Message product
             </div>
           </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <h2 className="font-semibold text-base">What an agent did first</h2>
+          <p className="text-[14px] text-muted-foreground">
+            The fold above an answer: closed it names where the work happened,
+            open it lists each call.
+          </p>
+        </div>
+        <div className="rounded-2xl border border-border/70 bg-background py-4">
+          <BubbleRow
+            messageId="lab-on-it"
+            own={false}
+            first
+            last={false}
+            name={<span>Rune</span>}
+            time="10:10 AM"
+            bubble="On it."
+          />
+          <BubbleRow
+            messageId="lab-answer"
+            own={false}
+            first={false}
+            last
+            avatar={
+              rune && (
+                <AgentCreature
+                  creature={rune.creature}
+                  size={38}
+                  still
+                  className="-m-[5px]"
+                />
+              )
+            }
+            time="10:14 AM"
+            work={<AgentPostWork message={WORKED} />}
+            bubble="Done. 212 failed payments, $18,430 in total. Most were expired cards."
+          />
         </div>
       </div>
     </div>

@@ -31,9 +31,15 @@ import {
   HarnessAccountLimitError,
 } from "@repo/db/queries/personal-accounts"
 import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
-import type { AgentConversation } from "@repo/db/schema"
+import type { AgentConversation, LorToolCall } from "@repo/db/schema"
 import { env } from "@repo/env/server"
-import { InferenceConfigError, type ModelMessage, respond } from "@repo/lor"
+import {
+  InferenceConfigError,
+  type ModelMessage,
+  respond,
+  toolDetail,
+  toolLabel,
+} from "@repo/lor"
 import { saveHandoffNote } from "@repo/lor/act-runs"
 import { checkSessionLinks, resolveAgentFiles } from "@repo/lor/agent-files"
 import { agentListenerExecutors } from "@repo/lor/agent-listeners"
@@ -74,6 +80,7 @@ import {
 } from "@repo/lor/proposals"
 import { channelEventContent } from "@repo/messaging"
 import type {
+  AgentTrailStep,
   AgentWork,
   ServerToClientEvents,
 } from "@repo/realtime-types/events"
@@ -166,13 +173,17 @@ function showTyping(
   channelId: string,
   // Read on every beat: a turn that starts a thread moves there.
   place: { threadRootId: string | null },
-  agent: { id: string; name: string }
+  agent: { id: string; name: string },
+  // The turn's calls so far (turnWorkLog).
+  trail: () => AgentTrailStep[]
 ) {
   let pausedUntil = 0
   let beats = 0
   // What the turn is doing and how many tool calls have landed: the
   // agent's face acts them out (LOR-179).
   let work: AgentWork = "thinking"
+  // The running call in words; none between calls.
+  let label: string | undefined
   let steps = 0
   const since = Date.now()
   const emit = (beat: boolean) => {
@@ -192,6 +203,8 @@ function showTyping(
         work,
         steps,
         since,
+        ...(label ? { label } : {}),
+        trail: trail(),
       })
   }
   emit(true)
@@ -213,14 +226,75 @@ function showTyping(
       clearInterval(timer)
       clearTimeout(soon)
     },
-    work: (next: AgentWork) => {
-      if (next === work) return
+    work: (next: AgentWork, nextLabel?: string) => {
+      if (next === work && nextLabel === label) return
       work = next
+      label = nextLabel
       changed()
     },
     step: () => {
       steps += 1
       changed()
+    },
+  }
+}
+
+// The post itself is not work it did.
+const NOT_WORK = new Set(["send_message"])
+// How many of a turn's calls ride on each typing signal.
+const TRAIL_SHOWN = 8
+
+// A turn's tool calls, kept until its next post takes them: the "Worked
+// for" fold above an agent's answer in a chat (LorToolCall, as a session's
+// reply carries its own). A call still running when the post goes out waits
+// for the one after.
+function turnWorkLog() {
+  const calls = new Map<string, LorToolCall & { done: boolean }>()
+  return {
+    start: (call: { toolCallId: string; toolName: string; input: unknown }) => {
+      if (NOT_WORK.has(call.toolName)) return
+      calls.set(call.toolCallId, {
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        label: toolLabel(call.toolName, call.input),
+        startedAt: new Date().toISOString(),
+        done: false,
+      })
+    },
+    end: (call: {
+      toolCallId: string
+      toolName: string
+      output: unknown
+      failed: boolean
+    }) => {
+      const entry = calls.get(call.toolCallId)
+      if (!entry) return
+      Object.assign(
+        entry,
+        call.failed
+          ? { status: "error" as const }
+          : toolDetail(call.toolName, call.output),
+        { done: true }
+      )
+    },
+    // The last few, running ones included: the dock's live steps.
+    trail: (): AgentTrailStep[] =>
+      [...calls.values()].slice(-TRAIL_SHOWN).map((call) => ({
+        id: call.toolCallId,
+        toolName: call.toolName,
+        label: call.label,
+        ...(call.done
+          ? { status: call.status === "error" ? "error" : "ok" }
+          : {}),
+      })),
+    take: (): LorToolCall[] => {
+      const taken: LorToolCall[] = []
+      for (const [id, { done, ...call }] of calls) {
+        if (!done) continue
+        taken.push(call)
+        calls.delete(id)
+      }
+      return taken
     },
   }
 }
@@ -1312,6 +1386,9 @@ function agentHooks(
     requestUserId?: string | null
     threadRootId: string | null
     triggerMessageId?: string | null
+    // The turn's finished tool calls not yet shown: its next post in the
+    // chat carries them.
+    takeWork?: () => LorToolCall[]
   } = {
     askerId: null,
     planUserId: null,
@@ -1460,11 +1537,14 @@ function agentHooks(
     // A post in another channel goes to its chat, not to this turn's
     // thread.
     const threadRootId = elsewhere ? null : turn.threadRootId
+    // Work for this chat's request shows here, not in another chat.
+    const toolCalls = elsewhere ? [] : (turn.takeWork?.() ?? [])
     const posted = await postLorMessage(deps, {
       channelId: targetId,
       content,
       type: "agent_post",
       agentId: channel.agentId,
+      ...(toolCalls.length ? { toolCalls } : {}),
       ...(threadRootId ? { threadRootId } : {}),
       ...(attached.attachments.length
         ? { attachments: attached.attachments }
@@ -1741,10 +1821,12 @@ export async function runAgentTurnJob(
   // turn to one place, and its trigger is the first message that woke it).
   // One woken only by notes (a session's report) answers where the request
   // is being answered. send_message's startThread moves it into a new thread.
+  const workLog = turnWorkLog()
   const turnPlace = {
     askerId: userId ?? null,
     planUserId: userId ?? null,
     requestUserId,
+    takeWork: workLog.take,
     threadRootId: run?.triggerMessageId
       ? (run.triggerThreadRootId ??
         (run.triggerHasAgentThread ? run.triggerMessageId : null))
@@ -1850,10 +1932,13 @@ export async function runAgentTurnJob(
     turnPlace.planUserId = userId ?? (await setUpBy(runId))
     const typing =
       addressed && channelId
-        ? showTyping(deps, channelId, turnPlace, {
-            id: channel.agentId,
-            name: channel.agentName,
-          })
+        ? showTyping(
+            deps,
+            channelId,
+            turnPlace,
+            { id: channel.agentId, name: channel.agentName },
+            workLog.trail
+          )
         : { pause: () => {}, stop: () => {}, work: () => {}, step: () => {} }
     // Working shows in a chat: a turn about none shows nowhere.
     if (channelId) endWorking = showWorking(deps, channelId, channel.agentId)
@@ -1898,8 +1983,18 @@ export async function runAgentTurnJob(
             },
             turnPlace
           ),
-          onWork: typing.work,
+          // The dock names the running call; the post itself is plain
+          // "Writing".
+          onWork: (work, call) =>
+            typing.work(
+              work,
+              call && !NOT_WORK.has(call.toolName)
+                ? toolLabel(call.toolName, call.input)
+                : undefined
+            ),
           onStep: typing.step,
+          onToolStart: workLog.start,
+          onToolEnd: workLog.end,
         },
       },
       {

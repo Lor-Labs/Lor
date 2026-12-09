@@ -1,4 +1,5 @@
 import type {
+  AgentTrailStep,
   AgentWork,
   RealtimeMessage,
   TypingIndicatorEvent,
@@ -15,6 +16,10 @@ type TypingUser = {
   // for its face on the working line. Null and 0 until the worker says.
   work: AgentWork | null
   steps: number
+  // The tool call running now, in words; null between calls.
+  label: string | null
+  // The turn's calls since its last post, oldest first.
+  trail: AgentTrailStep[]
   // When the agent's turn began (epoch ms), once the worker says.
   since: number | null
   expiresAt: number
@@ -75,6 +80,10 @@ export function useTypingIndicator({
                   ...u,
                   work: payload.work ?? u.work,
                   steps: payload.steps ?? u.steps,
+                  // A signal that says the work says the call too: none
+                  // means it is between calls.
+                  label: payload.work ? (payload.label ?? null) : u.label,
+                  trail: payload.trail ?? u.trail,
                   since: payload.since ?? u.since,
                   expiresAt,
                 }
@@ -89,6 +98,8 @@ export function useTypingIndicator({
             name: payload.name,
             work: payload.work ?? null,
             steps: payload.steps ?? 0,
+            label: payload.label ?? null,
+            trail: payload.trail ?? [],
             since: payload.since ?? null,
             expiresAt,
           },

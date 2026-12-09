@@ -36,6 +36,7 @@ export function realtimeMessageToMessage(rm: RealtimeMessage): Message {
     overrideName: rm.overrideName ?? null,
     overrideAvatarUrl: rm.overrideAvatarUrl ?? null,
     ...(rm.streaming ? { streaming: true } : {}),
+    ...(rm.lorToolCalls?.length ? { lorToolCalls: rm.lorToolCalls } : {}),
   }
 }
 
