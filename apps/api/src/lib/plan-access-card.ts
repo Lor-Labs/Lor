@@ -173,8 +173,13 @@ export async function answerPlanAccessCard(
       )
     }
     notifyWorkspaceActivity(row.workspaceId)
+    const io = await getEmitter().catch((err) => {
+      logger.warn({ err, messageId }, "Plan access lines not broadcast")
+      return null
+    })
     for (const line of allowed.lines) {
-      await broadcastLine(line).catch((err) =>
+      if (!io) break
+      await broadcastLine(io, line).catch((err) =>
         logger.warn({ err, messageId }, "Plan access line broadcast failed")
       )
     }
@@ -220,8 +225,9 @@ async function closeDiscordCard(messageId: string) {
   })
 }
 
-async function broadcastLine(line: RealtimeMessage) {
-  const io = await getEmitter()
+type Emitter = Awaited<ReturnType<typeof getEmitter>>
+
+async function broadcastLine(io: Emitter, line: RealtimeMessage) {
   if (!line.threadRootId) {
     io.to(channelRoom(line.channelId)).emit("message:created", line)
     return
@@ -235,8 +241,9 @@ async function broadcastLine(line: RealtimeMessage) {
 // go-ahead, and the turn it wakes is theirs, so the session it starts runs
 // on their plan. One under the card, and one in each other place (a thread,
 // the chat) a conversation of the agent waits on the card, so each turn
-// answers where it was asked. Conversations deleted since (a thread whose
-// root was deleted) are left out. Written in the Allow's transaction;
+// answers where it was asked. Each conversation is woken once, in the place
+// it waited most recently. Conversations deleted since, and threads whose
+// root was deleted, are left out. Written in the Allow's transaction;
 // returns the lines to broadcast and the conversations to flush.
 async function recordGoAhead(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
@@ -285,16 +292,40 @@ async function recordGoAhead(
         )
     ).map((row) => row.id)
   )
-  // The card's own place always gets its line; the others only for a live
-  // conversation waiting there.
+  const roots = targets.flatMap((target) =>
+    target.threadRootId ? [target.threadRootId] : []
+  )
+  const liveRoots = new Set(
+    roots.length > 0
+      ? (
+          await tx
+            .select({ id: schema.message.id })
+            .from(schema.message)
+            .where(
+              and(
+                inArray(schema.message.id, roots),
+                eq(schema.message.channelId, place.channelId)
+              )
+            )
+        ).map((row) => row.id)
+      : []
+  )
+  // Where each live conversation waited last.
+  const latest = new Map<string, string | null>()
+  for (const target of targets) {
+    if (!live.has(target.conversationId)) continue
+    if (target.threadRootId && !liveRoots.has(target.threadRootId)) continue
+    latest.set(target.conversationId, target.threadRootId)
+  }
+  // The card's own place always gets its line; the others only for a
+  // conversation waking there.
   const places = new Map<string | null, Set<string>>([
     [place.threadRootId, new Set()],
   ])
-  for (const target of targets) {
-    if (!live.has(target.conversationId)) continue
-    const waiting = places.get(target.threadRootId) ?? new Set<string>()
-    waiting.add(target.conversationId)
-    places.set(target.threadRootId, waiting)
+  for (const [conversationId, threadRootId] of latest) {
+    const waiting = places.get(threadRootId) ?? new Set<string>()
+    waiting.add(conversationId)
+    places.set(threadRootId, waiting)
   }
   const lines: RealtimeMessage[] = []
   const wake: string[] = []

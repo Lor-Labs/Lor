@@ -140,8 +140,10 @@ export async function planAccessFor(
 
 // Another conversation of the agent waits on a plan access card still
 // asking (Embed.planAccess.alsoWake), in `threadRootId` (null: the chat):
-// Allow wakes it as well as the one that posted the card. Under the card's
-// row lock, so it is in the wake list an answer reads or sees that answer.
+// Allow wakes it as well as the one that posted the card. The same
+// conversation waiting again in another place is recorded too, and woken
+// once, in the latest. Under the card's row lock, so it is in the wake list
+// an answer reads or sees that answer.
 // "waiting": it will be woken. "allowed" or "declined": answered meanwhile.
 // "gone": the card was deleted.
 export async function addPlanCardWake(
@@ -150,20 +152,28 @@ export async function addPlanCardWake(
 ): Promise<"waiting" | "allowed" | "declined" | "gone"> {
   return db.transaction(async (tx) => {
     const [row] = await tx
-      .select({ embeds: message.embeds })
+      .select({ embeds: message.embeds, threadRootId: message.threadRootId })
       .from(message)
       .where(eq(message.id, messageId))
       .for("update")
     const embeds = (row?.embeds ?? []) as Embed[]
     const index = embeds.findIndex((embed) => embed.planAccess)
     const card = embeds[index]?.planAccess
-    if (!card) return "gone"
+    if (!row || !card) return "gone"
     if (card.state !== "asking") return card.state
+    // The card's own conversation waits where the card is.
     const waiting = [
-      card.wake.conversationId,
-      ...(card.alsoWake ?? []).map((other) => other.conversationId),
+      { ...card.wake, threadRootId: row.threadRootId },
+      ...(card.alsoWake ?? []),
     ]
-    if (waiting.includes(target.conversationId)) return "waiting"
+    if (
+      waiting.some(
+        (other) =>
+          other.conversationId === target.conversationId &&
+          other.threadRootId === target.threadRootId
+      )
+    )
+      return "waiting"
     const next = { ...card, alsoWake: [...(card.alsoWake ?? []), target] }
     await tx
       .update(message)

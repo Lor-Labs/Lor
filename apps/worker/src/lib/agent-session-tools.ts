@@ -450,7 +450,9 @@ export function agentSessionExecutors(
   const payerFor = async (
     input: Omit<Parameters<typeof resolveCodeSessionPayer>[0], "consent">
   ): Promise<CodeSessionRoute | PlanAsked | { error: string }> => {
-    // A card answered while this turn read it is resolved again, once.
+    // A card answered while this turn read it is resolved again, once. Still
+    // unsettled after that, the agent tries again later: a person's consent
+    // is never taken as a "not now".
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         return await resolveCodeSessionPayer(input)
@@ -465,7 +467,13 @@ export function agentSessionExecutors(
               logger.warn({ err: failed }, "Plan access card failed")
               return null
             })) ?? null
-        if (asked === "retry") continue
+        if (asked === "retry") {
+          if (attempt === 0) continue
+          return {
+            error:
+              "The card asking them for their plan changed while this started. Call this again in a moment.",
+          }
+        }
         if (asked && asked !== "declined") return asked
         break
       }
