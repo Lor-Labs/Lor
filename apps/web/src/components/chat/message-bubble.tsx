@@ -9,6 +9,7 @@ import { cn } from "@repo/ui/lib/utils"
 import { getAvatarColorStyle } from "@repo/utils/avatar-colors"
 import { faceColor } from "@repo/utils/faces"
 import {
+  type CSSProperties,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -30,6 +31,13 @@ import type { Message } from "@/lib/api-types"
 const BUBBLE_MAX = "max-w-[520px]"
 // The face lane and the gap to the bubble.
 const LANE = "pl-[38px]"
+
+// The surface of a card hung under a bubble (a session, a preview, an ask):
+// the bubble's radius, tight at the corners where it meets the rest of its
+// sender's group. BubbleRow sets the corner variables; anywhere else every
+// corner is round.
+export const BUBBLE_CARD =
+  "rounded-tl-[var(--card-tl,18px)] rounded-tr-[var(--card-tr,18px)] rounded-br-[var(--card-br,18px)] rounded-bl-[var(--card-bl,18px)] border border-border/70 bg-card mt-1 in-data-[slot=bubble-cards]:mt-0.5"
 
 export function BubbleRow({
   messageId,
@@ -75,6 +83,13 @@ export function BubbleRow({
   tone?: "reply-target" | "broadcast"
 }) {
   const lead = Boolean(bubble || edit)
+  // Which corners of a card under it are tight (BUBBLE_CARD): the top one
+  // on the sender's side under a bubble or an earlier message of the group,
+  // the bottom one above a later message.
+  const cardCorners = {
+    [own ? "--card-tr" : "--card-tl"]: lead || !first ? "6px" : undefined,
+    [own ? "--card-br" : "--card-bl"]: last ? undefined : "6px",
+  } as CSSProperties
   // The open side of the first surface: the action bar and the minute sit
   // there on hover, absolutely placed so nothing moves. With no room beside
   // a wide bubble they ride its top corner instead.
@@ -181,8 +196,13 @@ export function BubbleRow({
           <div className={cn("flex w-full min-w-0", own && "flex-row-reverse")}>
             <div
               data-slot="bubble-cards"
+              style={cardCorners}
               className={cn(
                 "flex w-full min-w-0 flex-col",
+                // A card under another card meets it too.
+                own
+                  ? "[&>*+*]:[--card-tr:6px] [&>*:not(:last-child)]:[--card-br:6px]"
+                  : "[&>*+*]:[--card-tl:6px] [&>*:not(:last-child)]:[--card-bl:6px]",
                 BUBBLE_MAX,
                 own ? "items-end" : "items-start"
               )}
@@ -206,6 +226,12 @@ export function BubbleRow({
     </div>
   )
 }
+
+// A card's answers, as pills: the one that goes on, and the quieter one.
+const CARD_ACTION_BASE =
+  "flex h-8 shrink-0 cursor-pointer items-center rounded-full px-3.5 font-medium text-[13px] outline-none transition-[background-color,scale] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50"
+export const CARD_ACTION = `${CARD_ACTION_BASE} bg-foreground text-background hover:bg-foreground/90`
+export const CARD_ACTION_QUIET = `${CARD_ACTION_BASE} border border-border text-foreground hover:bg-foreground/[0.06]`
 
 // A bubble's text line, and where a long one folds: past twelve lines it
 // shows its first eight behind "Show more". Twelve and eight, so opening

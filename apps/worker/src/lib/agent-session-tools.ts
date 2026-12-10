@@ -610,9 +610,12 @@ export function agentSessionExecutors(
         .to(channelRoom(channelId))
         .emit("session:updated", { session: toRealtimeAgentSession(session) })
       notifyWorkspaceActivity(workspaceId)
-      // The session's line in the chat, linking to it.
+      // The session's line in the chat, linking to it. By the agent that
+      // started it: a chat's bubbles hang it in that agent's group as the
+      // session's card.
       await postLorMessage(deps, {
         channelId,
+        agentId: args.agentId,
         content: `Started a code session: ${title}`,
         type: "event",
         eventType: "agent_session_started",

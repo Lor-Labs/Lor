@@ -45,6 +45,7 @@ import {
   signalMessageScrollerInteraction,
   useRegisteredMessageScroller,
 } from "@/components/chat/message-scroller-controls"
+import { startedSession } from "@/components/chat/session-card"
 import { ThreadActivityDock } from "@/components/chat/thread-activity"
 import { TimeLine } from "@/components/chat/time-line"
 import { LorHuddle } from "@/components/lor-huddle"
@@ -286,6 +287,16 @@ export function MessageList({
       ),
     [agentNeeds]
   )
+  // The ones answered on the agent's computer: its card, not a pill.
+  const computerAskIds = useMemo(
+    () =>
+      new Set(
+        agentNeeds
+          .filter((need) => need.computerAgentId && !need.threadRootId)
+          .map((need) => need.messageId)
+      ),
+    [agentNeeds]
+  )
   const appended = useAppendedIds(
     orderedMessages.map((msg) => msg.id),
     !hasNewer
@@ -317,7 +328,8 @@ export function MessageList({
     for (const message of orderedMessages) {
       // Not drawn (MessageItem returns nothing for it).
       if (message.type === "agent_session") continue
-      if (message.type === "event") {
+      // An agent's session card is one of its group; other lines break it.
+      if (message.type === "event" && !startedSession(message)) {
         previous = message
         previousEdge = undefined
         continue
@@ -610,7 +622,7 @@ export function MessageList({
               const showTimeLine =
                 isDateBoundary || minutesSincePrevious >= TIME_LINE_GAP_MINUTES
 
-              if (msg.type === "event") {
+              if (msg.type === "event" && !startedSession(msg)) {
                 // Consecutive same-kind membership events collapse into one
                 // row, rendered on the first of the run. The scroll target
                 // never chains — it must keep its own MessageScrollerItem so
@@ -704,6 +716,7 @@ export function MessageList({
                     mentionCandidates={mentionCandidates}
                     onJumpToMessage={handleMessageJump}
                     asked={askedIds.has(msg.id)}
+                    askedOnComputer={computerAskIds.has(msg.id)}
                   />
                 </MessageScrollerItem>
               )

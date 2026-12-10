@@ -1,7 +1,12 @@
 import { authClient } from "@repo/auth/client"
-import { Button } from "@repo/ui/components/button"
 import { GitHubLogo } from "@repo/ui/components/logos/github"
 import { Spinner } from "@repo/ui/components/spinner"
+import { cn } from "@repo/ui/lib/utils"
+import {
+  BUBBLE_CARD,
+  CARD_ACTION,
+  CARD_ACTION_QUIET,
+} from "@/components/chat/message-bubble"
 import {
   useAnswerGithubAccess,
   useConnectGithubAccount,
@@ -49,19 +54,29 @@ export function GithubAccessCard({
       </p>
     )
   }
-  if (!mine) {
-    return (
-      <div className="mt-1 flex w-full max-w-xl items-center gap-2.5 rounded-xl border border-border bg-card px-4 py-3 text-muted-foreground text-sm">
-        <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
-        <span>
-          Waiting for{" "}
-          <span className="font-medium text-foreground">{firstName}</span> to
-          allow GitHub
-        </span>
-      </div>
-    )
-  }
+  if (!mine) return <GithubAskWaiting name={firstName} />
   return <AskingCard card={card} messageId={messageId} />
+}
+
+// What everyone but the person asked sees under the agent's bubble.
+export function GithubAskWaiting({ name }: { name: string }) {
+  return (
+    <div
+      className={cn(
+        BUBBLE_CARD,
+        "flex w-fit max-w-full items-center gap-2.5 px-3.5 py-2.5 text-[13.5px] text-muted-foreground"
+      )}
+    >
+      <span
+        aria-hidden
+        className="size-1.5 shrink-0 rounded-full bg-amber-500"
+      />
+      <span>
+        Waiting for <span className="font-medium text-foreground">{name}</span>{" "}
+        to allow GitHub
+      </span>
+    </div>
+  )
 }
 
 function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
@@ -70,22 +85,50 @@ function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
   const connect = useConnectGithubAccount()
   const { open: openSettings } = useSettings()
   const account = accounts.data?.github.account ?? null
-  const login = account?.login ?? card.login
-  const linked = accounts.data ? Boolean(account) : card.login !== null
-  const available = accounts.data?.github.available ?? true
-  const busy = answer.isPending || connect.isPending
-
   return (
-    <div className="mt-1.5 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex items-center gap-3 px-4 py-3.5">
+    <GithubAskCard
+      login={account?.login ?? card.login}
+      linked={accounts.data ? Boolean(account) : card.login !== null}
+      available={accounts.data?.github.available ?? true}
+      busy={answer.isPending || connect.isPending}
+      onSettings={() => openSettings("user", "linked-accounts")}
+      onAnswer={(allow) => answer.mutate({ messageId, allow })}
+      onConnect={() => connect.mutate(messageId)}
+    />
+  )
+}
+
+// The ask as the person asked sees it: what an agent can do as them, what
+// it never does, and the two answers.
+export function GithubAskCard({
+  login,
+  linked,
+  available,
+  busy,
+  onSettings,
+  onAnswer,
+  onConnect,
+}: {
+  login: string | null
+  linked: boolean
+  // GitHub accounts can be linked on this server.
+  available: boolean
+  busy: boolean
+  onSettings: () => void
+  onAnswer: (allow: boolean) => void
+  onConnect: () => void
+}) {
+  return (
+    <div className={cn(BUBBLE_CARD, "w-full overflow-hidden")}>
+      <div className="flex items-center gap-3 px-3.5 py-3.5">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-foreground">
           <GitHubLogo className="size-5 text-background" />
         </span>
         <div className="min-w-0">
-          <p className="font-medium text-sm">
+          <p className="font-medium text-[14px] leading-5">
             Let agents push, open pull requests and comment as you?
           </p>
-          <p className="text-muted-foreground text-xs">
+          <p className="text-[12.5px] text-muted-foreground leading-[18px]">
             {login ? (
               <>
                 As <span className="font-mono text-foreground">@{login}</span>{" "}
@@ -98,33 +141,36 @@ function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
           </p>
         </div>
       </div>
-      <div className="grid grid-cols-1 gap-x-6 gap-y-3 border-border border-t px-4 py-3.5 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-6 gap-y-3 border-border/70 border-t px-3.5 py-3.5 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <p className="text-muted-foreground text-xs">An agent can</p>
+          <p className="text-[12.5px] text-muted-foreground">An agent can</p>
           {CAN.map((line) => (
-            <p key={line} className="text-[13px]">
+            <p key={line} className="text-[13.5px] leading-5">
               {line}
             </p>
           ))}
         </div>
         <div className="space-y-1.5">
-          <p className="text-muted-foreground text-xs">It never</p>
+          <p className="text-[12.5px] text-muted-foreground">It never</p>
           {NEVER.map((line) => (
-            <p key={line} className="text-[13px] text-muted-foreground">
+            <p
+              key={line}
+              className="text-[13.5px] text-muted-foreground leading-5"
+            >
               {line}
             </p>
           ))}
         </div>
       </div>
-      <div className="flex items-center gap-2 border-border border-t px-4 py-2.5">
-        <p className="min-w-0 flex-1 text-muted-foreground text-xs">
+      <div className="flex items-center gap-2 border-border/70 border-t py-2.5 pr-2.5 pl-3.5">
+        <p className="min-w-0 flex-1 text-[12.5px] text-muted-foreground">
           {linked ? (
             <>
-              You can turn this off any time in{" "}
+              Turn it off any time in{" "}
               <button
                 type="button"
-                className="underline-offset-2 hover:text-foreground hover:underline"
-                onClick={() => openSettings("user", "linked-accounts")}
+                className="cursor-pointer underline-offset-2 hover:text-foreground hover:underline"
+                onClick={onSettings}
               >
                 Settings
               </button>
@@ -137,30 +183,32 @@ function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
           )}
         </p>
         {busy && <Spinner className="size-4 text-muted-foreground" />}
-        <Button
-          size="sm"
-          variant="outline"
+        <button
+          type="button"
+          className={CARD_ACTION_QUIET}
           disabled={busy}
-          onClick={() => answer.mutate({ messageId, allow: false })}
+          onClick={() => onAnswer(false)}
         >
           Not now
-        </Button>
+        </button>
         {linked ? (
-          <Button
-            size="sm"
+          <button
+            type="button"
+            className={CARD_ACTION}
             disabled={busy}
-            onClick={() => answer.mutate({ messageId, allow: true })}
+            onClick={() => onAnswer(true)}
           >
             Allow
-          </Button>
+          </button>
         ) : (
-          <Button
-            size="sm"
+          <button
+            type="button"
+            className={CARD_ACTION}
             disabled={busy || !available}
-            onClick={() => connect.mutate(messageId)}
+            onClick={onConnect}
           >
             Connect and allow
-          </Button>
+          </button>
         )}
       </div>
     </div>

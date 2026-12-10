@@ -1,4 +1,8 @@
-import { Cancel01Icon } from "@hugeicons/core-free-icons"
+import {
+  Cancel01Icon,
+  Loading03Icon,
+  Moon02Icon,
+} from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import type {
   AgentNeed,
@@ -6,17 +10,29 @@ import type {
   RealtimeMessage,
 } from "@repo/realtime-types"
 import { toast } from "@repo/ui/components/toast"
+import { cn } from "@repo/ui/lib/utils"
 import { formatTime } from "@repo/utils/date"
+import { faceColor } from "@repo/utils/faces"
 import { useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useState } from "react"
+import { type CSSProperties, useCallback, useEffect, useState } from "react"
 import {
   type ChannelAgent,
+  useAgentById,
   useChannelAgentContext,
   useChannelAgentNeeds,
   useChannelAgentNeedsWorkspaceId,
 } from "@/components/agent/channel-agent"
+import {
+  BUBBLE_CARD,
+  CARD_ACTION,
+  CARD_ACTION_QUIET,
+} from "@/components/chat/message-bubble"
 import { useOpenAskedComputer } from "@/components/computer/asked-computer"
 import { useSocket } from "@/context/socket-context"
+import {
+  useChatComputers,
+  useComputerPreview,
+} from "@/hooks/use-chat-computers"
 import { workspaceActivityKey } from "@/hooks/use-workspace-activity"
 
 // The X on an agent's question (LOR-180): gone from this person's activity
@@ -58,12 +74,15 @@ function AgentComputerAskMarker({
   channelId,
   agentId,
   threadRootId,
+  card,
 }: {
   messageId: string
   channelId: string
   agentId: string
   // The thread the ask was made in: "I'm done" answers there.
   threadRootId: string | null
+  // Under a bubble it is the computer's card; elsewhere a pill.
+  card: boolean
 }) {
   const socket = useSocket()
   const dismiss = useDismissQuestion()
@@ -88,6 +107,18 @@ function AgentComputerAskMarker({
     } finally {
       setSending(false)
     }
+  }
+  if (card) {
+    return (
+      <ComputerAsk
+        channelId={channelId}
+        agentId={agentId}
+        sending={sending}
+        onOpen={() => openComputer(agentId)}
+        onDone={() => void done()}
+        onDismiss={() => dismiss(messageId)}
+      />
+    )
   }
   return (
     <div className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-full border border-agent/25 bg-agent/[0.06] pr-0.5 pl-2.5 text-[12.5px]">
@@ -127,16 +158,179 @@ function AgentComputerAskMarker({
   )
 }
 
+// The ask as the computer's card, under the agent's bubble: its screen, a
+// way in, and "I'm done" for the person it waits on. The picture is asked
+// for only while the card is on screen and the computer awake.
+function ComputerAsk({
+  channelId,
+  agentId,
+  ...actions
+}: {
+  channelId: string
+  agentId: string
+  sending: boolean
+  onOpen: () => void
+  onDone: () => void
+  onDismiss: () => void
+}) {
+  const agent = useAgentById()(agentId)
+  const { data: computers } = useChatComputers(channelId)
+  const computer = computers?.find((item) => item.agentId === agentId)
+  const [node, setNode] = useState<HTMLElement | null>(null)
+  const [onScreen, setOnScreen] = useState(false)
+  useEffect(() => {
+    if (!node) return
+    const observer = new IntersectionObserver(([entry]) =>
+      setOnScreen(Boolean(entry?.isIntersecting))
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [node])
+  const awake = computer?.state === "awake"
+  const picture = useComputerPreview(channelId, agentId, awake && onScreen)
+  return (
+    <ComputerAskCard
+      ref={setNode}
+      name={agent?.name ?? "The agent"}
+      color={agent ? faceColor(agent.creature) : undefined}
+      state={computer?.state ?? null}
+      picture={picture}
+      {...actions}
+    />
+  )
+}
+
+// A machine, not a page: the desktop inside a screen ringed in the agent's
+// colour, on the card. Open shows the computer across the window.
+export function ComputerAskCard({
+  ref,
+  name,
+  color,
+  state,
+  picture,
+  sending,
+  onOpen,
+  onDone,
+  onDismiss,
+}: {
+  ref?: (node: HTMLElement | null) => void
+  name: string
+  // The agent's colour, for the screen's ring.
+  color?: string
+  // Null: it has no computer in this chat any more.
+  state: "awake" | "asleep" | "waking" | null
+  // A recent picture of its screen, while it is awake.
+  picture: string | null
+  sending: boolean
+  onOpen: () => void
+  onDone: () => void
+  onDismiss: () => void
+}) {
+  return (
+    <div
+      ref={ref}
+      className={cn(BUBBLE_CARD, "group/ask relative w-full max-w-[440px] p-2")}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`Open ${name}'s computer`}
+        className="relative block aspect-[16/9] w-full cursor-pointer overflow-hidden rounded-[11px] bg-center bg-cover outline-none ring-1 ring-foreground/15 transition-[scale] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.99]"
+        style={{
+          backgroundImage: "url(/computer-wallpaper-small.jpg)",
+          ...(color
+            ? ({
+                "--tw-ring-color": `color-mix(in oklab, ${color} 60%, transparent)`,
+              } as CSSProperties)
+            : {}),
+        }}
+      >
+        {picture && (
+          <img
+            src={picture}
+            alt=""
+            draggable={false}
+            className="absolute inset-0 size-full object-cover"
+          />
+        )}
+        {state !== "awake" && state !== null && (
+          <span className="absolute inset-0 flex items-center justify-center bg-background/70 text-muted-foreground">
+            <HugeiconsIcon
+              icon={state === "asleep" ? Moon02Icon : Loading03Icon}
+              className={cn(
+                "size-5",
+                state === "waking" && "motion-safe:animate-spin"
+              )}
+              strokeWidth={2}
+            />
+          </span>
+        )}
+      </button>
+      {/* The screen's foot. */}
+      <span
+        aria-hidden
+        className="mx-auto block h-[5px] w-12 rounded-b-[3px] bg-foreground/10"
+      />
+      <div className="flex items-center gap-2 pt-1.5 pr-0.5 pb-0.5 pl-1.5">
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-[14px] leading-5">
+            {name}'s computer
+          </p>
+          <p className="flex items-center gap-1.5 truncate text-[12.5px] text-muted-foreground leading-[18px]">
+            <span
+              aria-hidden
+              className="size-1.5 shrink-0 rounded-full bg-agent"
+            />
+            Needs you
+            {state === "asleep"
+              ? " · asleep"
+              : state === "waking"
+                ? " · waking up"
+                : ""}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onDone}
+          disabled={sending}
+          className={CARD_ACTION_QUIET}
+        >
+          I'm done
+        </button>
+        <button type="button" onClick={onOpen} className={CARD_ACTION}>
+          Open
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss: nothing to do"
+        title="Nothing to do"
+        className="absolute top-3.5 right-3.5 flex size-6 cursor-pointer items-center justify-center rounded-full bg-neutral-950/70 text-white/85 opacity-0 outline-none backdrop-blur transition-opacity duration-150 ease-out hover:text-white focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/60 group-hover/ask:opacity-100 pointer-coarse:opacity-100"
+      >
+        <HugeiconsIcon
+          icon={Cancel01Icon}
+          className="size-3.5"
+          strokeWidth={2}
+        />
+      </button>
+    </div>
+  )
+}
+
 // Under an agent's post that waits on this person's answer. Only they see
 // it; it goes once they reply there or dismiss it.
 export function AgentAskMarker({
   messageId,
   channelId,
   onReply,
+  card = false,
 }: {
   messageId: string
   channelId: string
   onReply: () => void
+  // The bubble layout: a computer ask is drawn as the computer's card.
+  card?: boolean
 }) {
   const dismiss = useDismissQuestion()
   const need = useChannelAgentNeeds().find(
@@ -149,6 +343,7 @@ export function AgentAskMarker({
         channelId={channelId}
         messageId={messageId}
         threadRootId={need.threadRootId}
+        card={card}
       />
     )
   }

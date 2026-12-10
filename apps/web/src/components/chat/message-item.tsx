@@ -60,6 +60,7 @@ import { MessageMarkdown } from "@/components/chat/message-markdown"
 import { PlanCard } from "@/components/chat/plan-card"
 import { ProposalCard } from "@/components/chat/proposal-card"
 import { RewindDivider } from "@/components/chat/rewind-divider"
+import { SessionCard, startedSession } from "@/components/chat/session-card"
 import { ThinkingIndicator } from "@/components/chat/thinking-indicator"
 import {
   SessionAgentAvatar,
@@ -123,6 +124,8 @@ interface MessageItemProps {
   readOnly?: boolean
   // An agent's post waiting on this person's answer: it gets the marker.
   asked?: boolean
+  // And the answer is something done on the agent's computer.
+  askedOnComputer?: boolean
 }
 
 const PREVIEW_MAX_CHARS = 100
@@ -433,6 +436,7 @@ export const MessageItem = memo(function MessageItem({
   endsGroup = true,
   readOnly = false,
   asked = false,
+  askedOnComputer = false,
 }: MessageItemProps) {
   const author = message.author
   // Lor in a channel's chat or thread is the channel's agent: its name and
@@ -814,8 +818,11 @@ export const MessageItem = memo(function MessageItem({
         messageId={message.id}
         channelId={message.channelId}
         onReply={handleReply}
+        card={layout === "bubble"}
       />
     ) : null
+  // Under a bubble, an ask answered on the agent's computer is a card.
+  const askCard = askedOnComputer && layout === "bubble"
   const reactionPills =
     message.reactions.length > 0 ? (
       <ReactionPills
@@ -909,11 +916,14 @@ export const MessageItem = memo(function MessageItem({
   // A chat's thread: bubbles. Talk goes in the bubble, everything else hangs
   // under it as cards (message-bubble.tsx).
   if (layout === "bubble") {
+    // An agent's "started a code session" line: the session's card.
+    const session = startedSession(message)
     const isCard =
       message.type === "plan_card" ||
       message.type === "loop_card" ||
       message.type === "loop_fire" ||
-      message.type === "proposal_card"
+      message.type === "proposal_card" ||
+      Boolean(session)
     const own = isOwnMessage && !isApp
     const person = (
       <Avatar className="size-7">
@@ -1032,7 +1042,14 @@ export const MessageItem = memo(function MessageItem({
           bubble={bodyKind === "edit" ? null : bubble}
           edit={bodyKind === "edit" ? body : null}
           cards={
-            isCard ? (
+            session ? (
+              <SessionCard
+                channelId={message.channelId}
+                sessionId={session.sessionId}
+                title={session.title}
+                repoFullName={session.repoFullName}
+              />
+            ) : isCard ? (
               message.type === "proposal_card" ? (
                 <ProposalCard message={message} />
               ) : message.type === "plan_card" ? (
@@ -1050,18 +1067,19 @@ export const MessageItem = memo(function MessageItem({
                 {rememberedChips}
                 {attachmentGrid}
                 {linkEmbeds}
+                {askCard ? askMarker : null}
               </>
             )
           }
           meta={
             <>
               {reactionPills}
-              {askMarker}
+              {askCard ? null : askMarker}
               {threadFooter}
             </>
           }
           actions={
-            readOnly ? null : (
+            readOnly || session ? null : (
               <MessageActionBar
                 onReact={handleReact}
                 onReply={handleReply}
