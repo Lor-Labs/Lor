@@ -141,9 +141,10 @@ export async function planAccessFor(
 // Another conversation of the agent waits on a plan access card still
 // asking (Embed.planAccess.alsoWake), in `threadRootId` (null: the chat):
 // Allow wakes it as well as the one that posted the card. The same
-// conversation waiting again in another place is recorded too, and woken
-// once, in the latest. Under the card's row lock, so it is in the wake list
-// an answer reads or sees that answer.
+// conversation waiting again somewhere other than where it waited last is
+// recorded again, and woken once, in the latest (recordGoAhead). Under the
+// card's row lock, so it is in the wake list an answer reads or sees that
+// answer.
 // "waiting": it will be woken. "allowed" or "declined": answered meanwhile.
 // "gone": the card was deleted.
 export async function addPlanCardWake(
@@ -166,14 +167,10 @@ export async function addPlanCardWake(
       { ...card.wake, threadRootId: row.threadRootId },
       ...(card.alsoWake ?? []),
     ]
-    if (
-      waiting.some(
-        (other) =>
-          other.conversationId === target.conversationId &&
-          other.threadRootId === target.threadRootId
-      )
-    )
-      return "waiting"
+    const last = [...waiting]
+      .reverse()
+      .find((other) => other.conversationId === target.conversationId)
+    if (last && last.threadRootId === target.threadRootId) return "waiting"
     const next = { ...card, alsoWake: [...(card.alsoWake ?? []), target] }
     await tx
       .update(message)
