@@ -12,6 +12,12 @@ import {
   useRef,
   useState,
 } from "react"
+import {
+  BubbleSkeleton,
+  bubbleGroupEdges,
+  MESSAGE_GROUP_WINDOW_MINUTES,
+  TIME_LINE_GAP_MINUTES,
+} from "@/components/chat/bubble-groups"
 import { ChannelEventRow } from "@/components/chat/channel-event-row"
 import { DateDivider } from "@/components/chat/date-divider"
 import { MessageItem } from "@/components/chat/message-item"
@@ -20,16 +26,23 @@ import {
   RewoundTurnsRow,
   rewoundGroups,
 } from "@/components/chat/rewound-turns"
+import { startedSession } from "@/components/chat/session-card"
+import { TimeLine } from "@/components/chat/time-line"
 import { ARRIVE_IN, useAppendedIds } from "@/hooks/use-appended-ids"
 import type { Message } from "@/lib/api-types"
 
-const MESSAGE_GROUP_WINDOW_MINUTES = 5
+// A thread's replies while they load, as bubbles.
+const BUBBLE_SKELETON_GROUPS = [
+  { key: "a", lines: ["75%", "40%"] },
+  { key: "b", lines: ["55%"] },
+  { key: "c", lines: ["85%"] },
+]
 
 const SKELETON_GROUPS = [
-  { key: "a", nameWidth: "4.5rem", lines: ["75%", "40%"] },
-  { key: "b", nameWidth: "6rem", lines: ["55%"] },
-  { key: "c", nameWidth: "4rem", lines: ["85%", "30%"] },
-  { key: "d", nameWidth: "5.5rem", lines: ["50%"] },
+  { key: "a", lines: ["75%", "40%"] },
+  { key: "b", lines: ["55%"] },
+  { key: "c", lines: ["85%", "30%"] },
+  { key: "d", lines: ["50%"] },
 ]
 
 type ItemProps = Pick<
@@ -50,7 +63,8 @@ type ItemProps = Pick<
 
 // A thread's or session's replies inside a MessageScrollerContent: the
 // load-older sentinel, then a skeleton or the grouped replies. `document` is
-// the session layout (gutter avatars, no name rows); `chat` the thread one.
+// the session layout (gutter avatars, no name rows); `bubble` the thread
+// panel's, which reads like the chat it came from.
 export function ConversationMessages({
   layout,
   replies,
@@ -62,9 +76,10 @@ export function ConversationMessages({
   anchorIds,
   replyingToId,
   pausedLorMessageId = null,
+  after,
   itemProps,
 }: {
-  layout: "chat" | "document"
+  layout: "bubble" | "document"
   // Oldest first.
   replies: Message[]
   isAwaitingReplies: boolean
@@ -76,9 +91,16 @@ export function ConversationMessages({
   replyingToId: string | undefined
   // Session: Lor's reply whose turn waits on approvals.
   pausedLorMessageId?: string | null
+  // Bubbles: when the message above the first reply was sent (a thread's
+  // root), so a first reply on a later day or after a quiet stretch says so.
+  after?: string
   itemProps: ItemProps
 }) {
   const isDocument = layout === "document"
+  const edges = useMemo(
+    () => (isDocument ? null : bubbleGroupEdges(replies)),
+    [isDocument, replies]
+  )
   // Sessions fold the turns a rewind set aside (rewound-turns.tsx).
   const groups = useMemo(
     () => (isDocument ? rewoundGroups(replies) : []),
@@ -151,6 +173,15 @@ export function ConversationMessages({
         : undefined
     const prev = replies[i - 1]
     const isDateBoundary = !prev || !isSameDay(msg.createdAt, prev.createdAt)
+    // Bubbles say a new day or a quiet stretch with a time line.
+    const before = prev?.createdAt ?? after
+    const timeLine =
+      !isDocument &&
+      before &&
+      (!isSameDay(msg.createdAt, before) ||
+        differenceInMinutes(msg.createdAt, before) >= TIME_LINE_GAP_MINUTES) ? (
+        <TimeLine date={msg.createdAt} />
+      ) : null
     const isWithinGroupWindow =
       !!prev &&
       differenceInMinutes(msg.createdAt, prev.createdAt) <=
@@ -165,7 +196,8 @@ export function ConversationMessages({
       ) : null
     // Events (a loop's "ran on schedule" line) are muted rows that break the
     // author group, so Lor's reply after one keeps its avatar.
-    if (msg.type === "event") {
+    // In bubbles an agent's session line is its card, drawn by the row.
+    if (msg.type === "event" && (isDocument || !startedSession(msg))) {
       return (
         <MessageScrollerItem
           key={msg.id}
@@ -173,6 +205,7 @@ export function ConversationMessages({
           className={historyClassName}
         >
           {dayDivider}
+          {timeLine}
           <ChannelEventRow events={[msg]} layout={layout} />
         </MessageScrollerItem>
       )
@@ -180,12 +213,14 @@ export function ConversationMessages({
     // However long the approval took, the resumed reply reads on from it.
     const resumesPrev =
       !!prev && continuesTurn(msg) && msg.lorTriggerMessageId === prev.id
-    const showHeader =
-      isDateBoundary ||
-      !prev ||
-      prev.authorId !== msg.authorId ||
-      prev.type === "event" ||
-      (!isWithinGroupWindow && !resumesPrev)
+    const edge = edges?.get(msg.id)
+    const showHeader = edge
+      ? edge.first
+      : isDateBoundary ||
+        !prev ||
+        prev.authorId !== msg.authorId ||
+        prev.type === "event" ||
+        (!isWithinGroupWindow && !resumesPrev)
     return (
       <MessageScrollerItem
         key={msg.id}
@@ -194,11 +229,12 @@ export function ConversationMessages({
         className={cn(historyClassName, resumesPrev && "pt-2")}
       >
         {dayDivider}
+        {timeLine}
         <MessageItem
           {...itemProps}
           message={msg}
           showHeader={showHeader}
-          wrapContentAroundAvatar={!isDocument}
+          endsGroup={edge?.last ?? true}
           layout={layout}
           isReplyTarget={replyingToId === msg.id}
           isLatestLorReply={i === latestLorIndex}
@@ -237,32 +273,19 @@ export function ConversationMessages({
         </MessageScrollerItem>
       )}
 
-      {isAwaitingReplies ? (
+      {isAwaitingReplies && !isDocument ? (
+        <MessageScrollerItem className="flex flex-col pb-2">
+          <BubbleSkeleton groups={BUBBLE_SKELETON_GROUPS} />
+        </MessageScrollerItem>
+      ) : isAwaitingReplies ? (
         <MessageScrollerItem className="flex flex-col py-2">
           {SKELETON_GROUPS.map((group) => (
-            <div
-              key={group.key}
-              className={cn("px-4", isDocument ? "pt-3" : "py-1")}
-            >
+            <div key={group.key} className="px-4 pt-3">
               <div className="flex gap-3">
                 {/* A session's skeleton matches its document rows: a small
                     gutter avatar and text, no name row. */}
-                <Skeleton
-                  className={cn(
-                    "shrink-0 rounded-full",
-                    isDocument ? "-mt-0.5 size-7" : "mt-0.5 size-9"
-                  )}
-                />
+                <Skeleton className="-mt-0.5 size-7 shrink-0 rounded-full" />
                 <div className="flex-1 space-y-2">
-                  {!isDocument && (
-                    <div className="flex items-baseline gap-2">
-                      <Skeleton
-                        className="h-3 rounded"
-                        style={{ width: group.nameWidth }}
-                      />
-                      <Skeleton className="h-2.5 w-10 rounded" />
-                    </div>
-                  )}
                   {group.lines.map((width, i) => (
                     <Skeleton
                       key={`${group.key}-${i}`}

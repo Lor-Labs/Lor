@@ -495,6 +495,7 @@ export function ChatDock({
   personOf,
   ask,
   agentOf,
+  panel = false,
 }: {
   typers: DockTyper[]
   // A typing person's picture, from the chat's people.
@@ -504,6 +505,9 @@ export function ChatDock({
   ask?: AgentAsk | null
   // The lab's agents (/prototype/dock); a chat's come from its provider.
   agentOf?: AgentOf
+  // In the thread panel: its faces line up with the panel's own rows, not
+  // with a chat's centred column.
+  panel?: boolean
 }) {
   const chatAgentOf = useAgentOf()
   const { working, leaving } = useDockAgents(typers, agentOf ?? chatAgentOf)
@@ -556,7 +560,7 @@ export function ChatDock({
             : typingText(names)
 
   return (
-    <div className="relative h-8 shrink-0 px-7">
+    <div className={cn("relative h-8 shrink-0", panel ? "px-4" : "px-7")}>
       <AnimatePresence initial={false}>
         {ask ? (
           <motion.div
@@ -564,7 +568,10 @@ export function ChatDock({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: SLOT_IN }}
             exit={{ opacity: 0, transition: SLOT_OUT }}
-            className="absolute inset-x-7 bottom-0 flex h-8 items-center gap-2 text-[13.5px]"
+            className={cn(
+              "absolute bottom-0 flex h-8 items-center gap-2 text-[13.5px]",
+              panel ? "inset-x-4" : "inset-x-7"
+            )}
           >
             <button
               type="button"
@@ -620,7 +627,10 @@ export function ChatDock({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: SLOT_IN }}
             exit={{ opacity: 0, transition: SLOT_OUT }}
-            className="absolute inset-x-7 bottom-0 flex h-8 items-center"
+            className={cn(
+              "absolute bottom-0 flex h-8 items-center",
+              panel ? "inset-x-4" : "inset-x-7"
+            )}
           >
             <output className="sr-only">{sentence}</output>
             {/* biome-ignore lint/a11y/useSemanticElements: a row of faces, not a form's fieldset */}

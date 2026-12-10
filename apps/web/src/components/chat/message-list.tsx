@@ -10,7 +10,6 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@repo/ui/components/message-scroller"
-import { Skeleton } from "@repo/ui/components/skeleton"
 import { Spinner } from "@repo/ui/components/spinner"
 import { getAvatarInitials } from "@repo/utils/avatar-colors"
 import { differenceInMinutes, isSameDay } from "@repo/utils/date"
@@ -26,6 +25,12 @@ import {
   useChannelAgentContext,
   useChannelAgentNeeds,
 } from "@/components/agent/channel-agent"
+import {
+  BubbleSkeleton,
+  bubbleGroupEdges,
+  MESSAGE_GROUP_WINDOW_MINUTES,
+  TIME_LINE_GAP_MINUTES,
+} from "@/components/chat/bubble-groups"
 import {
   ChannelEventRow,
   isCollapsibleChannelEvent,
@@ -188,21 +193,12 @@ const MESSAGE_SKELETON_GROUPS = [
   { key: "f", lines: ["65%"] },
   { key: "g", lines: ["85%", "40%"] },
 ]
-const MESSAGE_GROUP_WINDOW_MINUTES = 5
-// A quiet stretch this long (or a new day) is said by a time line.
-const TIME_LINE_GAP_MINUTES = 15
 // The thread reads as one centred column: 720px of messages plus the rows'
 // own side padding.
 const THREAD_COLUMN = "mx-auto w-full max-w-[752px]"
 // What sits under the thread (the typing line, the composer, a chat's bars)
 // shares the column, the composer 12px wider each side.
 export const CHAT_DOCK_COLUMN = "mx-auto w-full max-w-[776px] shrink-0"
-
-// Who a message is from, for grouping: an agent posts as itself, and a
-// webhook's name is its sender.
-function senderKey(message: Message) {
-  return `${message.authorId}:${message.agentId ?? ""}:${message.overrideName ?? ""}`
-}
 
 let activeMessageScrollCommand: MessageScrollCommand | null = null
 let activeMessageScrollViewport: HTMLElement | null = null
@@ -318,38 +314,11 @@ export function MessageList({
   )
   const contentVersion = `${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}`
   const oldestMessageId = orderedMessages[0]?.id
-  // Each message's place in its sender's group: the first carries the name,
-  // the last the face. A group is one sender inside the five-minute window,
-  // unbroken by an event line, a new day or the unread mark.
-  const groupEdges = useMemo(() => {
-    const edges = new Map<string, { first: boolean; last: boolean }>()
-    let previous: Message | undefined
-    let previousEdge: { first: boolean; last: boolean } | undefined
-    for (const message of orderedMessages) {
-      // Not drawn (MessageItem returns nothing for it).
-      if (message.type === "agent_session") continue
-      // An agent's session card is one of its group; other lines break it.
-      if (message.type === "event" && !startedSession(message)) {
-        previous = message
-        previousEdge = undefined
-        continue
-      }
-      const first =
-        !previous ||
-        !previousEdge ||
-        message.id === firstUnreadMessageId ||
-        senderKey(previous) !== senderKey(message) ||
-        !isSameDay(message.createdAt, previous.createdAt) ||
-        differenceInMinutes(message.createdAt, previous.createdAt) >
-          MESSAGE_GROUP_WINDOW_MINUTES
-      if (!first && previousEdge) previousEdge.last = false
-      const edge = { first, last: true }
-      edges.set(message.id, edge)
-      previous = message
-      previousEdge = edge
-    }
-    return edges
-  }, [orderedMessages, firstUnreadMessageId])
+  // Each message's place in its sender's group (bubble-groups.tsx).
+  const groupEdges = useMemo(
+    () => bubbleGroupEdges(orderedMessages, firstUnreadMessageId),
+    [orderedMessages, firstUnreadMessageId]
+  )
 
   const scrollToLocalMessage = useCallback(
     (messageId: string) => {
@@ -509,32 +478,7 @@ export function MessageList({
     return (
       <div className="flex flex-1 flex-col justify-end overflow-hidden py-4">
         <div className={THREAD_COLUMN}>
-          {MESSAGE_SKELETON_GROUPS.map((group, index) => {
-            // Every third group is yours: on the right, no face.
-            const own = index % 3 === 1
-            return (
-              <div key={group.key} className="mt-4 px-4">
-                <div
-                  className={
-                    own
-                      ? "flex flex-col items-end gap-0.5"
-                      : "relative flex flex-col items-start gap-0.5 pl-[38px]"
-                  }
-                >
-                  {!own && (
-                    <Skeleton className="absolute bottom-0 left-0 size-7 rounded-full" />
-                  )}
-                  {group.lines.map((width, i) => (
-                    <Skeleton
-                      key={`${group.key}-${i}`}
-                      className="h-[38px] max-w-full rounded-[18px]"
-                      style={{ width: `calc(${width} * 0.6)` }}
-                    />
-                  ))}
-                </div>
-              </div>
-            )
-          })}
+          <BubbleSkeleton groups={MESSAGE_SKELETON_GROUPS} />
         </div>
       </div>
     )

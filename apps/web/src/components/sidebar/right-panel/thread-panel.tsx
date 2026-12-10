@@ -39,6 +39,7 @@ import {
 } from "react"
 import { useDropzone } from "react-dropzone"
 import { ChannelAgentProvider } from "@/components/agent/channel-agent"
+import { ChatDock } from "@/components/chat/chat-dock"
 import { MessageInput } from "@/components/chat/composer/message-input"
 import { ConversationMessages } from "@/components/chat/conversation-messages"
 import { DropZoneOverlay } from "@/components/chat/drop-zone-overlay"
@@ -49,7 +50,6 @@ import {
   MessageScrollerJumpToLatest,
 } from "@/components/chat/message-scroller-controls"
 import { ThreadSubscribers } from "@/components/chat/thread-subscribers"
-import { TypingIndicator } from "@/components/chat/typing-indicator"
 import { RightPanelHeader } from "@/components/sidebar/right-panel/right-panel-header"
 import { useRightSidebar } from "@/components/sidebar/right-panel/right-sidebar-context"
 import type {
@@ -451,6 +451,16 @@ function EnabledThreadPanel({ view }: { view: ThreadSidebarView }) {
     view.channelId,
     { broadcasts: true }
   )
+  // A typing person's picture, for the dock's pile.
+  const typingPersonOf = useCallback(
+    (userId: string) => {
+      const person = mentionCandidates.find((item) => item.id === userId)
+      return person
+        ? { name: person.name ?? person.label, image: person.image ?? null }
+        : undefined
+    },
+    [mentionCandidates]
+  )
   const channelPeople = useChannelPeople(view.workspaceSlug, view.channelId)
   // The writer and the people they mention join the subscribers before the
   // server answers. @Lor starts a new session instead, so it skips this.
@@ -633,7 +643,8 @@ function EnabledThreadPanel({ view }: { view: ThreadSidebarView }) {
     </div>
   ) : (
     <>
-      <TypingIndicator users={typingUsers} className="from-sidebar" />
+      {/* The thread's own dock: an agent asked here works here. */}
+      <ChatDock typers={typingUsers} personOf={typingPersonOf} panel />
       <MessageInput
         key={view.threadRootId}
         draftKey={`thread:${view.threadRootId}`}
@@ -746,8 +757,9 @@ function EnabledThreadPanel({ view }: { view: ThreadSidebarView }) {
                 >
                   <MessageItem
                     message={rootMessageForRender}
-                    showHeader={true}
-                    wrapContentAroundAvatar
+                    layout="bubble"
+                    showHeader
+                    endsGroup
                     currentUserId={currentUserId}
                     isReplyTarget={replyingTo?.id === rootMessageForRender.id}
                     onReact={handleReact}
@@ -772,7 +784,8 @@ function EnabledThreadPanel({ view }: { view: ThreadSidebarView }) {
               )}
 
               <ConversationMessages
-                layout="chat"
+                layout="bubble"
+                after={rootMessageForRender?.createdAt}
                 replies={orderedReplies}
                 isAwaitingReplies={isAwaitingReplies}
                 hasOlder={hasOlder}
@@ -800,7 +813,7 @@ function EnabledThreadPanel({ view }: { view: ThreadSidebarView }) {
             viewportRef={scrollRef}
           />
         </MessageScroller>
-        <div className="shrink-0 pt-2">{composer}</div>
+        <div className="shrink-0">{composer}</div>
       </MessageScrollerProvider>
     </div>
   )
