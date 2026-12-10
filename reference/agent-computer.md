@@ -797,6 +797,96 @@ time by default and up to 5 self-serve; more needs an agreement. AWS,
 Scaleway and Daytona attribute their 24-hour minimum to Apple's macOS
 licence, and NoMac does not say how per-minute billing fits it.
 
+### Checked again, with Namespace and Windows (2026-12-10)
+
+Jacob asked how Namespace would fit before a Sprites trial for Linux
+sessions, for Macs, iOS simulators and Windows. The plan above stands: a
+session or agent lives on Linux, and a Mac, a phone simulator or a Windows
+machine is attached for the task that needs it, behind one seam with a
+provider for each. No provider does all three well, so the choice for
+Linux does not decide the others.
+
+- **Namespace for Linux sessions: no.** Its Devboxes are now sold for
+  coding agents (custom images from a Dockerfile, egress policies that
+  inject secrets, a TypeScript SDK, pools, snapshots), but the count of
+  Devboxes, stopped ones included, is 3 a workspace on the free plan, 30
+  on Team ($100 a month) and 50 on Business or Devbox Plus ($250): the
+  wall Lor is leaving Blaxel over. A 4 vCPU / 8 GB box is $0.24 an hour for
+  all the time it runs plus 15 idle minutes, a stop keeps the disk and no
+  memory, a run ends at 3, 5 or 24 hours by plan even mid-work, and its
+  shareable URLs need a Namespace sign-in, so previews would go through a
+  relay of ours.
+- **Namespace for Macs: the fallback still.** Per minute, $2.40 an hour
+  (4 vCPU / 7 GB instance) to $3.60 (6 vCPU / 14 GB, the smaller Mac
+  Devbox), M5 Max or M4 Pro, Xcode on each macOS version, a disk kept
+  between stops, VNC, and a screenshot, click and type API. Two 6 vCPU Macs
+  at once on the free plan, four on Team, eight on Business; 3 hours a run
+  on the free plan. NoMac is still $0.90 an hour.
+- **A phone alone:** NoMac Simulator $0.90 an hour; Limrun about $0.08 to
+  $0.10 a minute; Expo Simulators $0.10 a minute, 115 minutes a session;
+  Appetize $0.06 a minute past a $59 to $89 plan (third-party figures for
+  the last three, 2026-11).
+- **Windows:** Namespace instances at $0.24 an hour (2 vCPU / 4 GB) on Team
+  and up, over RDP, which the view's relay does not speak; its Windows
+  Devboxes are early access and lose their disk at each stop. Orgo lists
+  Windows computers at $0.10 an hour (8 GB), and Lor already has its client
+  and its VNC relay, so it is the first to try; which Orgo plan Windows
+  needs was not confirmed. Daytona's Windows is per second, on request.
+- **Android** needs no second machine in principle (an emulator, or ReDroid
+  as in Blaxel's own Android image, on Linux); not checked on Sprites.
+
+### Trials, Sprites 2 and NoMac (2026-12-10)
+
+Run from a Lor session sandbox in Europe, with the trial Sprites and Macs
+deleted afterwards. About $0.12 of NoMac credit and under a cent of Sprites.
+
+**Sprites 2 (Linux sessions), org `lor-sprites`:**
+
+- A new 4 vCPU / 8 GB Sprite from Fly's base image (Ubuntu 26.04, Node 26,
+  Python) ran in 3.8 s, in Ashburn. A command answers in about 0.37 s.
+- Limits read from the API: `running_limit` 100 and `warm_limit` 100, with
+  `cold` Sprites (disk only) counted and not limited. The plans Jacob saw
+  ($20 for 20, $100 for 100, $200 for 200) raise running and warm, not the
+  number of Sprites.
+- A background process a command starts ends with the command. Long
+  processes (dev servers, the terminal, a harness bridge) have to be
+  Sprites services: started on boot, restarted on failure, with a URL each.
+- Idle, the default is a warm stop: processes end, the next start takes
+  about a second, services start again. With `auto_idle: "suspend"` a
+  dev-server service kept its process and memory through a minute asleep;
+  wake plus a command, 1.6 s. With a network policy (egress allowlist) the
+  suspend fell back to a warm stop, as Fly's docs say: egress limits and
+  kept memory exclude each other today.
+- A checkpoint took 0.7 s; a fork from it 1.9 s, and its first command 2.9 s
+  (its first boot), with the checkpoint's files and services. This is the
+  golden image: the workbench installed once, checkpointed, a fork per
+  session, with no registry.
+- A service's URL needs the org token in an Authorization header (a browser
+  without it is redirected), so previews and the terminal go through a
+  relay of Lor's that adds it.
+- Keep-awake leases of up to an hour work (for a turn). `GET /v1/usage`
+  with `group_by=sprite` reports CPU seconds and memory per Sprite and
+  hour, enough to charge from.
+
+**NoMac (a Mac with Xcode and the iOS Simulator):**
+
+- Account: $10 credit, 2 Macs and 2 simulators at once.
+- A Mac was ready about 25 s after the start (17 s for a platform Mac
+  through the REST API): an M5 Pro VM, 6 cores, 8 GB, macOS 26.6, Xcode
+  27.2, the iOS 27.2 Simulator. A command takes about 2.7 s through the
+  CLI.
+- A SwiftUI app compiled in 5 s, the iPhone 18 Pro simulator booted in 6 s,
+  and the app installed, launched and was screenshotted: 28 s for the
+  whole build and run.
+- A platform Mac (one started with a `label`) gives a signed view link
+  with control that opens without a NoMac sign-in, valid 2 hours; the
+  account's own Macs refuse it (`not_a_platform_mac`). The Mac showed
+  Xcode's "External Agent Access" prompt at first start.
+- Its public IP placed it in London, and the API names no region: to ask
+  NoMac, since the live view's latency was the reason to leave Boat.
+- Billed per minute with a one-minute minimum; a start holds a little
+  credit until it ends.
+
 Next: Jacob opens a NoMac account, adds `NOMAC_API_KEY` to the code
 session's environment and asks NoMac for a higher limit and about the
 licence. Then a spike of about a dollar: start a Mac through the API, sync
@@ -830,11 +920,11 @@ vendor's listed rates.
   many small files and databases that need file locking, which its docs
   don't cover (our judgment, not theirs).
 - **Namespace:** Linux is $0.24/h for 4 vCPU / 8 GB, billed until a
-  15-minute idle shutdown, files only after that. Devboxes are capped at 5
-  a person and 50 a workspace, stopped ones included; its compute instances
-  run 3 to 24 hours at most and are capped by vCPUs running at once. A
-  devbox is a workstation for one developer; Lor needs a sandbox per
-  session, so it fits only for Macs.
+  15-minute idle shutdown, files only after that. Devboxes are capped at 3,
+  30 or 50 a workspace by plan, stopped ones included; its compute
+  instances run 3 to 24 hours at most and are capped by vCPUs running at
+  once. Checked again 2026-12-10 ("Checked again, with Namespace and
+  Windows"): it fits for Macs and Windows, not for Linux sessions.
 - **Macs** (checked 2026-11-26 and 2026-11-27):
 
   | Provider | Price | Billing | Notes |
