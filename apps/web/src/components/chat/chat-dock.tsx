@@ -23,7 +23,8 @@ import type { LorToolCallView } from "@/lib/api-types"
 // The dock on a chat's composer: who is at work or typing right now, in the
 // row where "is typing" used to be. It sits outside the scrolling thread, so
 // a long run is never buried under newer messages. One pile of faces on the
-// left (agents first, then people typing) and one line of words. It is the
+// left (agents first, then people typing) and one line of words; the face
+// under the pointer opens out with its own words (useOpenFace). It is the
 // one place an agent's face acts out its turn (AgentFace `perform`). Its row
 // is always there, so the thread never resizes as people start and stop.
 
@@ -320,59 +321,103 @@ function AgentSteps({ item }: { item: DockAgent }) {
   )
 }
 
-// The pile spreads apart while the pointer rests on it, each face with its
-// own words. A short wait first, so passing over it on the way to the
-// composer does nothing; a tap or keyboard focus opens it at once, and it
-// stays apart while an agent's steps are open (`held`).
-const SPREAD_AFTER_MS = 120
+// One face of the pile opens out at a time, with its words beside it: the
+// one under the pointer, or the one a tap or keyboard focus chose, or the
+// one whose steps are open (`heldId`). The rest stay piled. A short wait
+// before the first opens, so passing over the dock on the way to the
+// composer does nothing; with one open, the next opens at once. It closes
+// when the pointer leaves the dock's row, not the face: the row is `node`.
+const OPEN_AFTER_MS = 120
+// Faces slide when the open one changes. Until they settle, one that slid
+// under a resting pointer must not open in its turn.
+const SETTLE_MS = 220
 
-function useSpread(enabled: boolean, held: boolean) {
-  const [hovered, setHovered] = useState(false)
-  // Opened by a tap or by keyboard focus.
-  const [pinned, setPinned] = useState(false)
+function faceUnder(target: EventTarget | null) {
+  return target instanceof Element
+    ? (target.closest<HTMLElement>("[data-dock-face]")?.dataset.dockFace ??
+        null)
+    : null
+}
+
+function useOpenFace(enabled: boolean, heldId: string | null) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  // Chosen by a tap or by keyboard focus.
+  const [pinnedId, setPinnedId] = useState<string | null>(null)
   const [node, setNode] = useState<HTMLElement | null>(null)
-  const spread = enabled && (hovered || pinned || held)
-  const spreadNow = useRef(spread)
-  spreadNow.current = spread
-  // A touch that landed on the gathered pile: it spreads the pile, and
-  // must not also open the steps of the face under it.
-  const touchedGathered = useRef(false)
+  const openId = enabled ? (heldId ?? hoveredId ?? pinnedId) : null
+  const openNow = useRef(openId)
+  openNow.current = openId
+  // A touch on a face that was not open: it opens the face out, and must
+  // not also open its steps.
+  const tappedShut = useRef(false)
   // Listened to on the element itself: a face redraws its shapes every
   // frame, so the pointer's last target is often gone from the page and
   // React never hears it leave.
   useEffect(() => {
     if (!node || !enabled) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let downSpread = false
-    const enter = (event: PointerEvent) => {
+    let wait: ReturnType<typeof setTimeout> | undefined
+    let settle: ReturnType<typeof setTimeout> | undefined
+    // Where the pointer last really was, and the face it was over.
+    let last: { x: number; y: number } | null = null
+    let under: string | null = null
+    let quietUntil = 0
+    const open = (id: string) => {
+      const from = last
+      setHoveredId(id)
+      quietUntil = performance.now() + SETTLE_MS
+      clearTimeout(settle)
+      settle = setTimeout(() => {
+        if (!last || !from) return
+        const now = faceUnder(document.elementFromPoint(last.x, last.y))
+        under = now
+        // The pointer went on to another face meanwhile: that one opens.
+        // One that slid under a pointer at rest waits to be left first.
+        const moved = Math.hypot(last.x - from.x, last.y - from.y) > 4
+        if (moved && now && now !== id) open(now)
+      }, SETTLE_MS)
+    }
+    const move = (event: PointerEvent) => {
       if (event.pointerType !== "mouse") return
-      clearTimeout(timer)
-      timer = setTimeout(() => setHovered(true), SPREAD_AFTER_MS)
+      // Browsers replay the last move when the page shifts under the
+      // pointer: only a real one counts.
+      if (last && last.x === event.clientX && last.y === event.clientY) return
+      last = { x: event.clientX, y: event.clientY }
+      if (performance.now() < quietUntil) return
+      const id = faceUnder(event.target)
+      if (id === under) return
+      under = id
+      clearTimeout(wait)
+      // Off the faces, the open one stays until the pointer leaves the row.
+      if (!id) return
+      if (openNow.current) open(id)
+      else wait = setTimeout(() => open(id), OPEN_AFTER_MS)
     }
     const leave = (event: PointerEvent) => {
-      clearTimeout(timer)
-      if (event.pointerType === "mouse") setHovered(false)
+      if (event.pointerType !== "mouse") return
+      clearTimeout(wait)
+      clearTimeout(settle)
+      last = null
+      under = null
+      quietUntil = 0
+      setHoveredId(null)
+      // And one left open by focus, after Escape closed its steps.
+      setPinnedId(null)
     }
     const down = (event: PointerEvent) => {
-      downSpread = spreadNow.current
-      touchedGathered.current = event.pointerType !== "mouse" && !downSpread
+      tappedShut.current =
+        event.pointerType !== "mouse" &&
+        faceUnder(event.target) !== openNow.current
     }
+    // A tap on a face opens it out; elsewhere on the row, the pile gathers.
     const up = (event: PointerEvent) => {
-      if (event.pointerType === "mouse") return
-      const onSteps =
-        event.target instanceof Element &&
-        event.target.closest("[data-dock-steps]")
-      // Spread apart, a tap on an agent opens its steps and leaves the rest.
-      if (downSpread && onSteps) return
-      setPinned((now) => !now)
+      if (event.pointerType !== "mouse") setPinnedId(faceUnder(event.target))
     }
     const key = () => {
-      touchedGathered.current = false
+      tappedShut.current = false
     }
-    // A tap elsewhere gathers a pile a tap spread.
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !node.contains(event.target)) {
-        setPinned(false)
+        setPinnedId(null)
       }
     }
     const focus = (event: FocusEvent) => {
@@ -380,7 +425,7 @@ function useSpread(enabled: boolean, held: boolean) {
         event.target instanceof Element &&
         event.target.matches(":focus-visible")
       ) {
-        setPinned(true)
+        setPinnedId(faceUnder(event.target))
       }
     }
     const blur = (event: FocusEvent) => {
@@ -388,10 +433,10 @@ function useSpread(enabled: boolean, held: boolean) {
         !(event.relatedTarget instanceof Node) ||
         !node.contains(event.relatedTarget)
       ) {
-        setPinned(false)
+        setPinnedId(null)
       }
     }
-    node.addEventListener("pointerenter", enter)
+    node.addEventListener("pointermove", move)
     node.addEventListener("pointerleave", leave)
     node.addEventListener("pointerdown", down, true)
     node.addEventListener("pointerup", up)
@@ -400,8 +445,10 @@ function useSpread(enabled: boolean, held: boolean) {
     node.addEventListener("focusout", blur)
     document.addEventListener("pointerdown", outside, true)
     return () => {
-      clearTimeout(timer)
-      node.removeEventListener("pointerenter", enter)
+      clearTimeout(wait)
+      clearTimeout(settle)
+      tappedShut.current = false
+      node.removeEventListener("pointermove", move)
       node.removeEventListener("pointerleave", leave)
       node.removeEventListener("pointerdown", down, true)
       node.removeEventListener("pointerup", up)
@@ -411,11 +458,19 @@ function useSpread(enabled: boolean, held: boolean) {
       document.removeEventListener("pointerdown", outside, true)
     }
   }, [node, enabled])
-  if (!enabled && (hovered || pinned)) {
-    setHovered(false)
-    setPinned(false)
+  if (!enabled && (hoveredId || pinnedId)) {
+    setHoveredId(null)
+    setPinnedId(null)
   }
-  return { spread, ref: setNode, touchedGathered }
+  return { openId, ref: setNode, tappedShut }
+}
+
+function faceId(
+  face:
+    | { kind: "agent"; item: DockAgent }
+    | { kind: "person"; typer: DockTyper }
+) {
+  return face.kind === "agent" ? face.item.agent.id : face.typer.userId
 }
 
 function TypingDots() {
@@ -463,28 +518,28 @@ export function ChatDock({
     ...people.map((typer) => ({ kind: "person" as const, typer })),
   ]
   const shown = faces.slice(0, MAX_FACES)
+  const lastShown = shown.at(-1)
   const more = faces.length - shown.length
   const lastPerson = [...shown].reverse().find((face) => face.kind === "person")
   const performer = working[0]?.agent.id
   // The agent whose steps are open, while it is still at work in view.
-  const [openId, setOpenId] = useState<string | null>(null)
-  if (openId && (ask || !working.some((item) => item.agent.id === openId))) {
-    setOpenId(null)
+  const [stepsId, setStepsId] = useState<string | null>(null)
+  if (stepsId && (ask || !working.some((item) => item.agent.id === stepsId))) {
+    setStepsId(null)
   }
   const {
-    spread,
-    ref: spreadRef,
-    touchedGathered,
-  } = useSpread(faces.length > 1, openId !== null)
-  // A lone agent has nothing to spread: its words sit beside its face, and
-  // the two are the button that opens its steps.
+    openId,
+    ref: rowRef,
+    tappedShut,
+  } = useOpenFace(faces.length > 1, stepsId)
+  // A lone agent has no pile: its words sit beside its face, and the two
+  // are the button that opens its steps.
   const solo = faces.length === 1 && working.length === 1
-  const apart = spread || solo
   const reducedMotion = useReducedMotion()
   // No bounce: nothing was thrown. Reduced motion keeps only the fades.
-  const spreadMotion = reducedMotion
+  const slideMotion = reducedMotion
     ? { duration: 0 }
-    : { type: "spring" as const, duration: spread ? 0.2 : 0.15, bounce: 0 }
+    : { type: "spring" as const, duration: openId ? 0.2 : 0.15, bounce: 0 }
 
   const failed = leaving.filter((item) => item.phase === "failed")
   const names = people.map((typer) => typer.name.split(" ")[0] ?? typer.name)
@@ -572,16 +627,19 @@ export function ChatDock({
             <div
               role="group"
               aria-label="Who is working and typing"
-              ref={spreadRef}
-              className="flex h-8 min-w-0 max-w-full items-center"
+              ref={rowRef}
+              // The whole row: the open face stays open while the pointer
+              // is anywhere on it.
+              className="flex h-8 w-full min-w-0 items-center"
             >
               <AnimatePresence initial={false} mode="popLayout">
                 {shown.map((face, index) => {
                   const agent = face.kind === "agent" ? face : null
-                  const id =
-                    face.kind === "agent"
-                      ? face.item.agent.id
-                      : face.typer.userId
+                  const id = faceId(face)
+                  // Opened out: its words and clock beside it.
+                  const open = solo || id === openId
+                  const before = shown[index - 1]
+                  const afterOpen = before && faceId(before) === openId
                   const picture = (
                     // Not a pointer target: a face redraws its shapes every
                     // frame, and a press that began on a shape since
@@ -591,8 +649,8 @@ export function ChatDock({
                         <DockFace
                           item={agent.item}
                           phase={agent.phase}
-                          // Spread apart, each acts out its own turn.
-                          performs={spread || id === performer}
+                          // The open one acts out its own turn too.
+                          performs={id === performer || id === openId}
                         />
                       ) : face.kind === "person" ? (
                         <>
@@ -605,12 +663,14 @@ export function ChatDock({
                             }
                             className="size-7 text-[11px] ring-2 ring-background"
                           />
-                          {(spread || face === lastPerson) && <TypingDots />}
+                          {(id === openId || face === lastPerson) && (
+                            <TypingDots />
+                          )}
                         </>
                       ) : null}
                     </span>
                   )
-                  const words = apart ? (
+                  const words = open ? (
                     <motion.span
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1, transition: SLOT_IN }}
@@ -641,28 +701,39 @@ export function ChatDock({
                       initial={{ opacity: 0, scale: 0.9 }}
                       animate={{ opacity: 1, scale: 1, transition: SLOT_IN }}
                       exit={{ opacity: 0, scale: 0.9, transition: SLOT_OUT }}
-                      transition={{ layout: spreadMotion }}
+                      transition={{ layout: slideMotion }}
+                      data-dock-face={id}
                       className={cn(
                         "relative flex h-7 shrink-0 items-center",
-                        !spread && index > 0 && "-ml-[9px]"
+                        // Piled on the one before. The open one steps clear
+                        // of the pile, and the one after it of its words.
+                        index > 0 &&
+                          !afterOpen &&
+                          (id === openId ? "ml-2" : "-ml-[9px]")
                       )}
-                      style={{ zIndex: shown.length - index }}
+                      // In front while it slides out.
+                      style={{
+                        zIndex:
+                          id === openId
+                            ? shown.length + 1
+                            : shown.length - index,
+                      }}
                     >
                       <span
                         className={cn(
                           "flex h-7 items-center transition-opacity duration-150 ease-out",
-                          apart && "mr-2.5",
+                          open && "mr-2.5",
                           // The others step back from the one whose steps
                           // are open.
-                          openId && openId !== id && "opacity-45"
+                          stepsId && stepsId !== id && "opacity-45"
                         )}
                       >
                         {agent?.phase === "working" ? (
                           <Popover
-                            open={openId === id}
-                            onOpenChange={(open) => {
-                              if (open && touchedGathered.current) return
-                              setOpenId(open ? id : null)
+                            open={stepsId === id}
+                            onOpenChange={(next) => {
+                              if (next && tappedShut.current) return
+                              setStepsId(next ? id : null)
                             }}
                           >
                             <PopoverTrigger
@@ -673,7 +744,7 @@ export function ChatDock({
                                   aria-label={`${agent.item.agent.name}'s steps`}
                                   className={cn(
                                     "relative flex h-7 cursor-pointer items-center rounded-full text-left outline-none transition-[scale] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.98]",
-                                    apart &&
+                                    open &&
                                       "before:absolute before:inset-y-0 before:right-0 before:-left-1 before:rounded-full before:bg-foreground/[0.06] before:opacity-0 before:transition-opacity before:duration-150 before:ease-out hover:before:opacity-100 data-popup-open:before:opacity-100"
                                   )}
                                 />
@@ -705,11 +776,16 @@ export function ChatDock({
                 })}
               </AnimatePresence>
               {more > 0 && (
-                <span className="relative -ml-[9px] flex size-7 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--foreground)_14%,var(--background))] font-medium text-[11px] text-foreground/80 ring-2 ring-background">
+                <span
+                  className={cn(
+                    "relative flex size-7 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--foreground)_14%,var(--background))] font-medium text-[11px] text-foreground/80 ring-2 ring-background",
+                    !(lastShown && faceId(lastShown) === openId) && "-ml-[9px]"
+                  )}
+                >
                   +{more}
                 </span>
               )}
-              {!apart && (
+              {!solo && openId === null && (
                 <span
                   className={cn(
                     "flex min-w-0 items-baseline gap-2 text-[13.5px]",
