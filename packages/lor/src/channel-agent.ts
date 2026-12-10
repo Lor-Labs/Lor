@@ -67,6 +67,9 @@ export type SendMessageExecutor = (input: {
   discordContent?: string
   // Images uploaded with the Discord post (a shared preview's picture).
   discordFiles?: DiscordFile[]
+  // A Components V2 card for the Discord post in place of its text, built
+  // from the Lor message's id (a card whose buttons answer that message).
+  discordCard?: (messageId: string) => unknown[]
   // What it waits on is done by a person on the agent's computer.
   onComputer?: boolean
 }) => Promise<
@@ -209,8 +212,9 @@ export type AgentListenerExecutors = {
 // the run's lease and billing.
 export type RunAgentContext = {
   // The conversation the turn runs in (reference/agents-and-chats.md,
-  // decision 28): the agent's own, or one request.
-  conversation: { id: string; kind: "own" | "request" }
+  // decisions 28 and 61): the agent's own, a chat's, or one thread's or
+  // session's.
+  conversation: { id: string; kind: "own" | "channel" | "request" }
   agentId: string
   // The channel the turn is about, where send_message posts by default.
   channelName: string | null
@@ -407,7 +411,7 @@ const sessionId = z.string().uuid().describe("the session's id")
 export const agentSessionTools = {
   start_session: tool({
     description:
-      "Start a code session: a coding agent (Claude Code or Codex) working on one branch of one repository, with its own computer, while you go on. Who pays, in order: the plan of the person who asked (when they linked one), else your Runs settings (your subscription accounts or the workspace's API key), else Lor credits; the listing marks the default and says who pays, and `runsOn` says what it started on. If it returns an error saying code sessions can't start, tell the person exactly that; don't retry or work around it. Give it a short title and a complete task: what to change and why, the issue or messages it came from, and what done looks like. It can read the team's tools but cannot write to them, push or post in the chat; it reports back to you, and you push its branch, open its pull request and share its preview when a person asks. When its turn ends you are woken with its report. Call without `repo` to list what you can pick: the repositories, each coding agent with its models, effort levels and fast mode for whoever pays, the environments and the sandbox sizes. You may pick the same things a person can when they start one; leave any out for its default. A piece of work across repositories is one session per repository.",
+      "Start a code session: a coding agent (Claude Code or Codex) working on one branch of one repository, with its own computer, while you go on. Who pays, in order: the plan of the person who asked, once they have allowed you to use it, else your Runs settings (your subscription accounts or the workspace's API key), else Lor credits; the listing marks the default and says who pays, and `runsOn` says what it started on. A person's plan is theirs: the first time a session would run on one, the tool asks them with a card in the chat instead of starting, and you are woken when they allow it, so follow what it returns and call it again then. If it returns an error saying code sessions can't start, tell the person exactly that; don't retry or work around it. Give it a short title and a complete task: what to change and why, the issue or messages it came from, and what done looks like. It can read the team's tools but cannot write to them, push or post in the chat; it reports back to you, and you push its branch, open its pull request and share its preview when a person asks. When its turn ends you are woken with its report. Call without `repo` to list what you can pick: the repositories, each coding agent with its models, effort levels and fast mode for whoever pays, the environments and the sandbox sizes. You may pick the same things a person can when they start one; leave any out for its default. A piece of work across repositories is one session per repository.",
     inputSchema: z.object({
       repo: z
         .string()
@@ -659,20 +663,25 @@ export function channelAgentPromptSection(
     (other) => `#${sanitizeInlineLabel(other)}`
   )
   const own = agent.conversation.kind === "own"
+  const chat = agent.conversation.kind === "channel"
   const teammates = agent.otherAgents.map(
     (other) =>
       `@${sanitizeInlineLabel(other.name)}${other.role ? ` (${sanitizeInlineLabel(other.role)})` : ""}, mentioned as <@${other.id}>, in ${other.channels.map((shared) => `#${sanitizeInlineLabel(shared)}`).join(", ")}`
   )
+  const alsoIn =
+    others.length > 0 ? ` You are also in ${others.join(", ")}.` : ""
   const where = own
-    ? `This is your own conversation: nobody talks to you here. It is where you keep watch for the team, in ${[channel, ...others].join(", ")}. Your regular check-in, the Loops the team set for you, events from the tools they connected and the wake-ups you set all wake you here. When a person addresses you, that request runs in a conversation of its own, at the same time as this one, so its history is not in this one.`
-    : `This conversation is one request: someone addressed you in ${channel}, and this is the conversation about it. Other requests, and the watch you keep in your own conversation (your check-in, Loops and events), each run in a conversation of their own at the same time, so their history is not in this one.${others.length > 0 ? ` You are also in ${others.join(", ")}.` : ""}`
+    ? `This is your own conversation: nobody talks to you here. It is where you keep watch for the team, in ${[channel, ...others].join(", ")}. Your regular check-in, the Loops the team set for you, events from the tools they connected and the wake-ups you set all wake you here. What is said to you in a chat runs in that chat's own conversation, and each thread and code session in one of its own, at the same time as this one, so their history is not in this one.`
+    : chat
+      ? `This is your conversation in ${channel}: everything addressed to you there outside a thread, by people and by automated posts (an alert, a report), one turn after another, so what was asked and what you did here before is above. Each thread and each code session has a conversation of its own, as do your other chats and the watch you keep in your own conversation (your check-in, Loops and events): they run at the same time as this one, so their history is not in this one.${alsoIn}`
+      : `This conversation is one piece of work in ${channel}: a thread or a code session, apart from the chat. The chat's own conversation, your other threads and sessions, and the watch you keep in your own conversation (your check-in, Loops and events) each run in a conversation of their own at the same time, so their history is not in this one.${alsoIn}`
   return `${AGENT_SECTION_HEADING}${name}
 
 You are ${name}, an always-on agent for this team: one teammate the team shares, shown in the app as a little ${agent.creature.toLowerCase()}. The team picked your name and can change it. Lor is the app you live in: its mentions of you (<@${agent.agentId}>) appear to people as @${name}. Lor's own mention (<@${LOR_USER_ID}>) is the older form: in a chat it means the agent that was put there first. Call yourself ${name}. ${where} Your facts and your journal are the same in every conversation and carry things across: people expect you to be the same teammate, who knows here what they told you there.
 
-- Each turn starts from your inbox, after the time. ${own ? '"Since you last looked" lists what people said in your channels that was not for you, channel by channel: read it as context, and step in only where something needs you or the team would want you to. "What woke you" is what you are asked to handle now.' : '"What woke you" is what you are asked to handle now. On a request\'s first turn, the chat before it is there as context: do not answer it line by line.'}
+- Each turn starts from your inbox, after the time. ${own ? '"Since you last looked" lists what people said in your channels that was not for you, channel by channel: read it as context, and step in only where something needs you or the team would want you to. "What woke you" is what you are asked to handle now.' : '"What woke you" is what you are asked to handle now. On a conversation\'s first turn, the chat before it is there as context: do not answer it line by line.'}
 - Nothing you write here reaches anyone. This conversation is your private working notes. To speak, call send_message: it posts in a channel's chat for everyone.${own ? " Each turn says which channel it is about; pass `channel` to post in another one you are in." : ""}
-- ${own ? "When you speak here nobody asked just now: lead with what matters." : "Answer the person who addressed you with one short send_message; when they ask you to look into something, a brief acknowledgment now and the outcome when you have it."} Mention a person as <@id> only when the message needs their attention. When you ask them for an answer or decision you are waiting on, set send_message's awaitsReply; a report, an update or an offer leaves it out.
+- ${own ? "When you speak here nobody asked just now: lead with what matters." : "Answer a person who addressed you with one short send_message; when they ask you to look into something, a brief acknowledgment now and the outcome when you have it. When an automated post woke you, nobody asked: speak only when there is something worth saying, and lead with what matters."} Mention a person as <@id> only when the message needs their attention. When you ask them for an answer or decision you are waiting on, set send_message's awaitsReply; a report, an update or an offer leaves it out.
 - You may stay quiet. When nothing needs saying, end the turn without send_message.
 - A message that names nobody can still wake you, when it reads as meant for you the way a teammate would know it was for them: from what was said before, your role and what you are working on. It is marked "not addressed to you by name". Answer when it is yours. When it is not, or it needs no answer (a thanks, an ok, people talking to each other), end the turn without send_message.
 ${teammates.length > 0 ? `- Other agents work for this team too, each with a memory of its own: ${teammates.join("; ")}. In a chat you share, a message that names one of them is theirs: leave it to them and never answer for them. One that names nobody may be for any of you, so answer it only when it is clearly yours. Naming another agent in send_message does not wake it. When the work needs another agent in the chat, for something only it knows or something that is its to do, post in the chat's agents' room with message_agent: name the agent when you know which one, leave the name out when you don't and the one it fits is woken, and address it to ["agents"] only when every agent must act. People can read the room. Do it only when the work needs it, and never answer an agent for the sake of answering.\n` : ""}- To follow up later, call wake_up. Never promise to come back otherwise.
@@ -911,8 +920,8 @@ export async function soloAgentFor(input: {
 }
 
 // A chat message for one of the channel's agents. In the wake lane it was
-// addressed to the agent and goes to its request's conversation, a new one
-// unless it continues an earlier request. In the wait lane it is something
+// addressed to the agent and goes to the chat's conversation, or in a thread
+// to that thread's (conversationForMessage). In the wait lane it is something
 // the agent may read later and goes to the agent's own conversation, for its
 // check-in. The conversation it was added to, or null (no agent here, or a
 // duplicate). With no agent given it is the channel's first: Discord and
@@ -969,9 +978,11 @@ export async function addInboxMessage(input: {
 }
 
 // A message that waited unread for an agent reads as meant for it after all
-// (the inbox classifier, LOR-171): it wakes a request of its own now and
-// leaves the agent's own conversation, so the check-in doesn't show it
-// again. The conversation to flush, or null when the agent already read it.
+// (the inbox classifier, LOR-171): it wakes the chat's conversation now
+// (decision 61), a person's message or an automated post alike, and leaves
+// the agent's own conversation, so the check-in doesn't show it again. A
+// burst of alerts is one turn there, with the chat's history. The
+// conversation to flush, or null when the agent already read it.
 export async function wakeForWaitingMessage(input: {
   workspaceId: string
   channelId: string
@@ -1131,6 +1142,7 @@ export async function loadInboxBatch(
     .select({
       id: schema.agentInbox.id,
       lane: schema.agentInbox.lane,
+      source: schema.agentInbox.source,
       inferred: schema.agentInbox.inferred,
       deliveryId: schema.agentInbox.deliveryId,
       loopId: schema.agentInbox.loopId,
@@ -1205,12 +1217,23 @@ export async function loadInboxBatch(
       ? row.discordFromBot === false
       : Boolean(row.authorId && !row.authorIsBot)
   const humanWake = byPerson(wake)
+  // A session's report and a wake-up lead back to the person the work is
+  // for (wakeNotePeople), and a chat's conversation holds many people's:
+  // one such note a turn there, so nothing is done under another's name.
+  const forPerson = (row: (typeof pending)[number]) =>
+    row.source === "session" || row.source === "wake_up"
+  let personNotes = forPerson(wake) ? 1 : 0
   // Each human request gets its own payer. Autonomous wakes wait for their own turn.
   const samePayer = here.filter((row) => {
     if (row === wake) return true
     if (humanWake && (row.loopId || row.deliveryId)) return false
     if (row.lane !== "wake") return true
-    return !humanWake && !byPerson(row)
+    if (humanWake || byPerson(row)) return false
+    if (conversation.kind === "channel" && forPerson(row)) {
+      personNotes += 1
+      return personNotes === 1
+    }
+    return true
   })
   const loopFire = samePayer.find((row) => row.loopId)
   const rows = samePayer.filter((row) => !row.loopId || row === loopFire)

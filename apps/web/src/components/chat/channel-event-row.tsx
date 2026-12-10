@@ -131,6 +131,10 @@ type SessionSetupChangedPayload = {
   sandboxMemoryMb?: number
 }
 type GithubAccessAllowedPayload = { login: string; cardMessageId: string }
+type PlanAccessAllowedPayload = {
+  agentName: string
+  provider: "claude" | "chatgpt"
+}
 type GithubCommentedPayload = {
   repoFullName: string
   number: number
@@ -724,6 +728,16 @@ function eventText(
         </>
       )
     }
+    case "plan_access_allowed": {
+      if (!payload) break
+      const p = payload as PlanAccessAllowedPayload
+      return (
+        <>
+          {actor} allowed <Name>{p.agentName}</Name> to run code sessions on
+          their {p.provider === "claude" ? "Claude Code" : "Codex"} plan
+        </>
+      )
+    }
     case "github_commented": {
       if (!payload) break
       const p = payload as GithubCommentedPayload
@@ -990,7 +1004,10 @@ export function ChannelEventRow({
   if (first.eventType === "agent_messaged") {
     return <AgentMessagedLine message={first} />
   }
-  if (first.eventType === "github_access_allowed") {
+  if (
+    first.eventType === "github_access_allowed" ||
+    first.eventType === "plan_access_allowed"
+  ) {
     return (
       <GithubAllowedLine
         message={first}
@@ -1068,8 +1085,8 @@ export function ChannelEventRow({
   )
 }
 
-// Where an agent's GitHub card was: the person allowed it, and the agent
-// goes on (LOR-201).
+// Where an agent's GitHub or plan access card was: the person allowed it,
+// and the agent goes on (LOR-201, decision 62).
 function GithubAllowedLine({
   message,
   resolveUserName,

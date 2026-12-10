@@ -5,9 +5,9 @@ import {
 import { and, asc, eq, inArray, sql } from "drizzle-orm"
 import { LOR_USER_ID } from "../constants"
 import { db } from "../index"
-import { agent, agentHarnessSettings } from "../schemas/agents"
+import { agent, agentHarnessSettings, agentPlanAccess } from "../schemas/agents"
 import { channel } from "../schemas/channels"
-import { message } from "../schemas/messages"
+import { type Embed, message } from "../schemas/messages"
 import {
   type HarnessAccountRoute,
   type HarnessAccountScope,
@@ -118,6 +118,70 @@ export async function hasPersonalAccount(
     )
     .limit(1)
   return Boolean(row)
+}
+
+// The plan a person lets this agent run code sessions on (decision 62), or
+// null when they have not allowed it.
+export async function planAccessFor(
+  userId: string,
+  agentId: string
+): Promise<"claude" | "chatgpt" | null> {
+  const [row] = await db
+    .select({ provider: agentPlanAccess.provider })
+    .from(agentPlanAccess)
+    .where(
+      and(
+        eq(agentPlanAccess.userId, userId),
+        eq(agentPlanAccess.agentId, agentId)
+      )
+    )
+  return row?.provider ?? null
+}
+
+// Another conversation of the agent waits on a plan access card still
+// asking (Embed.planAccess.alsoWake), in `threadRootId` (null: the chat):
+// Allow wakes it as well as the one that posted the card. The same
+// conversation waiting again somewhere other than where it waited last is
+// recorded again, and woken once, in the latest (recordGoAhead). Under the
+// card's row lock, so it is in the wake list an answer reads or sees that
+// answer.
+// "waiting": it will be woken. "allowed" or "declined": answered meanwhile.
+// "gone": the card was deleted.
+export async function addPlanCardWake(
+  messageId: string,
+  target: { conversationId: string; threadRootId: string | null }
+): Promise<"waiting" | "allowed" | "declined" | "gone"> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ embeds: message.embeds, threadRootId: message.threadRootId })
+      .from(message)
+      .where(eq(message.id, messageId))
+      .for("update")
+    const embeds = (row?.embeds ?? []) as Embed[]
+    const index = embeds.findIndex((embed) => embed.planAccess)
+    const card = embeds[index]?.planAccess
+    if (!row || !card) return "gone"
+    if (card.state !== "asking") return card.state
+    // The card's own conversation waits where the card is.
+    const waiting = [
+      { ...card.wake, threadRootId: row.threadRootId },
+      ...(card.alsoWake ?? []),
+    ]
+    const last = [...waiting]
+      .reverse()
+      .find((other) => other.conversationId === target.conversationId)
+    if (last && last.threadRootId === target.threadRootId) return "waiting"
+    const next = { ...card, alsoWake: [...(card.alsoWake ?? []), target] }
+    await tx
+      .update(message)
+      .set({
+        embeds: embeds.map((embed, at) =>
+          at === index ? { ...embed, planAccess: next } : embed
+        ),
+      })
+      .where(eq(message.id, messageId))
+    return "waiting"
+  })
 }
 
 const DEFAULT_HARNESS_SETTINGS: HarnessSettings = {

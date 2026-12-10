@@ -28,8 +28,9 @@ import { agentsNamed } from "@/services/lor-routing"
 // for is woken now, the rest keep it for their check-in. In a human thread a message
 // reaches the agents it names, or with none named every agent that is part
 // of the thread (each may stay quiet); they answer in that thread, and the
-// chat's other agents get nothing. What wakes an agent goes to its request's
-// conversation, so two people asking at once don't share a queue; what waits
+// chat's other agents get nothing. What wakes an agent goes to its
+// conversation for the chat, or in a thread to that thread's own, so a chat
+// takes turns and threads don't wait behind it (decision 61); what waits
 // goes to the agent's own conversation, for its check-in (decisions 26 and
 // 28). A chat with no agent is plain human chat: nothing is queued. With one
 // person and one agent the message is for it (soloAgentFor): no classifier.

@@ -162,4 +162,23 @@ export const agentHarnessSettings = pgTable(
   ]
 )
 
+// Which agents a person lets run code sessions on their own Claude Code or
+// Codex plan, and on which of the two (decision 62): an agent spends a
+// person's subscription only after they allowed that agent, once, from the
+// card it posts (Embed.planAccess). No row: not allowed.
+export const agentPlanAccess = pgTable(
+  "agent_plan_access",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agent.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: ["claude", "chatgpt"] }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.agentId] })]
+)
+
 export const selectAgentSchema = createSelectSchema(agent)

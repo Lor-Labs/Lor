@@ -363,6 +363,19 @@ function eventText(
         </>
       )
     }
+    case "plan_access_allowed": {
+      if (!payload) break
+      const p = payload as {
+        agentName: string
+        provider: "claude" | "chatgpt"
+      }
+      return (
+        <>
+          {actor} allowed <Name>{p.agentName}</Name> to run code sessions on
+          their {p.provider === "claude" ? "Claude Code" : "Codex"} plan
+        </>
+      )
+    }
     case "github_commented": {
       if (!payload) break
       const p = payload as GithubCommentedPayload
@@ -541,6 +554,7 @@ const SESSION_EVENT_ICONS: Partial<
   session_checks: CancelCircleIcon,
   session_setup_changed: Settings02Icon,
   github_access_allowed: CheckmarkCircle02Icon,
+  plan_access_allowed: CheckmarkCircle02Icon,
   github_commented: Comment01Icon,
   loop_run: Infinity01Icon,
   trigger_run: ZapIcon,

@@ -379,6 +379,7 @@ export type RealtimeChannelEventType =
   | "agent_session_started"
   | "agent_messaged"
   | "github_access_allowed"
+  | "plan_access_allowed"
   | "github_commented"
 
 export type RealtimeChannelEventPayload =
@@ -471,6 +472,12 @@ export type RealtimeChannelEventPayload =
       sandboxMemoryMb?: number
     }
   | { login: string; cardMessageId: string }
+  | {
+      agentId: string
+      agentName: string
+      provider: "claude" | "chatgpt"
+      cardMessageId: string
+    }
   | { repoFullName: string; number: number; url: string; agentName: string }
   | null
 
@@ -546,6 +553,20 @@ export type RealtimeEmbed = {
     wake:
       | { kind: "conversation"; conversationId: string }
       | { kind: "session"; sessionId: string; threadRootId: string }
+  }
+  // An agent asking a person to let it run code sessions on their own plan
+  // (PlanAccessCard in @repo/db).
+  planAccess?: {
+    userId: string
+    name: string
+    agentId: string
+    agentName: string
+    providers: ("claude" | "chatgpt")[]
+    state: "asking" | "allowed" | "declined"
+    provider?: "claude" | "chatgpt"
+    decidedAt?: string
+    wake: { kind: "conversation"; conversationId: string }
+    alsoWake?: { conversationId: string; threadRootId: string | null }[]
   }
 }
 

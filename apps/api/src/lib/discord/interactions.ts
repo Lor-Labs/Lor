@@ -26,6 +26,7 @@ import {
   hasWorkspaceAuthority,
   resolveWorkspaceAuthority,
 } from "@/lib/permissions"
+import { answerPlanAccessCard } from "@/lib/plan-access-card"
 import { userCanAccessChannel } from "@/lib/queries/channel-access"
 import { getRedisClient } from "@/lib/redis"
 import { resolveApproval } from "@/routes/v1/approvals/handlers"
@@ -536,6 +537,8 @@ async function handleConnect(interaction: DiscordInteraction) {
 
 const APPROVAL_ID = /^lor-approval:([0-9a-f-]{36}):(approved|rejected)$/
 const SEND_ID = /^lor-send:([0-9a-f-]{36})$/
+// A plan access card's buttons: its Lor message, then the plan or "no".
+const PLAN_ID = /^lor-plan:([0-9a-f-]{36}):(claude|chatgpt|no)$/
 // The hint's buttons carry its message id ("none" from `/lor agents`).
 const PICK_ID = /^lor-add:pick:(\d+|none)$/
 const ADD_ID = /^lor-add:agent:([0-9a-f-]{36}):(\d+|none)$/
@@ -602,6 +605,49 @@ async function handleApprovalButton(
           allowed_mentions: { parse: [] },
         },
   })
+}
+
+// Allow or Not now from the buttons on an agent's plan access card (decision
+// 62): the clicker's linked Lor account answers, with the same checks as in
+// Lor, so only the person the card asks can. The card closes itself.
+async function handlePlanButton(
+  interaction: DiscordInteraction,
+  messageId: string,
+  choice: "claude" | "chatgpt" | "no"
+) {
+  const user = interaction.member?.user ?? interaction.user
+  if (!user) return
+  const [account] = await db
+    .select({
+      userId: schema.discordAccount.userId,
+      name: schema.user.name,
+      image: schema.user.image,
+    })
+    .from(schema.discordAccount)
+    .innerJoin(schema.user, eq(schema.user.id, schema.discordAccount.userId))
+    .where(eq(schema.discordAccount.discordUserId, user.id))
+  if (!account) {
+    return reply(
+      interaction,
+      "Link your Lor account first with `/lor connect-account`, then try again."
+    )
+  }
+  const answer = await answerPlanAccessCard(
+    { id: account.userId, name: account.name, image: account.image ?? null },
+    messageId,
+    choice !== "no",
+    choice === "no" ? undefined : choice
+  )
+  if (answer.status === "ok") return
+  return reply(
+    interaction,
+    {
+      not_found: "That card is gone, or your Lor account isn't in that chat.",
+      not_yours: "Only the person it asks can answer this.",
+      not_linked:
+        "That plan isn't linked to your Lor account any more. Link it in Lor under Settings → Linked accounts.",
+    }[answer.status]
+  )
 }
 
 const displayName = (interaction: DiscordInteraction) =>
@@ -899,6 +945,15 @@ export async function handleDiscordInteraction(
           interaction,
           match[1],
           match[2] as "approved" | "rejected"
+        )
+      }
+      const plan = id.match(PLAN_ID)
+      if (plan?.[1] && plan[2]) {
+        await ack(interaction, "update")
+        return await handlePlanButton(
+          interaction,
+          plan[1],
+          plan[2] as "claude" | "chatgpt" | "no"
         )
       }
       const send = id.match(SEND_ID)

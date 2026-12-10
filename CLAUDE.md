@@ -287,10 +287,13 @@ and every turn reads, `remember` and `recall`, and code sessions in the
 agent's channel reading it. What an agent knows is shared with the whole
 workspace, and a new private channel starts with no agent. Step 3's backend
 is built: an agent has conversations (`agent_conversation`), one of its own
-(its hidden 15-minute check-in, Loops, events) and one per request a person
-makes, each with its own inbox, steps, context and queue
-(`conversation_id`), so requests run side by side; `agent_run.channel_id` is
-the channel a turn is about. It needs `db:push` with the workers stopped,
+(its hidden 15-minute check-in, Loops, events), one per chat for everything
+addressed to it there outside a thread, and one per thread or session
+(decision 61, 2026-12-09, built, not run live, needs `db:push` for the
+`channel` kind and its index; one per request before), each with its own
+inbox, steps, context and queue (`conversation_id`), so a chat takes turns
+and threads, sessions and other chats run beside it; `agent_run.channel_id`
+is the channel a turn is about. It needs `db:push` with the workers stopped,
 which first runs `agents-from-channels.ts`, `agent-facts-unscoped.ts` and
 `agent-conversations.ts` in `packages/db/src/scripts/`. Decided 2026-11-25
 (decisions 31 to 34): Lor is named group chats, a chat is a text channel
@@ -366,7 +369,11 @@ restarts its paused Loops. What an agent may use is its own tool profile
 and in the sessions it starts; chats have none (decision 53).
 Subscriptions pay only for coding sessions: an agent's own turns run on its
 model (Lor credits or a provider key), and the agent picks each session's
-coding agent, model and settings (decision 54).
+coding agent, model and settings (decision 54). An agent uses a person's
+own plan only after they allowed that agent, once, from a card it posts
+(decision 62, built 2026-12-09, live run owed; needs `db:push` for
+`agent_plan_access` and the `plan_access_allowed` event type); its own Runs
+accounts work wherever it is, a Discord channel included.
 A Discord channel agents are in is a place: a
 hidden chat (`channel.kind = "place"`, decision 51) set up from the Discord
 connector, shown by the sidebar filter (`apps/api/src/lib/discord/places.ts`).
