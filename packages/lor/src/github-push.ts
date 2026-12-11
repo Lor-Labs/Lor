@@ -425,15 +425,23 @@ export async function mergePullRequest(input: {
   }
   try {
     const head = encodeURIComponent(`${owner}:${input.head}`)
-    const [open] = await github<PullRequest[]>(
+    const openPulls = await github<PullRequest[]>(
       input.token,
       "GET",
-      `${repo}/pulls?state=open&head=${head}&per_page=1`
+      `${repo}/pulls?state=open&head=${head}&per_page=10`
     )
+    const [open] = openPulls
     if (!open) {
       return {
         ok: false,
         detail: `No pull request is open from ${input.head}, so there is nothing to merge`,
+      }
+    }
+    // One branch can have pull requests open into several bases.
+    if (openPulls.length > 1) {
+      return {
+        ok: false,
+        detail: `${openPulls.length} pull requests are open from ${input.head} (${openPulls.map((pr) => `#${pr.number} into ${pr.base.ref}`).join(", ")}), so it isn't clear which to merge. A person merges the right one on GitHub`,
       }
     }
     const read = () =>
