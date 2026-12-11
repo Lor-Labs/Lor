@@ -17,6 +17,8 @@ export const SIDE_EFFECT_TOOLS = new Set([
   "update_linear_issue",
   "comment_linear",
   "comment_github",
+  // A retried step must not merge twice (the second finds nothing open).
+  "merge_pull_request",
   "create_attio_record",
   "update_attio_record",
   "create_attio_list_entry",

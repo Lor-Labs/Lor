@@ -75,7 +75,7 @@ export const integrationStatusSchema = z.object({
     })
   ),
   enabledTools: z.array(z.string()),
-  // GitHub: agents may push, open pull requests and comment as Lor's own
+  // GitHub: agents may push, open and merge pull requests and comment as Lor's
   // app when no person's account is used (LOR-201).
   agentAccess: z.boolean(),
   connected: z.boolean(),

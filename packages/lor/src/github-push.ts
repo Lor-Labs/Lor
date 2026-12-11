@@ -361,6 +361,167 @@ export async function createPullRequest(input: {
   }
 }
 
+export type MergeMethod = "merge" | "squash" | "rebase"
+
+export type MergedPullRequest =
+  | {
+      ok: true
+      url: string
+      number: number
+      title: string
+      headBranch: string
+      baseBranch: string
+      method: MergeMethod
+      sha: string
+    }
+  | { ok: false; detail: string }
+
+// mergeable_state values meaning the base branch's rules (required checks,
+// reviews, up to date) aren't met. A repository admin's token merges through
+// them over the API, so an agent's merge stops here instead.
+const BRANCH_RULES_UNMET: Record<string, string> = {
+  blocked:
+    "the base branch's required checks or reviews haven't passed yet. Wait for them, then merge",
+  behind:
+    "the base branch's rules require it to be up to date, and it is behind. Someone updates it first (Update branch on GitHub), then it can merge",
+}
+
+// GitHub's own default is a merge commit; a repository that turned those off
+// takes squash, else rebase. The allow_* fields are absent without push
+// access, which leaves GitHub's default.
+async function defaultMergeMethod(
+  token: string,
+  repo: string
+): Promise<MergeMethod> {
+  const info = await github<{
+    allow_merge_commit?: boolean
+    allow_squash_merge?: boolean
+    allow_rebase_merge?: boolean
+  }>(token, "GET", repo)
+  if (info.allow_merge_commit !== false) return "merge"
+  if (info.allow_squash_merge) return "squash"
+  return info.allow_rebase_merge ? "rebase" : "merge"
+}
+
+// Merges the pull request open from a session's branch as the person, or as
+// Lor's app. Merges only the head GitHub showed, so a push in between isn't
+// merged unseen. Needs the App's Contents and Pull requests write.
+export async function mergePullRequest(input: {
+  token: string
+  repoFullName: string
+  head: string
+  method?: MergeMethod
+}): Promise<MergedPullRequest> {
+  const repo = `/repos/${input.repoFullName}`
+  const owner = input.repoFullName.split("/")[0]
+  type PullRequest = {
+    html_url: string
+    number: number
+    title: string
+    head: { ref: string; sha: string }
+    base: { ref: string }
+    mergeable: boolean | null
+    mergeable_state: string
+  }
+  try {
+    const head = encodeURIComponent(`${owner}:${input.head}`)
+    const openPulls = await github<PullRequest[]>(
+      input.token,
+      "GET",
+      `${repo}/pulls?state=open&head=${head}&per_page=10`
+    )
+    const [open] = openPulls
+    if (!open) {
+      return {
+        ok: false,
+        detail: `No pull request is open from ${input.head}, so there is nothing to merge`,
+      }
+    }
+    // One branch can have pull requests open into several bases.
+    if (openPulls.length > 1) {
+      return {
+        ok: false,
+        detail: `${openPulls.length} pull requests are open from ${input.head} (${openPulls.map((pr) => `#${pr.number} into ${pr.base.ref}`).join(", ")}), so it isn't clear which to merge. A person merges the right one on GitHub`,
+      }
+    }
+    const read = () =>
+      github<PullRequest>(input.token, "GET", `${repo}/pulls/${open.number}`)
+    // GitHub works mergeability out after each change: null until then.
+    let pr = await read()
+    for (let tries = 0; pr.mergeable === null && tries < 3; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 1_500))
+      pr = await read()
+    }
+    if (pr.mergeable === null) {
+      return {
+        ok: false,
+        detail: `GitHub is still working out whether #${pr.number} can be merged. Try again in a minute`,
+      }
+    }
+    const unmet = BRANCH_RULES_UNMET[pr.mergeable_state]
+    if (unmet) {
+      return {
+        ok: false,
+        detail: `#${pr.number} can't be merged yet: ${unmet}`,
+      }
+    }
+    const method = input.method ?? (await defaultMergeMethod(input.token, repo))
+    const merged = await github<{
+      merged: boolean
+      sha: string
+      message: string
+    }>(input.token, "PUT", `${repo}/pulls/${pr.number}/merge`, {
+      sha: pr.head.sha,
+      merge_method: method,
+    })
+    if (!merged.merged) {
+      return {
+        ok: false,
+        detail: `GitHub didn't merge #${pr.number}: ${merged.message}`,
+      }
+    }
+    return {
+      ok: true,
+      url: pr.html_url,
+      number: pr.number,
+      title: pr.title,
+      headBranch: pr.head.ref,
+      baseBranch: pr.base.ref,
+      method,
+      sha: merged.sha,
+    }
+  } catch (err) {
+    if (!(err instanceof GithubError)) throw err
+    logger.warn(
+      {
+        repoFullName: input.repoFullName,
+        head: input.head,
+        status: err.status,
+        githubMessage: err.message,
+      },
+      "GitHub refused a session merge"
+    )
+    if (err.status === 409) {
+      return {
+        ok: false,
+        detail: `${input.head} changed on GitHub while merging (${err.message}). Look at what was pushed before merging again`,
+      }
+    }
+    // A draft, conflicts, a merge method the repository turned off, or a
+    // merge queue: GitHub's message says which.
+    if (err.status === 405) {
+      return { ok: false, detail: `GitHub won't merge it: ${err.message}` }
+    }
+    if (err.status === 403 || err.status === 404) {
+      return {
+        ok: false,
+        detail: `GitHub refused the merge on ${input.repoFullName} (${err.message}). The account needs write access to the base branch, and the Lor GitHub App needs the Contents and Pull requests write permissions`,
+      }
+    }
+    return { ok: false, detail: `GitHub refused the merge: ${err.message}` }
+  }
+}
+
 export type PostedComment =
   | { ok: true; url: string }
   | { ok: false; detail: string }

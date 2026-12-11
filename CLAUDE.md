@@ -385,8 +385,9 @@ Agents act on GitHub as a person who opted in (decision 58, LOR-201, built
 2026-12-04, live run owed): the person's own switch on their linked GitHub
 account (`personal_account.agent_access`, Settings → Linked accounts; needs
 `db:push`) lets a coding agent in its session, or the chat's agent for a
-session it runs, commit and push the session's own branch, open its pull
-request and comment (`push_changes`, `open_pull_request`, `comment_github`:
+session it runs, commit and push the session's own branch, open and merge
+its pull request and comment (`push_changes`, `open_pull_request`,
+`merge_pull_request` (2026-12-11), `comment_github`:
 `packages/lor/src/session-git.ts`, `apps/worker/src/lib/session-git.ts`),
 with the person's token on the server and never in the sandbox. Without
 it the worker asks the person with an Allow card in the chat

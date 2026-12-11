@@ -236,10 +236,10 @@ export function channelEventContent(input: ChannelEventContentInput): string {
     case "session_pr_opened":
       return `${doer(input)} opened pull request #${input.pullRequestNumber} from ${input.headBranch} into ${input.baseBranch} on ${input.repoFullName} (${input.pullRequestUrl})`
     case "session_pr_merged":
-      return `${input.actorName} merged pull request #${input.pullRequestNumber} from ${input.headBranch} into ${input.baseBranch} on ${input.repoFullName} (${input.pullRequestUrl})`
+      return `${doer(input)} merged pull request #${input.pullRequestNumber} from ${input.headBranch} into ${input.baseBranch} on ${input.repoFullName} (${input.pullRequestUrl})`
     // The agent that asked reads it as the person's go-ahead (LOR-201).
     case "github_access_allowed":
-      return `${input.actorName} allowed agents to push, open pull requests and comment on GitHub as @${input.login}. Go ahead with what they asked.`
+      return `${input.actorName} allowed agents to push, open and merge pull requests and comment on GitHub as @${input.login}. Go ahead with what they asked.`
     // The agent that asked reads it as the person's go-ahead (decision 62).
     case "plan_access_allowed":
       return `${input.actorName} allowed ${input.agentName} to run code sessions on their own ${input.planName} plan. Start the session they asked for.`
