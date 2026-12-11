@@ -9,10 +9,17 @@ import {
   waitForCheckpoints,
 } from "./code-checkpoints"
 import { HIDDEN_PORTS } from "./dev-env/previews"
+import { repoInstallCommand } from "./dev-env/repo-setup"
 import { REPO_SETUP_FILE } from "./dev-env/work-dir"
 import { activeGithubInstallation } from "./github"
 import { logger } from "./logger"
 import { getInstallationToken } from "./providers/github"
+import {
+  defaultBranchCommand,
+  notePrebuildSession,
+  PREBUILD_DIR,
+  SETUP_HASH_COMMAND,
+} from "./sandbox/prebuilds"
 
 // A code session's repo is its work folder, cloned before the turn when it
 // is missing: the first turn, or a replaced sandbox
@@ -102,12 +109,76 @@ async function readInstructions(
   }
 }
 
+const NO_PREBUILD_CLONE = 7
+const PREBUILD_REPORT = "@@lor-prebuild"
+
+// Moves a prebuild's clone (PREBUILD_DIR) into the work folder and checks
+// out the base branch, fetched with GIT_TOKEN. A failed fetch leaves no work
+// folder, as a failed clone does; no clone to move exits NO_PREBUILD_CLONE.
+function prebuildCheckoutCommand(
+  workDir: string,
+  code: RunCodeContext
+): string {
+  const q = shellQuote
+  const base = code.baseBranch
+  const refspec = `+refs/heads/${base}:refs/remotes/origin/${base}`
+  const undo = `{ rc=$?; cd /; rm -rf ${q(workDir)}; exit "$rc"; }`
+  return [
+    `{ [ -d ${q(`${PREBUILD_DIR}/.git`)} ] && [ ! -e ${q(workDir)} ] && mv ${q(PREBUILD_DIR)} ${q(workDir)}; } || exit ${NO_PREBUILD_CLONE}`,
+    `cd ${q(workDir)}`,
+    `git fetch --quiet --depth 1 "https://x-access-token:$GIT_TOKEN@github.com/${code.repoFullName}.git" ${q(refspec)} || ${undo}`,
+    `{ git checkout --quiet -B ${q(base)} ${q(`refs/remotes/origin/${base}`)} && git branch --quiet --set-upstream-to=${q(`origin/${base}`)} && git config remote.origin.fetch ${q(refspec)}; } || ${undo}`,
+  ].join("\n")
+}
+
+// After a Sprites clone: installs again when a prebuild's packages no longer
+// fit the checkout (a lockfile changed), then counts the session for the
+// repo's prebuilds, which may queue a build.
+async function afterSpritesClone(input: {
+  sandbox: SandboxSession
+  workDir: string
+  workspaceId: string
+  code: RunCodeContext
+  stdout: string
+  prebuild: { id: string; setupHash: string | null } | null
+}): Promise<void> {
+  const line = input.stdout
+    .split("\n")
+    .find((l) => l.startsWith(`${PREBUILD_REPORT} `))
+  const [, defaultBranch = "", setupHash = ""] = line?.split(" ") ?? []
+  if (input.prebuild && setupHash && setupHash !== input.prebuild.setupHash) {
+    const install = await repoInstallCommand(input.sandbox, input.workDir)
+    if (install) {
+      const installed = await input.sandbox.run({
+        command: `bash -c ${shellQuote(install)}`,
+        workingDirectory: input.workDir,
+      })
+      if (installed.exitCode !== 0)
+        logger.warn(
+          { exitCode: installed.exitCode, repo: input.code.repoFullName },
+          "Install after a prebuild failed; the session goes on"
+        )
+    }
+  }
+  await notePrebuildSession({
+    workspaceId: input.workspaceId,
+    repoFullName: input.code.repoFullName,
+    baseBranch: input.code.baseBranch,
+    defaultBranch: defaultBranch || null,
+    setupHash: setupHash || null,
+    usedId: input.prebuild?.id ?? null,
+  })
+}
+
+// `sprites`: the session's sandbox is on Fly Sprites, with `prebuild` set
+// when it was forked from one (sandbox/prebuilds.ts).
 export async function prepareCodeWorkFolder(input: {
   sandbox: SandboxSession
   workDir: string
   sessionId: string
   workspaceId: string
   code: RunCodeContext
+  sprites?: { prebuild: { id: string; setupHash: string | null } | null }
   abortSignal?: AbortSignal
 }): Promise<CodeWorkFolder> {
   const { sandbox, workDir, code, abortSignal } = input
@@ -156,6 +227,11 @@ export async function prepareCodeWorkFolder(input: {
     return "none" as const
   })
   if (restore !== "none") {
+    // A restored session has its own files: a prebuild's clone isn't used.
+    if (input.sprites?.prebuild)
+      void Promise.resolve(
+        sandbox.run({ command: `rm -rf ${shellQuote(PREBUILD_DIR)}` })
+      ).catch(() => {})
     const restored = await readInstructions(sandbox, workDir, abortSignal)
     return {
       status: "ready",
@@ -188,17 +264,35 @@ export async function prepareCodeWorkFolder(input: {
   const newBranch = code.newBranch
     ? ` && { git -C ${q(workDir)} switch --quiet --create ${q(code.newBranch)} && git -C ${q(workDir)} update-ref ${q(`refs/remotes/origin/${code.newBranch}`)} HEAD || { rc=$?; rm -rf ${q(workDir)}; exit "$rc"; }; }`
     : ""
-  let clone: Awaited<ReturnType<typeof sandbox.run>>
+  // On Sprites: the repo's default branch and setup hash, which decide its
+  // prebuilds, printed after the clone.
+  const report = input.sprites
+    ? ` && printf '\n${PREBUILD_REPORT} %s %s\n' "$(${defaultBranchCommand(code.repoFullName)})" "$(cd ${q(workDir)} && ${SETUP_HASH_COMMAND})"`
+    : ""
+  let clone: Awaited<ReturnType<typeof sandbox.run>> | null = null
+  let fromPrebuild = false
   try {
-    clone = await sandbox.run({
-      command: `${shallowCloneCommand({
-        dir: workDir,
-        fullName: code.repoFullName,
-        branch: code.baseBranch,
-      })}${newBranch}`,
-      env: { GIT_TOKEN: token },
-      ...(abortSignal ? { abortSignal } : {}),
-    })
+    if (input.sprites?.prebuild) {
+      // The prebuild's clone becomes the work folder and fetches the base
+      // branch on top. With none there, the session clones.
+      clone = await sandbox.run({
+        command: `${prebuildCheckoutCommand(workDir, code)}${newBranch}${report}`,
+        env: { GIT_TOKEN: token },
+        ...(abortSignal ? { abortSignal } : {}),
+      })
+      fromPrebuild = clone.exitCode !== NO_PREBUILD_CLONE
+    }
+    if (!fromPrebuild) {
+      clone = await sandbox.run({
+        command: `${shallowCloneCommand({
+          dir: workDir,
+          fullName: code.repoFullName,
+          branch: code.baseBranch,
+        })}${newBranch}${report}`,
+        env: { GIT_TOKEN: token },
+        ...(abortSignal ? { abortSignal } : {}),
+      })
+    }
   } catch (err) {
     // Stopped mid-command, it may have cloned without the new branch: a
     // checkout on the base branch would be reused next turn. Only a
@@ -214,9 +308,29 @@ export async function prepareCodeWorkFolder(input: {
     }
     throw err
   }
-  if (clone.exitCode !== 0) {
-    const error = clone.stderr.split(token).join("***").trim().slice(0, 300)
+  const result = clone
+  if (!result || result.exitCode !== 0) {
+    const error = (result?.stderr ?? "")
+      .split(token)
+      .join("***")
+      .trim()
+      .slice(0, 300)
     return { status: "failed", error: error || "git clone failed" }
+  }
+  if (input.sprites) {
+    await afterSpritesClone({
+      sandbox,
+      workDir,
+      workspaceId: input.workspaceId,
+      code,
+      stdout: result.stdout,
+      prebuild: fromPrebuild ? (input.sprites.prebuild ?? null) : null,
+    }).catch((err: unknown) =>
+      logger.warn(
+        { err, sessionId: input.sessionId },
+        "Prebuild bookkeeping failed"
+      )
+    )
   }
   const cloned = await readInstructions(sandbox, workDir, abortSignal)
   return {

@@ -4474,6 +4474,11 @@ async function respondImpl(
         ? {
             beforeFencing: () =>
               waitForCheckpoints(conversationIdOf(harness.owner)),
+            prebuildFor: {
+              workspaceId: ctx.workspaceId,
+              repoFullName: ctx.code.repoFullName,
+              branch: ctx.code.baseBranch,
+            },
           }
         : {}),
     })
@@ -4505,6 +4510,9 @@ async function respondImpl(
             sessionId: conversationId,
             workspaceId: ctx.workspaceId,
             code: ctx.code,
+            ...(sandbox.provider === "sprites"
+              ? { sprites: { prebuild: sandbox.prebuild ?? null } }
+              : {}),
             ...(run.abortSignal ? { abortSignal: run.abortSignal } : {}),
           })
         : null

@@ -37,6 +37,7 @@ import {
   hostBoatPort,
   stopBoatLeftovers,
 } from "./boat"
+import type { PrebuildSource } from "./prebuilds"
 import {
   createSpritesSandbox,
   deleteSpritesSandbox,
@@ -553,6 +554,12 @@ export function sessionSandboxName(owner: HarnessOwner): string {
       : `run-${owner.agentRunId}`
 }
 
+type PrebuildFor = {
+  workspaceId: string
+  repoFullName: string
+  branch: string
+}
+
 export type SessionSandbox = {
   session: SandboxSession
   // Boat and Sprites have no credential proxy: a harness turn there passes
@@ -564,6 +571,9 @@ export type SessionSandbox = {
   fresh: boolean
   // With keepBridges: a Claude Code bridge still runs, holding a paused turn.
   bridgeRunning?: boolean
+  // A new Sprite forked from a prebuild: its clone waits in PREBUILD_DIR
+  // for the work folder (prepareCodeWorkFolder).
+  prebuild?: { id: string; setupHash: string | null }
   // Ends our connection so Blaxel can put the sandbox in standby; on
   // Sprites, releases the turn's keep-awake lease.
   close(): void
@@ -622,7 +632,11 @@ function onSprites(owner: HarnessOwner): boolean {
 function spritesSessionSandbox(
   sandbox: SpritesSandbox,
   fresh: boolean,
-  options: { bridgeRunning?: boolean; holdAwake?: boolean } = {}
+  options: {
+    bridgeRunning?: boolean
+    holdAwake?: boolean
+    prebuild?: { id: string; setupHash: string | null }
+  } = {}
 ): SessionSandbox {
   spritesNames.add(sandbox.name)
   boatNames.delete(sandbox.name)
@@ -636,6 +650,7 @@ function spritesSessionSandbox(
     ...(options.bridgeRunning !== undefined
       ? { bridgeRunning: options.bridgeRunning }
       : {}),
+    ...(options.prebuild ? { prebuild: options.prebuild } : {}),
     close: release,
   }
 }
@@ -696,21 +711,50 @@ async function createSessionSandbox(
   code: boolean,
   memoryMb: number | null,
   abortSignal?: AbortSignal,
-  forTurn = false
+  forTurn = false,
+  prebuildFor?: PrebuildFor
 ): Promise<SessionSandbox> {
   await guardSandbox(name)
   const size = code
     ? (memoryMb ?? env.LOR_CODE_SANDBOX_MEMORY_MB)
     : env.LOR_WORKBENCH_MEMORY_MB
-  // Code sessions on Sprites have no fallback (decided 2026-12-10).
+  // Code sessions on Sprites have no fallback (decided 2026-12-10). A
+  // prebuild is only a cache: one that can't be found or forked leaves the
+  // workbench.
   if (code && spritesForCode()) {
-    const sprite = await createSpritesSandbox(name, size, abortSignal).catch(
-      (err: unknown) => {
-        if (spritesCapacityError(err)) throw new SandboxCapacityError(err)
-        throw err
-      }
-    )
-    return spritesSessionSandbox(sprite, true, { holdAwake: forTurn })
+    // Loaded here: prebuilds reaches the preview code, which needs this
+    // module's constants when it loads.
+    const { findPrebuild, forgetPrebuild } = await import("./prebuilds")
+    const prebuild = prebuildFor
+      ? await findPrebuild(prebuildFor).catch((err: unknown) => {
+          logger.warn({ err, sandbox: name }, "Sandbox: prebuild lookup failed")
+          return null
+        })
+      : null
+    const create = (from?: PrebuildSource) =>
+      createSpritesSandbox(name, size, abortSignal, from).catch(
+        (err: unknown) => {
+          if (spritesCapacityError(err)) throw new SandboxCapacityError(err)
+          throw err
+        }
+      )
+    let used = prebuild
+    const sprite = prebuild
+      ? await create(prebuild).catch(async (err: unknown) => {
+          if (err instanceof SandboxCapacityError) throw err
+          logger.warn(
+            { err, sandbox: name, prebuild: prebuild.source },
+            "Sandbox: prebuild fork failed; forking the workbench"
+          )
+          used = null
+          await forgetPrebuild(prebuild.id).catch(() => {})
+          return create()
+        })
+      : await create()
+    return spritesSessionSandbox(sprite, true, {
+      holdAwake: forTurn,
+      ...(used ? { prebuild: { id: used.id, setupHash: used.setupHash } } : {}),
+    })
   }
   const onBoatInstead = async (cause: unknown) => {
     const boat = await createBoatSandbox(name, size, abortSignal).catch(
@@ -826,6 +870,8 @@ export async function openSessionSandbox(
     memoryMb?: number | null
     abortSignal?: AbortSignal
     beforeFencing?: () => Promise<void>
+    // A code session's repo and base branch: a new Sprite forks its prebuild.
+    prebuildFor?: PrebuildFor
   } = {}
 ): Promise<SessionSandbox> {
   const name = sessionSandboxName(owner)
@@ -948,7 +994,8 @@ export async function openSessionSandbox(
     options.code ?? false,
     options.memoryMb ?? null,
     options.abortSignal,
-    true
+    true,
+    options.prebuildFor
   )
 }
 

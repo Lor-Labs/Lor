@@ -81,7 +81,8 @@
     "./beta-compute": "./src/sandbox/beta-compute.ts",
     "./sandbox-usage": "./src/sandbox/blaxel-usage.ts",
     "./boat": "./src/sandbox/boat.ts",
-    "./sprites": "./src/sandbox/sprites.ts"
+    "./sprites": "./src/sandbox/sprites.ts",
+    "./prebuilds": "./src/sandbox/prebuilds.ts"
   },
   "scripts": {
     "check-types": "tsc --noEmit",

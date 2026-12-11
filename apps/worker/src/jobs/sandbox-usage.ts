@@ -10,6 +10,7 @@ import {
   computerOfUsageName,
   orgoComputerUsage,
 } from "@repo/lor/computer-usage"
+import { deleteUnusedPrebuilds } from "@repo/lor/prebuilds"
 import { blaxelSandboxUsage } from "@repo/lor/sandbox-usage"
 import {
   deleteIdleSpritesSandboxes,
@@ -100,5 +101,8 @@ export async function chargeClosedSandboxHours() {
   )
   await deleteIdleSpritesSandboxes().catch((err: unknown) =>
     logger.error({ err }, "Deleting idle Sprites failed")
+  )
+  await deleteUnusedPrebuilds().catch((err: unknown) =>
+    logger.error({ err }, "Deleting unused prebuilds failed")
   )
 }

@@ -3,7 +3,8 @@
 Status: agreed with Jacob 2026-12-10 (LOR-210). Slices 1 to 3 built
 2026-12-11 and run in the app against Fly; slice 4 built 2026-12-11, its
 sweep not yet run against a real idle box; slice 5 built 2026-12-11
-(charging from Fly's usage); slice 6 not started. Off
+(charging from Fly's usage); slice 6 built 2026-12-11 and run in the app
+(prebuilds; needs `db:push` for `repo_prebuild`). Off
 until `LOR_CODE_SANDBOX_PROVIDER=sprites`. Trials and measurements are in
 `agent-computer.md` ("Trials, Sprites 2 and NoMac") and below.
 
@@ -213,15 +214,38 @@ because of one. Whatever goes wrong with a prebuild, the session takes
 today's path: fork the workbench, shallow clone from GitHub, install. So
 the worst case is today's speed, never an error people didn't have before.
 
-**What's in it.** The clone (`shallowCloneCommand`, remote set back to the
-plain URL) and what `install` leaves behind. No secrets: no git token, env
-files or harness credentials. One per workspace, repo and base branch
-(`pb-<workspaceId>-<repo and branch hash>`), never shared across workspaces.
+**What's in it.** The clone, in `/workspace/.lor-prebuild` (remote set back
+to the plain URL), and what `install` leaves behind, package caches
+included. No secrets: no git token, env files or harness credentials. One
+per workspace, repo and base branch (Sprite `pb-<hash of the three>-<time>`),
+never shared across workspaces.
 
-**Kept in** `repo_prebuild` (needs `db:push`): workspace, repo, branch, Sprite name,
-Fly checkpoint id, workbench version, commit, hash of the lockfiles and
-`environment.json`, state (`building`, `ready`, `failed`), failures in a row,
-error, built and last used times.
+**Kept in** `repo_prebuild` (needs `db:push`): workspace, repo, branch,
+whether it is the default branch, sessions seen from it, Sprite name, Fly
+checkpoint id, workbench, commit, setup hash (the root lockfiles and
+`environment.json`), state (`pending`, `building`, `ready`, `failed`),
+failures in a row and the hash they failed on, error, built and last used
+times.
+
+**As built** (2026-12-11, `packages/lor/src/sandbox/prebuilds.ts`):
+- A new code session's Sprite forks its branch's ready prebuild, else the
+  default branch's, made from the current workbench (`findPrebuild`, from
+  `createSessionSandbox`); Fly refusing the fork leaves the workbench and
+  marks the prebuild for a rebuild.
+- `prepareCodeWorkFolder` moves the clone into the session's folder,
+  fetches the base branch with the session's GitHub token and checks it out
+  (`prebuildCheckoutCommand`), then makes the session's branch as a fresh
+  clone does. A session restored from its checkpoints doesn't use it.
+- Every Sprites clone prints the repo's default branch (`git ls-remote
+  --symref`, in the same command) and the setup hash; a prebuild whose hash
+  differs gets `install` run again, and `notePrebuildSession` counts the
+  session and may queue a build. No GitHub API call or webhook.
+- The worker's `prebuild` job (two at once) runs `buildPrebuild`; the
+  hourly sandbox job runs `deleteUnusedPrebuilds`.
+- Run in the app: the first session on `buckymcyolo/ivyoak` (Lor test)
+  queued a prebuild of `main`, ready 18 s later (no install step); the
+  second forked it, and its folder, remote and branches matched a fresh
+  clone's.
 
 ### When one is built
 
@@ -256,17 +280,15 @@ error, built and last used times.
 4. Check: install exited 0 and the clone has no tracked changes. Remove
    anything install left in temp folders and any `.env*` file that isn't
    tracked by git.
-5. Take the Fly checkpoint, write the row as `ready`, delete the build box's
-   older checkpoints. The box is left to sleep and go cold.
-6. The prebuild it replaces is deleted once it's no longer the newest
-   (after a grace period, if a fork turns out to need its source: checked
-   while building, see Open).
+5. Take the Fly checkpoint and stop the box cold; write the row as `ready`.
+6. The prebuild it replaces is deleted at once: a fork keeps its files and
+   boots cold after its source is deleted (measured 2026-12-11).
 
 On failure (clone, install or Fly): the row records the error and keeps
 pointing at the last good prebuild, if any. It is tried again on the next
-session; after 3 failures in a row it isn't tried again until the lockfiles
-or `environment.json` change, and the error shows in the session like a
-failed Start.
+session; after 3 failures in a row on the same setup hash it isn't tried
+again until the lockfiles or `environment.json` change. The error stays on
+the row (not shown in the session yet).
 
 ### A session starting
 
@@ -281,8 +303,9 @@ failed Start.
 4. Compare the hash of the lockfiles and `environment.json` in the checkout
    with the row's. Same: done, packages installed. Different: run `install`
    (fast, most packages are there) and queue a rebuild.
-5. A session whose box was deleted after 2 days idle does the same, then
-   restores its work folder from its Code Storage checkpoint, as today.
+5. A session whose box was deleted after 2 days idle restores its work
+   folder from its Code Storage checkpoint, as today; the prebuild's clone
+   is removed unused.
 
 ### Code Storage
 
@@ -293,9 +316,10 @@ the commits sessions pushed), so it can't stand in when GitHub is down.
 
 ### Cleanup and cost
 
-A prebuild unused for 30 days is deleted, as are a workspace's when the
-repo leaves its GitHub install (`installation_repositories.removed`, already
-handled) or the workspace is deleted. Cold, a prebuild is stored data only:
+A prebuild unused for 30 days is deleted, row and Sprite, and so is any
+prebuild Sprite no row names (the workspace was deleted, or a build died)
+once it is 2 hours old. A repo leaving the GitHub install isn't handled on
+its own; its prebuilds go after 30 days unused. Cold, a prebuild is stored data only:
 a 3 GB repo with its packages is about 6 cents a month. A build is a few
 minutes of box time; Lor absorbs it rather than charging a team for a box
 nobody opened.
@@ -358,8 +382,9 @@ clock awake time itself:
 5. **Charging** (built 2026-12-11, option A): Fly's usage per closed hour
    through `chargeSandboxUsage`, blocked teams' Sprites suspended. Option B
    with the billing overhaul.
-6. **Prebuilds.** `repo_prebuild`, the `prebuild` job, fork-from-prebuild
-   in `code-session.ts`'s work-folder setup, the lockfile check, cleanup.
+6. **Prebuilds** (built 2026-12-11). `repo_prebuild` (needs `db:push`), the
+   `prebuild` worker job, fork-from-prebuild and the setup hash check in the
+   work-folder setup, cleanup in the hourly job.
 7. **Later:** people's own apps on public service URLs.
 
 ### Run in the app (2026-12-11)
@@ -395,8 +420,5 @@ pieces):
 
 ## Open
 
-- What a fork keeps when the prebuild it came from is deleted: checked in
-  slice 6; it decides whether a replaced prebuild goes at once or after a
-  grace period.
 - How long a suspended box stays warm before Fly drops it to cold: still
   suspended after 3 hours on 2026-12-11.

@@ -237,3 +237,32 @@ export function agentComputerJob(data: AgentComputerJobData) {
     },
   }
 }
+
+// A code session prebuild on Fly Sprites (reference/sprites-code-sessions.md,
+// "Prebuilds"): one build at a time per workspace, repo and branch. A failed
+// build isn't retried by the queue; the next session on the branch asks
+// again, up to three failures on the same setup.
+export const PREBUILD_QUEUE = "prebuild"
+
+export type PrebuildJobData = {
+  workspaceId: string
+  repoFullName: string
+  branch: string
+  // The asking session's setup hash: a failed build counts against it.
+  setupHash: string | null
+}
+
+export function prebuildJob(data: PrebuildJobData) {
+  return {
+    name: "build",
+    data,
+    opts: {
+      deduplication: {
+        id: `prebuild-${data.workspaceId}-${data.repoFullName}-${data.branch}`,
+      },
+      attempts: 1,
+      removeOnComplete: true,
+      removeOnFail: { age: 7 * 86400, count: 1000 },
+    },
+  }
+}

@@ -504,7 +504,12 @@ plan limit. The same job charges each Sprite's closed hours from Fly's usage
 (memory GB-seconds, as Blaxel's are charged; option A until a billing
 overhaul). Fly bills memory used, so at today's per-GB-hour rate Sprites
 time is charged below Fly's cost: keep the provider on `blaxel` in
-production until the price is settled. Prebuilds are not built yet.
+production until the price is settled. A new code session forks its repo's
+prebuild when there is one (`packages/lor/src/sandbox/prebuilds.ts`,
+`repo_prebuild`, needs `db:push`): a Sprite with the branch cloned and its
+install run, built by the worker's `prebuild` job after a session on the
+repo's default branch, or the second on another branch. It's only a cache:
+without one the session clones as before.
 
 ### Conventions
 

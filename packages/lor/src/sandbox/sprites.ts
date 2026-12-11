@@ -226,9 +226,10 @@ const retryFork = (err: unknown) =>
 export async function createSpritesSandbox(
   name: string,
   memoryMb: number,
-  abortSignal?: AbortSignal
+  abortSignal?: AbortSignal,
+  from?: { source: string; checkpoint: string }
 ): Promise<SpritesSandbox> {
-  const { source, checkpoint } = workbench()
+  const { source, checkpoint } = from ?? workbench()
   try {
     await whileSandboxStarts(
       async () =>
@@ -251,10 +252,53 @@ export async function createSpritesSandbox(
     })
   )
   logger.info(
-    { sandbox: name, workbench: env.LOR_SPRITES_WORKBENCH },
+    {
+      sandbox: name,
+      from: from
+        ? `${from.source}:${from.checkpoint}`
+        : env.LOR_SPRITES_WORKBENCH,
+    },
     "Sandbox: session sandbox created on Sprites"
   )
   return { name }
+}
+
+// A prebuild's checkpoint, then a cold stop: only its files are kept.
+export async function checkpointAndStop(
+  name: string,
+  checkpoint: string
+): Promise<void> {
+  await drain(
+    await api("POST", `${sprite(name)}/checkpoint`, {
+      json: { id: checkpoint, comment: "Lor prebuild" },
+    })
+  )
+  await drain(
+    await api("POST", `${sprite(name)}/stop`, { json: { cold: true } })
+  )
+}
+
+// Prebuild Sprites (`pb-…`) and when each was made, for cleanup.
+export async function listPrebuildSprites(): Promise<
+  { name: string; createdAtMs: number }[]
+> {
+  if (!spritesConfigured()) return []
+  const found: { name: string; createdAtMs: number }[] = []
+  let token: string | null = null
+  do {
+    const query = new URLSearchParams({ prefix: "pb-", max_results: "500" })
+    if (token) query.set("continuation_token", token)
+    const page = (await (
+      await api("GET", "/v1/sprites", { query })
+    ).json()) as {
+      sprites?: { name: string; created_at_ms?: number }[]
+      next_continuation_token?: string | null
+    }
+    for (const box of page.sprites ?? [])
+      found.push({ name: box.name, createdAtMs: box.created_at_ms ?? 0 })
+    token = page.next_continuation_token ?? null
+  } while (token)
+  return found
 }
 
 export async function deleteSpritesSandbox(name: string): Promise<boolean> {
