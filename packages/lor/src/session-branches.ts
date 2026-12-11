@@ -105,14 +105,15 @@ async function turnEnd(
   // One snapshot: a save that prunes the log between the two reads would
   // pair one log with another's byte offsets.
   const [saved, point] = await db.transaction(
-    async (tx) => [
-      await loadHarnessState(
-        { sessionId: session.id },
-        session.workspaceId,
-        tx
-      ),
-      await turnPoint(session, run.id, tx),
-    ],
+    async (tx) =>
+      [
+        await loadHarnessState(
+          { sessionId: session.id },
+          session.workspaceId,
+          tx
+        ),
+        await turnPoint(session, run.id, tx),
+      ] as const,
     { isolationLevel: "repeatable read", accessMode: "read only" }
   )
   if (!saved || !point) {

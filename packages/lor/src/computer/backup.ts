@@ -244,7 +244,9 @@ echo "size=$size"
 // memory. So it is fetched twice: read through first, then unpacked. curl's
 // 23 is tar closing the pipe, so the archive's fault, not the download's.
 const restoreScript = (downloadUrl: string) => `rm -f /root/.lor/tmp/restore.tgz
-fetch() { curl -sS -f --retry 2 -m 1500 '${downloadUrl}'; }
+# No curl --retry: a retry mid-stream would send the archive's start into
+# tar again. A failed fetch is retried here, from the start.
+fetch() { curl -sS -f -m 1500 '${downloadUrl}'; }
 # Read through before anything is written: a broken archive leaves the
 # machine as it was.
 fetch | tar -tzf - >/dev/null 2>&1
@@ -293,7 +295,8 @@ async function deleteObjects(keys: string[]): Promise<void> {
 export async function backupComputer(
   computerId: string,
   machineId: string,
-  run?: MachineRunner
+  run?: MachineRunner,
+  abortSignal?: AbortSignal
 ): Promise<ComputerBackup> {
   const name = bucket()
   if (!name) throw new Error("No backup bucket is configured")
@@ -318,7 +321,8 @@ export async function backupComputer(
   const job = await runJob(
     run ?? onMachine(machineId),
     "backup",
-    backupScript(uploadUrl)
+    backupScript(uploadUrl),
+    abortSignal
   )
   if (job.exitCode !== 0) {
     throw new Error(`The backup failed: ${job.output.slice(-400)}`)
@@ -395,9 +399,10 @@ export async function moveComputerBackups(
     .where(eq(schema.computerBackup.computerId, fromComputerId))
 }
 
-// The archive is there but could not be fetched onto the machine: nothing
-// was written, or what was is written again by the next try. Worth another
-// try on the next use.
+// The archive is there but could not be fetched onto the machine, or the
+// restore's outcome is unknown (its start or a status read went unanswered):
+// what was written is written again by the next try, which ends this one
+// first (runJob). Worth another try on the next use.
 export class BackupNotFetchedError extends Error {}
 
 export type ComputerRestore = {
@@ -445,7 +450,13 @@ export async function restoreComputerBackup(
     "restore",
     restoreScript(downloadUrl),
     abortSignal
-  )
+  ).catch((err: unknown) => {
+    if (abortSignal?.aborted) throw err
+    // It may still be unpacking: never reported as lost from here.
+    throw new BackupNotFetchedError(
+      `The restore's outcome is unknown: ${err instanceof Error ? err.message : String(err)}`
+    )
+  })
   if (job.exitCode === 4) {
     throw new BackupNotFetchedError(
       `The backup was not fetched: ${job.output.slice(-400)}`

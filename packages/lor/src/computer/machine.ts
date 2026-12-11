@@ -158,6 +158,8 @@ export type MachineCommandResult = {
   output: string
   stdout: string
   exitCode: number
+  // It finished, but its output could not be read.
+  outputLost?: true
 }
 
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
@@ -168,10 +170,22 @@ const INLINE_MAX_CHARS = 16_000
 const REQUEST_MS = 30_000
 const LOGS_WAIT_MS = 20_000
 
+const DISPATCH_CHECK_MS = 15_000
+
 class MachineRequestTimeoutError extends Error {
   constructor() {
     super("The computer did not answer in time")
     this.name = "MachineRequestTimeoutError"
+  }
+}
+
+// Never retried: running it again could run it twice.
+export class MachineDispatchUnknownError extends Error {
+  constructor() {
+    super(
+      "The computer didn't confirm whether this command started. Check what it would have done before running it again."
+    )
+    this.name = "MachineDispatchUnknownError"
   }
 }
 
@@ -193,6 +207,32 @@ function bounded<T>(
       abortSignal?.removeEventListener("abort", onAbort)
     })
   })
+}
+
+// Whether a command whose exec went unanswered reached the sandbox: true when
+// Blaxel knows its name, false only when the sandbox answers that it has no
+// such process. Anything else is "unknown", and the command is not rerun.
+async function dispatched(
+  sandbox: SandboxInstance,
+  processName: string,
+  abortSignal?: AbortSignal
+): Promise<boolean | "unknown"> {
+  const deadline = Date.now() + DISPATCH_CHECK_MS
+  for (let delay = 500; ; delay = Math.min(delay * 2, 4_000)) {
+    try {
+      await bounded(
+        sandbox.process.get(processName),
+        Math.max(1_000, deadline - Date.now()),
+        abortSignal
+      )
+      return true
+    } catch (err) {
+      abortSignal?.throwIfAborted()
+      if (isNotFound(err)) return false
+      if (Date.now() + delay > deadline) return "unknown"
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
 }
 
 // A finished command's output: retried within a deadline, never by running
@@ -294,16 +334,14 @@ export async function runOnMachine(
           ) {
             throw err
           }
-          // Maybe dispatched: started only if Blaxel knows the name.
-          const started = await bounded(
-            sandbox.process.get(processName),
-            REQUEST_MS,
+          // Maybe dispatched: run again (whileSandboxStarts) only when it
+          // surely did not start.
+          const started = await dispatched(
+            sandbox,
+            processName,
             input.abortSignal
-          ).then(
-            () => true,
-            () => false
           )
-          input.abortSignal?.throwIfAborted()
+          if (started === "unknown") throw new MachineDispatchUnknownError()
           if (!started) throw err
         }
       },
@@ -320,11 +358,17 @@ export async function runOnMachine(
     let exitCode = answered?.exitCode
     while (status === undefined || status === "running") {
       input.abortSignal?.throwIfAborted()
-      // A request that stalls counts as no answer yet: the deadline below
-      // still ends the command.
+      // Each read ends by the command's deadline; one that stalls counts as
+      // no answer yet.
+      const left = deadline - Date.now()
+      if (left <= 0) {
+        onAbort()
+        status = "killed"
+        break
+      }
       const proc = await bounded(
         sandbox.process.get(processName),
-        REQUEST_MS,
+        Math.min(REQUEST_MS, left),
         input.abortSignal
       ).catch((err: unknown) => {
         if (err instanceof MachineRequestTimeoutError) return null
@@ -367,6 +411,7 @@ export async function runOnMachine(
           : stdout || stderr,
       stdout,
       exitCode: done && typeof exitCode === "number" ? exitCode : -1,
+      ...(logs ? {} : { outputLost: true as const }),
     }
   } catch (err) {
     if (isNotFound(err)) {

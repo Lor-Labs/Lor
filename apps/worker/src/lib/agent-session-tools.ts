@@ -708,10 +708,18 @@ export function agentSessionExecutors(
         return null
       })
       if (home && home !== args.conversationId) {
+        // Not worth failing a session that exists: it reports to the
+        // conversation that started it instead.
         await db
           .update(schema.agentSession)
           .set({ conversationId: home })
           .where(eq(schema.agentSession.id, sessionId))
+          .catch((err: unknown) =>
+            logger.warn(
+              { err, sessionId },
+              "Session hand-off to its thread failed"
+            )
+          )
       }
       const started = await runTask(
         deps,

@@ -31,6 +31,7 @@ import {
   addPlanCardWake,
   channelRequestUserId,
   HarnessAccountLimitError,
+  planAccessFor,
 } from "@repo/db/queries/personal-accounts"
 import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
 import type { AgentConversation } from "@repo/db/schema"
@@ -1399,6 +1400,10 @@ function agentHooks(
     askerName: string,
     channelId: string
   ): Promise<PlanAsked | "declined" | "retry" | null> => {
+    // Allowed while this waited for the lock (another conversation's card):
+    // the payer is resolved again on the plan they allowed.
+    const allowed = await planAccessFor(needed.userId, channel.agentId)
+    if (allowed && needed.providers.includes(allowed)) return "retry"
     // This person's card for this agent, in this chat.
     const card = (field: string) =>
       sql<

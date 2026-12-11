@@ -463,7 +463,8 @@ last backup (home folder, apps, the list of packages) to a private bucket,
 gone is rebuilt from the newest on its next use (2026-12-05,
 `packages/lor/src/computer/backup.ts`); with the bucket unset there are no
 backups. It needs `db:push` (again for `computer.browser_used_at`,
-`computer_usage`, `computer_backup` and four `computer` columns). People
+`computer_usage`, `computer_backup`, five `computer` columns and
+`computer_usage.provider`). People
 watch and drive it from the chat's panel (2026-12-05): a picture of its
 screen at the right of the agent's row opens it across the window, where
 anyone in the chat can take control, which makes the agent wait, and

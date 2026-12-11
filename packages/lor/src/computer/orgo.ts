@@ -173,8 +173,13 @@ export async function findOrgoComputer(
   return found ? request<OrgoComputer>("GET", `/computers/${found.id}`) : null
 }
 
-export function getOrgoComputer(id: string): Promise<OrgoComputer> {
-  return request<OrgoComputer>("GET", `/computers/${id}`)
+export function getOrgoComputer(
+  id: string,
+  abortSignal?: AbortSignal
+): Promise<OrgoComputer> {
+  return request<OrgoComputer>("GET", `/computers/${id}`, {
+    ...(abortSignal ? { abortSignal } : {}),
+  })
 }
 
 const START_WAIT_MS = 5 * 60_000
@@ -214,10 +219,12 @@ export async function wakeOrgoComputer(
   id: string,
   abortSignal?: AbortSignal
 ): Promise<boolean> {
-  const machine = await getOrgoComputer(id).catch((err: unknown) => {
-    if (isGone(err)) return null
-    throw err
-  })
+  const machine = await getOrgoComputer(id, abortSignal).catch(
+    (err: unknown) => {
+      if (isGone(err)) return null
+      throw err
+    }
+  )
   if (!machine) return false
   if (ORGO_STOPPED.has(machine.status)) await startOrgoComputer(id, abortSignal)
   const deadline = Date.now() + ANSWER_WAIT_MS

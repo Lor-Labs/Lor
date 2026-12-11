@@ -131,13 +131,14 @@ export type AgentComputerOwner = { agentId: string; workspaceId: string }
 
 // "first": just created, nothing on it. "restarted": a new sandbox on its
 // volume after days unused, so files and logins are there, packages were
-// installed again (but those listed) and open apps are not. null: it was
+// installed again (but those listed; null when that could not be confirmed)
+// and open apps are not. null: it was
 // running or asleep with its memory, so everything is as it was. "lost": its
 // machine was gone and nothing could be put back, so it is empty again. A
 // ComputerRestore: its machine was gone and this new one has that backup.
 export type ComputerStart =
   | "first"
-  | { restarted: { notReinstalled: string[] } }
+  | { restarted: { notReinstalled: string[] | null } }
   | "lost"
   | { rebuilt: ComputerRestore }
   | null
@@ -383,7 +384,12 @@ async function backUpFromOrgo(
     return orgoId
   }
   if (!(await wakeOrgoComputer(orgoId, abortSignal))) return null
-  await backupComputer(row.id, orgoId, (input) => runOrgoCommand(orgoId, input))
+  await backupComputer(
+    row.id,
+    orgoId,
+    (input) => runOrgoCommand(orgoId, input),
+    abortSignal
+  )
   await stopOrgoComputer(orgoId).catch((err: unknown) =>
     logger.warn(
       { err, computerId: row.id },
@@ -448,7 +454,8 @@ async function openAgentComputer(
         : from.lastUsedAt
     let started: ComputerStart = null
     let lost = false
-    // Moving off Orgo: its machine, deleted only once its files are back.
+    // Moving off Orgo: its machine, saved on the new row and deleted only
+    // once its files are back (a retry of a failed start still does it).
     let orgoMachineId: string | null = null
     // A new sandbox on the volume it kept: packages to install again.
     let reboot = false
@@ -490,16 +497,22 @@ async function openAgentComputer(
           await tx.delete(schema.computer).where(eq(schema.computer.id, lostId))
           const made = await insertRow(owner, tx)
           await moveComputerBackups(lostId, made.id, tx)
-          return backup
-            ? update(made.id, { restoreBackupId: backup.id }, tx)
+          return backup || orgoMachineId
+            ? update(
+                made.id,
+                {
+                  ...(backup ? { restoreBackupId: backup.id } : {}),
+                  ...(orgoMachineId ? { orgoMachineId } : {}),
+                },
+                tx
+              )
             : made
         })
         if (!backup) lost = everUsed
-        if (orgoMachineId) {
-          // Named here: should this start fail, the machine is found by hand.
-          logger.warn(
-            { computerId: row.id, lostId, orgoMachineId, backupId: backup?.id },
-            "Agent computer: moving off Orgo; its machine is kept until its backup is restored"
+        if (orgoMachineId && !backup) {
+          logger.error(
+            { computerId: row.id, orgoMachineId },
+            "Agent computer: no backup to move off Orgo with; its Orgo machine is kept, stopped"
           )
         }
         machineId = null
@@ -560,19 +573,24 @@ async function openAgentComputer(
       })
       row = await update(row.id, { restoreBackupId: null })
       started = restored ? { rebuilt: restored } : "lost"
-    }
-    if (orgoMachineId) {
-      if (started && typeof started === "object" && "rebuilt" in started) {
-        await deleteOrgoComputer(orgoMachineId).catch((err: unknown) =>
-          logger.warn(
-            { err, computerId: row.id, orgoMachineId },
-            "Agent computer: deleting its Orgo machine failed"
-          )
+      // Its Orgo machine, once its files are here. Otherwise it stays on the
+      // row, stopped, for the files to be recovered by hand.
+      const orgoId = row.orgoMachineId
+      if (orgoId && restored && orgoConfigured()) {
+        await deleteOrgoComputer(orgoId).then(
+          async () => {
+            row = await update(row.id, { orgoMachineId: null })
+          },
+          (err: unknown) =>
+            logger.warn(
+              { err, computerId: row.id, orgoMachineId: orgoId },
+              "Agent computer: deleting its Orgo machine failed; it stays on the row"
+            )
         )
-      } else {
+      } else if (orgoId) {
         logger.error(
-          { computerId: row.id, orgoMachineId },
-          "Agent computer: its files did not move off Orgo; its Orgo machine is kept, stopped, to be deleted by hand"
+          { computerId: row.id, orgoMachineId: orgoId },
+          "Agent computer: its files did not move off Orgo; its Orgo machine is kept, stopped"
         )
       }
     }
@@ -590,22 +608,23 @@ async function openAgentComputer(
         )
         return null
       })
-      const notReinstalled = reinstalled
-        ? notReinstalledOf(reinstalled.stdout)
-        : []
-      if (reinstalled && reinstalled.exitCode !== 0) {
+      // Confirmed only by a finished run whose output was read.
+      const confirmed =
+        reinstalled && reinstalled.exitCode === 0 && !reinstalled.outputLost
+      if (reinstalled && !confirmed) {
         logger.warn(
           { computerId: row.id, output: reinstalled.output.slice(-300) },
           "Agent computer: installing its packages again failed"
         )
       }
-      if (
-        notReinstalled.length > 0 &&
-        started &&
-        typeof started === "object" &&
-        "restarted" in started
-      ) {
-        started = { restarted: { notReinstalled } }
+      if (started && typeof started === "object" && "restarted" in started) {
+        started = {
+          restarted: {
+            notReinstalled: confirmed
+              ? notReinstalledOf(reinstalled.stdout)
+              : null,
+          },
+        }
       }
     }
     if (row.setupVersion !== COMPUTER_SETUP_VERSION) {
@@ -1340,6 +1359,10 @@ async function deleteOrphan(row: Computer): Promise<void> {
     await deleteMachine(row.providerComputerId ?? machineName(row))
   } else if (row.providerComputerId && orgoConfigured()) {
     await deleteOrgoComputer(row.providerComputerId)
+  }
+  // The Orgo machine it moved off and kept: its logins go with the agent.
+  if (row.orgoMachineId && orgoConfigured()) {
+    await deleteOrgoComputer(row.orgoMachineId)
   }
   await deleteComputerBackups(row.id)
   await db.delete(schema.computer).where(eq(schema.computer.id, row.id))

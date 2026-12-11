@@ -44,9 +44,11 @@ function startNote(started: ComputerStart): string | null {
     const { notReinstalled } = started.restarted
     return [
       "Your computer had been turned off after days unused and was started again: your home folder (files, browser logins) and apt packages are there; the apps and commands that were open are not, nor programs installed outside /root and apt.",
-      notReinstalled.length > 0
-        ? `These apt packages could not be installed again: ${notReinstalled.join(", ")}.`
-        : null,
+      notReinstalled === null
+        ? "Whether your apt packages were installed again could not be confirmed: check with apt before relying on one."
+        : notReinstalled.length > 0
+          ? `These apt packages could not be installed again: ${notReinstalled.join(", ")}.`
+          : null,
     ]
       .filter(Boolean)
       .join(" ")

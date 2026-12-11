@@ -43,12 +43,14 @@ const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)"
 type Point = { x: number; y: number }
 
 // Where the screen's picture sits in the page, in points: the viewer
-// pointers drawn over it in the app follow its zoom and pan.
+// pointers drawn over it in the app follow its zoom and pan. `animated`: it
+// gets there with the picture's own 200ms transition.
 export type ScreenStage = {
   x: number
   y: number
   width: number
   height: number
+  animated: boolean
 }
 
 // The screen's size, the room there is for it, and where the person has
@@ -178,7 +180,7 @@ export default function ComputerScreen(props: {
       stage.style.height = `${state.fh}px`
       stage.style.transition = animated ? `transform 200ms ${EASE_OUT}` : "none"
       stage.style.transform = `translate3d(${state.ox}px, ${state.oy}px, 0) scale(${scale})`
-      const placed = { x: state.ox, y: state.oy, width, height }
+      const placed = { x: state.ox, y: state.oy, width, height, animated }
       const key = `${placed.x}:${placed.y}:${width}:${height}`
       if (key !== sent) {
         sent = key

@@ -1,9 +1,16 @@
 import type { ComputerViewerPointer } from "@repo/realtime-types"
 import { useEffect, useState } from "react"
 import { StyleSheet, Text, View } from "react-native"
+import Animated, {
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated"
 import Svg, { Path } from "react-native-svg"
 import type { ScreenStage } from "@/components/computer/computer-screen"
 import { useSocket } from "@/context/socket-context"
+import { EASE_OUT } from "@/lib/motion"
 
 // Named pointers on an agent's computer (Jacob, 2026-12-09), as on the web:
 // where each other viewer's pointer is over the same screen, with their name.
@@ -19,6 +26,9 @@ const COLORS = [
 ]
 const REST_MS = 4_000
 const GONE_MS = 20_000
+// The picture's own zoom transition (computer-screen.tsx), which the
+// pointers follow.
+const STAGE_MS = 200
 
 function colorOf(userId: string): string {
   let sum = 0
@@ -27,6 +37,13 @@ function colorOf(userId: string): string {
 }
 
 type Pointer = { name: string; x: number; y: number; at: number }
+
+type Box = {
+  x: SharedValue<number>
+  y: SharedValue<number>
+  width: SharedValue<number>
+  height: SharedValue<number>
+}
 
 export function ViewerPointers({
   active,
@@ -40,6 +57,22 @@ export function ViewerPointers({
   const [pointers, setPointers] = useState<Map<string, Pointer>>(new Map())
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [now, setNow] = useState(() => Date.now())
+  const x = useSharedValue(0)
+  const y = useSharedValue(0)
+  const width = useSharedValue(0)
+  const height = useSharedValue(0)
+
+  useEffect(() => {
+    const next = stage ?? { x: 0, y: 0, ...size, animated: false }
+    const to = (value: number) =>
+      next.animated
+        ? withTiming(value, { duration: STAGE_MS, easing: EASE_OUT })
+        : value
+    x.value = to(next.x)
+    y.value = to(next.y)
+    width.value = to(next.width)
+    height.value = to(next.height)
+  }, [stage, size, x, y, width, height])
 
   useEffect(() => {
     if (!socket) return
@@ -75,7 +108,6 @@ export function ViewerPointers({
   }, [pointers.size])
 
   if (!active) return null
-  const box = stage ?? { x: 0, y: 0, ...size }
   return (
     <View
       onLayout={(event) => setSize(event.nativeEvent.layout)}
@@ -85,40 +117,60 @@ export function ViewerPointers({
       {[...pointers.entries()].map(([userId, pointer]) => {
         const idle = now - pointer.at
         if (idle > GONE_MS) return null
-        const color = colorOf(userId)
         return (
-          <View
+          <PointerMark
+            box={{ x, y, width, height }}
+            color={colorOf(userId)}
             key={userId}
-            style={[
-              styles.pointer,
-              {
-                opacity: idle > REST_MS ? 0.45 : 1,
-                transform: [
-                  { translateX: box.x + pointer.x * box.width },
-                  { translateY: box.y + pointer.y * box.height },
-                ],
-              },
-            ]}
-          >
-            <Svg height={18} viewBox="0 0 18 20" width={16}>
-              <Path
-                d="M2 1.5v15.2l4.2-3.7 2.7 6 2.4-1.1-2.7-5.9h5.7z"
-                fill={color}
-                stroke="#fff"
-                strokeLinejoin="round"
-                strokeWidth={1.5}
-              />
-            </Svg>
-            <Text
-              numberOfLines={1}
-              style={[styles.label, { backgroundColor: color }]}
-            >
-              {pointer.name}
-            </Text>
-          </View>
+            pointer={pointer}
+            resting={idle > REST_MS}
+          />
         )
       })}
     </View>
+  )
+}
+
+function PointerMark({
+  box,
+  color,
+  pointer,
+  resting,
+}: {
+  box: Box
+  color: string
+  pointer: Pointer
+  resting: boolean
+}) {
+  const place = useAnimatedStyle(
+    () => ({
+      transform: [
+        { translateX: box.x.value + pointer.x * box.width.value },
+        { translateY: box.y.value + pointer.y * box.height.value },
+      ],
+    }),
+    [pointer.x, pointer.y]
+  )
+  return (
+    <Animated.View
+      style={[styles.pointer, { opacity: resting ? 0.45 : 1 }, place]}
+    >
+      <Svg height={18} viewBox="0 0 18 20" width={16}>
+        <Path
+          d="M2 1.5v15.2l4.2-3.7 2.7 6 2.4-1.1-2.7-5.9h5.7z"
+          fill={color}
+          stroke="#fff"
+          strokeLinejoin="round"
+          strokeWidth={1.5}
+        />
+      </Svg>
+      <Text
+        numberOfLines={1}
+        style={[styles.label, { backgroundColor: color }]}
+      >
+        {pointer.name}
+      </Text>
+    </Animated.View>
   )
 }
 

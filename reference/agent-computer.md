@@ -646,14 +646,22 @@ in mouse and keys. Run against Blaxel and the dev database on 2026-12-09
   gone on its next use. Its live Orgo machine is backed up first (started
   if stopped) and then stopped; a failed backup fails that use and leaves
   everything as it was. It is rebuilt on Blaxel from that backup (the
-  Chrome profile keeps Orgo's folder name, so logins survive), and its Orgo
-  machine is deleted only once the backup is restored; otherwise it is kept
-  stopped and logged, to be deleted by hand. The sweep stops one still
-  running on Orgo. Without a backup bucket it comes back empty and its
-  Orgo machine is kept. With `ORGO_API_KEY` unset it moves from its newest
-  nightly backup and Orgo is not touched. Orgo hours the old worker had not
-  charged yet are charged by the new one under the same `cmp-` keys
-  (`orgoComputerUsage`, to be removed once no Orgo computer is left).
+  Chrome profile keeps Orgo's folder name, so logins survive). The Orgo
+  machine's id is kept on the new row (`computer.orgo_machine_id`), so a
+  start that fails after the swap still restores and cleans up on its
+  retry; the machine is deleted, and the column cleared, only once the
+  backup is restored. Otherwise it stays on the row, stopped, for the files
+  to be recovered by hand (deleted with the agent). The sweep stops one
+  still running on Orgo. Without a backup bucket it comes back empty and
+  its Orgo machine is kept. With `ORGO_API_KEY` unset it moves from its
+  newest nightly backup and Orgo is not touched. Each usage stretch records
+  its provider (`computer_usage.provider`, `orgo` for every row from before
+  the push), and Orgo hours the old worker had not charged yet are charged
+  by the new one under the same `cmp-` keys (`orgoComputerUsage`, to be
+  removed once no Orgo computer is left). Both columns need `db:push`
+  before this deploys. A restore whose start or status read goes
+  unanswered keeps its backup pointer and is run again on the next use
+  (which ends the earlier one first), never reported as lost.
 
 ### Measured on Blaxel (2026-12-09, 4 GB, us-pdx-1)
 

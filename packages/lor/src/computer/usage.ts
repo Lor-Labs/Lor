@@ -1,4 +1,4 @@
-import { and, asc, db, eq, gt, isNull, lt, or, schema, sql } from "@repo/db"
+import { and, db, eq, gt, isNull, lt, or, schema, sql } from "@repo/db"
 import type { Computer } from "@repo/db/schema"
 import type { SandboxUsageBucket } from "../sandbox/blaxel-usage"
 import { orgoHourlyUsd } from "./orgo"
@@ -19,7 +19,7 @@ export const computerOfUsageName = (name: string) =>
 // The computer is usable from now on. A no-op when a stretch is already
 // open, so every slow start may call it.
 export async function openComputerUsage(
-  computer: Pick<Computer, "id" | "memoryGb">,
+  computer: Pick<Computer, "id" | "memoryGb" | "provider">,
   workspaceId: string,
   // The transaction that marks the computer running.
   executor: Pick<typeof db, "insert"> = db
@@ -30,6 +30,7 @@ export async function openComputerUsage(
       computerId: computer.id,
       workspaceId,
       memoryGb: computer.memoryGb,
+      provider: computer.provider,
     })
     .onConflictDoNothing()
 }
@@ -58,20 +59,13 @@ const ORGO_USAGE_PREFIX = "cmp-"
 
 // Orgo's hours, counted by Lor as before the move to Blaxel (2026-12-09):
 // those still unsettled when the new worker took over are charged by it, under
-// the same `cmp-` keys, so none is missed or charged twice. Every Orgo
-// stretch began before the first Blaxel computer was made, and none of a
-// computer on Blaxel counts. Remove once no Orgo computer is left and six
-// hours have passed.
+// the same `cmp-` keys, so none is missed or charged twice. Each stretch says
+// which provider ran it. Remove once no Orgo computer is left and six hours
+// have passed.
 export async function orgoComputerUsage(
   start: Date,
   end: Date
 ): Promise<SandboxUsageBucket[]> {
-  const [firstBlaxel] = await db
-    .select({ createdAt: schema.computer.createdAt })
-    .from(schema.computer)
-    .where(eq(schema.computer.provider, "blaxel"))
-    .orderBy(asc(schema.computer.createdAt))
-    .limit(1)
   const stretches = await db
     .select({
       computerId: schema.computerUsage.computerId,
@@ -87,10 +81,7 @@ export async function orgoComputerUsage(
           isNull(schema.computerUsage.stoppedAt),
           gt(schema.computerUsage.stoppedAt, start)
         ),
-        firstBlaxel
-          ? lt(schema.computerUsage.startedAt, firstBlaxel.createdAt)
-          : undefined,
-        sql`not exists (select 1 from ${schema.computer} where ${schema.computer.id} = ${schema.computerUsage.computerId} and ${schema.computer.provider} = 'blaxel')`
+        eq(schema.computerUsage.provider, "orgo")
       )
     )
   const now = Date.now()
