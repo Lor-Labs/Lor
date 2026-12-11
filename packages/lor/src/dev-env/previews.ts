@@ -141,8 +141,13 @@ const local = "http://localhost:" + target
 // The loopback address the server answers on, found again after a refusal
 // (a restart can bind the other family).
 let found = null
+// Waits a while for a server that isn't up yet: after a cold start (a
+// Sprite's services start together), a request held for this proxy must not
+// get a 502 while the dev server boots.
+const WAIT_MS = 45000
 const upstreamHost = (done) => {
   if (found) return done(found)
+  const until = Date.now() + WAIT_MS
   const attempt = (list) => {
     const probe = net.connect({ host: list[0], port: target })
     probe.once("connect", () => {
@@ -150,7 +155,11 @@ const upstreamHost = (done) => {
       found = list[0]
       done(found)
     })
-    probe.once("error", () => (list.length > 1 ? attempt(list.slice(1)) : done(null)))
+    probe.once("error", () => {
+      if (list.length > 1) return attempt(list.slice(1))
+      if (Date.now() < until) return setTimeout(() => attempt(["127.0.0.1", "::1"]), 500)
+      done(null)
+    })
   }
   attempt(["127.0.0.1", "::1"])
 }
@@ -337,6 +346,7 @@ export async function openPort(
   const previewHost = new URL(exposed.url).host
   const started = await ensureProcess(owner(sessionId), {
     name: `proxy-${port}-${proxy}`,
+    port: proxy,
     command: `node -e ${shellQuote(PROXY)} ${proxy} ${port} ${shellQuote(previewHost)} ${RELAY_MARKER} ${PROXY_FOR}=${port}`,
   })
   if (!started) return { status: "no_sandbox" }

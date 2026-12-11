@@ -1,7 +1,9 @@
 # Code sessions on Fly Sprites 2
 
-Status: planned, agreed with Jacob 2026-12-10, not started. Trials and
-measurements are in `agent-computer.md` ("Trials, Sprites 2 and NoMac").
+Status: agreed with Jacob 2026-12-10 (LOR-210). Slices 1 to 3 built
+2026-12-11 and run in the app against Fly; slices 4 to 6 not started. Off
+until `LOR_CODE_SANDBOX_PROVIDER=sprites`. Trials and measurements are in
+`agent-computer.md` ("Trials, Sprites 2 and NoMac") and below.
 
 Code sessions move from Blaxel (and Boat) to Fly Sprites 2, because Blaxel
 would need its $200 plan to hold both agent computers and dev boxes. Chat
@@ -48,12 +50,18 @@ sessions and agent computers stay on Blaxel.
   reconnect (docs). A suspended box's memory is saved to storage after a
   while rather than dropped (the suspend docs); a test box was still
   suspended, not cold, after 3 hours.
-- One exec runs at most 10 minutes (`timeout_ms` 600000; default 30 s),
-  and an exec session ends 20 to 50 s after its client disconnects,
-  whatever `max_run_after_disconnect` says. A process in a transient
-  systemd unit (`systemd-run`, systemd is the init) survives both, and a
-  suspend, with its PID. So the provider runs commands and the harness
-  bridge in units and follows their output from byte offsets.
+- An exec over HTTP runs at most 10 minutes (`timeout_ms` 600000, default
+  30 s). A WebSocket exec has no limit: one held open ran an 11-minute
+  command to the end.
+- An exec session ends 20 to 90 s after its connection closes, whatever is
+  asked: `max_run_after_disconnect` (`10m`, `600s`, `30m`), `detachable=true`
+  with and without a TTY all ended the same way, leaving no tmux session
+  (2026-12-11). Fly's docs and SDK describe detachable sessions; the Sprites
+  2 beta doesn't keep them. Reattaching within that window (`?id=`)
+  replays the session's whole output.
+- A WebSocket exec takes its script and env as stdin (stream 0, then 4 for
+  its end), so only its marker is on the command line Fly lists, and runs
+  as the user asked (`user=sprite`).
 - An exec streams its whole output; the final event repeats it, capped at
   1 MiB. Fly's file write resets a file's mode to 0644; exec stdin (up to
   10 MiB) with `cat >` keeps it.
@@ -65,43 +73,97 @@ sessions and agent computers stay on Blaxel.
   cost, not awake time.
 - A service URL needs the org token in a header; without it a browser is
   redirected to Fly.
+- (2026-12-11) A service's host is one DNS label,
+  `<service>--<sprite>--default--<org>`, so it must fit in 63 characters:
+  `ses-<uuid>` didn't resolve. Session Sprites are `s` + the session id in
+  base36 (`sessionSpriteName`, 26 characters).
+- (2026-12-11) Fly runs services as the `sprite` user, and its supervisor
+  can't signal a root process: a service started through `sudo` lost its
+  env and kept running after a stop. So Lor works as `sprite` there (it has
+  passwordless sudo). A service can be only an endpoint (a port, no
+  process). Its log outlives its runs; `logs?follow=true` streams new lines
+  with their stream. The service list has no running state; each service's
+  own GET does.
+- (2026-12-11) A cold box's request to a port with no Fly-managed process
+  behind it got a 502 after 7.7 s; with the process as that port's service,
+  it waited for the server (6 s to start) and answered 200 in 9.7 s. Fly
+  reaches a server bound to `127.0.0.1` or `0.0.0.0`, not one bound only to
+  `::1`.
+- (2026-12-11) A suspended test box was still suspended, not cold, nearly 6
+  hours later. A fork of the workbench took 1.9 s and its first command 4 s.
 
 ## How it works
 
 **The workbench.** Every box starts from it: Lor's tools, no repo.
 `sprites/build-workbench.ts` makes it as Boat's template is made
 (`boat/build-template.ts`): a new Sprite from Fly's base image, the image
-folder copied in, `setup.sh` run with sudo (git, Node, pnpm, Pi, Claude Code,
-Codex, the bridge, ttyd, tmux, zsh, the session browser), then a Fly
-checkpoint. The Sprite (`lor-workbench-<version>`) is kept cold and its
+folder copied in, `setup.sh` run as root for the `sprite` user
+(`LOR_USER`, `LOR_HOME=/home/sprite`: git, Node, pnpm, Pi, Claude Code,
+Codex, the bridge, ttyd, tmux, zsh, the session browser) on a WebSocket
+exec held open, then a Fly checkpoint. The Sprite (`lor-workbench-<version>`) is kept cold and its
 checkpoint is `LOR_SPRITES_WORKBENCH`. No image or registry: a new version is
-the script run again. (Fly can also start a Sprite from our own image on
-GHCR; kept as the way out if `setup.sh` and Fly's Ubuntu 26.04 base don't get
-along.) A code session is a fork of its repo's prebuild (below), or of the
-workbench when there is none, named `ses-<sessionId>`.
+the script run again. `setup.sh` runs on Fly's Ubuntu 26.04 as is. It defines an endpoint-only
+`bridge` service on 8790 that forks inherit. A code session is a fork of its
+repo's prebuild (below), or of the workbench when there is none, sized from
+its environment before its first boot.
 
-**One gateway service.** Each box runs one Sprites service, `gateway`, on
-boot: Lor's in-sandbox proxy (today's preview proxy, `previews.ts`) grown to
-route by a header to the harness bridge, the terminal (ttyd), the session
-browser's view and any preview port. One service means one URL per box.
-The person's dev servers from `.lor/environment.json` become Sprites services
-too, so a cold wake starts them again and the gateway holds the request
-until their port answers (up to 90 s, under Fly's 100 s).
+**How Lor uses a Sprite** (as built 2026-12-11, `sprites.ts`; Fly's own
+split: services for servers and daemons, exec for commands, a keep-awake
+lease while an agent works).
+- **The user.** Lor works as `sprite`, Fly's user, whose home holds the
+  harness bootstrap; anything that needs root uses sudo.
+- **Commands** (a turn's `run`): a WebSocket exec held open for as long as
+  the command runs, its script and env as stdin. A dropped connection
+  reattaches and skips the output already read. Lor ends one at its timeout
+  (30 minutes). A worker that dies leaves its commands to end on their own
+  within a minute; fencing stops them sooner by their marker label.
+- **Lor's own short commands** (reads, fencing, file moves): exec over HTTP.
+  Files are read with `base64` and written through exec stdin.
+- **The harness bridge** is the `bridge` service (process and port 8790),
+  Fly's pattern for an agent: it outlives the turn's connection while it
+  waits on an approval, and the turn's lease keeps the box awake while it
+  works. Its env, the turn's credential among it, is in a file only
+  `sprite` can read, removed by the service once read. Its output is read
+  from the service's log after a start line of its own, until
+  `bridge-ready`. Fencing and the turn's end stop it.
+- **Named processes** (`ensureProcess`: dev servers from Start, the
+  terminal, the session browser, preview proxies) are Fly services, the
+  process name as the description (`lor:<name>`). One that serves a port is
+  that port's service (`p-<port>`), so a request to a sleeping box waits for
+  it. Not restarted on a crash, as on Blaxel; a cold boot starts them again
+  until they are stopped.
+- **The in-box preview proxy** (`previews.ts`) still fronts dev servers: it
+  reaches a server on either loopback (Fly can't reach `::1`) and rewrites
+  their Origin. It now waits up to 45 s for a server that isn't up, so a
+  request that woke the box isn't answered 502 while the dev server boots.
 
-**Lor's preview relay.** Browsers can't hold the org token, so the Preview,
-Terminal and browser tabs and `share_preview` cards go through a relay of
-Lor's: it checks the viewer may see the session, adds the token and the
-target header, and proxies HTTP and WebSockets. Each preview gets its own
-origin (`<port>--<session>.preview.lor.chat`), so dev servers see a root
-path and their own host. This also ends the browser view's public preview
-(its Safari cookie workaround).
+**Ports and URLs.** Each exposed port has a Fly service (`p-<port>`, and
+`bridge`), so Fly gives it a URL, wakes the box for a request and waits for
+the port. The worker reaches the bridge at its service URL with the org
+token in a header.
+
+**Lor's preview relay** (`apps/preview-relay`, as built). Browsers can't
+hold the org token, so the Preview, Terminal and browser tabs go through a
+relay of Lor's. Each exposed port is served at
+`<label>.<LOR_PREVIEW_RELAY_URL host>`, where the label names the session,
+port and access and is signed with a key derived from
+`BETTER_AUTH_SECRET` (`packages/utils` `preview-relay.ts`), so the relay
+keeps no routes and a label can't be edited into another session's. A
+private one also needs a short-lived token, swapped for a cookie on its
+host. The relay looks up the port's Fly URL, adds the org token and proxies
+HTTP and WebSockets. Limit: an app's own `Authorization` header can't pass
+through, since Fly reads the token there.
 
 **Turns keep the box awake.** An open but idle connection does not
 (measured 2026-12-11: a quiet WebSocket through the service URL, and the
 box suspended about 60 s in and dropped it). So a turn holds a keep-awake
 lease from opening its sandbox to closing it: 15 minutes at a time,
-renewed every 5, released at the end, so a crashed worker's lease runs out
-within 15 minutes. Nothing guesses how long a turn takes.
+renewed every minute, released at the end, so a crashed worker's lease runs
+out within 15 minutes. Nothing guesses how long a turn takes. A Sprite has
+one lease and a new one replaces it: the relay holds a 3-minute one,
+renewed every minute, while a viewer's WebSocket is open (a quiet
+terminal), and never releases it, so a turn's lease comes back within a
+minute of a viewer's replacing it.
 
 **Credentials.** As on Boat: the harness credential goes in the turn's
 process env, never to disk (`SessionSandbox.provider`). Fly's connectors hold
@@ -241,19 +303,19 @@ then it charges at today's per-GB-hour rate.
 
 ## Slices
 
-1. **Provider.** `packages/lor/src/sandbox/sprites.ts`: client, fork,
-   streaming exec, files, services, stop, delete, status. Wired into
-   `session-sandbox.ts` as provider `"sprites"` for code sessions when
-   `LOR_CODE_SANDBOX_PROVIDER=sprites`. `packages/lor/sandbox-image/sprites/
-   build-workbench.ts`. Env: `SPRITES_TOKEN`, `LOR_SPRITES_WORKBENCH`,
-   `LOR_CODE_SANDBOX_PROVIDER` (`LOR_CODE_SANDBOX_TTL` comes with slice 4).
-2. **Gateway and services.** The gateway service, `sandbox-ports.ts`'s
-   Sprites branch (`exposePort` returns relay URLs, `ensureProcess` makes a
-   service), `repo-setup.ts` services as Sprites services, the bridge
-   reached through the gateway.
-3. **Relay.** A small service of its own (`apps/preview`), so preview
-   traffic can't slow the realtime server; wildcard DNS and TLS for
-   `*.preview.lor.chat`.
+1. **Provider** (built 2026-12-11). `packages/lor/src/sandbox/sprites.ts`,
+   wired into `session-sandbox.ts` as provider `"sprites"` for new code
+   sessions when `LOR_CODE_SANDBOX_PROVIDER=sprites`; existing sandboxes stay
+   where they are. `packages/lor/sandbox-image/sprites/build-workbench.ts`.
+   Env: `SPRITES_TOKEN`, `LOR_SPRITES_WORKBENCH`, `LOR_CODE_SANDBOX_PROVIDER`.
+2. **Processes and ports** (built 2026-12-11, moved onto Fly services the
+   same day). `sandbox-ports.ts`'s Sprites branch: named processes as Fly
+   services (`ensureProcess` takes the port a process serves), `exposePort`
+   making the port's service and returning a relay URL.
+3. **Relay** (built 2026-12-11). `apps/preview-relay`, its own service so
+   preview traffic can't slow the realtime server. Env:
+   `LOR_PREVIEW_RELAY_URL` (API, worker and relay), `BETTER_AUTH_SECRET`
+   and `SPRITES_TOKEN` (relay).
 4. **Sleep, limit, delete and restore.** Suspend config, the 20-box rule,
    the sweep, restore from checkpoints on a new fork.
 5. **Charging.** Awake stretches and the daily check (`apps/worker`,
@@ -262,10 +324,41 @@ then it charges at today's per-GB-hour rate.
    in `code-session.ts`'s work-folder setup, the lockfile check, cleanup.
 7. **Later:** people's own apps on public service URLs.
 
+### Run in the app (2026-12-11)
+
+Against the dev database with the local API, worker and relay, on the
+workbench `lor-workbench-202612111720:ready` (Lor as `sprite`, Fly's own
+pieces):
+- An agent's Claude Code session ("Sandbox check 2" in #engineering of the
+  Lor test workspace) made its Sprite, started the bridge as the `bridge`
+  service, reached it at its URL and ran `id -un` (`sprite`), `uname -r`,
+  `node -v` and a 90-second `sleep` on WebSocket execs. After the turn the
+  bridge was stopped, the lease released and the Sprite suspended.
+- An older code session's Changes panel made its Sprite. Its Terminal tab
+  (ttyd as the `p-7681` service) opened a shell as `sprite` with sudo, and
+  its Preview tab (the session browser as `p-6080`) showed a server started
+  on port 5173, both through the relay.
+- The workbench's own `setup.sh` ran about 16 minutes on one held WebSocket
+  exec.
+- The first run that day used systemd units on a root workbench
+  (`lor-workbench-202612110426`, deleted); that design was dropped for this
+  one.
+
+### Deploying slices 1 to 3
+
+1. A Railway service from `apps/preview-relay/Dockerfile`, with
+   `BETTER_AUTH_SECRET`, `SPRITES_TOKEN` and `LOR_PREVIEW_RELAY_URL`, and a
+   wildcard custom domain (`*.preview.lor.chat`) plus the bare one for
+   `/healthz`.
+2. On the API and worker: `SPRITES_TOKEN`,
+   `LOR_SPRITES_WORKBENCH=lor-workbench-202612111720:ready`,
+   `LOR_PREVIEW_RELAY_URL`, then `LOR_CODE_SANDBOX_PROVIDER=sprites` to
+   send new code sessions there. Not before slices 4 and 5: until then
+   nothing deletes an idle session Sprite, holds the 20-box limit or
+   charges for Sprites time.
+
 ## Open
 
-- Whether the session browser's stream (Selkies) runs through a WebSocket
-  relay as well as through Blaxel's preview: checked in slice 3.
 - What a fork keeps when the prebuild it came from is deleted: checked in
   slice 6; it decides whether a replaced prebuild goes at once or after a
   grace period.

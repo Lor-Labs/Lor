@@ -20,12 +20,24 @@ import {
   stopBoatProcess,
 } from "./boat"
 import { sessionSandboxName } from "./session-sandbox"
+import {
+  ensureSpritesProcess,
+  exposeSpritesPort,
+  findSpritesSandbox,
+  listSpritesProcesses,
+  runSpritesNamed,
+  type SpritesSandbox,
+  spritesConfigured,
+  spritesExec,
+  stopSpritesProcess,
+} from "./sprites"
 
 // The provider seam for the Preview and Terminal tabs
 // (reference/dev-environment-runbook.md §1): expose a sandbox port, keep a
 // named long-lived process running, check a port. Blaxel, or Boat for a
-// session whose sandbox went there (boat.ts). Callers never assume processes
-// survive idle: each open calls ensureProcess + portReady.
+// session whose sandbox went there (boat.ts), or Sprites for a code session
+// made there (sprites.ts). Callers never assume processes survive idle: each
+// open calls ensureProcess + portReady.
 
 export type ExposedPort = {
   url: string
@@ -47,11 +59,21 @@ const isNotFound = (err: unknown) =>
 type Located =
   | { provider: "blaxel"; sandbox: SandboxInstance }
   | { provider: "boat"; sandbox: BoatSandbox }
+  | { provider: "sprites"; sandbox: SpritesSandbox; sessionId: string }
 
 // The session's sandbox as it is; never creates one. Null when it is gone.
 async function existingSandbox(owner: HarnessOwner): Promise<Located | null> {
   const name = sessionSandboxName(owner)
   await guardSandbox(name)
+  if ("sessionId" in owner && spritesConfigured()) {
+    const sprite = await findSpritesSandbox(name)
+    if (sprite)
+      return {
+        provider: "sprites",
+        sandbox: sprite,
+        sessionId: owner.sessionId,
+      }
+  }
   if (blaxelConfigured()) {
     const sandbox = await SandboxInstance.get(name).catch((err: unknown) => {
       if (isNotFound(err)) return null
@@ -78,6 +100,14 @@ export async function exposePort(
   const located = await existingSandbox(owner)
   if (!located) return null
   const expiresAt = new Date(Date.now() + (input.tokenTtlMs ?? 15 * 60_000))
+  if (located.provider === "sprites") {
+    return exposeSpritesPort(located.sandbox, {
+      sessionId: located.sessionId,
+      port: input.port,
+      access: input.access,
+      expiresAt,
+    })
+  }
   if (located.provider === "boat") {
     // Boat's token lives as long as the hosted port.
     const hosted = await hostBoatPort(located.sandbox, input.port, input.access)
@@ -131,6 +161,8 @@ export async function revokePort(
 // Starts the named process unless it already runs. Not keepAlive: it must
 // not hold the sandbox out of standby, and standby freezes it rather than
 // killing it. Turn fencing stops only run-/spawn-/bridge- processes.
+// `port`: what it serves, which on Sprites makes it that port's service, so
+// a request to a sleeping box waits for it.
 export async function ensureProcess(
   owner: HarnessOwner,
   input: {
@@ -138,10 +170,14 @@ export async function ensureProcess(
     command: string
     cwd?: string
     env?: Record<string, string>
+    port?: number
   }
 ): Promise<"running" | "started" | null> {
   const located = await existingSandbox(owner)
   if (!located) return null
+  if (located.provider === "sprites") {
+    return ensureSpritesProcess(located.sandbox, input)
+  }
   if (located.provider === "boat") {
     return ensureBoatProcess(located.sandbox, input)
   }
@@ -172,10 +208,15 @@ export async function restartProcess(
     command: string
     cwd?: string
     env?: Record<string, string>
+    port?: number
   }
 ): Promise<"started" | null> {
   const located = await existingSandbox(owner)
   if (!located) return null
+  if (located.provider === "sprites") {
+    await ensureSpritesProcess(located.sandbox, input, true)
+    return "started"
+  }
   if (located.provider === "boat") {
     await stopBoatProcess(located.sandbox, input.name)
     await ensureBoatProcess(located.sandbox, input)
@@ -213,6 +254,10 @@ export async function stopProcess(
 ): Promise<void> {
   const located = await existingSandbox(owner)
   if (!located) return
+  if (located.provider === "sprites") {
+    await stopSpritesProcess(located.sandbox, name)
+    return
+  }
   if (located.provider === "boat") {
     await stopBoatProcess(located.sandbox, name)
     return
@@ -232,6 +277,9 @@ export async function listProcesses(
 ): Promise<{ name: string; running: boolean }[]> {
   const located = await existingSandbox(owner)
   if (!located) return []
+  if (located.provider === "sprites") {
+    return listSpritesProcesses(located.sandbox, prefix)
+  }
   if (located.provider === "boat") {
     return listBoatProcesses(located.sandbox, prefix)
   }
@@ -258,6 +306,9 @@ export async function runNamed(
 ): Promise<{ exitCode: number; stdout: string } | null> {
   const located = await existingSandbox(owner)
   if (!located) return null
+  if (located.provider === "sprites") {
+    return runSpritesNamed(located.sandbox, input)
+  }
   if (located.provider === "boat") {
     // A process group with the name's pid file, so stopProcess ends it.
     const pid = `/tmp/lor-procs/${input.name}.pid`
@@ -312,6 +363,14 @@ export async function portReady(
   const located = await existingSandbox(owner)
   if (!located) return false
   const seconds = Math.max(1, Math.ceil(timeoutMs / 1000))
+  if (located.provider === "sprites") {
+    const result = await spritesExec(located.sandbox, {
+      label: `port-${randomUUID().slice(0, 8)}`,
+      command: portCheck(port, seconds, check),
+      timeoutSec: seconds + 10,
+    })
+    return result.exitCode === 0
+  }
   if (located.provider === "boat") {
     const result = await boatExec(located.sandbox, {
       label: "port-check",

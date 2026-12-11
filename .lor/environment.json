@@ -21,6 +21,12 @@
       "command": "pnpm --filter www dev",
       "port": 3001,
       "default": false
+    },
+    {
+      "name": "preview-relay",
+      "command": "pnpm --filter @repo/preview-relay dev",
+      "port": 4180,
+      "default": false
     }
   ]
 }

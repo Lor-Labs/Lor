@@ -471,6 +471,27 @@ picture in a chat's details opens it, noVNC runs in a page inside the app
 fed from the app's socket, and touches and the phone's keyboard are sent
 as mouse and keys (`apps/mobile/src/components/computer/`).
 
+### Code sessions on Fly Sprites
+
+LOR-210, slices 1 to 3 built 2026-12-11, not deployed; decisions, facts
+measured against Fly, deploy steps and what is left are in
+`reference/sprites-code-sessions.md`. With `LOR_CODE_SANDBOX_PROVIDER=sprites`
+a new code session's sandbox is a fork of the workbench checkpoint
+(`LOR_SPRITES_WORKBENCH`, built by
+`packages/lor/sandbox-image/sprites/build-workbench.ts`) on Fly Sprites 2
+(`packages/lor/src/sandbox/sprites.ts`); chat sessions and agent computers
+stay on Blaxel, and existing sandboxes stay where they are. Fly is used as it
+is meant to be (Jacob, 2026-12-11): Lor works as the Sprite's own `sprite`
+user, commands run on Fly's WebSocket exec held open for as long as they
+run, and the harness bridge, dev servers, the terminal and the session
+browser are Fly services, so a request to a sleeping box waits for them. A
+Sprite suspends when idle with its memory, so a turn holds a keep-awake
+lease until it closes its sandbox. People's browsers reach its ports
+through Lor's preview relay (`apps/preview-relay`, `LOR_PREVIEW_RELAY_URL`),
+which signs each port's host and adds Fly's org token. Idle deletion, the
+20-box limit, charging and prebuilds are not built yet, so keep the provider
+on `blaxel` in production until they are.
+
 ### Conventions
 
 - DO NOT make extremely verbose comments for every tiny detail or every line of code changed. this bloats the codebase and makes it harder to read and maintain. THIS IS VERY IMPORTANT.

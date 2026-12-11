@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto"
 import { posix } from "node:path"
 import { shellQuote } from "@ai-sdk/harness/utils"
 import { env } from "@repo/env/server"
+import {
+  PREVIEW_TOKEN_PARAM,
+  type PreviewAccess,
+  previewLabel,
+  previewOrigin,
+  previewToken,
+  sessionSpriteName,
+} from "@repo/utils/preview-relay"
 import type {
   Experimental_SandboxProcess as SandboxProcess,
   Experimental_SandboxSession as SandboxSession,
@@ -14,36 +22,31 @@ import {
   whileSandboxStarts,
 } from "./blaxel"
 
-// Fly Sprites 2 for code sessions (reference/planned/sprites-code-sessions.md).
+// Fly Sprites 2 for code sessions (reference/sprites-code-sessions.md).
 // A session's Sprite is a fork of the workbench checkpoint
-// (LOR_SPRITES_WORKBENCH, sandbox-image/sprites/build-workbench.ts), named
-// like its Blaxel sandbox would be, and suspends when idle with its memory
-// kept. Measured 2026-12-11:
-// - An exec session ends 20 to 50 s after its client disconnects, so a
-//   command runs on one held stream, and anything that must outlive its
-//   request (the harness bridge) runs in a systemd unit of its own, which
-//   survives disconnects and suspend.
-// - An open but idle connection does not keep a Sprite awake: a turn holds a
-//   keep-awake lease while its sandbox is open (holdAwake), or a long model
-//   wait would suspend it and drop the bridge's connection.
-// - Fly's file write resets a file's mode to 0644; writes go through exec
-//   stdin and `cat >`, which keeps it.
+// (LOR_SPRITES_WORKBENCH, sandbox-image/sprites/build-workbench.ts) and
+// suspends when idle with its memory kept. It is used as Fly means it to be:
+// commands on exec sessions, long-lived processes (the harness bridge, dev
+// servers, the terminal) as services, and a keep-awake lease while a turn
+// works, since an idle connection does not keep a Sprite awake.
 
 const API = "https://api.sprites.dev"
 const API_BETA = "2026-12-01"
 const RUN_TIMEOUT_SEC = 1800
-// Fly's limit for one exec (timeout_ms 600000, measured 2026-12-11).
+// Fly's limit for one exec over HTTP (timeout_ms 600000, measured
+// 2026-12-11); a WebSocket exec has none.
 const EXEC_MAX_SEC = 600
 // Commands carry this marker in their command line, so fencing finds an
 // earlier attempt's exec sessions by label.
 const MARKER = "lor-cmd"
-const PROCS = "/tmp/lor-procs"
 // Exec stdin takes at most 10 MiB; a bigger file goes through Fly's file
 // API to a staging path and a copy.
 const STDIN_WRITE_BYTES = 8 * 1024 * 1024
-// A crashed worker's lease runs out on its own; renewed well before.
+// A crashed worker's lease runs out on its own. A Sprite has one lease and
+// a new one replaces it, so the preview relay's shorter one for a viewer
+// can stand in for a turn's: renewed every minute, the turn's comes back.
 const LEASE_MS = 15 * 60_000
-const LEASE_RENEW_MS = 5 * 60_000
+const LEASE_RENEW_MS = 60_000
 
 export function spritesConfigured(): boolean {
   return Boolean(env.SPRITES_TOKEN && env.LOR_SPRITES_WORKBENCH)
@@ -169,7 +172,15 @@ async function drain(res: Response): Promise<Record<string, unknown> | null> {
   return last
 }
 
-const sprite = (name: string) => `/v1/sprites/${encodeURIComponent(name)}`
+// Lor names a session's sandbox `ses-<uuid>`; on Fly it is shorter, to fit
+// its service hostnames (sessionSpriteName).
+function flyName(name: string): string {
+  const session = /^ses-([0-9a-f-]{36})$/.exec(name)?.[1]
+  return session ? sessionSpriteName(session) : name
+}
+
+const sprite = (name: string) =>
+  `/v1/sprites/${encodeURIComponent(flyName(name))}`
 
 export type SpritesSandbox = { name: string }
 
@@ -221,7 +232,7 @@ export async function createSpritesSandbox(
       async () =>
         drain(
           await api("POST", `${sprite(source)}/fork`, {
-            json: { id: checkpoint, new_sprite_name: name },
+            json: { id: checkpoint, new_sprite_name: flyName(name) },
             ...(abortSignal ? { signal: abortSignal } : {}),
           })
         ),
@@ -255,8 +266,8 @@ export async function deleteSpritesSandbox(name: string): Promise<boolean> {
   const lease = awakeLeases.get(name)
   if (lease) clearInterval(lease.timer)
   awakeLeases.delete(name)
-  for (const key of bridgeUrls.keys()) {
-    if (key.startsWith(`${name}:`)) bridgeUrls.delete(key)
+  for (const key of endpointUrls.keys()) {
+    if (key.startsWith(`${name}:`)) endpointUrls.delete(key)
   }
   logger.info({ sandbox: name }, "Sandbox: Sprites session sandbox deleted")
   return true
@@ -349,109 +360,235 @@ type ExecInput = {
   abortSignal?: AbortSignal
 }
 
-function execScript(label: string, command: string, cwd?: string): string {
+type ExecResult = { exitCode: number; stdout: string; stderr: string }
+
+// Lor works as the Sprite's own user, as Fly's runtime and services do:
+// `sprite`, with passwordless sudo. Callers' HOME (Blaxel's /root) gives
+// way to its home, which holds the harness bootstrap.
+export const SPRITE_USER = "sprite"
+export const SPRITE_HOME = "/home/sprite"
+
+function processEnv(extra?: Record<string, string>): Record<string, string> {
+  return { ...SANDBOX_PROCESS_ENV, ...extra, HOME: SPRITE_HOME }
+}
+
+function exportLines(vars: Record<string, string>): string[] {
+  return Object.entries(vars)
+    .filter(([key]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
+    .map(([key, value]) => `export ${key}=${shellQuote(value)}`)
+}
+
+// The script a command runs: its env, then its folder, then itself.
+function commandScript(input: ExecInput): string {
   return [
-    `: ${MARKER} ${label}`,
+    ...exportLines(processEnv(input.env)),
     'mkdir -p "$TMPDIR" 2>/dev/null',
-    `cd ${shellQuote(cwd ?? WORKSPACE_MOUNT)} || exit 1`,
-    command,
+    `cd ${shellQuote(input.cwd ?? WORKSPACE_MOUNT)} || exit 1`,
+    input.command,
   ].join("\n")
 }
 
-// Root, as on Blaxel and Boat (HOME=/root holds the harness bootstrap). Env
-// goes in the request body, never the command line Fly lists. Exec starts a
-// suspended or stopped Sprite.
-async function startExec(
+// Fly's exec over HTTP, for Lor's own short commands (at most 10 minutes).
+// Env goes in the request body, never the command line Fly lists.
+async function execDirect(
   sandbox: SpritesSandbox,
-  input: ExecInput & { label: string },
-  signal: AbortSignal
-): Promise<Response> {
-  return api("POST", `${sprite(sandbox.name)}/exec`, {
+  input: ExecInput
+): Promise<ExecResult> {
+  input.abortSignal?.throwIfAborted()
+  const label = input.label ?? `io-${randomUUID().slice(0, 8)}`
+  const res = await api("POST", `${sprite(sandbox.name)}/exec`, {
     json: {
-      argv: ["bash", "-c", execScript(input.label, input.command, input.cwd)],
-      user: "root",
-      env: { ...SANDBOX_PROCESS_ENV, HOME: "/root", ...input.env },
-      timeout_ms:
-        Math.min(input.timeoutSec ?? EXEC_MAX_SEC, EXEC_MAX_SEC) * 1000,
+      argv: [
+        "bash",
+        "-c",
+        [
+          `: ${MARKER} ${label}`,
+          `cd ${shellQuote(input.cwd ?? WORKSPACE_MOUNT)} || exit 1`,
+          input.command,
+        ].join("\n"),
+      ],
+      user: SPRITE_USER,
+      env: processEnv(input.env),
+      timeout_ms: Math.min(input.timeoutSec ?? 60, EXEC_MAX_SEC) * 1000,
       // Output is read from the stream; the final event repeats it otherwise.
       max_output_bytes: 1,
     },
-    signal,
+    ...(input.abortSignal ? { signal: input.abortSignal } : {}),
   })
-}
-
-type ExecResult = { exitCode: number; stdout: string; stderr: string }
-
-// Fly ended the exec at its time limit, or the stream dropped: the command
-// itself may still be running.
-class ExecCutError extends Error {
-  constructor(readonly label: string) {
-    super(`Sandbox command ${label} lost its stream`)
-    this.name = "ExecCutError"
+  let stdout = ""
+  let stderr = ""
+  for await (const event of events(res)) {
+    if (event.type === "stdout") stdout += String(event.data ?? "")
+    else if (event.type === "stderr") stderr += String(event.data ?? "")
+    else if (event.type === "exec") {
+      const code = event.exit_status
+      return { exitCode: typeof code === "number" ? code : -1, stdout, stderr }
+    }
   }
+  throw new Error(`Sandbox command ${label} ended without an exit status`)
 }
 
-// One exec on one held stream, for Lor's own short commands (at most
-// EXEC_MAX_SEC). `onOutput` sees each chunk as it comes.
-async function execDirect(
+// A session's stream bytes: 1 stdout, 2 stderr, 3 exit (then its status);
+// 0 stdin and 4 end of stdin from us.
+const STDOUT = 1
+const STDERR = 2
+const EXIT = 3
+// After a dropped connection a session keeps running about 30 s, and a
+// reattach gets its whole output again (measured 2026-12-11).
+const REATTACH_TRIES = 5
+const REATTACH_PAUSE_MS = 1000
+
+type ExecStream = {
+  done: Promise<ExecResult>
+  kill: () => Promise<void>
+}
+
+// A command on Fly's WebSocket exec, held open for as long as it runs: no
+// 10-minute limit (an 11-minute command ran to the end), and the box stays
+// awake while it runs. Its script, env included, goes in as stdin, so only
+// its marker is on the command line Fly lists. When the connection drops,
+// it reattaches and skips the output already read.
+function execStream(
   sandbox: SpritesSandbox,
   input: ExecInput & {
     onOutput?: (stream: "stdout" | "stderr", text: string) => void
   }
-): Promise<ExecResult> {
-  input.abortSignal?.throwIfAborted()
+): ExecStream {
   const label = input.label ?? `run-${randomUUID().slice(0, 8)}`
-  const controller = new AbortController()
-  const onAbort = () => controller.abort()
-  input.abortSignal?.addEventListener("abort", onAbort, { once: true })
-  let streaming = false
-  try {
-    const res = await startExec(sandbox, { ...input, label }, controller.signal)
-    streaming = true
-    let stdout = ""
-    let stderr = ""
-    for await (const event of events(res)) {
-      if (event.type === "stdout" || event.type === "stderr") {
-        const text = String(event.data ?? "")
-        if (event.type === "stdout") stdout += text
-        else stderr += text
-        input.onOutput?.(event.type, text)
-      } else if (event.type === "exec") {
-        input.abortSignal?.throwIfAborted()
-        const code = event.exit_status
-        return {
-          exitCode: typeof code === "number" ? code : -1,
-          stdout,
-          stderr,
+  const query = new URLSearchParams()
+  for (const arg of ["bash", "-c", `: ${MARKER} ${label}; eval "$(cat)"`])
+    query.append("cmd", arg)
+  query.set("user", SPRITE_USER)
+  const base = `${API.replace(/^http/, "ws")}${sprite(sandbox.name)}/exec`
+  const script = new TextEncoder().encode(commandScript(input))
+  const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
+  const chunks: { stdout: Uint8Array[]; stderr: Uint8Array[] } = {
+    stdout: [],
+    stderr: [],
+  }
+  const read = { stdout: 0, stderr: 0 }
+  let sessionId: string | null = null
+  let socket: WebSocket | null = null
+  let settled = false
+
+  const kill = async () => {
+    if (!sessionId) {
+      await killMarked(sandbox, (marked) => marked === label).catch(() => 0)
+      return
+    }
+    const path = `${sprite(sandbox.name)}/exec/${sessionId}/kill`
+    await api("POST", path, { json: { signal: "TERM" } })
+      .then(drain)
+      .catch(() => {})
+  }
+
+  const done = new Promise<ExecResult>((resolve, reject) => {
+    const finish = (error: unknown, result?: ExecResult) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      input.abortSignal?.removeEventListener("abort", onAbort)
+      socket?.close()
+      if (result) resolve(result)
+      else reject(error)
+    }
+    const timer = setTimeout(
+      () => {
+        void kill()
+        finish(new Error(`Sandbox command ${label} did not finish in time`))
+      },
+      (input.timeoutSec ?? RUN_TIMEOUT_SEC) * 1000
+    )
+    const onAbort = () => {
+      void kill()
+      finish(input.abortSignal?.reason ?? new Error("Aborted"))
+    }
+    if (input.abortSignal?.aborted) return onAbort()
+    input.abortSignal?.addEventListener("abort", onAbort, { once: true })
+
+    const take = (kind: "stdout" | "stderr", bytes: Uint8Array, at: number) => {
+      // A reattach replays from the start: only bytes past those read count.
+      const fresh = bytes.subarray(Math.max(0, read[kind] - at))
+      if (fresh.length === 0) return
+      read[kind] += fresh.length
+      chunks[kind].push(fresh)
+      input.onOutput?.(kind, decoders[kind].decode(fresh, { stream: true }))
+    }
+
+    const connect = (tries: number) => {
+      const url = sessionId ? `${base}?id=${sessionId}` : `${base}?${query}`
+      // Node's WebSocket takes headers, which the DOM type doesn't list.
+      const ws = new WebSocket(url, {
+        headers: headers(),
+      } as unknown as string[])
+      socket = ws
+      ws.binaryType = "arraybuffer"
+      const seen = { stdout: 0, stderr: 0 }
+      ws.onopen = () => {
+        if (sessionId) return
+        const message = new Uint8Array(script.length + 1)
+        message.set(script, 1)
+        ws.send(message)
+        ws.send(new Uint8Array([4]))
+      }
+      ws.onmessage = (event) => {
+        if (typeof event.data === "string") {
+          const info = JSON.parse(event.data) as { session_id?: string }
+          sessionId ??= info.session_id ?? null
+          return
+        }
+        const bytes = new Uint8Array(event.data as ArrayBuffer)
+        const kind = bytes[0]
+        const body = bytes.subarray(1)
+        if (kind === STDOUT || kind === STDERR) {
+          const stream = kind === STDOUT ? "stdout" : "stderr"
+          take(stream, body, seen[stream])
+          seen[stream] += body.length
+        } else if (kind === EXIT) {
+          finish(null, {
+            exitCode: body[0] ?? -1,
+            stdout: Buffer.concat(chunks.stdout).toString("utf8"),
+            stderr: Buffer.concat(chunks.stderr).toString("utf8"),
+          })
         }
       }
+      ws.onclose = () => {
+        if (settled) return
+        // Not started yet: it may never have run, so nothing is replayed.
+        if (!sessionId || tries >= REATTACH_TRIES) {
+          finish(new Error(`Sandbox command ${label} lost its connection`))
+          return
+        }
+        setTimeout(() => connect(tries + 1), REATTACH_PAUSE_MS)
+      }
     }
-    throw new ExecCutError(label)
-  } catch (err) {
-    input.abortSignal?.throwIfAborted()
-    if (err instanceof SpritesRequestError && err.code === "exec_timeout")
-      throw new ExecCutError(label)
-    // A failed read after the response began: the connection dropped.
-    if (streaming && !(err instanceof SpritesRequestError))
-      throw new ExecCutError(label)
-    throw err
-  } finally {
-    input.abortSignal?.removeEventListener("abort", onAbort)
-  }
+    connect(0)
+  })
+  return { done, kill }
+}
+
+export function spritesExec(
+  sandbox: SpritesSandbox,
+  input: ExecInput
+): Promise<ExecResult> {
+  input.abortSignal?.throwIfAborted()
+  return execStream(sandbox, input).done
 }
 
 // One exec with the file as its stdin (binary form, length-prefixed frames:
 // a stream byte, a 4-byte length, the bytes; stream 3 carries the exit code).
+// `cat >` keeps an existing file's mode; Fly's file API resets it to 0644.
 async function writeThroughStdin(
   sandbox: SpritesSandbox,
   path: string,
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  options: { private?: boolean } = {}
 ): Promise<void> {
   const query = new URLSearchParams()
-  const script = `mkdir -p ${shellQuote(posix.dirname(path))} && cat > ${shellQuote(path)}`
+  const script = `${options.private ? "umask 077; " : ""}mkdir -p ${shellQuote(posix.dirname(path))} && cat > ${shellQuote(path)}`
   for (const arg of ["bash", "-c", script]) query.append("cmd", arg)
   query.set("stdin", "true")
-  query.set("user", "root")
+  query.set("user", SPRITE_USER)
   query.set("frames", "length")
   query.set("timeout_ms", "120000")
   const res = await api("POST", `${sprite(sandbox.name)}/exec`, {
@@ -497,186 +634,347 @@ async function writeFileBytes(
     throw new Error(`Writing ${path} failed: ${moved.stderr.trim()}`)
 }
 
-// Commands and long-lived processes run in a transient systemd unit,
-// `lor-<label>`: an exec is capped at 10 minutes and ends soon after its
-// client goes, a unit survives both and suspend. Output goes to files under
-// PROCS and ExecStopPost writes the exit status. Env values reach the unit
-// by name from systemd-run's own env (the request body), so none is on a
-// command line.
-function unitStartScript(
-  input: ExecInput & { label: string },
-  runtimeMaxSec: number | null
-): string {
-  const files = `${PROCS}/${input.label}`
-  const vars = { ...SANDBOX_PROCESS_ENV, HOME: "/root", ...input.env }
-  const setenv = Object.keys(vars)
-    .filter((key) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
-    .map((key) => `--setenv=${key}`)
-    .join(" ")
-  const properties = [
-    "TimeoutStopSec=10",
-    `StandardOutput=file:${files}.out`,
-    `StandardError=file:${files}.err`,
-    `ExecStopPost=/bin/sh -c 'echo "$\${EXIT_STATUS}" > ${files}.exit'`,
-    ...(runtimeMaxSec ? [`RuntimeMaxSec=${runtimeMaxSec}`] : []),
-  ]
-    .map((property) => `-p ${shellQuote(property)}`)
-    .join(" ")
-  const script = execScript(input.label, input.command, input.cwd)
-  return [
-    `mkdir -p ${PROCS} && rm -f ${files}.out ${files}.err ${files}.exit`,
-    `systemd-run --quiet --collect --unit=lor-${input.label} ${properties} ${setenv} /bin/bash -c ${shellQuote(script)} || exit ${UNIT_NOT_STARTED}`,
-  ].join("\n")
+// Fly services: processes the Sprite's runtime owns, started at boot and
+// served at their port's URL, which wakes the box and waits for them.
+type ServiceState = {
+  description?: string | null
+  endpoint?: { port?: number } | null
+  public_url?: string
+  runtime?: { running?: boolean; last_exit_status?: number | null }
 }
 
-// Prints the unit's output from byte offsets (LOR_OUT_AT, LOR_ERR_AT) until
-// its process ends, then exits with its status: a signal reads as 128 + its
-// number, as a shell reports it. A unit that never started exits
-// UNIT_NOT_STARTED.
-function followScript(label: string): string {
-  const files = `${PROCS}/${label}`
-  return [
-    `f=${files}`,
-    `[ -e "$f.out" ] || exit ${UNIT_NOT_STARTED}`,
-    `pid=$(systemctl show -p MainPID --value lor-${label} 2>/dev/null)`,
-    "o=$(( LOR_OUT_AT + 1 )); e=$(( LOR_ERR_AT + 1 ))",
-    'if [ -n "$pid" ] && [ "$pid" -gt 0 ] 2>/dev/null; then',
-    '  tail -c +"$o" --pid="$pid" -F "$f.out" 2>/dev/null & a=$!',
-    '  tail -c +"$e" --pid="$pid" -F "$f.err" 1>&2 2>/dev/null & b=$!',
-    '  wait "$a" "$b"',
-    "else",
-    '  tail -c +"$o" "$f.out" 2>/dev/null; tail -c +"$e" "$f.err" 1>&2 2>/dev/null',
-    "fi",
-    // ExecStopPost writes the status just after the process ends.
-    'i=0; while [ ! -s "$f.exit" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done',
-    's=$(cat "$f.exit" 2>/dev/null)',
-    'case "$s" in [0-9]*) exit "$s" ;; HUP) exit 129 ;; INT) exit 130 ;; KILL) exit 137 ;; TERM) exit 143 ;; *) exit 255 ;; esac',
-  ].join("\n")
-}
+const services = (sandbox: SpritesSandbox) => `${sprite(sandbox.name)}/services`
 
-const UNIT_NOT_STARTED = 254
-
-// Runs a command in a unit and follows it to the end. When Fly ends the
-// follow at its 10-minute limit, or the stream drops, a new follow picks up
-// from the bytes already read.
-export async function spritesExec(
+async function getService(
   sandbox: SpritesSandbox,
-  input: ExecInput
-): Promise<ExecResult> {
-  input.abortSignal?.throwIfAborted()
-  const label = input.label ?? `run-${randomUUID().slice(0, 8)}`
-  const timeoutSec = input.timeoutSec ?? RUN_TIMEOUT_SEC
-  const deadline = Date.now() + (timeoutSec + 60) * 1000
-  const onAbort = () => void stopUnit(sandbox, label)
-  input.abortSignal?.addEventListener("abort", onAbort, { once: true })
-  let stdout = ""
-  let stderr = ""
-  let outAt = 0
-  let errAt = 0
-  let started = false
+  name: string
+): Promise<ServiceState | null> {
   try {
-    for (;;) {
-      try {
-        const result = await execDirect(sandbox, {
-          label,
-          command: started
-            ? followScript(label)
-            : `${unitStartScript({ ...input, label }, timeoutSec)}\n${followScript(label)}`,
-          ...(started
-            ? { env: { LOR_OUT_AT: String(outAt), LOR_ERR_AT: String(errAt) } }
-            : input.env
-              ? { env: input.env }
-              : {}),
-          // A follow runs anywhere: the command may have removed its folder.
-          ...(input.cwd && !started ? { cwd: input.cwd } : {}),
-          timeoutSec: EXEC_MAX_SEC,
-          ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
-          onOutput: (stream, text) => {
-            if (stream === "stdout") {
-              stdout += text
-              outAt += Buffer.byteLength(text)
-            } else {
-              stderr += text
-              errAt += Buffer.byteLength(text)
-            }
-          },
-        })
-        if (result.exitCode === UNIT_NOT_STARTED && !stdout && !stderr) {
-          throw new Error(
-            started
-              ? `Sandbox command ${label} state is unknown`
-              : `Sandbox command ${label} did not start`
-          )
-        }
-        return { exitCode: result.exitCode, stdout, stderr }
-      } catch (err) {
-        if (!(err instanceof ExecCutError)) throw err
-        started = true
-        if (Date.now() > deadline) {
-          await stopUnit(sandbox, label)
-          throw new Error(`Sandbox command ${label} did not finish in time`)
-        }
-      }
-    }
-  } finally {
-    input.abortSignal?.removeEventListener("abort", onAbort)
+    const res = await api("GET", `${services(sandbox)}/${name}`)
+    return ((await res.json()) as { data?: ServiceState }).data ?? null
+  } catch (err) {
+    if (spritesStatus(err) === 404) return null
+    throw err
   }
 }
 
-async function startUnit(
+async function listServices(
+  sandbox: SpritesSandbox
+): Promise<Record<string, ServiceState>> {
+  const res = await api("GET", services(sandbox))
+  return (
+    ((await res.json()) as { data?: Record<string, ServiceState> }).data ?? {}
+  )
+}
+
+async function putService(
   sandbox: SpritesSandbox,
-  input: ExecInput & { label: string },
-  runtimeMaxSec: number | null
+  name: string,
+  definition: Record<string, unknown>
 ): Promise<void> {
-  const started = await execDirect(sandbox, {
-    ...input,
-    label: `unit-${input.label}`,
-    command: unitStartScript(input, runtimeMaxSec),
-    timeoutSec: 60,
-  })
-  if (started.exitCode !== 0) {
-    throw new Error(
-      `Starting lor-${input.label} failed (exit ${started.exitCode}): ${started.stderr.trim().slice(-300)}`
-    )
+  await drain(
+    await api("PUT", `${services(sandbox)}/${name}`, { json: definition })
+  )
+}
+
+async function controlService(
+  sandbox: SpritesSandbox,
+  name: string,
+  action: "start" | "stop" | "restart"
+): Promise<void> {
+  await drain(await api("POST", `${services(sandbox)}/${name}/${action}`))
+}
+
+// A port's service: `p-<port>`, short enough for Fly's one-label service
+// hostnames. It names a process when Lor runs one there (ensureProcess with
+// a port), so a request to a sleeping box waits for that process; otherwise
+// only the port.
+const portService = (port: number) => `p-${port}`
+
+const endpointUrls = new Map<string, string>()
+
+async function endpointUrl(
+  sandbox: SpritesSandbox,
+  service: string,
+  port: number
+): Promise<string> {
+  const key = `${sandbox.name}:${service}`
+  const known = endpointUrls.get(key)
+  if (known) return known
+  let state = await getService(sandbox, service)
+  if (state?.endpoint?.port !== port) {
+    await putService(sandbox, service, {
+      endpoint: { port, protocol: "http" },
+    })
+    state = await getService(sandbox, service)
+  }
+  const url = state?.public_url
+  if (!url)
+    throw new Error(`The ${service} service on ${sandbox.name} has no URL`)
+  endpointUrls.set(key, url)
+  return url
+}
+
+// The harness bridge's WebSocket at the `bridge` service's URL, with the org
+// token in a header, from Lor's servers only.
+export async function spritesBridgeEndpoint(
+  sandbox: SpritesSandbox,
+  port: number
+): Promise<{ url: string; headers: Record<string, string> }> {
+  const url = await endpointUrl(sandbox, "bridge", port)
+  return {
+    url: url.replace(/^http/, "ws"),
+    headers: { Authorization: `Bearer ${env.SPRITES_TOKEN ?? ""}` },
   }
 }
 
-// One of the unit's output files as a stream, followed until its process
-// ends, or until `ended` says to stop reading (a bridge that printed
-// bridge-ready). Picks up from the bytes read when a follow is cut.
-function unitOutput(
+// A port for people's browsers (previews, the terminal, the session
+// browser): Lor's preview relay serves it at a host of its own, signed for
+// this session and port, and adds the org token (apps/preview-relay).
+export async function exposeSpritesPort(
   sandbox: SpritesSandbox,
-  label: string,
-  kind: "out" | "err",
-  ended: (text: string) => boolean
+  input: {
+    sessionId: string
+    port: number
+    access: PreviewAccess
+    expiresAt: Date
+  }
+): Promise<{
+  url: string
+  token?: { param: string; value: string; expiresAt: Date }
+}> {
+  const relay = env.LOR_PREVIEW_RELAY_URL
+  if (!relay) throw new Error("LOR_PREVIEW_RELAY_URL is not set")
+  await endpointUrl(sandbox, portService(input.port), input.port)
+  const label = previewLabel(env.BETTER_AUTH_SECRET, input)
+  const url = previewOrigin(relay, label)
+  if (input.access === "public") return { url }
+  return {
+    url,
+    token: {
+      param: PREVIEW_TOKEN_PARAM,
+      value: previewToken(env.BETTER_AUTH_SECRET, label, input.expiresAt),
+      expiresAt: input.expiresAt,
+    },
+  }
+}
+
+// Named long-lived processes (sandbox-ports.ts: dev servers, the terminal,
+// the session browser, preview proxies) are Fly services. The process's own
+// name is the service's description (`lor:<name>`); the service is its
+// port's when it has one. Not restarted on a crash, as on Blaxel; started
+// again by a cold boot until stopped.
+const PROCESS_TAG = "lor:"
+
+function processService(name: string, port?: number): string {
+  if (port) return portService(port)
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+  return `lor-${slug}`.slice(0, 40).replace(/-+$/, "")
+}
+
+async function findProcess(
+  sandbox: SpritesSandbox,
+  name: string
+): Promise<[string, ServiceState] | null> {
+  const all = await listServices(sandbox)
+  return (
+    Object.entries(all).find(
+      ([, state]) => state.description === `${PROCESS_TAG}${name}`
+    ) ?? null
+  )
+}
+
+export async function ensureSpritesProcess(
+  sandbox: SpritesSandbox,
+  input: {
+    name: string
+    command: string
+    cwd?: string
+    env?: Record<string, string>
+    port?: number
+  },
+  restart = false
+): Promise<"running" | "started"> {
+  const service = processService(input.name, input.port)
+  // One service per process: a name that moved services leaves the old one.
+  const elsewhere = await findProcess(sandbox, input.name)
+  if (elsewhere && elsewhere[0] !== service)
+    await stopSpritesProcess(sandbox, input.name)
+  const current = await getService(sandbox, service)
+  if (
+    !restart &&
+    current?.description === `${PROCESS_TAG}${input.name}` &&
+    current.runtime?.running
+  )
+    return "running"
+  await putService(sandbox, service, {
+    description: `${PROCESS_TAG}${input.name}`,
+    process: {
+      argv: ["bash", "-c", `mkdir -p "$TMPDIR" 2>/dev/null\n${input.command}`],
+      cwd: input.cwd ?? WORKSPACE_MOUNT,
+      env: processEnv(input.env),
+    },
+    ...(input.port ? { endpoint: { port: input.port, protocol: "http" } } : {}),
+    restart: "never",
+    desired_state: "running",
+  })
+  // A definition that didn't change leaves a running process as it is.
+  if (restart) await controlService(sandbox, service, "restart")
+  else if (!(await getService(sandbox, service))?.runtime?.running)
+    await controlService(sandbox, service, "start")
+  return "started"
+}
+
+// Ends a named process, or a named run (runSpritesNamed) of the same name. A
+// port's service goes back to just the port, so its URL stays.
+export async function stopSpritesProcess(
+  sandbox: SpritesSandbox,
+  name: string
+): Promise<void> {
+  const found = await findProcess(sandbox, name)
+  if (found) {
+    const [service, state] = found
+    await controlService(sandbox, service, "stop").catch(() => {})
+    const port = state.endpoint?.port
+    if (port) {
+      await putService(sandbox, service, {
+        endpoint: { port, protocol: "http" },
+      })
+    } else {
+      await api("DELETE", `${services(sandbox)}/${service}`).catch(() => {})
+    }
+  }
+  await killMarked(sandbox, (label) => label === namedLabel(name)).catch(
+    () => 0
+  )
+}
+
+// The service list has no running state, so each match is read on its own.
+export async function listSpritesProcesses(
+  sandbox: SpritesSandbox,
+  prefix: string
+): Promise<{ name: string; running: boolean }[]> {
+  const all = await listServices(sandbox)
+  const matches = Object.entries(all).flatMap(([service, state]) => {
+    const name = state.description?.startsWith(PROCESS_TAG)
+      ? state.description.slice(PROCESS_TAG.length)
+      : ""
+    return name !== "" && name.startsWith(prefix) ? [{ service, name }] : []
+  })
+  return Promise.all(
+    matches.map(async ({ service, name }) => ({
+      name,
+      running: (await getService(sandbox, service))?.runtime?.running === true,
+    }))
+  )
+}
+
+const namedLabel = (name: string) =>
+  `named-${name.replace(/[^A-Za-z0-9_.-]/g, "_")}`
+
+// A command that may wait up to `timeoutSec`, named so stopSpritesProcess
+// ends it early. A run of the same name still going is stopped first.
+export async function runSpritesNamed(
+  sandbox: SpritesSandbox,
+  input: { name: string; command: string; timeoutSec: number }
+): Promise<{ exitCode: number; stdout: string }> {
+  const label = namedLabel(input.name)
+  await killMarked(sandbox, (marked) => marked === label).catch(() => 0)
+  const result = await spritesExec(sandbox, {
+    label,
+    command: input.command,
+    timeoutSec: input.timeoutSec,
+  })
+  return { exitCode: result.exitCode, stdout: result.stdout }
+}
+
+// The harness bridge is the `bridge` service, Fly's pattern for an agent: a
+// service runs it (it outlives the turn's connection while it waits on an
+// approval) and the turn's lease keeps the box awake while it works. Its
+// env, the turn's credential among it, goes in a file only its user can
+// read, which the service removes once read, so none is in its definition.
+// Fly's log for a service outlives its runs, so its output counts from a
+// start line of its own.
+const BRIDGE = "bridge"
+const BRIDGE_PORT = 8790
+
+async function startBridge(
+  sandbox: SpritesSandbox,
+  input: { command: string; cwd?: string; env?: Record<string, string> },
+  id: string
+): Promise<void> {
+  const envFile = `${SPRITE_HOME}/.lor/bridge-${id}.env`
+  await writeThroughStdin(
+    sandbox,
+    envFile,
+    new TextEncoder().encode(
+      `${exportLines(processEnv(input.env)).join("\n")}\n`
+    ),
+    { private: true }
+  )
+  const running = await getService(sandbox, BRIDGE)
+  if (running?.runtime?.running) await controlService(sandbox, BRIDGE, "stop")
+  await putService(sandbox, BRIDGE, {
+    process: {
+      shell: [
+        `. ${envFile}`,
+        `rm -f ${envFile}`,
+        `echo lor-bridge-start ${id}`,
+        'mkdir -p "$TMPDIR" 2>/dev/null',
+        `cd ${shellQuote(input.cwd ?? WORKSPACE_MOUNT)} || exit 1`,
+        `exec ${input.command}`,
+      ].join("\n"),
+    },
+    endpoint: { port: BRIDGE_PORT, protocol: "http" },
+    restart: "never",
+    desired_state: "running",
+  })
+  if (!(await getService(sandbox, BRIDGE))?.runtime?.running)
+    await controlService(sandbox, BRIDGE, "start")
+}
+
+// The bridge's stdout or stderr from its log, from its start line until
+// `ready` (bridge-ready, seen on stdout) or the follow ends.
+function bridgeOutput(
+  sandbox: SpritesSandbox,
+  id: string,
+  kind: "stdout" | "stderr",
+  ready: AbortController
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
-  const tailLabel = `tail-${kind}-${label}`
   const controller = new AbortController()
-  const file = `${PROCS}/${label}.${kind}`
+  ready.signal.addEventListener("abort", () => controller.abort(), {
+    once: true,
+  })
   const pump = async (stream: ReadableStreamDefaultController<Uint8Array>) => {
+    let started = false
     let seen = ""
-    let at = 0
     try {
-      for (;;) {
-        try {
-          await execDirect(sandbox, {
-            label: tailLabel,
-            command: `pid=$(systemctl show -p MainPID --value lor-${label} 2>/dev/null); o=$(( LOR_AT + 1 )); if [ -n "$pid" ] && [ "$pid" -gt 0 ] 2>/dev/null; then exec tail -c +"$o" --pid="$pid" -F ${file} 2>/dev/null; else tail -c +"$o" ${file} 2>/dev/null; fi`,
-            env: { LOR_AT: String(at) },
-            timeoutSec: EXEC_MAX_SEC,
-            abortSignal: controller.signal,
-            onOutput: (_stream, text) => {
-              if (controller.signal.aborted) return
-              seen += text
-              at += Buffer.byteLength(text)
-              stream.enqueue(encoder.encode(text))
-              if (ended(seen)) controller.abort()
-            },
-          })
+      const query = new URLSearchParams({
+        follow: "true",
+        timeout_ms: String(RUN_TIMEOUT_SEC * 1000),
+      })
+      const res = await api("GET", `${services(sandbox)}/${BRIDGE}/logs`, {
+        query,
+        signal: controller.signal,
+      })
+      for await (const event of events(res)) {
+        if (event.type !== "log") continue
+        const text = String(event.data ?? "")
+        if (!started) {
+          started =
+            event.stream === "stdout" && text.includes(`lor-bridge-start ${id}`)
+          continue
+        }
+        if (event.stream !== kind) continue
+        seen += text
+        stream.enqueue(encoder.encode(text))
+        if (kind === "stdout" && seen.includes('"bridge-ready"')) {
+          ready.abort()
           break
-        } catch (err) {
-          if (!(err instanceof ExecCutError)) throw err
         }
       }
       stream.close()
@@ -684,11 +982,7 @@ function unitOutput(
       if (controller.signal.aborted) stream.close()
       else stream.error(err)
     } finally {
-      // An aborted fetch leaves the tail running for up to 30 s.
-      if (controller.signal.aborted)
-        void killMarked(sandbox, (marked) => marked === tailLabel).catch(
-          () => {}
-        )
+      controller.abort()
     }
   }
   return new ReadableStream<Uint8Array>({
@@ -701,133 +995,80 @@ function unitOutput(
   })
 }
 
-// Waits for the unit's exit status, a follow at a time. A unit that is gone
-// with none written (a cold start ended it) reads as -1.
-async function waitForUnit(
-  sandbox: SpritesSandbox,
-  label: string
-): Promise<number> {
-  for (let tries = 0; tries < 12; tries++) {
-    try {
-      const result = await execDirect(sandbox, {
-        label: `wait-${label}`,
-        command: [
-          `f=${PROCS}/${label}.exit`,
-          'while [ ! -s "$f" ]; do',
-          `  if ! systemctl is-active --quiet lor-${label}; then sleep 1; [ -s "$f" ] || { echo lost; exit 0; }; fi`,
-          "  sleep 0.2",
-          "done",
-          'cat "$f"',
-        ].join("\n"),
-        timeoutSec: EXEC_MAX_SEC,
-      })
-      const status = Number.parseInt(result.stdout.trim(), 10)
-      return Number.isNaN(status) ? -1 : status
-    } catch (err) {
-      if (!(err instanceof ExecCutError)) throw err
-    }
+async function waitForBridge(sandbox: SpritesSandbox): Promise<number> {
+  const deadline = Date.now() + (RUN_TIMEOUT_SEC + 60) * 1000
+  let delay = 200
+  while (Date.now() < deadline) {
+    const state = await getService(sandbox, BRIDGE)
+    if (!state?.runtime?.running) return state?.runtime?.last_exit_status ?? -1
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    delay = Math.min(delay * 2, 2000)
   }
   return -1
 }
 
-async function stopUnit(sandbox: SpritesSandbox, label: string) {
-  await execDirect(sandbox, {
-    label: "unit-stop",
-    command: `systemctl stop lor-${label} 2>/dev/null; true`,
-    timeoutSec: 30,
-  }).catch(() => {})
+async function bridgeRunning(sandbox: SpritesSandbox): Promise<boolean> {
+  return (await getService(sandbox, BRIDGE))?.runtime?.running === true
 }
 
-// Stops what an earlier attempt left (run-, spawn-, and bridge- unless
+// Stops what an earlier attempt left (its commands, and its bridge unless
 // kept), as process fencing does on Blaxel. Returns whether a kept bridge
-// still runs.
+// still runs. A command whose worker went ends by itself within about 30 s.
 export async function stopSpritesLeftovers(
   sandbox: SpritesSandbox,
   keepBridges: boolean
 ): Promise<boolean> {
-  const units = keepBridges ? "run|spawn" : "run|spawn|bridge"
-  const result = await execDirect(sandbox, {
-    label: "fence",
-    command: [
-      "systemctl list-units --plain --no-legend --state=active,activating 'lor-*' | awk '{print $1}' | while read -r u; do",
-      `  case "$u" in lor-run-*|lor-spawn-*${keepBridges ? "" : "|lor-bridge-*"}) systemctl stop "$u" ;; esac`,
-      "done",
-      "systemctl list-units --plain --no-legend --state=active,activating 'lor-bridge-*' | grep -q . && echo bridge || true",
-    ].join("\n"),
-    timeoutSec: 60,
-  }).catch((err: unknown) => {
-    logger.warn(
-      { err, sandbox: sandbox.name },
-      "Sandbox: Sprites fencing failed"
-    )
-    return null
-  })
-  // Their follows end with the units; tails of stopped units go too.
-  await killMarked(sandbox, (label) =>
-    new RegExp(`^(run-|(tail-(out|err)|wait)-(${units})-)`).test(label)
-  ).catch(() => 0)
-  return keepBridges && (result?.stdout.includes("bridge") ?? false)
+  await killMarked(sandbox, (label) => /^(run|spawn)-/.test(label)).catch(
+    (err: unknown) => {
+      logger.warn(
+        { err, sandbox: sandbox.name },
+        "Sandbox: Sprites fencing failed"
+      )
+      return 0
+    }
+  )
+  const running = await bridgeRunning(sandbox).catch(() => false)
+  if (!running) return false
+  if (keepBridges) return true
+  await controlService(sandbox, BRIDGE, "stop").catch(() => {})
+  return false
 }
 
-// Stops every running bridge unit; returns how many there were.
+// Stops a running bridge; returns how many there were.
 export async function stopSpritesBridges(
   sandbox: SpritesSandbox
 ): Promise<number> {
-  const result = await execDirect(sandbox, {
-    label: "bridges-stop",
-    command:
-      "n=0; for u in $(systemctl list-units --plain --no-legend --state=active,activating 'lor-bridge-*' | awk '{print $1}'); do systemctl stop \"$u\"; n=$((n+1)); done; echo $n",
-    timeoutSec: 60,
-  })
-  return Number.parseInt(result.stdout.trim(), 10) || 0
-}
-
-// The harness bridge's WebSocket, through the Sprite's own URL for a service
-// whose endpoint is the bridge's port (no process: the adapter starts the
-// bridge). The org token goes in the header, from the worker only.
-const bridgeUrls = new Map<string, string>()
-
-export async function spritesBridgeEndpoint(
-  sandbox: SpritesSandbox,
-  port: number
-): Promise<{ url: string; headers: Record<string, string> }> {
-  const service = port === 8790 ? "bridge" : `bridge-${port}`
-  const key = `${sandbox.name}:${service}`
-  let url = bridgeUrls.get(key) ?? null
-  if (!url) {
-    const path = `${sprite(sandbox.name)}/services/${service}`
-    const read = async (): Promise<string | null> => {
-      const res = await api("GET", path).catch((err: unknown) => {
-        if (spritesStatus(err) === 404) return null
-        throw err
-      })
-      if (!res) return null
-      const body = (await res.json()) as {
-        data?: { public_url?: string; endpoint?: { port?: number } | null }
-      }
-      return body.data?.endpoint?.port === port
-        ? (body.data.public_url ?? null)
-        : null
-    }
-    // The workbench defines `bridge`; a moved port's service is made here.
-    url = await read()
-    if (!url) {
-      await api("PUT", path, {
-        json: { endpoint: { port, protocol: "http" } },
-      }).then((res) => res.text())
-      url = await read()
-    }
-    if (!url)
-      throw new Error(`The bridge service on ${sandbox.name} has no URL`)
-    bridgeUrls.set(key, url)
-  }
-  return {
-    url: url.replace(/^http/, "ws"),
-    headers: { Authorization: `Bearer ${env.SPRITES_TOKEN ?? ""}` },
-  }
+  if (!(await bridgeRunning(sandbox))) return 0
+  await controlService(sandbox, BRIDGE, "stop")
+  return 1
 }
 
 const HARNESS_BRIDGE_SCRIPT = /\.harness-bootstrap\/([a-z-]+)\/bridge\.mjs/
+
+function textStream(): {
+  stream: ReadableStream<Uint8Array>
+  push: (text: string) => void
+  close: () => void
+} {
+  const encoder = new TextEncoder()
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null
+  let closed = false
+  return {
+    stream: new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c
+      },
+    }),
+    push: (text) => {
+      if (!closed && text) controller?.enqueue(encoder.encode(text))
+    },
+    close: () => {
+      if (closed) return
+      closed = true
+      controller?.close()
+    },
+  }
+}
 
 export function spritesSandboxSession(
   sandbox: SpritesSandbox,
@@ -835,7 +1076,7 @@ export function spritesSandboxSession(
 ): SandboxSession & { defaultWorkingDirectory: string } {
   const access = () => guardSandbox(sandbox.name)
 
-  // Printed as base64 by one root command: exec output is text.
+  // Printed as base64: exec output is text.
   const readBytes = async (path: string): Promise<Uint8Array | null> => {
     await access()
     const read = await execDirect(sandbox, {
@@ -879,46 +1120,67 @@ export function spritesSandboxSession(
     abortSignal?.throwIfAborted()
     await access()
     const bridge = HARNESS_BRIDGE_SCRIPT.exec(command)?.[1] ?? null
-    const label = `${bridge ? "bridge" : "spawn"}-${randomUUID().slice(0, 8)}`
-    // A bridge outlives its turn while it waits on an approval: no time
-    // limit (release-parked-bridge stops it). Other spawns get a run's.
-    await startUnit(
-      sandbox,
-      {
-        label,
-        command,
-        cwd: workingDirectory ?? WORKSPACE_MOUNT,
-        env: {
-          ...(bridge ? (options.bridgeEnv?.(bridge) ?? {}) : {}),
-          ...vars,
+    if (bridge) {
+      const id = randomUUID().slice(0, 8)
+      await startBridge(
+        sandbox,
+        {
+          command,
+          cwd: workingDirectory ?? WORKSPACE_MOUNT,
+          env: { ...(options.bridgeEnv?.(bridge) ?? {}), ...vars },
         },
-        ...(abortSignal ? { abortSignal } : {}),
-      },
-      bridge ? null : RUN_TIMEOUT_SEC
-    )
-    const kill = () => stopUnit(sandbox, label)
-    abortSignal?.addEventListener("abort", () => void kill(), { once: true })
-    if (abortSignal?.aborted) void kill()
-    // Once a bridge printed bridge-ready both streams end, so nothing reads
-    // from the Sprite while the bridge waits (its lease or traffic keeps it
-    // awake during a turn; a parked one can suspend and carry on later).
-    let bridgeReady = false
-    const readyIn = (text: string) => {
-      if (bridge && text.includes('"bridge-ready"')) bridgeReady = true
-      return bridgeReady
+        id
+      )
+      const kill = () => controlService(sandbox, BRIDGE, "stop").catch(() => {})
+      abortSignal?.addEventListener("abort", () => void kill(), { once: true })
+      if (abortSignal?.aborted) void kill()
+      // Once it printed bridge-ready both streams end, so nothing follows
+      // its log while the bridge waits.
+      const ready = new AbortController()
+      let finished: Promise<number> | null = null
+      const handle: SandboxProcess = {
+        stdout: bridgeOutput(sandbox, id, "stdout", ready),
+        stderr: bridgeOutput(sandbox, id, "stderr", ready),
+        wait() {
+          finished ??= waitForBridge(sandbox)
+          return finished.then((exitCode) => {
+            abortSignal?.throwIfAborted()
+            return { exitCode }
+          })
+        },
+        kill,
+      }
+      return handle
     }
-    let finished: Promise<number> | null = null
+    // Anything else spawned runs on a held exec stream, like a command.
+    const stdout = textStream()
+    const stderr = textStream()
+    const exec = execStream(sandbox, {
+      label: `spawn-${randomUUID().slice(0, 8)}`,
+      command,
+      cwd: workingDirectory ?? WORKSPACE_MOUNT,
+      ...(vars ? { env: vars } : {}),
+      ...(abortSignal ? { abortSignal } : {}),
+      onOutput: (kind, text) =>
+        (kind === "stdout" ? stdout : stderr).push(text),
+    })
+    const ended = exec.done.finally(() => {
+      stdout.close()
+      stderr.close()
+    })
+    ended.catch(() => {})
     const handle: SandboxProcess = {
-      stdout: unitOutput(sandbox, label, "out", readyIn),
-      stderr: unitOutput(sandbox, label, "err", () => bridgeReady),
-      wait() {
-        finished ??= waitForUnit(sandbox, label)
-        return finished.then((exitCode) => {
-          abortSignal?.throwIfAborted()
-          return { exitCode }
-        })
-      },
-      kill,
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+      wait: () =>
+        ended.then(
+          (result) => ({ exitCode: result.exitCode }),
+          (err: unknown) => {
+            abortSignal?.throwIfAborted()
+            throw err
+          }
+        ),
+      kill: exec.kill,
     }
     return handle
   }

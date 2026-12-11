@@ -1,6 +1,6 @@
-// Builds the Sprites workbench (reference/planned/sprites-code-sessions.md):
-// a new Sprite from Fly's base image, the image folder copied in, Boat's
-// setup.sh run as root (it supports Ubuntu 26.04, Fly's base), then a
+// Builds the Sprites workbench (reference/sprites-code-sessions.md): a new
+// Sprite from Fly's base image, the image folder copied in, Boat's setup.sh
+// run as root for Fly's `sprite` user (who works in every session), then a
 // checkpoint every code session forks. Run after harness-bootstrap.ts (it
 // fills claude-code/ and codex/), from packages/lor:
 //   pnpm --filter @repo/lor exec tsx sandbox-image/sprites/build-workbench.ts [sprite]
@@ -29,7 +29,7 @@ const FILES = [
 ]
 const CHECKPOINT = "ready"
 // The harness bridge's port (session-sandbox.ts HARNESS_BRIDGE_PORT): an
-// endpoint-only service, so every fork has a URL for it.
+// endpoint-only service, so every fork has its URL before a bridge runs.
 const BRIDGE_PORT = 8790
 
 function walk(path: string): string[] {
@@ -56,7 +56,7 @@ async function api(
             : "application/octet-stream",
       },
       ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}),
-      ...(init.body ? { body: init.body } : {}),
+      ...(init.body ? { body: new Uint8Array(init.body) } : {}),
     }
   )
   if (!res.ok) {
@@ -65,53 +65,71 @@ async function api(
   return res
 }
 
-const STILL_RUNNING = 199
-const START_SETUP = `rm -f /tmp/lor-setup.log /tmp/lor-setup.exit
-systemd-run --quiet --collect --unit=lor-workbench-setup --setenv=HOME=/root \\
-  -p StandardOutput=file:/tmp/lor-setup.log -p StandardError=file:/tmp/lor-setup.log \\
-  -p "ExecStopPost=/bin/sh -c 'echo \\$\\\${EXIT_STATUS} > /tmp/lor-setup.exit'" \\
-  bash /tmp/lor-image/boat/setup.sh
-`
-
-function exec(name: string, command: string) {
-  return api("POST", `/v1/sprites/${name}/exec`, {
-    json: {
-      argv: ["bash", "-c", command],
-      user: "root",
-      timeout_ms: 60_000,
-      max_output_bytes: 1,
-    },
-  })
+// Reads an NDJSON stream to its end; returns its last event.
+async function drain(res: Response): Promise<Record<string, unknown> | null> {
+  const lines = (await res.text()).split("\n").filter((line) => line.trim())
+  const last = lines.at(-1)
+  if (!last) return null
+  const event = JSON.parse(last) as Record<string, unknown>
+  if (event.type === "error") throw new Error(last)
+  return event
 }
 
-// Prints an NDJSON stream as it comes; returns its last event.
-async function follow(
-  res: Response,
-  onStdout?: (text: string) => void
-): Promise<Record<string, unknown> | null> {
-  const decoder = new TextDecoder()
-  let buffer = ""
-  let last: Record<string, unknown> | null = null
-  if (!res.body) return null
-  for await (const chunk of res.body) {
-    buffer += decoder.decode(chunk as Uint8Array, { stream: true })
-    let newline = buffer.indexOf("\n")
-    while (newline >= 0) {
-      const line = buffer.slice(0, newline).trim()
-      buffer = buffer.slice(newline + 1)
-      newline = buffer.indexOf("\n")
-      if (!line) continue
-      const event = JSON.parse(line) as Record<string, unknown>
-      if (event.type === "stdout") {
-        onStdout?.(String(event.data))
-        process.stdout.write(String(event.data))
-      } else if (event.type === "stderr")
-        process.stderr.write(String(event.data))
-      else if (event.type === "error") throw new Error(line)
-      last = event
+// setup.sh takes longer than an exec over HTTP may (10 minutes): it runs on
+// a WebSocket exec held open, which has no limit. A dropped connection
+// reattaches; the session replays its output, so what was printed is
+// skipped.
+function runSetup(name: string): Promise<number> {
+  const query = new URLSearchParams()
+  for (const arg of ["bash", "/tmp/lor-image/boat/setup.sh"])
+    query.append("cmd", arg)
+  query.set("user", "root")
+  for (const pair of ["LOR_USER=sprite", "LOR_HOME=/home/sprite", "HOME=/root"])
+    query.append("env", pair)
+  const base = `${API.replace(/^http/, "ws")}/v1/sprites/${name}/exec`
+  let sessionId: string | null = null
+  let printed = 0
+  return new Promise((resolve, reject) => {
+    const connect = (tries: number) => {
+      const url = sessionId ? `${base}?id=${sessionId}` : `${base}?${query}`
+      // Node's WebSocket takes headers, which the DOM type doesn't list.
+      const ws = new WebSocket(url, {
+        headers: HEADERS,
+      } as unknown as string[])
+      ws.binaryType = "arraybuffer"
+      let seen = 0
+      let exited = false
+      ws.onmessage = (event) => {
+        if (typeof event.data === "string") {
+          sessionId ??=
+            (JSON.parse(event.data) as { session_id?: string }).session_id ??
+            null
+          return
+        }
+        const bytes = new Uint8Array(event.data as ArrayBuffer)
+        if (bytes[0] === 3) {
+          exited = true
+          ws.close()
+          resolve(bytes[1] ?? -1)
+          return
+        }
+        const body = bytes.subarray(1)
+        const fresh = body.subarray(Math.max(0, printed - seen))
+        seen += body.length
+        printed += fresh.length
+        ;(bytes[0] === 2 ? process.stderr : process.stdout).write(fresh)
+      }
+      ws.onclose = () => {
+        if (exited) return
+        if (!sessionId || tries >= 5) {
+          reject(new Error("Lost the setup.sh session"))
+          return
+        }
+        setTimeout(() => connect(tries + 1), 1000)
+      }
     }
-  }
-  return last
+    connect(0)
+  })
 }
 
 async function main() {
@@ -141,44 +159,19 @@ async function main() {
         }),
       })
     }
-    // An exec is capped at 10 minutes and setup takes longer: it runs in a
-    // systemd unit, and short execs follow its log from where the last left.
-    await api("PUT", `/v1/sprites/${name}/fs/write`, {
-      body: new TextEncoder().encode(START_SETUP),
-      query: new URLSearchParams({ path: "/tmp/lor-start-setup.sh" }),
-    })
-    const started = await follow(
-      await exec(name, "bash /tmp/lor-start-setup.sh")
-    )
-    if (started?.exit_status !== 0) throw new Error("Starting setup.sh failed")
-    let read = 0
-    for (;;) {
-      const step = await follow(
-        await exec(
-          name,
-          `tail -c +${read + 1} /tmp/lor-setup.log; [ -s /tmp/lor-setup.exit ] && exit "$(cat /tmp/lor-setup.exit)"; sleep 15; exit ${STILL_RUNNING}`
-        ),
-        (text) => {
-          read += Buffer.byteLength(text)
-        }
-      )
-      if (step?.exit_status === STILL_RUNNING) continue
-      if (step?.exit_status !== 0) {
-        throw new Error(`setup.sh failed (exit ${String(step?.exit_status)})`)
-      }
-      break
-    }
+    const status = await runSetup(name)
+    if (status !== 0) throw new Error(`setup.sh failed (exit ${status})`)
     // Checkpoint ids can't be reused: a retry on a kept Sprite gets its own.
     const checkpoint = process.argv[2]
       ? `${CHECKPOINT}-${Date.now()}`
       : CHECKPOINT
-    await follow(
+    await drain(
       await api("POST", `/v1/sprites/${name}/checkpoint`, {
         json: { id: checkpoint, comment: "Lor workbench" },
       })
     )
     // Only its files are needed from here on.
-    await follow(
+    await drain(
       await api("POST", `/v1/sprites/${name}/stop`, { json: { cold: true } })
     )
     console.log(`\nLOR_SPRITES_WORKBENCH=${name}:${checkpoint}`)
