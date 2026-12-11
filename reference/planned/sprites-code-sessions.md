@@ -108,7 +108,7 @@ session's checkpoint branch.
 ## Prebuilds
 
 A prebuild is one repo, for one workspace, ready to work in: the workbench
-with the default branch cloned and `.lor/environment.json`'s `install` run
+with one branch cloned and `.lor/environment.json`'s `install` run
 (packages, generated code, workspace builds), saved as a Fly checkpoint. A
 session forks it and starts in seconds instead of cloning and installing.
 "Checkpoint" on its own keeps meaning a session's saved work in Code
@@ -121,32 +121,41 @@ the worst case is today's speed, never an error people didn't have before.
 
 **What's in it.** The clone (`shallowCloneCommand`, remote set back to the
 plain URL) and what `install` leaves behind. No secrets: no git token, env
-files or harness credentials. One per workspace and repo
-(`pb-<workspaceId>-<repo hash>`), never shared across workspaces.
+files or harness credentials. One per workspace, repo and base branch
+(`pb-<workspaceId>-<repo and branch hash>`), never shared across workspaces.
 
-**Kept in** `repo_prebuild` (needs `db:push`): workspace, repo, Sprite name,
+**Kept in** `repo_prebuild` (needs `db:push`): workspace, repo, branch, Sprite name,
 Fly checkpoint id, workbench version, commit, hash of the lockfiles and
 `environment.json`, state (`building`, `ready`, `failed`), failures in a row,
 error, built and last used times.
 
 ### When one is built
 
-- **The first session on a repo** in a workspace takes today's path and
-  queues a build at the same time. The second session gets the prebuild.
+- **Which branch** (2026-12-11): the branch sessions start from, which is
+  not always `main` (this repo's sessions start from `dev`). The repo's
+  default branch gets one on its first session. Another base branch gets
+  its own on the second session started from it, whenever that comes, so a
+  team working off `dev` or a release branch gets one and a one-off
+  doesn't.
+- **The first session** on a repo, or on a branch with no prebuild of its
+  own, takes the closest one there is: its branch's, else the default
+  branch's (then it fetches its own branch, and install catches up any
+  package changes), else today's path. It queues a build when the rule
+  above says so. The next session gets the prebuild.
 - **Rebuilt when it's out of date,** found at session start (below): the
   lockfiles or `environment.json` changed, the workbench version changed, or
   the prebuild is over 7 days old (so the fetch on top stays small).
 - **Not from a GitHub webhook** and not from a GitHub API check: the
   session's own box notices, so there is nothing extra that can fail when
   GitHub is slow.
-- A worker job, `prebuild`, deduplicated per workspace and repo (two
+- A worker job, `prebuild`, deduplicated per workspace, repo and branch (two
   sessions starting at once queue one build), two builds at once overall.
 
 ### A build, step by step
 
 1. Fork the workbench (always the workbench, never the last prebuild: stays
    inside Fly's fork depth of 8, and leftovers don't pile up).
-2. Shallow clone the default branch with a GitHub token in that command's
+2. Shallow clone the branch with a GitHub token in that command's
    env only, the same token and command a session uses.
 3. Run `install` from `environment.json`, if the repo has one (nothing
    installed otherwise).
@@ -167,7 +176,8 @@ failed Start.
 
 ### A session starting
 
-1. Look up the repo's row. Use it only if it's `ready` and on the current
+1. Look up the row for the repo and the session's base branch, else the
+   default branch's. Use it only if it's `ready` and on the current
    workbench version; otherwise fork the workbench (today's path).
 2. Fork the prebuild. If Fly refuses (checkpoint gone, an error), fork the
    workbench instead and queue a rebuild.
@@ -248,4 +258,4 @@ then it charges at today's per-GB-hour rate.
   slice 6; it decides whether a replaced prebuild goes at once or after a
   grace period.
 - How long a suspended box stays warm before Fly drops it to cold: being
-  measured (still warm after 33 minutes on 2026-12-11).
+  measured (still warm after 67 minutes on 2026-12-11).
