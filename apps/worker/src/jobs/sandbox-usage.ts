@@ -11,6 +11,7 @@ import {
   orgoComputerUsage,
 } from "@repo/lor/computer-usage"
 import { blaxelSandboxUsage } from "@repo/lor/sandbox-usage"
+import { deleteIdleSpritesSandboxes } from "@repo/lor/sprites"
 import { logger } from "@/lib/logger"
 
 export const SANDBOX_STOP_SWEEP_EVERY_MS = 5 * 60 * 1000
@@ -70,7 +71,8 @@ export async function sweepBlockedSandboxes() {
 }
 
 // Hourly: charge closed sandbox-hours to the credit pool, and delete Boat
-// sandboxes stopped longer than the idle TTL (Blaxel deletes its own).
+// sandboxes and code session Sprites idle past their TTL (Blaxel deletes
+// its own).
 export async function chargeClosedSandboxHours() {
   const settledBefore = Math.floor((Date.now() - SETTLE_MS) / HOUR_MS) * HOUR_MS
   const end = new Date(settledBefore)
@@ -87,5 +89,8 @@ export async function chargeClosedSandboxHours() {
   await chargeSandboxUsage([...sandboxes, ...orgo])
   await deleteIdleBoatSandboxes().catch((err: unknown) =>
     logger.error({ err }, "Deleting idle Boat sandboxes failed")
+  )
+  await deleteIdleSpritesSandboxes().catch((err: unknown) =>
+    logger.error({ err }, "Deleting idle Sprites failed")
   )
 }

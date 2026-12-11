@@ -80,7 +80,8 @@
     "./inference-providers": "./src/inference-providers.ts",
     "./beta-compute": "./src/sandbox/beta-compute.ts",
     "./sandbox-usage": "./src/sandbox/blaxel-usage.ts",
-    "./boat": "./src/sandbox/boat.ts"
+    "./boat": "./src/sandbox/boat.ts",
+    "./sprites": "./src/sandbox/sprites.ts"
   },
   "scripts": {
     "check-types": "tsc --noEmit",

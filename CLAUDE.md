@@ -497,9 +497,11 @@ browser are Fly services, so a request to a sleeping box waits for them. A
 Sprite suspends when idle with its memory, so a turn holds a keep-awake
 lease until it closes its sandbox. People's browsers reach its ports
 through Lor's preview relay (`apps/preview-relay`, `LOR_PREVIEW_RELAY_URL`),
-which signs each port's host and adds Fly's org token. Idle deletion, the
-20-box limit, charging and prebuilds are not built yet, so keep the provider
-on `blaxel` in production until they are.
+which signs each port's host and adds Fly's org token. A Sprite unused for
+`LOR_CODE_SANDBOX_TTL` (2 days) by Fly's usage records is deleted by the
+worker's hourly sandbox job, and suspended Sprites don't count toward Fly's
+plan limit. Charging and prebuilds are not built yet, so keep the provider
+on `blaxel` in production until charging is.
 
 ### Conventions
 

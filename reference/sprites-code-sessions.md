@@ -1,7 +1,8 @@
 # Code sessions on Fly Sprites 2
 
 Status: agreed with Jacob 2026-12-10 (LOR-210). Slices 1 to 3 built
-2026-12-11 and run in the app against Fly; slices 4 to 6 not started. Off
+2026-12-11 and run in the app against Fly; slice 4 built 2026-12-11, its
+sweep not yet run against a real idle box; slices 5 and 6 not started. Off
 until `LOR_CODE_SANDBOX_PROVIDER=sprites`. Trials and measurements are in
 `agent-computer.md` ("Trials, Sprites 2 and NoMac") and below.
 
@@ -174,16 +175,28 @@ process env, never to disk (`SessionSandbox.provider`). Fly's connectors hold
 org-level credentials, not one person's Claude or ChatGPT token, so they
 don't replace this.
 
-**The 20-box limit.** When creating or waking a box would pass it, Lor stops
-the session box idle longest (cold: memory gone, files kept) to make room.
-Only when every box is in a running turn does a new session wait with a
-notice.
+**The plan's limit** (as built 2026-12-11). Suspended Sprites don't count
+toward it: Fly's own summary counts them as `cold` (two suspended boxes,
+`warm` 0), so the limit is on Sprites running at the same moment, and no
+idle box needs stopping to make room (the planned rule is dropped). A
+create or a wake Fly refuses for the limit (402, or a code naming a limit)
+fails the turn as `SandboxCapacityError`; the wake is checked over HTTP
+(`spritesHealthy`) so the refusal keeps its status. Not hit yet: the org's
+limits are 100 running and 100 warm today.
 
-**Delete after 2 days idle.** The worker's minute sweep deletes `ses-` boxes
-whose session was last used 2 days ago (`LOR_CODE_SANDBOX_TTL`, default
-`2d`), and archived sessions' boxes after 10 minutes, as on Blaxel. The next
-use forks the repo's prebuild again and restores the work folder from the
-session's checkpoint branch.
+**Delete after 2 days idle** (as built 2026-12-11). The worker's hourly
+sandbox job (`chargeClosedSandboxHours`, beside Boat's) deletes code session
+Sprites (`s` + 25 base36 characters) with no CPU or memory in Fly's usage
+since the cutoff (`LOR_CODE_SANDBOX_TTL`, default `2d`), never a running
+one or one made since. Fly keeps no last-use time on a Sprite
+(`last_running_at` is null), and Lor's own session activity counts only
+messages, while Fly's usage records any awake time: a turn, the terminal, a
+preview. Measured: boxes idle for an hour showed zero CPU and memory in
+that hour, used ones didn't. Archived sessions' boxes go 10 minutes after
+archive, as on Blaxel (`deleteSessionSandbox`). The next turn forks a new
+box and restores the work folder from the session's Code Storage
+checkpoint (`prepareCodeWorkFolder`, unchanged); edits made only in the
+terminal since the last turn's checkpoint are not kept.
 
 ## Prebuilds
 
@@ -320,8 +333,10 @@ then it charges at today's per-GB-hour rate.
    preview traffic can't slow the realtime server. Env:
    `LOR_PREVIEW_RELAY_URL` (API, worker and relay), `BETTER_AUTH_SECRET`
    and `SPRITES_TOKEN` (relay).
-4. **Sleep, limit, delete and restore.** Suspend config, the 20-box rule,
-   the sweep, restore from checkpoints on a new fork.
+4. **Sleep, limit, delete and restore** (built 2026-12-11).
+   `deleteIdleSpritesSandboxes` in the worker's hourly job, the limit read
+   as a capacity error on create and wake, restore unchanged. Env:
+   `LOR_CODE_SANDBOX_TTL` (worker).
 5. **Charging.** Awake stretches and the daily check (`apps/worker`,
    `packages/billing`).
 6. **Prebuilds.** `repo_prebuild`, the `prebuild` job, fork-from-prebuild
@@ -357,8 +372,7 @@ pieces):
 2. On the API and worker: `SPRITES_TOKEN`,
    `LOR_SPRITES_WORKBENCH=lor-workbench-202612111720:ready`,
    `LOR_PREVIEW_RELAY_URL`, then `LOR_CODE_SANDBOX_PROVIDER=sprites` to
-   send new code sessions there. Not before slices 4 and 5: until then
-   nothing deletes an idle session Sprite, holds the 20-box limit or
+   send new code sessions there. Not before slice 5: until then nothing
    charges for Sprites time.
 
 ## Open

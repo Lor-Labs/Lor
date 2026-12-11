@@ -273,6 +273,69 @@ export async function deleteSpritesSandbox(name: string): Promise<boolean> {
   return true
 }
 
+// Session Sprites (sessionSpriteName): `s` and 25 base36 characters.
+const SESSION_SPRITE = /^s[0-9a-z]{25}$/
+
+// Deletes code session Sprites unused for LOR_CODE_SANDBOX_TTL. Fly keeps no
+// last-use time on a Sprite, but its usage records any awake time (a turn,
+// the terminal, a preview), so a Sprite with none since the cutoff is idle.
+// A running one is never deleted.
+export async function deleteIdleSpritesSandboxes(): Promise<number> {
+  if (!spritesConfigured()) return 0
+  const ttl = env.LOR_CODE_SANDBOX_TTL
+  const unit = ttl.endsWith("d") ? 86_400_000 : 3_600_000
+  const cutoff = Date.now() - Number(ttl.slice(0, -1)) * unit
+  const usage = (await (
+    await api("GET", "/v1/usage", {
+      query: new URLSearchParams({
+        start: new Date(cutoff).toISOString(),
+        group_by: "sprite",
+      }),
+    })
+  ).json()) as {
+    usage?: {
+      sprite_ref?: string
+      cpu_time_sec?: number
+      reserved_memory_byte_sec?: number
+    }[]
+  }
+  const used = new Set(
+    (usage.usage ?? [])
+      .filter(
+        (u) =>
+          (u.cpu_time_sec ?? 0) > 0 || (u.reserved_memory_byte_sec ?? 0) > 0
+      )
+      .map((u) => u.sprite_ref?.split("/").pop() ?? "")
+  )
+  let deleted = 0
+  let token: string | null = null
+  do {
+    const query = new URLSearchParams({ prefix: "s", max_results: "500" })
+    if (token) query.set("continuation_token", token)
+    const page = (await (
+      await api("GET", "/v1/sprites", { query })
+    ).json()) as {
+      sprites?: { name: string; status?: string; created_at_ms?: number }[]
+      next_continuation_token?: string | null
+    }
+    for (const box of page.sprites ?? []) {
+      if (!SESSION_SPRITE.test(box.name) || used.has(box.name)) continue
+      if (box.status === "running" || (box.created_at_ms ?? 0) > cutoff)
+        continue
+      await api("DELETE", `/v1/sprites/${box.name}`)
+        .then(() => {
+          deleted += 1
+          logger.info({ sprite: box.name }, "Sandbox: idle Sprite deleted")
+        })
+        .catch((err: unknown) => {
+          logger.error({ err, sprite: box.name }, "Idle Sprite delete failed")
+        })
+    }
+    token = page.next_continuation_token ?? null
+  } while (token)
+  return deleted
+}
+
 // Keep-awake leases, one per Sprite however many opens hold it (a turn and
 // its harness model in the same worker). Fly allows an hour at most.
 const awakeLeases = new Map<
@@ -565,6 +628,21 @@ function execStream(
     connect(0)
   })
   return { done, kill }
+}
+
+// Wakes the Sprite and checks it runs commands, over HTTP so a refusal
+// (Fly's plan limit on Sprites running at once) keeps its status and code.
+export async function spritesHealthy(
+  sandbox: SpritesSandbox,
+  abortSignal?: AbortSignal
+): Promise<boolean> {
+  const result = await execDirect(sandbox, {
+    label: "health",
+    command: "true",
+    timeoutSec: 60,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  return result.exitCode === 0
 }
 
 export function spritesExec(

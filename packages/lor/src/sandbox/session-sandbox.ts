@@ -46,8 +46,8 @@ import {
   type SpritesSandbox,
   spritesBridgeEndpoint,
   spritesConfigured,
-  spritesExec,
   spritesForCode,
+  spritesHealthy,
   spritesSandboxSession,
   stopSpritesBridges,
   stopSpritesLeftovers,
@@ -834,13 +834,16 @@ export async function openSessionSandbox(
   if (sprite) {
     // Exec wakes a suspended or stopped Sprite. As for Boat, only one that
     // answers unhealthy is replaced.
-    const health = await spritesExec(sprite, {
-      command: "true",
-      timeoutSec: 60,
-      ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
-    })
+    // Suspended Sprites don't count toward Fly's limits; waking one past
+    // the plan's limit on Sprites running at once is refused.
+    const healthy = await spritesHealthy(sprite, options.abortSignal).catch(
+      (err: unknown) => {
+        if (spritesCapacityError(err)) throw new SandboxCapacityError(err)
+        throw err
+      }
+    )
     options.abortSignal?.throwIfAborted()
-    if (health.exitCode === 0) {
+    if (healthy) {
       await options.beforeFencing?.()
       options.abortSignal?.throwIfAborted()
       const bridgeRunning = await stopSpritesLeftovers(

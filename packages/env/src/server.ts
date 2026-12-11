@@ -193,6 +193,12 @@ const serverSchema = z.object({
     .string()
     .regex(/^\d+[hdw]$/, "must be a duration like 24h, 7d, or 2w")
     .default("7d"),
+  // A code session's Sprite unused this long is deleted (decided
+  // 2026-12-10); its work comes back from its checkpoints on the next turn.
+  LOR_CODE_SANDBOX_TTL: z
+    .string()
+    .regex(/^\d+[hd]$/, "must be a duration like 48h or 2d")
+    .default("2d"),
   LOR_EMBED_MODEL: defaultedString("alibaba/qwen3-embedding-4b"),
   LOR_EMBED_DIMENSIONS: z.coerce.number().int().positive().default(2560),
   // Reranks retrieval candidates; on by default, "false" turns it off.
