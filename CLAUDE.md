@@ -472,7 +472,8 @@ switch between the browser's screen and each chat's
 realtime server (`packages/lor/src/computer/rfb.ts`,
 `apps/realtime/src/services/computer-view.ts`) from a private Blaxel
 preview, so neither the VNC password nor the preview's token reaches a
-browser, and the relay reconnects when Blaxel closes the stream. Mobile
+browser; when Blaxel closes the stream the viewer reopens itself quietly
+(the relay can't splice a new stream into a running decoder). Mobile
 has the same view (2026-12-06, built, not yet run on a phone): the
 picture in a chat's details opens it, noVNC runs in a page inside the app
 fed from the app's socket, and touches and the phone's keyboard are sent

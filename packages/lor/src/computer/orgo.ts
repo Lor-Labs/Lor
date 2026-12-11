@@ -205,6 +205,40 @@ export async function startOrgoComputer(
 // "frozen" is what a stopped hourly computer reads as.
 const ORGO_STOPPED = new Set(["frozen", "stopped", "suspended"])
 
+const ANSWER_WAIT_MS = 3 * 60_000
+
+// Started when stopped, then waited for until a command answers: for the
+// last backup of a computer moving to Blaxel. False: Orgo has no such
+// machine any more.
+export async function wakeOrgoComputer(
+  id: string,
+  abortSignal?: AbortSignal
+): Promise<boolean> {
+  const machine = await getOrgoComputer(id).catch((err: unknown) => {
+    if (isGone(err)) return null
+    throw err
+  })
+  if (!machine) return false
+  if (ORGO_STOPPED.has(machine.status)) await startOrgoComputer(id, abortSignal)
+  const deadline = Date.now() + ANSWER_WAIT_MS
+  for (;;) {
+    try {
+      const result = await runOrgoCommand(id, {
+        command: "true",
+        timeoutSec: 10,
+        ...(abortSignal ? { abortSignal } : {}),
+      })
+      if (result.exitCode === 0) return true
+    } catch (err) {
+      if (!isNotRunning(err) || Date.now() > deadline) throw err
+    }
+    if (Date.now() > deadline) {
+      throw new Error("The Orgo computer did not answer after its start")
+    }
+    await sleep(2_000, undefined, { signal: abortSignal })
+  }
+}
+
 // Saves the disk and ends the machine. Something already stopped or gone
 // counts as stopped; a refusal from a machine that is not stopped (in the
 // middle of a start, say) is an error, so the caller tries again.

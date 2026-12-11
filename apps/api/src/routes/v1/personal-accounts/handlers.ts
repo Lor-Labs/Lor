@@ -576,5 +576,13 @@ export const answerPlanAccess: AppRouteHandler<AnswerPlanAccessRoute> = async (
         { success: false as const, message: "Link that plan first" },
         HttpStatusCodes.CONFLICT
       )
+    case "not_offered":
+      return c.json(
+        {
+          success: false as const,
+          message: "That card didn't offer that plan",
+        },
+        HttpStatusCodes.BAD_REQUEST
+      )
   }
 }

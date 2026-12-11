@@ -646,6 +646,7 @@ async function handlePlanButton(
       not_yours: "Only the person it asks can answer this.",
       not_linked:
         "That plan isn't linked to your Lor account any more. Link it in Lor under Settings → Linked accounts.",
+      not_offered: "That card didn't offer that plan.",
     }[answer.status]
   )
 }

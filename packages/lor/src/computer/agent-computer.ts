@@ -37,6 +37,7 @@ import {
   computerMachinesConfigured,
   createMachine,
   deleteMachine,
+  haltMachineWork,
   isMachineGone,
   MACHINE_COMMAND_MAX_SEC,
   machineNameOf,
@@ -44,7 +45,13 @@ import {
   runOnMachine,
   vncPasswordOf,
 } from "./machine"
-import { deleteOrgoComputer, orgoConfigured, stopOrgoComputer } from "./orgo"
+import {
+  deleteOrgoComputer,
+  orgoConfigured,
+  runOrgoCommand,
+  stopOrgoComputer,
+  wakeOrgoComputer,
+} from "./orgo"
 import {
   BOOT_DISPLAY,
   CHROME_COMMAND,
@@ -56,6 +63,7 @@ import {
   computerWallpaperCommand,
   cuaCallCommand,
   newTabCommand,
+  notReinstalledOf,
   REINSTALL_PACKAGES_COMMAND,
   SAVE_PACKAGES_COMMAND,
   tabMarker,
@@ -123,13 +131,13 @@ export type AgentComputerOwner = { agentId: string; workspaceId: string }
 
 // "first": just created, nothing on it. "restarted": a new sandbox on its
 // volume after days unused, so files and logins are there, packages were
-// installed again and open apps are not. null: it was running or asleep
-// with its memory, so everything is as it was. "lost": its
+// installed again (but those listed) and open apps are not. null: it was
+// running or asleep with its memory, so everything is as it was. "lost": its
 // machine was gone and nothing could be put back, so it is empty again. A
 // ComputerRestore: its machine was gone and this new one has that backup.
 export type ComputerStart =
   | "first"
-  | "restarted"
+  | { restarted: { notReinstalled: string[] } }
   | "lost"
   | { rebuilt: ComputerRestore }
   | null
@@ -358,6 +366,33 @@ const browserUsedNow = (chatKey: string) =>
     Record<string, string>
   >`${schema.computer.browserUsedAt} || jsonb_build_object(${chatKey}::text, ${new Date().toISOString()}::text)`
 
+// A computer still on Orgo, before it moves to Blaxel: backed up from its
+// live machine, so nothing written since its last nightly backup is lost,
+// then stopped (its disk kept). Returns the machine, to be deleted only once
+// that backup is restored; null when Orgo has none left. A failed backup
+// throws with everything left as it was, and the next use tries again;
+// without ORGO_API_KEY a computer moves from its newest nightly backup.
+async function backUpFromOrgo(
+  row: Computer,
+  orgoId: string,
+  abortSignal?: AbortSignal
+): Promise<string | null> {
+  if (!computerBackupsConfigured()) {
+    // Nothing can carry its files over: kept for them, and stopped.
+    await stopOrgoComputer(orgoId)
+    return orgoId
+  }
+  if (!(await wakeOrgoComputer(orgoId, abortSignal))) return null
+  await backupComputer(row.id, orgoId, (input) => runOrgoCommand(orgoId, input))
+  await stopOrgoComputer(orgoId).catch((err: unknown) =>
+    logger.warn(
+      { err, computerId: row.id },
+      "Agent computer: stopping its Orgo machine failed"
+    )
+  )
+  return orgoId
+}
+
 // The agent's computer, running: created on the agent's first use, woken
 // when it was asleep. `verify`: a call just found the machine missing
 // although its row says running (deleted after days unused, or lost), so
@@ -413,13 +448,16 @@ async function openAgentComputer(
         : from.lastUsedAt
     let started: ComputerStart = null
     let lost = false
+    // Moving off Orgo: its machine, deleted only once its files are back.
+    let orgoMachineId: string | null = null
     // A new sandbox on the volume it kept: packages to install again.
     let reboot = false
     let machineId = row.providerComputerId
     if (machineId) {
       // A computer from before the move to Blaxel (2026-12-09) counts as
-      // gone: it is rebuilt here from its newest backup, logins included,
-      // and its Orgo machine deleted.
+      // gone: it is rebuilt here from a backup taken from its live Orgo
+      // machine (else its newest), logins included, and that machine is
+      // deleted once the backup is back.
       const fromOrgo = row.provider !== "blaxel"
       // A lost race is already running; anything else asks Blaxel.
       const actual = fromOrgo
@@ -435,12 +473,7 @@ async function openAgentComputer(
           "Agent computer: its machine is gone, making a new one"
         )
         if (fromOrgo && orgoConfigured()) {
-          await deleteOrgoComputer(machineId).catch((err: unknown) =>
-            logger.warn(
-              { err, computerId: row.id },
-              "Agent computer: deleting its Orgo machine failed"
-            )
-          )
+          orgoMachineId = await backUpFromOrgo(row, machineId, abortSignal)
         }
         const lostId = row.id
         const usedAt = usedUntil(row)
@@ -462,6 +495,13 @@ async function openAgentComputer(
             : made
         })
         if (!backup) lost = everUsed
+        if (orgoMachineId) {
+          // Named here: should this start fail, the machine is found by hand.
+          logger.warn(
+            { computerId: row.id, lostId, orgoMachineId, backupId: backup?.id },
+            "Agent computer: moving off Orgo; its machine is kept until its backup is restored"
+          )
+        }
         machineId = null
       } else if (actual === "volume") {
         // Deleted by Blaxel after days unused: a new sandbox on the same
@@ -474,7 +514,7 @@ async function openAgentComputer(
           setupVersion: 0,
         })
         await createMachine({ name: machineId, memoryGb: row.memoryGb })
-        started = "restarted"
+        started = { restarted: { notReinstalled: [] } }
         reboot = true
       }
     }
@@ -493,7 +533,7 @@ async function openAgentComputer(
     if (row.startedAt === null) {
       started = lost ? "lost" : "first"
     } else if (row.setupVersion === 0 && !reboot) {
-      started = "restarted"
+      started = { restarted: { notReinstalled: [] } }
       reboot = true
     }
     // A sandbox made just now can read as missing for a moment; one that was
@@ -521,18 +561,52 @@ async function openAgentComputer(
       row = await update(row.id, { restoreBackupId: null })
       started = restored ? { rebuilt: restored } : "lost"
     }
+    if (orgoMachineId) {
+      if (started && typeof started === "object" && "rebuilt" in started) {
+        await deleteOrgoComputer(orgoMachineId).catch((err: unknown) =>
+          logger.warn(
+            { err, computerId: row.id, orgoMachineId },
+            "Agent computer: deleting its Orgo machine failed"
+          )
+        )
+      } else {
+        logger.error(
+          { computerId: row.id, orgoMachineId },
+          "Agent computer: its files did not move off Orgo; its Orgo machine is kept, stopped, to be deleted by hand"
+        )
+      }
+    }
     if (reboot) {
-      // Not worth failing a start over: the agent installs what is missing.
-      await runOnMachine(machineId, {
+      // Not worth failing a start over: the agent installs what is missing,
+      // told which packages these are.
+      const reinstalled = await runOnMachine(machineId, {
         command: REINSTALL_PACKAGES_COMMAND,
         timeoutSec: MACHINE_COMMAND_MAX_SEC,
         ...(abortSignal ? { abortSignal } : {}),
-      }).catch((err: unknown) =>
+      }).catch((err: unknown) => {
         logger.warn(
           { err, computerId: row.id },
           "Agent computer: installing its packages again failed"
         )
-      )
+        return null
+      })
+      const notReinstalled = reinstalled
+        ? notReinstalledOf(reinstalled.stdout)
+        : []
+      if (reinstalled && reinstalled.exitCode !== 0) {
+        logger.warn(
+          { computerId: row.id, output: reinstalled.output.slice(-300) },
+          "Agent computer: installing its packages again failed"
+        )
+      }
+      if (
+        notReinstalled.length > 0 &&
+        started &&
+        typeof started === "object" &&
+        "restarted" in started
+      ) {
+        started = { restarted: { notReinstalled } }
+      }
     }
     if (row.setupVersion !== COMPUTER_SETUP_VERSION) {
       await setUpComputer(machineId, row.id, abortSignal)
@@ -681,10 +755,12 @@ async function claimScreen(
         `/usr/local/bin/lor-screen ${display}`,
         "Adding a screen"
       )
+      // Its driver, before the screen is saved as the chat's: one that fails
+      // is not handed out, and a retry gets the same display number (none
+      // above it is saved) and lor-screen reuses it.
+      await computerUp(opened.machineId, "Starting the new screen's driver")
       const screen = { id: `screen-${display}`, display, chatKey, usedAt }
       await save([...row.screens, screen])
-      // Its driver.
-      await computerUp(opened.machineId, "Starting the new screen's driver")
       return { screen, inherited: false }
     }
     const idleBefore = new Date(Date.now() - idleMs()).toISOString()
@@ -1161,7 +1237,7 @@ async function stopComputer(
     if (!row) return
     if (row.providerComputerId && row.provider === "blaxel") {
       // For a new sandbox on its volume, should Blaxel delete this one.
-      await runOnMachine(row.providerComputerId, {
+      const saved = await runOnMachine(row.providerComputerId, {
         command: SAVE_PACKAGES_COMMAND,
         timeoutSec: 30,
       }).catch((err: unknown) => {
@@ -1169,7 +1245,18 @@ async function stopComputer(
           { err, computerId: id },
           "Agent computer: saving its package list failed"
         )
+        return null
       })
+      if (saved && saved.exitCode !== 0) {
+        logger.warn(
+          { computerId: id, output: saved.output.slice(-300) },
+          "Agent computer: saving its package list failed"
+        )
+      }
+      // Idle, it goes on standby by itself. Blocked, a command still running
+      // would keep it active: ended first, and a failure leaves the row
+      // "stopping" for the next sweep.
+      if (why === "blocked") await haltMachineWork(row.providerComputerId)
     } else if (row.providerComputerId && orgoConfigured()) {
       // Still on Orgo from before the move: stopped there, so it stops
       // costing until its next use rebuilds it on Blaxel.
@@ -1187,9 +1274,26 @@ async function stopComputer(
 
 let stoppingBlocked = false
 
+// Computers not asleep and their teams: the blocked sweep's own list, read
+// from the table, so it never waits on Blaxel's billing.
+export async function awakeComputers(): Promise<
+  { id: string; workspaceId: string }[]
+> {
+  const rows = await db
+    .select({
+      id: schema.computer.id,
+      workspaceId: schema.computer.workspaceId,
+    })
+    .from(schema.computer)
+    .where(ne(schema.computer.status, "stopped"))
+  return rows.flatMap((row) =>
+    row.workspaceId ? [{ id: row.id, workspaceId: row.workspaceId }] : []
+  )
+}
+
 // Computers still running in beta workspaces that are out of credits,
-// expired or halted, from the usage sweep: stopped with their disks kept. A
-// use meanwhile is refused by guardComputer.
+// expired or halted, from the usage sweep: put to sleep with Lor's running
+// commands ended. A use meanwhile is refused by guardComputer.
 export async function stopBlockedComputers(
   computerIds: string[]
 ): Promise<void> {
@@ -1451,12 +1555,27 @@ async function provisionComputer(owner: AgentComputerOwner): Promise<void> {
       sql`select pg_try_advisory_xact_lock(hashtextextended(${`computer:${owner.agentId}`}, 0)) as locked`
     )
     if (!locked[0]?.locked) return
-    // A use got there first.
-    if (await computerOf(owner.agentId)) return
-    let row = await insertRow(owner)
-    const machineId = machineName(row)
+    // A use got there first, or this was done already. One an earlier try
+    // left unfinished (its machine not made, or not set up) is finished
+    // here under its own machine name.
+    const existing = await computerOf(owner.agentId)
+    if (
+      existing &&
+      (existing.startedAt !== null ||
+        existing.provider !== "blaxel" ||
+        existing.restoreBackupId !== null ||
+        (existing.providerComputerId !== null &&
+          existing.setupVersion === COMPUTER_SETUP_VERSION))
+    ) {
+      return
+    }
+    let row = existing ?? (await insertRow(owner))
+    const machineId = row.providerComputerId ?? machineName(row)
+    // Asking again with the same name returns what was made.
     await createMachine({ name: machineId, memoryGb: row.memoryGb })
-    row = await update(row.id, { providerComputerId: machineId })
+    if (row.providerComputerId !== machineId) {
+      row = await update(row.id, { providerComputerId: machineId })
+    }
     let setupVersion = 0
     try {
       await untilAnswers(machineId)

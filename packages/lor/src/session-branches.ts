@@ -49,13 +49,14 @@ type TurnPoint =
 
 async function turnPoint(
   session: AgentSession,
-  runId: string
+  runId: string,
+  reader: Pick<typeof db, "select">
 ): Promise<TurnPoint | null> {
   if (session.harness === "pi") {
-    const entryId = await turnEndEntryId(session.id, runId)
+    const entryId = await turnEndEntryId(session.id, runId, reader)
     return entryId ? { harness: "pi", entryId } : null
   }
-  const chunk = await turnEndChunk(session.id, runId)
+  const chunk = await turnEndChunk(session.id, runId, reader)
   if (!chunk) return null
   const endOffset = chunk.byteOffset + Buffer.byteLength(chunk.content, "utf8")
   if (session.harness === "codex") return { harness: "codex", endOffset }
@@ -101,10 +102,19 @@ async function turnEnd(
     )
   }
 
-  const [saved, point] = await Promise.all([
-    loadHarnessState({ sessionId: session.id }, session.workspaceId),
-    turnPoint(session, run.id),
-  ])
+  // One snapshot: a save that prunes the log between the two reads would
+  // pair one log with another's byte offsets.
+  const [saved, point] = await db.transaction(
+    async (tx) => [
+      await loadHarnessState(
+        { sessionId: session.id },
+        session.workspaceId,
+        tx
+      ),
+      await turnPoint(session, run.id, tx),
+    ],
+    { isolationLevel: "repeatable read", accessMode: "read only" }
+  )
   if (!saved || !point) {
     throw new BranchRefusedError(
       `That reply has no saved conversation to ${action}`

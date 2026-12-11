@@ -212,16 +212,18 @@ async function sessionOptions(
   requestUserId: string | null,
   noCredits: boolean
 ) {
-  const resolve = (wanted?: (typeof CODE_SESSION_HARNESSES)[number]) =>
-    resolveCodeSessionPayer({
-      workspaceId,
-      agentId,
-      requestUserId,
-      wanted,
-      noCredits,
-      // What it would run on once the person allows it; starting one asks.
-      consent: "assumed",
-    })
+  // What starting would run on with the plan they already allowed; only
+  // a route that needs a new Allow is listed as if they gave it (starting
+  // one asks).
+  const resolve = async (wanted?: (typeof CODE_SESSION_HARNESSES)[number]) => {
+    const input = { workspaceId, agentId, requestUserId, wanted, noCredits }
+    try {
+      return await resolveCodeSessionPayer(input)
+    } catch (err) {
+      if (!(err instanceof PlanConsentNeededError)) throw err
+      return resolveCodeSessionPayer({ ...input, consent: "assumed" })
+    }
+  }
   const fallback = await resolve().catch((err: unknown) => routeError(err))
   if (typeof fallback === "string") return { unavailable: fallback }
   const codingAgents = await Promise.all(
@@ -474,8 +476,15 @@ export function agentSessionExecutors(
               "The card asking them for their plan changed while this started. Call this again in a moment.",
           }
         }
-        if (asked && asked !== "declined") return asked
-        break
+        // Only an explicit "not now" goes on without their plan; a card that
+        // couldn't be posted must not start a session they were never asked
+        // about.
+        if (asked === "declined") break
+        if (asked) return asked
+        return {
+          error:
+            "Couldn't ask the person for their plan just now. Call this again in a moment.",
+        }
       }
     }
     try {
@@ -852,15 +861,20 @@ export function agentSessionExecutors(
       // An earlier Pi session keeps running on Pi; nothing to resolve.
       let route: TaskRoute
       if (isCodeSessionHarness(session.harness)) {
+        const startedOn = place
+          ? await startedOnPlanOf(session.threadRootId, session.creatorId)
+          : null
         const paid = await payerFor({
           workspaceId,
           agentId: args.agentId,
-          requestUserId: place
-            ? await startedOnPlanOf(session.threadRootId, session.creatorId)
+          requestUserId: startedOn
+            ? startedOn.userId
             : (args.requestUserId ??
               (session.joined ? session.creatorId : null)),
           wanted: session.harness,
-          personalOnly: session.joined,
+          // Started on a person's plan: it never moves to the agent's
+          // accounts, even after they unlink it.
+          personalOnly: session.joined || startedOn?.paidByPerson === true,
           noCredits: place,
         })
         if (!("route" in paid)) return paid
@@ -922,12 +936,12 @@ export function agentSessionExecutors(
 }
 
 // Whose plan a session started on: the person whose plan paid its first
-// run, or null when the agent's own accounts did. A session with no run
-// recorded falls back to its creator.
+// run (paidByPerson), or no one when the agent's own accounts did. A session
+// with no run recorded falls back to its creator.
 async function startedOnPlanOf(
   threadRootId: string,
   creatorId: string | null
-): Promise<string | null> {
+): Promise<{ userId: string | null; paidByPerson: boolean }> {
   const [first] = await db
     .select({
       userId: sql<string | null>`${schema.agentRun.harnessAccount}->>'userId'`,
@@ -941,8 +955,11 @@ async function startedOnPlanOf(
     )
     .orderBy(schema.agentRun.createdAt)
     .limit(1)
-  if (!first) return personAsking(creatorId)
-  return first.userId ? personAsking(first.userId) : null
+  if (!first)
+    return { userId: await personAsking(creatorId), paidByPerson: false }
+  return first.userId
+    ? { userId: first.userId, paidByPerson: true }
+    : { userId: null, paidByPerson: false }
 }
 
 async function isPlace(channelId: string) {

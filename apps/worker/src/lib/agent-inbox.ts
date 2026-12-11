@@ -1299,6 +1299,29 @@ async function wakeNotePeople(conversationId: string): Promise<string[]> {
   return people
 }
 
+const PLAN_CARD_LOCK_WAIT_MS = 20_000
+const PLAN_CARD_LOCK_RETRY_MS = 250
+
+// "retry" when the lock stays held past the wait: the payer is resolved
+// again, and the agent told to try later if it still can't ask.
+async function withPlanCardLock<T>(
+  key: string,
+  fn: () => Promise<T>
+): Promise<T | "retry"> {
+  const deadline = Date.now() + PLAN_CARD_LOCK_WAIT_MS
+  for (;;) {
+    const held = await db.transaction(async (tx) => {
+      const locked = await tx.execute<{ locked: boolean }>(
+        sql`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as locked`
+      )
+      return locked[0]?.locked ? { value: await fn() } : null
+    })
+    if (held) return held.value
+    if (Date.now() > deadline) return "retry"
+    await new Promise((resolve) => setTimeout(resolve, PLAN_CARD_LOCK_RETRY_MS))
+  }
+}
+
 function agentHooks(
   deps: AgentDeps,
   execution: RunExecution,
@@ -1362,7 +1385,20 @@ function agentHooks(
       .select({ name: schema.user.name })
       .from(schema.user)
       .where(eq(schema.user.id, needed.userId))
-    if (!asker || !channel.id) return null
+    const channelId = channel.id
+    if (!asker || !channelId) return null
+    // One at a time per person, agent and chat: two conversations asking at
+    // once share one card, so its Allow wakes both.
+    return withPlanCardLock(
+      `plan-card:${needed.userId}:${channel.agentId}:${channelId}`,
+      () => askPlanLocked(needed, asker.name, channelId)
+    )
+  }
+  const askPlanLocked = async (
+    needed: { userId: string; providers: PlanProvider[] },
+    askerName: string,
+    channelId: string
+  ): Promise<PlanAsked | "declined" | "retry" | null> => {
     // This person's card for this agent, in this chat.
     const card = (field: string) =>
       sql<
@@ -1377,7 +1413,7 @@ function agentHooks(
       .from(schema.message)
       .where(
         and(
-          eq(schema.message.channelId, channel.id),
+          eq(schema.message.channelId, channelId),
           sql`${schema.message.createdAt} > ${new Date(Date.now() - PLAN_CARD_FRESH_MS)}`,
           // A card still asking counts only when it offers a plan this
           // request can run on; a "not now" counts whatever it offered.
@@ -1395,7 +1431,7 @@ function agentHooks(
         threadRootId: turn.threadRootId,
       })
       // Answered or deleted since it was read: resolve the payer again.
-      if (registered === "waiting") return planAccessAsked(asker.name, true)
+      if (registered === "waiting") return planAccessAsked(askerName, true)
       return registered === "declined" ? "declined" : "retry"
     }
     // A "not now" holds until the person asks again: a turn their own new
@@ -1420,10 +1456,9 @@ function agentHooks(
       .select({ slug: schema.workspace.slug })
       .from(schema.workspace)
       .where(eq(schema.workspace.id, channel.workspaceId))
-    const chatUrl =
-      workspace && channel.id
-        ? `${env.APP_BASE_URL}/${workspace.slug}/${channel.id}`
-        : null
+    const chatUrl = workspace
+      ? `${env.APP_BASE_URL}/${workspace.slug}/${channelId}`
+      : null
     const posted = await send({
       content: PLAN_ACCESS_CARD_TEXT,
       embeds: [
@@ -1432,7 +1467,7 @@ function agentHooks(
           title: `Let ${channel.agentName} run code sessions on your plan?`,
           planAccess: {
             userId: needed.userId,
-            name: asker.name,
+            name: askerName,
             agentId: channel.agentId,
             agentName: channel.agentName,
             providers: needed.providers,
@@ -1441,19 +1476,19 @@ function agentHooks(
           },
         },
       ],
-      discordContent: `${PLAN_ACCESS_CARD_TEXT} ${asker.name} can allow it in Lor, from the card in this chat.`,
+      discordContent: `${PLAN_ACCESS_CARD_TEXT} ${askerName} can allow it in Lor, from the card in this chat.`,
       // In Discord the card has its own buttons, and a link to this chat.
       discordCard: (messageId) =>
         planAccessCard({
           messageId,
-          name: asker.name,
+          name: askerName,
           agentName: channel.agentName,
           providers: needed.providers,
           lorUrl: chatUrl,
         }),
     })
     if ("error" in posted) return null
-    return planAccessAsked(asker.name, false)
+    return planAccessAsked(askerName, false)
   }
   let person: Promise<string | null> | undefined
   const turnPerson = () => {

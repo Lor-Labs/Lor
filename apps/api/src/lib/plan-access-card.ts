@@ -32,7 +32,7 @@ const PLAN_NAMES: Record<Provider, string> = {
 
 export type PlanAccessAnswer =
   | { status: "ok"; state: PlanAccessCard["state"] }
-  | { status: "not_found" | "not_yours" | "not_linked" }
+  | { status: "not_found" | "not_yours" | "not_linked" | "not_offered" }
 
 type Person = { id: string; name: string; image: string | null }
 
@@ -78,8 +78,10 @@ export async function answerPlanAccessCard(
     }
     let provider: Provider | undefined
     if (allow) {
-      provider =
-        picked && card.providers.includes(picked) ? picked : card.providers[0]
+      if (picked && !card.providers.includes(picked)) {
+        return { status: "not_offered" as const }
+      }
+      provider = picked ?? card.providers[0]
       if (!provider) return { status: "not_linked" as const }
       const [agent] = await tx
         .select({ id: schema.agent.id })

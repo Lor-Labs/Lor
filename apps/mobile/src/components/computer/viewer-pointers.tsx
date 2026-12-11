@@ -2,6 +2,7 @@ import type { ComputerViewerPointer } from "@repo/realtime-types"
 import { useEffect, useState } from "react"
 import { StyleSheet, Text, View } from "react-native"
 import Svg, { Path } from "react-native-svg"
+import type { ScreenStage } from "@/components/computer/computer-screen"
 import { useSocket } from "@/context/socket-context"
 
 // Named pointers on an agent's computer (Jacob, 2026-12-09), as on the web:
@@ -27,7 +28,14 @@ function colorOf(userId: string): string {
 
 type Pointer = { name: string; x: number; y: number; at: number }
 
-export function ViewerPointers({ active }: { active: boolean }) {
+export function ViewerPointers({
+  active,
+  stage,
+}: {
+  active: boolean
+  // The screen's picture as zoomed and panned; the whole overlay until known.
+  stage: ScreenStage | null
+}) {
   const socket = useSocket()
   const [pointers, setPointers] = useState<Map<string, Pointer>>(new Map())
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -67,6 +75,7 @@ export function ViewerPointers({ active }: { active: boolean }) {
   }, [pointers.size])
 
   if (!active) return null
+  const box = stage ?? { x: 0, y: 0, ...size }
   return (
     <View
       onLayout={(event) => setSize(event.nativeEvent.layout)}
@@ -85,8 +94,8 @@ export function ViewerPointers({ active }: { active: boolean }) {
               {
                 opacity: idle > REST_MS ? 0.45 : 1,
                 transform: [
-                  { translateX: pointer.x * size.width },
-                  { translateY: pointer.y * size.height },
+                  { translateX: box.x + pointer.x * box.width },
+                  { translateY: box.y + pointer.y * box.height },
                 ],
               },
             ]}

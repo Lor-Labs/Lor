@@ -9,6 +9,9 @@ import {
 // Reads of the saved harness state, shared by the worker (turns) and the API
 // (fork and rewind). Writes stay with the worker's lease-guarded save.
 
+// A transaction for reads that must agree (fork and rewind).
+type Reader = Pick<typeof db, "select">
+
 export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex")
 }
@@ -24,9 +27,10 @@ export function ownerWhere(owner: HarnessOwner) {
 // of letting Pi start a blank conversation.
 export async function loadHarnessState(
   owner: HarnessOwner,
-  workspaceId: string
+  workspaceId: string,
+  reader: Reader = db
 ): Promise<(SavedHarnessState & { lastRunId: string | null }) | null> {
-  const row = await db
+  const row = await reader
     .select()
     .from(schema.harnessState)
     .where(
@@ -35,7 +39,7 @@ export async function loadHarnessState(
     .then((r) => r[0])
   if (!row) return null
 
-  const chunks = await db
+  const chunks = await reader
     .select({
       seq: schema.harnessLog.seq,
       byteOffset: schema.harnessLog.byteOffset,
@@ -93,9 +97,10 @@ export async function loadHarnessState(
 // format conversion, a rewritten Claude Code file) under another run.
 export async function turnEndChunk(
   sessionId: string,
-  runId: string
+  runId: string,
+  reader: Reader = db
 ): Promise<{ content: string; byteOffset: number } | null> {
-  const [chunk] = await db
+  const [chunk] = await reader
     .select({
       content: schema.harnessLog.content,
       byteOffset: schema.harnessLog.byteOffset,
@@ -120,9 +125,10 @@ export async function turnEndChunk(
 // last save.
 export async function turnEndEntryId(
   sessionId: string,
-  runId: string
+  runId: string,
+  reader: Reader = db
 ): Promise<string | null> {
-  const chunk = await turnEndChunk(sessionId, runId)
+  const chunk = await turnEndChunk(sessionId, runId, reader)
   const last = chunk?.content.trimEnd().split("\n").at(-1)
   if (!last) return null
   const entry = JSON.parse(last) as { id?: unknown }

@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto"
-import { SandboxInstance, VolumeInstance } from "@blaxel/core"
+import { getSandbox, SandboxInstance, VolumeInstance } from "@blaxel/core"
 import { env } from "@repo/env/server"
 import {
   blaxelConfigured,
@@ -7,6 +7,7 @@ import {
   isWorkloadUnavailable,
   whileSandboxStarts,
 } from "../sandbox/blaxel"
+import { sandboxUsageConfigured } from "../sandbox/blaxel-usage"
 
 // The machine behind an agent's computer (reference/agent-computer.md): a
 // Blaxel sandbox from LOR_AGENT_COMPUTER_IMAGE (packages/lor/computer-image)
@@ -22,8 +23,14 @@ const VNC_PORT = 6080
 const VNC_PREVIEW = "vnc"
 // The most one command may run, as on Orgo before.
 export const MACHINE_COMMAND_MAX_SEC = 300
+// BL_ACCOUNT_ID too: without Blaxel's billing a computer's time is never
+// charged, and the blocked sweep's billing read misses it.
 export function computerMachinesConfigured(): boolean {
-  return blaxelConfigured() && Boolean(env.LOR_AGENT_COMPUTER_IMAGE)
+  return (
+    blaxelConfigured() &&
+    sandboxUsageConfigured() &&
+    Boolean(env.LOR_AGENT_COMPUTER_IMAGE)
+  )
 }
 
 // The sandbox and its volume share the name; Blaxel's billing reports the
@@ -157,6 +164,62 @@ const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 const WAIT_START_MS = 50
 const WAIT_MAX_MS = 1_000
 const INLINE_MAX_CHARS = 16_000
+// One request to the sandbox, a waited command's own run time apart.
+const REQUEST_MS = 30_000
+const LOGS_WAIT_MS = 20_000
+
+class MachineRequestTimeoutError extends Error {
+  constructor() {
+    super("The computer did not answer in time")
+    this.name = "MachineRequestTimeoutError"
+  }
+}
+
+// The SDK takes no signal: each request is raced against the caller's cancel
+// and a deadline. The request itself is left to finish or fail on its own.
+function bounded<T>(
+  request: Promise<T>,
+  ms: number,
+  abortSignal?: AbortSignal
+): Promise<T> {
+  request.catch(() => {})
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new MachineRequestTimeoutError()), ms)
+    const onAbort = () => reject(abortSignal?.reason)
+    if (abortSignal?.aborted) onAbort()
+    abortSignal?.addEventListener("abort", onAbort, { once: true })
+    request.then(resolve, reject).finally(() => {
+      clearTimeout(timer)
+      abortSignal?.removeEventListener("abort", onAbort)
+    })
+  })
+}
+
+// A finished command's output: retried within a deadline, never by running
+// it again. Null: it could not be read.
+async function processLogs(
+  sandbox: SandboxInstance,
+  processName: string,
+  abortSignal?: AbortSignal
+): Promise<[string, string] | null> {
+  const deadline = Date.now() + LOGS_WAIT_MS
+  for (let delay = 500; ; delay = Math.min(delay * 2, 4_000)) {
+    try {
+      return await bounded(
+        Promise.all([
+          sandbox.process.logs(processName, "stdout"),
+          sandbox.process.logs(processName, "stderr"),
+        ]),
+        Math.max(1_000, deadline - Date.now()),
+        abortSignal
+      )
+    } catch (err) {
+      if (abortSignal?.aborted) throw err
+      if (Date.now() + delay > deadline) return null
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+}
 
 // One shell command as root. `display`: the screen whose DISPLAY it gets.
 // Exit code -1: killed, usually by the timeout. A sandbox on standby wakes
@@ -172,7 +235,7 @@ export async function runOnMachine(
     abortSignal?: AbortSignal
   }
 ): Promise<MachineCommandResult> {
-  const sandbox = await sandboxOf(name)
+  const sandbox = await bounded(sandboxOf(name), REQUEST_MS, input.abortSignal)
   const timeout = Math.min(
     Math.max(1, input.timeoutSec),
     MACHINE_COMMAND_MAX_SEC
@@ -196,22 +259,26 @@ export async function runOnMachine(
     await whileSandboxStarts(
       async () => {
         try {
-          answered = await sandbox.process.exec({
-            name: processName,
-            command: `bash -c ${shellQuote(input.command)}`,
-            workingDir: COMPUTER_HOME,
-            env: {
-              HOME: COMPUTER_HOME,
-              ...(input.display === undefined
-                ? {}
-                : { DISPLAY: `:${input.display}` }),
-              ...input.env,
-            },
-            // No standby mid-command; Blaxel ends it at the timeout.
-            keepAlive: true,
-            timeout,
-            ...(waitInRequest ? { waitForCompletion: true } : {}),
-          })
+          answered = await bounded(
+            sandbox.process.exec({
+              name: processName,
+              command: `bash -c ${shellQuote(input.command)}`,
+              workingDir: COMPUTER_HOME,
+              env: {
+                HOME: COMPUTER_HOME,
+                ...(input.display === undefined
+                  ? {}
+                  : { DISPLAY: `:${input.display}` }),
+                ...input.env,
+              },
+              // No standby mid-command; Blaxel ends it at the timeout.
+              keepAlive: true,
+              timeout,
+              ...(waitInRequest ? { waitForCompletion: true } : {}),
+            }),
+            waitInRequest ? timeout * 1000 + REQUEST_MS : REQUEST_MS,
+            input.abortSignal
+          )
         } catch (err) {
           // Waited in the request past its timeout: Blaxel killed it.
           if (
@@ -221,12 +288,22 @@ export async function runOnMachine(
             answered = { status: "killed" }
             return
           }
-          if (!isSandboxGatewayError(err)) throw err
+          if (
+            !isSandboxGatewayError(err) &&
+            !(err instanceof MachineRequestTimeoutError)
+          ) {
+            throw err
+          }
           // Maybe dispatched: started only if Blaxel knows the name.
-          const started = await sandbox.process.get(processName).then(
+          const started = await bounded(
+            sandbox.process.get(processName),
+            REQUEST_MS,
+            input.abortSignal
+          ).then(
             () => true,
             () => false
           )
+          input.abortSignal?.throwIfAborted()
           if (!started) throw err
         }
       },
@@ -243,10 +320,21 @@ export async function runOnMachine(
     let exitCode = answered?.exitCode
     while (status === undefined || status === "running") {
       input.abortSignal?.throwIfAborted()
-      const proc = await sandbox.process.get(processName)
-      status = proc.status
-      exitCode = proc.exitCode
-      if (status !== "running") break
+      // A request that stalls counts as no answer yet: the deadline below
+      // still ends the command.
+      const proc = await bounded(
+        sandbox.process.get(processName),
+        REQUEST_MS,
+        input.abortSignal
+      ).catch((err: unknown) => {
+        if (err instanceof MachineRequestTimeoutError) return null
+        throw err
+      })
+      if (proc) {
+        status = proc.status
+        exitCode = proc.exitCode
+        if (status !== "running") break
+      }
       if (Date.now() > deadline) {
         onAbort()
         status = "killed"
@@ -266,16 +354,15 @@ export async function runOnMachine(
       out.length + err.length < INLINE_MAX_CHARS
         ? [out, err]
         : null
-    const [stdout, stderr]: [string, string] =
-      inline ??
-      (await Promise.all([
-        sandbox.process.logs(processName, "stdout").catch(() => ""),
-        sandbox.process.logs(processName, "stderr").catch(() => ""),
-      ]))
+    const logs =
+      inline ?? (await processLogs(sandbox, processName, input.abortSignal))
+    const [stdout, stderr]: [string, string] = logs ?? ["", ""]
     const done = status === "completed" || status === "failed"
+    input.abortSignal?.throwIfAborted()
     return {
-      output:
-        stdout && stderr
+      output: !logs
+        ? "[the command finished, but its output could not be read]"
+        : stdout && stderr
           ? `${stdout.replace(/\n?$/, "\n")}${stderr}`
           : stdout || stderr,
       stdout,
@@ -289,6 +376,34 @@ export async function runOnMachine(
     throw err
   } finally {
     input.abortSignal?.removeEventListener("abort", onAbort)
+  }
+}
+
+// A blocked team's computer (stopBlockedComputers): Lor's commands, which keep
+// it active, are killed and its screen's preview removed, so Blaxel puts it
+// on standby. The desktop's own programs stay. Throws when that fails.
+export async function haltMachineWork(name: string): Promise<void> {
+  // The control-plane read does not wake one on standby.
+  const response = await getSandbox({ path: { sandboxName: name } })
+  if (response.error && response.response?.status !== 404) {
+    throw new Error(
+      `Blaxel did not say how the computer is: ${response.response?.status}`
+    )
+  }
+  if (!response.data || response.data.state !== "RUNNING") return
+  const sandbox = await sandboxOrNull(name)
+  if (!sandbox) return
+  for (const preview of await sandbox.previews.list()) {
+    await sandbox.previews.delete(preview.name)
+  }
+  for (const proc of await sandbox.process.list()) {
+    const processName = proc.name ?? ""
+    if (proc.status !== "running" || !processName.startsWith("lor-")) continue
+    await sandbox.process.kill(processName).catch(async (err: unknown) => {
+      // Finished on its own in between.
+      const now = await sandbox.process.get(processName)
+      if (now.status === "running") throw err
+    })
   }
 }
 
