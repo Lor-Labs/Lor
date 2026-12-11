@@ -218,3 +218,22 @@ export function deleteSessionSandboxJob(data: DeleteSessionSandboxJobData) {
     },
   }
 }
+
+// A new agent's computer, made ahead of its first use
+// (reference/agent-computer.md). One job per agent; a job that keeps failing
+// leaves it to be made on first use.
+export const AGENT_COMPUTER_QUEUE = "agent-computer"
+
+export type AgentComputerJobData = { agentId: string }
+
+export function agentComputerJob(data: AgentComputerJobData) {
+  return {
+    name: "provision",
+    data,
+    opts: {
+      deduplication: { id: `agent-computer-${data.agentId}` },
+      attempts: 3,
+      backoff: { type: "exponential", delay: 60_000 },
+    },
+  }
+}

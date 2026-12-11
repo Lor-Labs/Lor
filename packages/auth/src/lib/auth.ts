@@ -19,6 +19,7 @@ import { betterAuth } from "better-auth/minimal"
 import { admin, organization, twoFactor } from "better-auth/plugins"
 import Redis from "ioredis"
 import { Resend } from "resend"
+import { enqueueAgentComputer } from "./agent-computer-queue"
 import { betaAdapter } from "./beta-adapter"
 import { invitationUrl, verifyInvitationSignature } from "./invitations"
 import { logger } from "./logger"
@@ -733,7 +734,10 @@ export const auth = betterAuth({
         },
         afterCreateOrganization: async ({ organization }) => {
           try {
-            await seedWorkspaceTemplate(organization.id)
+            const agentId = await seedWorkspaceTemplate(organization.id)
+            // The worker makes the new agent's computer ahead of its first
+            // use (reference/agent-computer.md).
+            await enqueueAgentComputer(agentId)
           } catch (error) {
             logger.error(
               { err: error, workspaceId: organization.id },

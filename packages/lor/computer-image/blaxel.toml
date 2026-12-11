@@ -1,0 +1,22 @@
+name = "agent-computer"
+type = "sandbox"
+description = "Lor agent computer: Xfce desktop on VNC, Chrome and the Cua driver"
+
+[runtime]
+generation = "mk3"
+memory = 4096
+
+[[runtime.ports]]
+name = "sandbox-api"
+target = 8080
+protocol = "HTTP"
+
+[[runtime.ports]]
+name = "vnc"
+target = 6080
+protocol = "HTTP"
+
+# Blaxel slims an image by default, dropping files its build probe never
+# touched: the desktop's app entries, icons and the dock's launchers went.
+[build]
+slim = false

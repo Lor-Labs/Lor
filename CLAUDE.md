@@ -287,10 +287,13 @@ and every turn reads, `remember` and `recall`, and code sessions in the
 agent's channel reading it. What an agent knows is shared with the whole
 workspace, and a new private channel starts with no agent. Step 3's backend
 is built: an agent has conversations (`agent_conversation`), one of its own
-(its hidden 15-minute check-in, Loops, events) and one per request a person
-makes, each with its own inbox, steps, context and queue
-(`conversation_id`), so requests run side by side; `agent_run.channel_id` is
-the channel a turn is about. It needs `db:push` with the workers stopped,
+(its hidden 15-minute check-in, Loops, events), one per chat for everything
+addressed to it there outside a thread, and one per thread or session
+(decision 61, 2026-12-09, built, not run live, needs `db:push` for the
+`channel` kind and its index; one per request before), each with its own
+inbox, steps, context and queue (`conversation_id`), so a chat takes turns
+and threads, sessions and other chats run beside it; `agent_run.channel_id`
+is the channel a turn is about. It needs `db:push` with the workers stopped,
 which first runs `agents-from-channels.ts`, `agent-facts-unscoped.ts` and
 `agent-conversations.ts` in `packages/db/src/scripts/`. Decided 2026-11-25
 (decisions 31 to 34): Lor is named group chats, a chat is a text channel
@@ -366,7 +369,11 @@ restarts its paused Loops. What an agent may use is its own tool profile
 and in the sessions it starts; chats have none (decision 53).
 Subscriptions pay only for coding sessions: an agent's own turns run on its
 model (Lor credits or a provider key), and the agent picks each session's
-coding agent, model and settings (decision 54).
+coding agent, model and settings (decision 54). An agent uses a person's
+own plan only after they allowed that agent, once, from a card it posts
+(decision 62, built 2026-12-09, live run owed; needs `db:push` for
+`agent_plan_access` and the `plan_access_allowed` event type); its own Runs
+accounts work wherever it is, a Discord channel included.
 A Discord channel agents are in is a place: a
 hidden chat (`channel.kind = "place"`, decision 51) set up from the Discord
 connector, shown by the sidebar filter (`apps/api/src/lib/discord/places.ts`).
@@ -426,11 +433,17 @@ Step 3 is built; what is left is
 
 LOR-175, slice 1 built 2026-12-03, not deployed; decisions, what is built,
 measurements and what is left are in `reference/agent-computer.md`. An agent
-can have one computer of its own: an Orgo machine (orgo.ai, `ORGO_API_KEY`)
-with a desktop, kept in the `computer` table and started by a tool call,
-never a turn. It stops 15 minutes after its last use with its disk kept
-(files, installed apps, browser logins) and boots again on the next call in
-30 to 60 seconds (`packages/lor/src/computer/`). It is on unless the Computer
+can have one computer of its own: a Blaxel sandbox from
+`LOR_AGENT_COMPUTER_IMAGE` (`packages/lor/computer-image`, 4 GB) with a
+volume of its own as `/root`, kept in the `computer` table and woken by a
+tool call, never a turn (moved from Orgo 2026-12-09, run against Blaxel:
+"On Blaxel, as built"). It goes to sleep 15 minutes after its last use:
+Lor stops charging and Blaxel keeps it on standby with its memory, so the
+next use is instant; unused for 3 days its sandbox is deleted and the next
+use boots a new one on the volume (`packages/lor/src/computer/`). A new agent's is made
+ahead by a worker job queued when the agent is created (`agent-computer`),
+set up and left asleep, uncharged, so people can open it before the agent has
+used it (2026-12-08; agents from before get theirs on first use). It is on unless the Computer
 group is turned off in the agent's tool profile (2026-12-06; opt-in before) and
 runs through two tools (`packages/lor/src/agent-computer-tool.ts`):
 `use_computer` for shell commands and `computer_action` for websites and
@@ -438,10 +451,11 @@ desktop apps through the Cua driver on the machine. Each chat's tabs sit
 in a Chrome tab group of its own, made by a small extension Lor puts on the
 computer (2026-12-04), and its desktop apps on a screen of its own; the
 first screen is Chrome's alone, and both belong to the chat, not to the
-conversation (`chatKeyOf`, 2026-12-05). The worker's minute sweep stops idle
-computers, closes idle conversations' tab groups and deletes a deleted
-agent's computer. Its running time is charged like sandbox time (10 credits
-an hour at 8 GB, from `computer_usage`, by the sandbox charging jobs), and
+conversation (`chatKeyOf`, 2026-12-05). The worker's minute sweep puts idle
+computers to sleep, closes idle conversations' tab groups and deletes a deleted
+agent's computer. Its active seconds are charged like sandbox time, from
+Blaxel's billing under `agc-<computer id>` (5 credits an hour at 4 GB;
+`computer_usage` only names the workspace, none before first use), and
 in hosted beta a team out of credits has it refused and stopped
 (2026-12-04). Every night the worker backs up each computer used since its
 last backup (home folder, apps, the list of packages) to a private bucket,
@@ -449,15 +463,18 @@ last backup (home folder, apps, the list of packages) to a private bucket,
 gone is rebuilt from the newest on its next use (2026-12-05,
 `packages/lor/src/computer/backup.ts`); with the bucket unset there are no
 backups. It needs `db:push` (again for `computer.browser_used_at`,
-`computer_usage`, `computer_backup` and four `computer` columns). People
+`computer_usage`, `computer_backup`, five `computer` columns and
+`computer_usage.provider`). People
 watch and drive it from the chat's panel (2026-12-05): a picture of its
 screen at the right of the agent's row opens it across the window, where
 anyone in the chat can take control, which makes the agent wait, and
 switch between the browser's screen and each chat's
 (`apps/web/src/components/computer/`). The screen is VNC relayed by the
 realtime server (`packages/lor/src/computer/rfb.ts`,
-`apps/realtime/src/services/computer-view.ts`), so the computer's
-password, which is also a root shell, never reaches a browser. Mobile
+`apps/realtime/src/services/computer-view.ts`) from a private Blaxel
+preview, so neither the VNC password nor the preview's token reaches a
+browser; when Blaxel closes the stream the viewer reopens itself quietly
+(the relay can't splice a new stream into a running decoder). Mobile
 has the same view (2026-12-06, built, not yet run on a phone): the
 picture in a chat's details opens it, noVNC runs in a page inside the app
 fed from the app's socket, and touches and the phone's keyboard are sent

@@ -3,11 +3,13 @@ import type { Computer } from "@repo/db/schema"
 import type { SandboxUsageBucket } from "../sandbox/blaxel-usage"
 import { orgoHourlyUsd } from "./orgo"
 
-// What an agent's computer costs a team (reference/agent-computer.md): its
-// running time, counted by Lor in `computer_usage` and charged by the same
-// hourly job as sandbox time, under the name `cmp-<computer id>`.
+// What an agent's computer costs a team (reference/agent-computer.md): the
+// seconds its sandbox was active, from Blaxel's billing like any sandbox,
+// under the sandbox's name `agc-<computer id>`. `computer_usage` keeps the
+// stretches Lor counts it awake: the workspace each computer charges, and
+// which of its hours are charged (chargeSandboxUsage).
 
-export const COMPUTER_USAGE_PREFIX = "cmp-"
+export const COMPUTER_USAGE_PREFIX = "agc-"
 
 export const computerOfUsageName = (name: string) =>
   name.startsWith(COMPUTER_USAGE_PREFIX)
@@ -17,7 +19,7 @@ export const computerOfUsageName = (name: string) =>
 // The computer is usable from now on. A no-op when a stretch is already
 // open, so every slow start may call it.
 export async function openComputerUsage(
-  computer: Pick<Computer, "id" | "memoryGb">,
+  computer: Pick<Computer, "id" | "memoryGb" | "provider">,
   workspaceId: string,
   // The transaction that marks the computer running.
   executor: Pick<typeof db, "insert"> = db
@@ -28,6 +30,7 @@ export async function openComputerUsage(
       computerId: computer.id,
       workspaceId,
       memoryGb: computer.memoryGb,
+      provider: computer.provider,
     })
     .onConflictDoNothing()
 }
@@ -52,17 +55,24 @@ export async function closeComputerUsage(
 }
 
 const HOUR_MS = 3_600_000
+const ORGO_USAGE_PREFIX = "cmp-"
 
-// Running time per computer and hour between `start` and `end` (both on the
-// hour), in the shape of Blaxel's billing buckets (GB-seconds), so
-// chargeSandboxUsage prices all three alike. One bucket per computer-hour:
-// the charge's key names both.
-export async function computerUsage(
+// Orgo's hours, counted by Lor as before the move to Blaxel (2026-12-09):
+// those still unsettled when the new worker took over are charged by it, under
+// the same `cmp-` keys, so none is missed or charged twice. Each stretch says
+// which provider ran it. Remove once no Orgo computer is left and six hours
+// have passed.
+export async function orgoComputerUsage(
   start: Date,
   end: Date
 ): Promise<SandboxUsageBucket[]> {
   const stretches = await db
-    .select()
+    .select({
+      computerId: schema.computerUsage.computerId,
+      memoryGb: schema.computerUsage.memoryGb,
+      startedAt: schema.computerUsage.startedAt,
+      stoppedAt: schema.computerUsage.stoppedAt,
+    })
     .from(schema.computerUsage)
     .where(
       and(
@@ -70,7 +80,8 @@ export async function computerUsage(
         or(
           isNull(schema.computerUsage.stoppedAt),
           gt(schema.computerUsage.stoppedAt, start)
-        )
+        ),
+        eq(schema.computerUsage.provider, "orgo")
       )
     )
   const now = Date.now()
@@ -84,7 +95,7 @@ export async function computerUsage(
       if (seconds <= 0) continue
       const key = `${stretch.computerId}:${hour}`
       const bucket = buckets.get(key) ?? {
-        sandboxName: `${COMPUTER_USAGE_PREFIX}${stretch.computerId}`,
+        sandboxName: `${ORGO_USAGE_PREFIX}${stretch.computerId}`,
         hourStart: new Date(hour),
         usageGbs: 0,
         costUsd: 0,

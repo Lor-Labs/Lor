@@ -135,6 +135,13 @@ export type ChannelEventContentInput =
     }
   | { eventType: "github_access_allowed"; actorName: string; login: string }
   | {
+      eventType: "plan_access_allowed"
+      actorName: string
+      agentName: string
+      // "Claude Code" or "Codex".
+      planName: string
+    }
+  | {
       eventType: "github_commented"
       actorName: string
       agentName: string
@@ -233,6 +240,9 @@ export function channelEventContent(input: ChannelEventContentInput): string {
     // The agent that asked reads it as the person's go-ahead (LOR-201).
     case "github_access_allowed":
       return `${input.actorName} allowed agents to push, open pull requests and comment on GitHub as @${input.login}. Go ahead with what they asked.`
+    // The agent that asked reads it as the person's go-ahead (decision 62).
+    case "plan_access_allowed":
+      return `${input.actorName} allowed ${input.agentName} to run code sessions on their own ${input.planName} plan. Start the session they asked for.`
     case "github_commented":
       return `${doer(input)} commented on ${input.repoFullName}#${input.number} (${input.url})`
     // Lor reads it: a replaced sandbox lost everything outside the restore.

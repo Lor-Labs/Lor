@@ -1,9 +1,10 @@
 // A person's live view of an agent's computer (reference/agent-computer.md):
-// Orgo streams the screen as VNC (RFB) over a WebSocket whose password also
-// opens a root shell on the machine, so the browser never gets it. This
-// relay signs in to Orgo itself, tells the browser's VNC client that no
-// password is needed, then passes the picture down and, only from the person
-// who has control, the mouse and keyboard up.
+// the computer streams each screen as VNC (RFB) over a WebSocket (websockify
+// behind a private Blaxel preview), and neither its password nor the
+// preview's token reaches a browser. This relay signs in itself, tells the
+// browser's VNC client that no password is needed, then passes the picture
+// down and, only from the person who has control, the mouse and keyboard up.
+// Blaxel closes long connections, so the relay reconnects on its own.
 
 const VERSION = Buffer.from("RFB 003.008\n", "latin1")
 
@@ -201,21 +202,29 @@ const INPUT = new Set([4, 5, 6, 255])
 const NEVER = new Set([251, 252])
 // The most one message may be (a pasted clipboard).
 const MESSAGE_MAX_BYTES = 1024 * 1024
-// How long Orgo has to let the relay in. A machine that accepts the
+// How long the machine has to let the relay in. One that accepts the
 // connection and then says nothing would hold the view open for good.
 const HANDSHAKE_MS = 20_000
+// Reconnects after the stream closed, within RECONNECT_WINDOW_MS, while the
+// browser has had no ServerInit yet. A stream dropped after that ends the
+// view "lost": the browser's decoder may be mid-update and holds the old
+// session's zlib state, so the client reopens with a fresh one.
+const RECONNECTS_MAX = 3
+const RECONNECT_WINDOW_MS = 60_000
 
 export type RfbRelayEnd =
-  // Orgo says the machine is not running.
+  // The machine is not running (Orgo's close code, kept for the client).
   | "asleep"
-  // The view itself timed out at Orgo (30 minutes with no input).
+  // The view itself timed out.
   | "idle"
   | "lost"
 
 export type RfbRelayOptions = {
-  // Orgo's websockify address for the machine, password included.
+  // websockify's address for the screen, its token included.
   url: string
   password: string
+  // A fresh address, for reconnecting after the stream closed.
+  reconnect?: () => Promise<string>
   toClient: (bytes: Buffer) => void
   // Asked for every input message.
   mayInput: () => boolean
@@ -225,39 +234,95 @@ export type RfbRelayOptions = {
 }
 
 // One viewer's connection: the browser's VNC client on one side (through
-// Lor's own socket), Orgo's on the other.
+// Lor's own socket), the computer's on the other.
 export class RfbRelay {
-  private readonly upstream: WebSocket
+  private upstream: WebSocket
   private upstreamBuffer = Buffer.alloc(0)
   private upstreamStep: "version" | "types" | "challenge" | "result" | "open" =
     "version"
   private clientBuffer = Buffer.alloc(0)
   private clientStep: "version" | "security" | "init" | "open" = "version"
-  // The browser's ClientInit, held until Orgo has let the relay in.
+  // The browser's ClientInit, held until the machine has let the relay in.
   private clientInit = false
   private ended = false
-  private readonly handshake: NodeJS.Timeout
+  private handshake: NodeJS.Timeout
   // Where this viewer last had a mouse button down on the computer.
   private pressed: { x: number; y: number } | null = null
+  private reconnects: number[] = []
+  // Between a dropped stream and its replacement: the old socket's later
+  // error or close is the same drop.
+  private reconnecting = false
+  private wasOpen = false
 
   constructor(private readonly options: RfbRelayOptions) {
-    this.upstream = new WebSocket(options.url, ["binary"])
-    this.upstream.binaryType = "arraybuffer"
-    this.upstream.addEventListener("message", (event) => {
-      if (typeof event.data === "string") return
-      this.fromUpstream(Buffer.from(event.data as ArrayBuffer))
-    })
-    this.upstream.addEventListener("close", (event) => {
-      this.end(
-        event.code === 4003 ? "asleep" : event.code === 4008 ? "idle" : "lost"
-      )
-    })
-    this.upstream.addEventListener("error", () => this.end("lost"))
+    this.upstream = this.connect(options.url)
     this.handshake = setTimeout(() => this.end("lost"), HANDSHAKE_MS)
     // After the constructor: the caller's callback may use this relay.
     queueMicrotask(() => {
       if (!this.ended) options.toClient(VERSION)
     })
+  }
+
+  private connect(url: string): WebSocket {
+    const socket = new WebSocket(url, ["binary"])
+    socket.binaryType = "arraybuffer"
+    const current = () => socket === this.upstream && !this.reconnecting
+    socket.addEventListener("message", (event) => {
+      if (!current() || typeof event.data === "string") return
+      this.fromUpstream(Buffer.from(event.data as ArrayBuffer))
+    })
+    socket.addEventListener("close", (event) => {
+      if (!current()) return
+      if (event.code === 4003) return this.end("asleep")
+      if (event.code === 4008) return this.end("idle")
+      this.reconnect()
+    })
+    socket.addEventListener("error", () => {
+      if (current()) this.reconnect()
+    })
+    return socket
+  }
+
+  // Only once the view was open: a first connection that fails is lost. A
+  // retry that fails tries again after a pause, up to the limit.
+  private reconnect() {
+    if (this.ended) return
+    const now = Date.now()
+    this.reconnects = this.reconnects.filter(
+      (at) => at > now - RECONNECT_WINDOW_MS
+    )
+    if (
+      !this.wasOpen ||
+      !this.options.reconnect ||
+      this.reconnects.length >= RECONNECTS_MAX ||
+      (this.clientStep === "open" && !this.clientInit)
+    ) {
+      return this.end("lost")
+    }
+    this.reconnects.push(now)
+    this.reconnecting = true
+    try {
+      this.upstream.close()
+    } catch {
+      // Already closed.
+    }
+    this.letGo()
+    this.upstreamStep = "version"
+    this.upstreamBuffer = Buffer.alloc(0)
+    clearTimeout(this.handshake)
+    this.handshake = setTimeout(() => this.end("lost"), HANDSHAKE_MS)
+    const pause = (this.reconnects.length - 1) * 1_000
+    setTimeout(() => {
+      if (this.ended) return
+      this.options.reconnect?.().then(
+        (url) => {
+          if (this.ended) return
+          this.upstream = this.connect(url)
+          this.reconnecting = false
+        },
+        () => this.end("lost")
+      )
+    }, pause)
   }
 
   // A viewer who stops driving mid-drag (a teammate took over, the view
@@ -320,7 +385,7 @@ export class RfbRelay {
         if (count === undefined || buffer.length < 1 + count) return
         const types = buffer.subarray(1, 1 + count)
         this.upstreamBuffer = buffer.subarray(1 + count)
-        // 2: VNC authentication, what Orgo offers (checked 2026-12-05).
+        // 2: VNC authentication, all the computer's TigerVNC offers.
         if (!types.includes(2)) return this.end("lost")
         this.sendUpstream(Buffer.from([2]))
         this.upstreamStep = "challenge"
@@ -337,6 +402,7 @@ export class RfbRelay {
         const rest = buffer.subarray(4)
         this.upstreamBuffer = Buffer.alloc(0)
         this.upstreamStep = "open"
+        this.wasOpen = true
         clearTimeout(this.handshake)
         this.sendClientInit()
         if (rest.length > 0) this.options.toClient(rest)
@@ -398,8 +464,8 @@ export class RfbRelay {
                 : null
           }
         }
-        // Messages sent before Orgo let the relay in would arrive ahead of
-        // the ClientInit; a client sends none that early.
+        // Messages sent before the machine let the relay in would arrive
+        // ahead of the ClientInit; a client sends none that early.
         if (this.upstreamStep === "open") this.sendUpstream(message)
       }
     }

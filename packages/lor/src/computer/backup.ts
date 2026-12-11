@@ -11,7 +11,8 @@ import { and, asc, db, desc, eq, schema } from "@repo/db"
 import type { ComputerBackup } from "@repo/db/schema"
 import { env } from "@repo/env/server"
 import { logger } from "../logger"
-import { runOrgoCommand } from "./orgo"
+import { runOnMachine } from "./machine"
+import { notReinstalledOf } from "./setup"
 
 // Backups of agents' computers (reference/agent-computer.md): one archive a
 // night of what a new machine lacks, kept in a private bucket, and put back
@@ -64,12 +65,25 @@ function s3(): S3Client {
   return client
 }
 
+// One shell command on the machine: Blaxel's by default, Orgo's for the
+// last backup of a computer moving off it (agent-computer.ts).
+export type MachineRunner = (input: {
+  command: string
+  timeoutSec: number
+  abortSignal?: AbortSignal
+}) => Promise<{ exitCode: number; output: string }>
+
+const onMachine =
+  (machineId: string): MachineRunner =>
+  (input) =>
+    runOnMachine(machineId, input)
+
 // Starts a script on the machine apart from the command that sent it, and
 // waits for its end: a backup or a restore can take longer than the
-// 5 minutes Orgo gives one command. A run of the same name still going is
+// 5 minutes one command may run. A run of the same name still going is
 // ended first. Returns its exit code and the end of its output.
 async function runJob(
-  machineId: string,
+  run: MachineRunner,
   name: string,
   script: string,
   abortSignal?: AbortSignal
@@ -81,7 +95,7 @@ async function runJob(
   const base = `/run/lor/${name}-${randomUUID().slice(0, 8)}`
   const signal = abortSignal ? { abortSignal } : {}
   const end = `[ -e ${pid} ] && kill -- "-$(cat ${pid})" 2>/dev/null`
-  const started = await runOrgoCommand(machineId, {
+  const started = await run({
     command: `mkdir -p /run/lor /var/log/lor
 ${end}
 rm -f /run/lor/${name}-*.sh /run/lor/${name}-*.exit
@@ -98,7 +112,7 @@ chmod 700 ${base}.sh
   const deadline = Date.now() + JOB_MAX_MS
   try {
     for (;;) {
-      const waited = await runOrgoCommand(machineId, {
+      const waited = await run({
         command: `for _ in $(seq 1 240); do [ -e ${base}.exit ] && break; sleep 1; done
 cat ${base}.exit 2>/dev/null || echo running
 tail -c 1500 /var/log/lor/${name}.log`,
@@ -119,16 +133,25 @@ tail -c 1500 /var/log/lor/${name}.log`,
   } catch (err) {
     // Given up on (cancelled, or out of time): ended on the machine too,
     // before the caller lets go of the computer.
-    await runOrgoCommand(machineId, { command: end, timeoutSec: 20 }).catch(
-      () => {}
-    )
+    await run({ command: end, timeoutSec: 20 }).catch(() => {})
     throw err
   }
 }
 
+// The desktop's look (panel, window frame, theme) comes from the image, not
+// from a backup: one taken on Orgo would bring its panel back beside the
+// dock. Left out of new backups and skipped when an older one is restored.
+const DESKTOP_LOOK = [
+  "root/.config/xfce4/panel",
+  "root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml",
+  "root/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml",
+  "root/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml",
+]
+
 // What a new machine has anyway, what is another machine's own, and caches.
 // Paths are from /, as tar sees them.
 const NOT_BACKED_UP = [
+  ...DESKTOP_LOOK,
   "root/.cache",
   "root/.vnc_password",
   "root/.local/share/Trash",
@@ -148,7 +171,7 @@ const NOT_BACKED_UP = [
   "root/.config/google-chrome*/WasmTtsEngine",
   "root/.config/google-chrome*/CertificateRevocation",
   "root/.config/google-chrome*/BrowserMetrics*",
-  // Orgo's image (looked at 2026-12-05) and Lor's setup.
+  // Orgo's image (looked at 2026-12-05), Lor's computer image and setup.
   "opt/google",
   "opt/sublime_text",
   "opt/desktop-api",
@@ -164,6 +187,15 @@ const NOT_BACKED_UP = [
   "usr/local/sbin/orgo-*",
   "usr/local/bin/lor-*",
   "usr/local/bin/cua-driver*",
+  "usr/local/bin/sandbox-api",
+  "usr/local/bin/entrypoint.sh",
+  "usr/local/lib/lor",
+  "usr/local/share/lor",
+  "root/.lor/packages",
+  "root/.lor/screens",
+  "root/.lor/tmp",
+  "etc/apt/sources.list.d/google-chrome.list",
+  "usr/share/keyrings/google-chrome.gpg",
   "etc/apt/sources.list.d/ubuntu.sources",
   "etc/apt/sources.list.d/google-chrome.sources",
   "etc/apt/sources.list.d/sublime-text.list",
@@ -175,7 +207,9 @@ const NOT_BACKED_UP = [
 // installed outside the package manager go, the package sources an agent
 // added, and the list of packages installed by hand. tar's exit code 1 is a
 // file that changed while it was read, which a running computer always has.
-const backupScript = (uploadUrl: string) => `out=/var/tmp/lor-backup.tgz
+// Staged on the volume: the sandbox's own disk is its memory.
+const backupScript = (uploadUrl: string) => `mkdir -p /root/.lor/tmp
+out=/root/.lor/tmp/backup.tgz
 rm -f "$out"
 mkdir -p /var/lib/lor
 apt-mark showmanual > /var/lib/lor/packages 2>/dev/null || true
@@ -205,15 +239,32 @@ echo "size=$size"
 // Onto a new machine, before Lor's setup: the archive over /, then the
 // packages the old machine had installed by hand and this one lacks, one by
 // one when the lot is refused (a package its sources no longer have).
-const restoreScript = (downloadUrl: string) => `in=/var/tmp/lor-restore.tgz
-curl -sS -f --retry 2 -m 1500 -o "$in" '${downloadUrl}' || { rm -f "$in"; echo "the download failed"; exit 4; }
+// Streamed, never staged: staged on the volume it restores, the archive and
+// its files would need room at once, and the sandbox's own disk is its
+// memory. So it is fetched twice: read through first, then unpacked. curl's
+// 23 is tar closing the pipe, so the archive's fault, not the download's.
+const restoreScript = (downloadUrl: string) => `rm -f /root/.lor/tmp/restore.tgz
+# No curl --retry: a retry mid-stream would send the archive's start into
+# tar again. A failed fetch is retried here, from the start.
+fetch() { curl -sS -f -m 1500 '${downloadUrl}'; }
 # Read through before anything is written: a broken archive leaves the
 # machine as it was.
-tar -tzf "$in" >/dev/null 2>&1 || { rm -f "$in"; echo "the archive is broken"; exit 5; }
-tar -xzf "$in" -C /
-rc=$?
-rm -f "$in"
-[ "$rc" = 0 ] || { echo "tar failed ($rc)"; exit 1; }
+fetch | tar -tzf - >/dev/null 2>&1
+got=("\${PIPESTATUS[@]}")
+if [ "\${got[0]}" != 0 ] && [ "\${got[0]}" != 23 ]; then echo "the download failed"; exit 4; fi
+[ "\${got[1]}" = 0 ] || { echo "the archive is broken"; exit 5; }
+# A download cut short is unpacked again from the start: tar overwrites what
+# it already wrote.
+for attempt in 1 2 3; do
+  fetch | tar -xzf - --anchored \\
+${DESKTOP_LOOK.map((path) => `    --exclude='${path}' \\`).join("\n")}
+    -C /
+  got=("\${PIPESTATUS[@]}")
+  [ "\${got[0]}" = 0 ] && [ "\${got[1]}" = 0 ] && break
+  if [ "\${got[0]}" = 0 ] || [ "\${got[0]}" = 23 ]; then echo "tar failed (\${got[1]})"; exit 1; fi
+  [ "$attempt" = 3 ] && { echo "the download failed partway"; exit 4; }
+  sleep 5
+done
 rm -f /var/lib/lor/not-reinstalled
 if [ -s /var/lib/lor/packages ]; then
   export DEBIAN_FRONTEND=noninteractive
@@ -243,7 +294,9 @@ async function deleteObjects(keys: string[]): Promise<void> {
 // holds the computer's lock, so it is not stopped meanwhile.
 export async function backupComputer(
   computerId: string,
-  machineId: string
+  machineId: string,
+  run?: MachineRunner,
+  abortSignal?: AbortSignal
 ): Promise<ComputerBackup> {
   const name = bucket()
   if (!name) throw new Error("No backup bucket is configured")
@@ -265,7 +318,12 @@ export async function backupComputer(
     .values({ computerId, key, sizeBytes: 0, ready: false, createdAt: takenAt })
     .returning()
   if (!pending) throw new Error("The backup's row was not saved")
-  const job = await runJob(machineId, "backup", backupScript(uploadUrl))
+  const job = await runJob(
+    run ?? onMachine(machineId),
+    "backup",
+    backupScript(uploadUrl),
+    abortSignal
+  )
   if (job.exitCode !== 0) {
     throw new Error(`The backup failed: ${job.output.slice(-400)}`)
   }
@@ -341,8 +399,10 @@ export async function moveComputerBackups(
     .where(eq(schema.computerBackup.computerId, fromComputerId))
 }
 
-// The archive is there but could not be fetched onto the machine, and
-// nothing was written: worth another try on the next use.
+// The archive is there but could not be fetched onto the machine, or the
+// restore's outcome is unknown (its start or a status read went unanswered):
+// what was written is written again by the next try, which ends this one
+// first (runJob). Worth another try on the next use.
 export class BackupNotFetchedError extends Error {}
 
 export type ComputerRestore = {
@@ -386,11 +446,17 @@ export async function restoreComputerBackup(
     { expiresIn: LINK_SECONDS }
   )
   const job = await runJob(
-    machineId,
+    onMachine(machineId),
     "restore",
     restoreScript(downloadUrl),
     abortSignal
-  )
+  ).catch((err: unknown) => {
+    if (abortSignal?.aborted) throw err
+    // It may still be unpacking: never reported as lost from here.
+    throw new BackupNotFetchedError(
+      `The restore's outcome is unknown: ${err instanceof Error ? err.message : String(err)}`
+    )
+  })
   if (job.exitCode === 4) {
     throw new BackupNotFetchedError(
       `The backup was not fetched: ${job.output.slice(-400)}`
@@ -401,10 +467,9 @@ export async function restoreComputerBackup(
   if (job.exitCode !== 0) {
     throw new Error(`The restore failed: ${job.output.slice(-400)}`)
   }
-  const listed = /not-reinstalled=(.*)$/m.exec(job.output)?.[1] ?? ""
   return {
     from: backup.createdAt,
-    notReinstalled: listed.split(/\s+/).filter(Boolean),
+    notReinstalled: notReinstalledOf(job.output),
   }
 }
 

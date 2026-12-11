@@ -19,9 +19,9 @@ export type SandboxUsage = {
 }
 
 // Session sandboxes are `ses-<session id>`, voice calls `call-<call id>`,
-// and an agent's computer is `cmp-<computer id>` (its running time comes
-// from `computer_usage`, which keeps the workspace after the computer's row
-// is gone).
+// and an agent's computer is `agc-<computer id>` (`cmp-` for the hours Lor
+// counted on Orgo): its workspace comes from `computer_usage`, which
+// outlives the computer's row.
 async function sandboxWorkspaces(names: string[]) {
   const ids = (prefix: string) =>
     names
@@ -31,7 +31,7 @@ async function sandboxWorkspaces(names: string[]) {
   const sessionIds = ids("ses-")
   const callIds = ids("call-")
   const runIds = ids("run-")
-  const computerIds = ids("cmp-")
+  const computerIds = [...ids("agc-"), ...ids("cmp-")]
   const sessions = sessionIds.length
     ? await db
         .select({
@@ -69,11 +69,62 @@ async function sandboxWorkspaces(names: string[]) {
         .where(inArray(schema.computerUsage.computerId, computerIds))
     : []
   return new Map<string, string>([
+    ...computers.map((c): [string, string] => [`agc-${c.id}`, c.workspaceId]),
     ...computers.map((c): [string, string] => [`cmp-${c.id}`, c.workspaceId]),
     ...runs.map((r): [string, string] => [`run-${r.id}`, r.workspaceId]),
     ...sessions.map((s): [string, string] => [`ses-${s.id}`, s.workspaceId]),
     ...calls.map((c): [string, string] => [`call-${c.id}`, c.workspaceId]),
   ])
+}
+
+const HOUR_MS = 3_600_000
+
+// Which hours of an agent's computer (`agc-`) are charged: those a
+// `computer_usage` stretch overlaps, except the hour its machine was made.
+// Blaxel reports one total per sandbox and hour, so setup before its first
+// use (made ahead, or made by that use) can't be told from the use in the
+// same hour: that hour is left uncharged rather than charge the setup.
+async function computerHours(names: string[]) {
+  const ids = names
+    .filter((name) => name.startsWith("agc-"))
+    .map((name) => name.slice(4))
+    .filter((id) => UUID.test(id))
+  const [stretches, made] = ids.length
+    ? await Promise.all([
+        db
+          .select({
+            computerId: schema.computerUsage.computerId,
+            startedAt: schema.computerUsage.startedAt,
+            stoppedAt: schema.computerUsage.stoppedAt,
+          })
+          .from(schema.computerUsage)
+          .where(inArray(schema.computerUsage.computerId, ids)),
+        db
+          .select({
+            id: schema.computer.id,
+            createdAt: schema.computer.createdAt,
+          })
+          .from(schema.computer)
+          .where(inArray(schema.computer.id, ids)),
+      ])
+    : [[], []]
+  const madeAt = new Map(made.map((row) => [row.id, row.createdAt.getTime()]))
+  return (name: string, hourStart: Date) => {
+    if (!name.startsWith("agc-")) return true
+    const id = name.slice(4)
+    const from = hourStart.getTime()
+    const to = from + HOUR_MS
+    const createdAt = madeAt.get(id)
+    if (createdAt !== undefined && createdAt >= from && createdAt < to) {
+      return false
+    }
+    return stretches.some(
+      (s) =>
+        s.computerId === id &&
+        s.startedAt.getTime() < to &&
+        (!s.stoppedAt || s.stoppedAt.getTime() > from)
+    )
+  }
 }
 
 // Charges closed sandbox-hours to the workspace's shared credit pool: each
@@ -83,8 +134,10 @@ async function sandboxWorkspaces(names: string[]) {
 // rejected (409) instead of charged twice. Beta-mode debits cap at the
 // balance (no customer debt).
 export async function chargeSandboxUsage(buckets: SandboxUsage[]) {
-  const workspaces = await sandboxWorkspaces([
-    ...new Set(buckets.map((b) => b.sandboxName)),
+  const names = [...new Set(buckets.map((b) => b.sandboxName))]
+  const [workspaces, charged] = await Promise.all([
+    sandboxWorkspaces(names),
+    computerHours(names),
   ])
   const beta = new Map<string, boolean>()
   const exemptions = new Map<
@@ -93,13 +146,15 @@ export async function chargeSandboxUsage(buckets: SandboxUsage[]) {
   >()
   for (const bucket of buckets) {
     const workspaceId = workspaces.get(bucket.sandboxName)
-    if (!workspaceId) continue
+    if (!workspaceId || !charged(bucket.sandboxName, bucket.hourStart)) {
+      continue
+    }
     // Internal workspaces run sandboxes free: an hour that overlaps the
     // exemption is skipped, even when it is read again after removal.
     if (!exemptions.has(workspaceId))
       exemptions.set(workspaceId, await getBetaExemption(workspaceId))
     const exemption = exemptions.get(workspaceId)
-    const hourEnd = new Date(bucket.hourStart.getTime() + 3_600_000)
+    const hourEnd = new Date(bucket.hourStart.getTime() + HOUR_MS)
     if (
       exemption &&
       exemption.createdAt < hourEnd &&
@@ -122,27 +177,36 @@ export async function chargeSandboxUsage(buckets: SandboxUsage[]) {
   }
 }
 
+// The beta workspaces among these that may no longer run a sandbox or a
+// computer (expired, out of credits or halted).
+export async function blockedWorkspaces(
+  workspaceIds: string[]
+): Promise<Set<string>> {
+  const blocked = new Set<string>()
+  for (const workspaceId of new Set(workspaceIds)) {
+    if (
+      (await isBetaWorkspace(workspaceId)) &&
+      (await assertBetaSandbox(workspaceId).then(
+        () => false,
+        () => true
+      ))
+    )
+      blocked.add(workspaceId)
+  }
+  return blocked
+}
+
 // Sandboxes running this hour in beta workspaces that may no longer use
-// one (expired, out of credits or halted), for the caller to stop.
+// one, for the caller to stop.
 export async function blockedSandboxes(buckets: SandboxUsage[]) {
   const workspaces = await sandboxWorkspaces([
     ...new Set(buckets.map((b) => b.sandboxName)),
   ])
-  const blocked = new Map<string, boolean>()
+  const blocked = await blockedWorkspaces([...workspaces.values()])
   const toStop: { sandboxName: string; workspaceId: string }[] = []
   for (const bucket of buckets) {
     const workspaceId = workspaces.get(bucket.sandboxName)
-    if (!workspaceId) continue
-    if (!blocked.has(workspaceId))
-      blocked.set(
-        workspaceId,
-        (await isBetaWorkspace(workspaceId)) &&
-          (await assertBetaSandbox(workspaceId).then(
-            () => false,
-            () => true
-          ))
-      )
-    if (blocked.get(workspaceId))
+    if (workspaceId && blocked.has(workspaceId))
       toStop.push({ sandboxName: bucket.sandboxName, workspaceId })
   }
   return toStop

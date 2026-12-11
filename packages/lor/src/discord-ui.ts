@@ -236,6 +236,65 @@ export function decidedApprovalCard(input: {
   ]
 }
 
+const PLAN_NAMES = { claude: "Claude Code", chatgpt: "Codex" } as const
+
+// An agent asking a person, in a Discord place, to let it run code sessions
+// on their own plan (decision 62, Embed.planAccess): a button per plan they
+// linked and Not now, answered by that person's linked Lor account
+// (`lor-plan:` in the API's interactions), and a link to the chat in Lor.
+export function planAccessCard(input: {
+  // The Lor message with the card, which the buttons answer.
+  messageId: string
+  name: string
+  agentName: string
+  providers: (keyof typeof PLAN_NAMES)[]
+  lorUrl: string | null
+}): Component[] {
+  const list: DiscordButton[] = [
+    ...input.providers.map((provider, index) => ({
+      customId: `lor-plan:${input.messageId}:${provider}`,
+      label: `Use my ${PLAN_NAMES[provider]} plan`,
+      style: index === 0 ? ("primary" as const) : ("secondary" as const),
+    })),
+    {
+      customId: `lor-plan:${input.messageId}:no`,
+      label: "Not now",
+      style: "secondary",
+    },
+    ...(input.lorUrl ? [{ label: "Open in Lor", url: input.lorUrl }] : []),
+  ]
+  return [
+    container(ACCENT.approval, [
+      text(
+        [
+          `**Let ${plain(input.agentName)} run code sessions on your plan?**`,
+          `${plain(input.name)}, I'd run this code session on your own plan, and you haven't said I can use it yet.`,
+          `-# Only ${plain(input.name)} can answer. You're asked once: it's remembered for ${plain(input.agentName)}.`,
+        ].join("\n")
+      ),
+      ...buttons(list),
+    ]),
+  ]
+}
+
+// The same card once answered: its buttons go.
+export function decidedPlanAccessCard(input: {
+  name: string
+  agentName: string
+  // The plan they allowed; null when they said not now.
+  provider: keyof typeof PLAN_NAMES | null
+}): Component[] {
+  return [
+    container(input.provider ? ACCENT.finished : ACCENT.stopped, [
+      text(
+        input.provider
+          ? `**Allowed** by ${plain(input.name)}\n${plain(input.agentName)} can run code sessions on their ${PLAN_NAMES[input.provider]} plan.`
+          : `**Not now**, said ${plain(input.name)}\nNothing runs on their plan. Ask ${plain(input.agentName)} again to be asked again.`
+      ),
+    ]),
+  ]
+}
+
 // A Loop an agent set up, as it shows in a Discord place: what it does,
 // when, where it reports, and a link to it in Lor.
 export function loopCard(view: {

@@ -44,7 +44,12 @@ export type SaveHarnessStateInput = {
   head: HarnessHead
   // Normally the bytes after expected.byteLength. "replace" stores the whole
   // log, after Pi converted an older format and rewrote earlier lines.
-  log: { kind: "append"; text: string } | { kind: "replace"; text: string }
+  // "prune" (Claude Code, LOR-209) also carries the whole log; the store
+  // prunes each saved chunk in place, keeping its run, and appends the rest.
+  log:
+    | { kind: "append"; text: string }
+    | { kind: "replace"; text: string }
+    | { kind: "prune"; text: string }
   continuation: unknown | null
 }
 

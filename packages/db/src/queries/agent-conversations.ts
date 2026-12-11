@@ -77,6 +77,45 @@ export async function ownConversation(
   return made
 }
 
+// The agent's one running conversation in a chat (decision 61), made on
+// first use: every message there outside a thread that is for the agent,
+// from a person or an automated post, so they share a transcript and a
+// queue the way messages to one teammate do.
+export async function channelConversation(
+  input: { workspaceId: string; agentId: string; channelId: string },
+  executor: Executor = db
+): Promise<AgentConversation> {
+  const mine = and(
+    eq(agentConversation.agentId, input.agentId),
+    eq(agentConversation.channelId, input.channelId),
+    eq(agentConversation.kind, "channel")
+  )
+  const [existing] = await executor.select().from(agentConversation).where(mine)
+  if (existing) return existing
+  await executor
+    .insert(agentConversation)
+    .values({ ...input, kind: "channel" })
+    .onConflictDoNothing()
+  const [made] = await executor.select().from(agentConversation).where(mine)
+  if (!made) throw new Error("Agent conversation insert returned no row")
+  return made
+}
+
+// The conversation of a thread (or of a request from before decision 61),
+// rooted on a message and made on first use.
+export async function threadConversation(
+  input: {
+    workspaceId: string
+    agentId: string
+    channelId: string
+    rootMessageId: string
+    startedById: string | null
+  },
+  executor: Executor = db
+): Promise<AgentConversation> {
+  return requestConversation(input, executor)
+}
+
 // The conversation of the request that started from this message, made on
 // first use.
 async function requestConversation(
@@ -151,11 +190,12 @@ async function sessionConversation(
   return row?.conversation ?? null
 }
 
-// Which conversation a message addressed to the agent belongs to. In a
-// thread, the thread's request. A reply to, or a thread under, something the
-// agent posted for a request continues that request. Anything else starts a
-// new request from this message, so two people asking at once never share a
-// queue.
+// Which conversation a message addressed to the agent belongs to (decision
+// 61). Outside a thread, the chat's one conversation: people's messages and
+// automated posts there share it and take turns. In a thread, the thread's
+// own conversation, so a thread never waits behind the chat or another
+// thread: the one rooted on it, else the request whose post or session it
+// sits under (from before decision 61, or handed to it), else a new one.
 export async function conversationForMessage(
   input: {
     workspaceId: string
@@ -197,14 +237,7 @@ export async function conversationForMessage(
       start(message.threadRootId)
     )
   }
-  const continued = message.referencedMessageId
-    ? await postConversation(
-        input.agentId,
-        message.referencedMessageId,
-        executor
-      )
-    : null
-  return continued ?? start(message.id)
+  return channelConversation(place, executor)
 }
 
 // Where a request is being answered: the thread of the agent's latest post

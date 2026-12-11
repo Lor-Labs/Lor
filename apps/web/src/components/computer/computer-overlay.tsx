@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { AgentAvatar } from "@/components/agent/agent-avatar"
 import { ComputerChannel } from "@/components/computer/computer-channel"
+import { ViewerPointers } from "@/components/computer/viewer-pointers"
 import { useSocket } from "@/context/socket-context"
 import { agentCreature, type WorkspaceAgent } from "@/hooks/use-agents"
 import { chatComputersKey } from "@/hooks/use-chat-computers"
@@ -345,6 +346,8 @@ export function ComputerOverlay({
             aspectRatio: String(aspect),
             boxShadow: `0 0 0 ${FRAME_PX}px ${frame}, 0 30px 90px rgb(0 0 0 / 0.5)`,
             transition: "box-shadow 200ms ease",
+            // The viewers' pointers are placed in fractions of it.
+            containerType: "size",
           }}
         >
           <div
@@ -354,6 +357,7 @@ export function ComputerOverlay({
               live ? "opacity-100" : "opacity-0"
             )}
           />
+          <ViewerPointers socket={socket} screenRef={screenRef} active={live} />
           {!live && (
             <div
               className="absolute inset-0 flex flex-col items-center justify-center gap-6 bg-center bg-cover"

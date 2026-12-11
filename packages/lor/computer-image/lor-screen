@@ -1,0 +1,49 @@
+#!/bin/bash
+# One screen: lor-screen <display>. Its own X server (TigerVNC, VNC port
+# 5900 + display) and window manager over the same files; display 99 is the
+# boot screen with the whole Xfce desktop. Safe to run again.
+set -e
+n="$1"
+[[ "$n" =~ ^[0-9]+$ ]] || { echo "usage: lor-screen <display>" >&2; exit 2; }
+export HOME=/root USER=root PATH=/usr/local/bin:/usr/bin:/bin
+mkdir -p /etc/lor /var/log/lor
+port=$((5900 + n))
+if [ ! -S "/tmp/.X11-unix/X$n" ]; then
+  rm -f "/tmp/.X$n-lock"
+  (setsid nohup Xvnc ":$n" -geometry 1280x800 -depth 24 -rfbport "$port" -localhost \
+    -SecurityTypes VncAuth -PasswordFile /etc/lor/vncpasswd -AlwaysShared \
+    -AcceptSetDesktopSize=0 </dev/null >"/var/log/lor/xvnc-$n.log" 2>&1 &)
+  for _ in $(seq 1 100); do [ -S "/tmp/.X11-unix/X$n" ] && break; sleep 0.1; done
+  [ -S "/tmp/.X11-unix/X$n" ] || { echo "screen $n did not start" >&2; exit 1; }
+fi
+if [ "$n" = 99 ]; then
+  # The dock's icons, kept by Plank in the home folder: put there once, so
+  # what a person adds or takes out stays.
+  if [ ! -d /root/.config/plank/dock1/launchers ]; then
+    mkdir -p /root/.config/plank/dock1/launchers
+    cp /usr/local/share/lor/desktop/dock/*.dockitem /root/.config/plank/dock1/launchers/ 2>/dev/null || true
+  fi
+  # Made ahead: xfdesktop and xdg-user-dirs creating it at the same moment
+  # on the volume showed a "Could not create the desktop folder" dialog.
+  mkdir -p /root/Desktop
+  if ! pgrep -x xfce4-session >/dev/null; then
+    (DISPLAY=":$n" setsid nohup dbus-launch --exit-with-session xfce4-session \
+      </dev/null >/var/log/lor/xfce.log 2>&1 &)
+  fi
+  token=default
+else
+  if ! pgrep -f "xfwm4 --display :$n" >/dev/null; then
+    bus=$(tr '\0' '\n' < "/proc/$(pgrep -x xfwm4 | head -1)/environ" 2>/dev/null \
+      | grep '^DBUS_SESSION_BUS_ADDRESS=' || true)
+    (env $bus setsid nohup xfwm4 --display ":$n" --replace </dev/null \
+      >"/var/log/lor/xfwm4-$n.log" 2>&1 &)
+  fi
+  token="screen-$n"
+fi
+grep -q "^$token:" /etc/lor/vnc-tokens 2>/dev/null || echo "$token: 127.0.0.1:$port" >> /etc/lor/vnc-tokens
+# A chat's screen is listed on the volume, so a sandbox started again brings
+# it back (lor-computer-up).
+if [ "$n" != 99 ]; then
+  mkdir -p /root/.lor
+  grep -qx "$n" /root/.lor/screens 2>/dev/null || echo "$n" >> /root/.lor/screens
+fi

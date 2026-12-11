@@ -25,9 +25,9 @@ export function evalPiSession() {
       binding: save.binding,
       head: save.head,
       log:
-        save.log.kind === "replace"
-          ? save.log.text
-          : `${saved?.log ?? ""}${save.log.text}`,
+        save.log.kind === "append"
+          ? `${saved?.log ?? ""}${save.log.text}`
+          : save.log.text,
       continuation: save.continuation,
     }
   }

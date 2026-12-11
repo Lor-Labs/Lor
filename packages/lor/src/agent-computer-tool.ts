@@ -15,7 +15,6 @@ import {
   openComputerBrowserTab,
   runOnAgentComputer,
 } from "./computer/agent-computer"
-import { OrgoError } from "./computer/orgo"
 import { logger } from "./logger"
 
 // An agent's own computer (reference/agent-computer.md, LOR-175): the tools
@@ -31,18 +30,28 @@ const computerContext = z.object({
   conversationId: z.string(),
 })
 
-const IDLE_NOTE = `It turns off ${env.LOR_AGENT_COMPUTER_IDLE_MINUTES} minutes after your last use and starts again on your next one.`
+const IDLE_NOTE = `It goes to sleep ${env.LOR_AGENT_COMPUTER_IDLE_MINUTES} minutes after your last use, and its running time is charged until then.`
 
 function startNote(started: ComputerStart): string | null {
   if (started === null) return null
   if (started === "first") {
     return "Your computer was just made: it has no logins and nothing installed by you yet."
   }
-  if (started === "restarted") {
-    return "Your computer had turned off and was started again: your files, installed apps and browser logins are there; the apps and commands that were open are not."
-  }
   if (started === "lost") {
     return "Your computer was lost and could not be brought back from a backup. This is a new, empty one: no files, no logins and nothing installed by you. Tell the people you work with, since they have to sign in again."
+  }
+  if ("restarted" in started) {
+    const { notReinstalled } = started.restarted
+    return [
+      "Your computer had been turned off after days unused and was started again: your home folder (files, browser logins) and apt packages are there; the apps and commands that were open are not, nor programs installed outside /root and apt.",
+      notReinstalled === null
+        ? "Whether your apt packages were installed again could not be confirmed: check with apt before relying on one."
+        : notReinstalled.length > 0
+          ? `These apt packages could not be installed again: ${notReinstalled.join(", ")}.`
+          : null,
+    ]
+      .filter(Boolean)
+      .join(" ")
   }
   const { from, notReinstalled } = started.rebuilt
   return [
@@ -68,12 +77,10 @@ function failure(err: unknown, agentId: string, what: string) {
           ? `Your computer can't be used right now: ${err.message} Tell the person who asked; do not try again.`
           : err instanceof AgentComputerBusyError
             ? "Three of your chats are using desktop apps on your computer right now, which is all the screens it has for them. Use the browser or the shell instead, or try again later, and say so if it matters."
-            : err instanceof OrgoError && err.status === 402
-              ? "Your computer could not start: its provider account is out of credit. Tell the person who asked."
-              : `It could not be done: ${err instanceof Error ? err.message : String(err)}`.slice(
-                  0,
-                  600
-                ),
+            : `It could not be done: ${err instanceof Error ? err.message : String(err)}`.slice(
+                0,
+                600
+              ),
   }
 }
 
@@ -115,8 +122,8 @@ export const agentComputerTools = {
   use_computer: tool({
     description: `Run a shell command on your own computer: a Linux desktop (Ubuntu) that is yours alone, the same one in every conversation. If your notes above say you have no computer, they are out of date: you have this one.
 - Its running time is paid from the team's credits, so use it when the work needs it and stop when it is done.
-- It starts when you use it: under a minute the very first time, 30 to 60 seconds when it had turned off. ${IDLE_NOTE}
-- What is kept when it turns off: every file, everything you install (apt-get, pip, npm) and your browser's logins. Not kept: open apps, running commands and anything else in memory. A job left in the background ends when the computer turns off, so finish it while you are using the computer.
+- It wakes at once when you use it. ${IDLE_NOTE}
+- Asleep it keeps everything, open apps included. After several days unused it is turned off: your home folder (/root: files, browser logins, pip and npm installs there) and apt packages come back; open apps, running commands and programs installed elsewhere do not. Keep what matters in /root.
 - Commands run as root, start in /root in a fresh shell, and return their output and exit code when they end. The default limit is ${AGENT_COMPUTER_DEFAULT_TIMEOUT_SEC} seconds; pass timeoutSeconds (up to ${AGENT_COMPUTER_MAX_TIMEOUT_SEC}) for more. For longer work, start it with nohup and &, write its output to a file, and look at the file later.
 - For websites and desktop apps use computer_action, not a browser started from the shell.
 - Signing in: you never type a password, and never ask for one in a chat. When a command needs a login (aws, gh and the like) or a site wants a sign-in, a 2FA code or a CAPTCHA, stop there and ask in the chat for a person to do that part on your computer: send_message with awaitsReply and onComputer, mentioning who asked you and naming the site or command. Carry on when they say they are done.

@@ -1,0 +1,35 @@
+#!/bin/bash
+# The boot screen (:99, Chrome's) and websockify, which serves every screen's
+# VNC on 6080 by name (?token=default, ?token=screen-100). Safe to run again:
+# only what is not running is started. Lor runs it after every start with
+# the computer's VNC password (LOR_VNC_PASSWORD); the port is reachable only
+# through a private Blaxel preview.
+export HOME=/root USER=root PATH=/usr/local/bin:/usr/bin:/bin
+mkdir -p /etc/lor /run/lor /var/log/lor
+# Written every time: the password follows Lor's secret if that changes.
+if [ -n "$LOR_VNC_PASSWORD" ]; then
+  printf %s "$LOR_VNC_PASSWORD" | vncpasswd -f > /etc/lor/vncpasswd.new
+  chmod 600 /etc/lor/vncpasswd.new && mv /etc/lor/vncpasswd.new /etc/lor/vncpasswd
+fi
+[ -s /etc/lor/vncpasswd ] || { echo "LOR_VNC_PASSWORD is not set" >&2; exit 1; }
+# Hostname resolution TigerVNC needs, missing on a new sandbox.
+grep -q "127.0.0.1 localhost" /etc/hosts 2>/dev/null || echo "127.0.0.1 localhost $(hostname)" >> /etc/hosts
+/usr/local/bin/lor-screen 99 || exit 1
+touch /etc/lor/vnc-tokens
+if ! pgrep -f "websockify.*6080" >/dev/null; then
+  (setsid nohup websockify --token-plugin TokenFile --token-source /etc/lor/vnc-tokens \
+    0.0.0.0:6080 </dev/null >/var/log/lor/websockify.log 2>&1 &)
+fi
+# Done once it takes connections (up to 15 seconds), also when it was already
+# running (one started a moment ago by another call): a view opened before
+# would fail. Given a second to show up in pgrep before an exit is read.
+for i in $(seq 1 150); do
+  (exec 3<>/dev/tcp/127.0.0.1/6080) 2>/dev/null && exit 0
+  sleep 0.1
+  if [ "$i" -gt 10 ] && ! pgrep -f "websockify.*6080" >/dev/null; then
+    echo "websockify exited: $(tail -c 300 /var/log/lor/websockify.log)" >&2
+    exit 1
+  fi
+done
+echo "websockify did not open port 6080" >&2
+exit 1

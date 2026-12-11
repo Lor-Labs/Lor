@@ -1,6 +1,8 @@
 # The agent's computer, and which provider runs what
 
-> Status: the agent's computer is being built on Orgo (LOR-175). Slice 1,
+> Status: the agent's computer moved from Orgo to Blaxel on 2026-12-09
+> (built, not yet run; see "On Blaxel, as built"); sections before that one
+> describe it on Orgo where they name Orgo's stops and starts. Slice 1,
 > the computer as a tool, was built on 2026-12-03 and run end to end against a
 > local database, and tab groups for conversations and charging on
 > 2026-12-04; it is not deployed and needs `db:push`. The rest of this
@@ -15,7 +17,7 @@
 | What | Default | Fallback | Status |
 |---|---|---|---|
 | Coding sessions (Claude Code, Codex) | Blaxel | Boat, for overflow | Boat as the default was shelved on 2026-12-03 until it passes a two-week trial (LOR-199) |
-| The agent's computer | Orgo, by the hour | None: one provider | Decided 2026-12-03 after a trial. Slice 1 built. See below |
+| The agent's computer | Blaxel, a sandbox and a volume each | None: one provider | Orgo from 2026-12-03, moved to Blaxel 2026-12-09 ("On Blaxel, as built") |
 | iOS and Android testing | Expo Simulators, on the team's own Expo account | – | Nothing to build |
 | A Mac for code sessions | NoMac, a Mac attached to the session | Namespace | Asked for 2026-11-27. Provider recommended, not confirmed; nothing built. See below |
 | A shared channel drive | Blaxel Agent Drive | – | Wait: private preview, one region |
@@ -497,6 +499,208 @@ still loaded over the DevTools port, not a pipe (that loader was run on
 real machines and a pipe-based one was not); the web overlay is not a
 focus-trapping dialog.
 
+### Made with the agent, as built (2026-12-08)
+
+Jacob, after the first deploy: the chat showed no computers, because a
+computer only existed once its agent had used one. From now on a new
+agent's computer is made ahead, so the people who made the agent see it in
+the chat and can open it.
+
+- **What happens.** Whoever makes an agent queues a BullMQ job with its id
+  (`enqueueAgentComputer` in `packages/auth`, queue `agent-computer`): the
+  API's create handler, and the auth package after a new workspace's
+  template made its first agent. The worker runs it
+  (`provisionAgentComputer`), one agent after another: makes the machine,
+  runs Lor's setup, stops it (`provisionComputer`). The chat shows it
+  starting within a second or two, then asleep; opening it wakes it like
+  any other. It was a minute sweep, then a Redis publish, for a few hours;
+  Jacob picked a job so one made while the worker is down is not lost.
+- **Not charged.** No usage is opened, so the team pays from the first use
+  (the agent's, or a person opening it). Lor pays Orgo for the setup run
+  and the stopped disk, about $2 a month for each agent, used or not.
+- **Still new to the agent.** `started_at` stays empty until its first real
+  start, which tells the agent its computer was just made. One never
+  started is not backed up, and one lost before any use is not reported as
+  lost.
+- **Who gets none.** An agent whose tool profile has the Computer group
+  off when it is made, a team that may not run one (hosted beta, out of
+  credits), every agent from before this, and one whose job could not be
+  queued (Redis down). Theirs is made on first use as before.
+- **When it fails.** The job tries three times, a minute apart and longer,
+  but only until the computer's row exists. A setup that failed is
+  finished by the first use, and a machine that was never made is made
+  when someone opens the computer or the agent uses it
+  (`wakeAgentComputer` no longer refuses a row without a machine). The
+  computer's lock skips the job when a first use is already making it.
+
+Checked: type check and lint. Not run.
+
+### On Blaxel, as built (2026-12-09)
+
+Jacob, after using computers in production: a person clicking a computer
+that is still booting waits 30 to 60 s on Orgo. Agent computers moved to
+Blaxel, which wakes from standby in under 25 ms with memory kept. Coding
+sessions' dev boxes were to move to Orgo; dropped on 2026-12-09 over its
+$399-a-month plan for a custom image. Boat drops out of both: its EU latency shows
+in mouse and keys. Run against Blaxel and the dev database on 2026-12-09
+(below, "Measured on Blaxel").
+
+- **The machine:** `packages/lor/src/computer/machine.ts`. One sandbox and
+  one volume per computer, both named `agc-<computer id>`, in
+  `BL_REGION`, from `LOR_AGENT_COMPUTER_IMAGE`. Unset image: no computers
+  and no Computer group. 4 GB (2 vCPUs) by default
+  (`LOR_AGENT_COMPUTER_MEMORY_GB`, Jacob: start small), an 8 GB volume
+  (`LOR_AGENT_COMPUTER_DISK_GB`; Blaxel refused 10 GB on our tier) as
+  `/root`, since a sandbox's own writes live in its memory.
+- **The image:** `packages/lor/computer-image` (`bl push` from that
+  folder). Ubuntu 24.04, Xfce, TigerVNC, websockify, Chrome and the Cua
+  driver, all as root like Orgo's. `lor-desktop` starts the boot screen
+  (`:99`) and websockify on 6080; `lor-screen <n>` adds a screen: its own
+  Xvnc on 5900 + n and an xfwm4, listed in websockify's token file as
+  `screen-<n>`. The Cua driver's installer keeps its binary in
+  `/root/.cua-driver`, which the volume hides, so the image copies it to
+  `/usr/local/bin`; on an image without that, the setup installs it again
+  (onto the volume). The image also has CJK fonts, and sends every way a
+  person opens the browser (the dock's icon, the menu's Chrome entry) to
+  `lor-chrome`, since Chrome started bare refuses to run as root. Lor's setup (`setup.ts`) skips what the image has and
+  writes Lor's own scripts, which live in memory and are written again on
+  a new sandbox (setup version 8: Chrome starts maximized and is tied to
+  its dock icon, and the
+  wallpaper script waits for Xfce's desktop: run before `xfdesktop` is up,
+  `xfdesktop --reload` became the desktop itself and never returned, seen
+  on a local run of the image).
+- **The desktop's look (Jacob, 2026-12-09: clean, like a Mac, not stock
+  Linux):** `packages/lor/computer-image/desktop/`. A thin see-through bar
+  on top (Lor's mark opens the menu, then the tray and the clock), a dock
+  at the bottom (Plank: Chrome, Files, Terminal, Text Editor, Settings;
+  it hides under a maximized window), round red, yellow and green window
+  buttons on the left (Orchis's light frame with buttons drawn at build by
+  `window-buttons.sh`), elementary's icons, Inter, no desktop icons, one
+  workspace, and xfwm4's compositor for shadows and transparency. All
+  system defaults (`/etc/xdg`, a system dconf database for the dock), since
+  a computer's own settings are on its volume, which starts empty. Apple's
+  layout and polish, none of Apple's own artwork. `librsvg2-common` draws
+  SVG icons: without it they are silently blank. bamf's index is rebuilt
+  with Lor's dock entries, and Chrome gets `BAMF_DESKTOP_FILE_HINT` from
+  `lor-chrome`, or a running app shows in the dock a second time. A backup
+  does not carry the look (`DESKTOP_LOOK` in `backup.ts`): a computer
+  restored from an Orgo backup would get Orgo's panel beside the dock.
+  Run on Blaxel 2026-12-09. The image must be pushed with `slim = false`
+  (`blaxel.toml`): Blaxel's default slimming dropped the app entries,
+  icons and dock launchers. Chrome's "--no-sandbox" bar is hidden with
+  `--test-type` (setup version 9); Thunar's root warning is still there.
+- **Asleep, not stopped:** the idle sweep stops the charge and saves the
+  apt package list to `/root/.lor/packages`; nothing is stopped. Blaxel
+  keeps the sandbox on standby with its memory, so a use or a person
+  opening it is instant, with apps and tabs as they were (`started` null).
+  Unused for `LOR_AGENT_COMPUTER_ASLEEP_TTL` (3 days), Blaxel deletes the
+  sandbox; the next use makes a new one on the volume, installs the saved
+  packages again and runs the setup (`started` "restarted"). Sandbox and
+  volume both gone: rebuilt from the newest backup as before.
+- **Screens:** up to four, the boot screen included, as on Orgo. A chat's
+  screen is display 100 and up, listed on the volume (`/root/.lor/screens`)
+  so a new sandbox brings it back.
+- **Commands:** each is a named Blaxel process. One with a timeout of 50 s
+  or less waits in the request and takes its output from the answer when
+  it is short (one round trip); a longer one is polled, since
+  `waitForCompletion` stops at 60 s. Blaxel answers 422 to a waited command
+  past its timeout, which reads as killed (-1). Stdout and stderr are kept
+  apart (driver answers are JSON on stdout). Each request to the sandbox is
+  bounded by a deadline and the caller's cancel (the SDK takes no signal),
+  and output that can't be read says so instead of coming back empty.
+  Backups stage their archive in `/root/.lor/tmp`, on the volume, not in the
+  sandbox's memory; a restore streams it twice (read through, then
+  unpacked), since staged on the volume it restores, the archive and its
+  files would need room at once.
+- **The live view:** one private preview of port 6080 (`vnc`), its token in
+  the address the relay connects to (`?token=<screen>&bl_preview_token=…`),
+  with a VNC password derived from `BETTER_AUTH_SECRET` and the computer's
+  name, never stored and never sent to a browser. Blaxel closes long
+  connections. The relay reconnects by itself (`rfb.ts`) only before the
+  browser has had its ServerInit; after that it ends the view "lost" and
+  the viewer reopens itself quietly with a fresh decoder (2026-12-11): a
+  new stream spliced into a running one would land mid-update and against
+  the old session's zlib state. The picture in the chat is an ImageMagick capture of the boot
+  screen.
+- **Charging (Jacob, 2026-12-09):** the seconds the sandbox was active,
+  from Blaxel's billing like any sandbox (1.25 credits per GB-hour, 5 an
+  hour at 4 GB), under its `agc-` name. Blaxel puts it on standby a few
+  seconds after its last request, so a team pays for use, not for the
+  15 minutes Lor still counts it awake (status, tab groups, the view).
+  A command keeps it active while it runs (`keepAlive`), and so does a
+  person watching, whose view keeps asking for screen updates.
+  `computer_usage` says which workspace a computer charges and which hours:
+  only those a stretch overlaps, and never the hour its machine was made,
+  since Blaxel reports one total per sandbox and hour and that hour's setup
+  can't be told from its use (2026-12-11). So neither a setup ahead nor the
+  nightly backup of a computer asleep is charged. Computers need
+  `BL_ACCOUNT_ID` (Blaxel's billing) besides the image. A blocked team's
+  awake computers, read from the `computer` table rather than billing, are
+  put to sleep with Lor's running commands killed and the screen's preview
+  removed, never the desktop's own processes; the row is marked stopped
+  only once that worked. Blaxel
+  costs $0.0414 per GB-hour active ($0.17 an hour at 4 GB, against 5
+  credits charged); asleep costs the snapshot's storage ($0.20/GB-month)
+  and the volume ($0.12/GB-month, about $1 at 8 GB).
+- **Computers from Orgo:** a row whose `provider` is not `blaxel` counts as
+  gone on its next use. Its live Orgo machine is backed up first (started
+  if stopped) and then stopped; a failed backup fails that use and leaves
+  everything as it was. It is rebuilt on Blaxel from that backup (the
+  Chrome profile keeps Orgo's folder name, so logins survive). The Orgo
+  machine's id is kept on the new row (`computer.orgo_machine_id`), so a
+  start that fails after the swap still restores and cleans up on its
+  retry; the machine is deleted, and the column cleared, only once the
+  backup is restored. Otherwise it stays on the row, stopped, for the files
+  to be recovered by hand (deleted with the agent). The sweep stops one
+  still running on Orgo. Without a backup bucket it comes back empty and
+  its Orgo machine is kept. With `ORGO_API_KEY` unset it moves from its
+  newest nightly backup and Orgo is not touched. Each usage stretch records
+  its provider (`computer_usage.provider`, `orgo` for every row from before
+  the push), and Orgo hours the old worker had not charged yet are charged
+  by the new one under the same `cmp-` keys (`orgoComputerUsage`, to be
+  removed once no Orgo computer is left). Both columns need `db:push`
+  before this deploys. A restore whose start or status read goes
+  unanswered keeps its backup pointer and is run again on the next use
+  (which ends the earlier one first), never reported as lost.
+
+### Measured on Blaxel (2026-12-09, 4 GB, us-pdx-1)
+
+Run from a Lor session sandbox in Europe against Blaxel in Oregon and the
+Railway dev database, so every round trip is about 125 to 180 ms; from
+Lor's own servers each figure below is lower.
+
+| What | Time |
+|---|---|
+| First use: sandbox and volume made, setup (driver installed again: image from before the fix) | 43 s |
+| A short command on an awake computer | 1.0 s (Blaxel itself: 0.2 to 0.3 s) |
+| Waking from standby, Chrome still open, first command | 5.1 to 5.5 s |
+| Opening the live view (wake, preview, token) | 3.4 to 5.1 s, then the relay signs in |
+| The chat's picture | 1.6 to 2 s |
+| A new sandbox on the volume after the old was deleted | 43 s (apt reinstall included) |
+
+- A 75 s command finished; one past its 5 s timeout came back -1 with its
+  output so far; a failing one kept its exit code and both streams.
+- Chrome opened a tab in the chat's group; a chat got screen 100 with
+  its own driver; the relay signed in to both screens through the
+  preview and got 1280x800.
+- Asleep and woken: Chrome was still running (memory kept).
+- Sandbox deleted: the next use made a new one on the volume, with the
+  file left in `/root`, the apt package installed again and screen 100
+  back.
+- websockify killed mid-view: the relay reconnected once and got the
+  whole screen again.
+- A view asking for the whole screen every 5 s stayed up 20 minutes
+  (980 MB) with no drop and no reconnect: Blaxel's 15-minute limit did not
+  close a connection in use.
+- Blaxel's billing reported the computer under `agc-<id>` (0.42 GB-hours
+  in the test hour).
+- In the app (web, API and realtime run locally): the chat showed the
+  computer's picture; the view opened on the desktop; Chrome appeared as
+  the agent opened a tab, in the chat's tab group; Take control, a click
+  and key presses reached Chrome; the agent's screen action was refused
+  with the person's name meanwhile and its shell command still ran; Hand
+  back returned it.
+
 ### Measured on Orgo (2026-12-03, 8 GB, US)
 
 | Disk in use | Stop | Start until a command answers |
@@ -524,39 +728,51 @@ focus-trapping dialog.
 
 ### Limits today
 
-- Everything on an Orgo computer runs as root, and Chrome runs with
-  `--no-sandbox` because of that.
-- There is no way yet for a person to sign in to a site on the agent's
-  computer from Lor: that is the live view in step 2. Until then a person
-  signs in from Orgo's own dashboard.
+- Everything on the computer runs as root, and Chrome runs with
+  `--no-sandbox` because of that; Chrome shows its warning bar for it at
+  every start.
 - Outside hosted beta nothing stops a computer for lack of credits: its
   time goes to the pool as overage, like a sandbox's.
-- A computer that was already running when charging was deployed is not
-  charged until its next start.
-- A start, a stop or a first setup holds one database connection for as
-  long as it takes (30 seconds to two minutes).
+- A first setup, or a new sandbox on the volume, holds one database
+  connection for as long as it takes (about 45 seconds).
+- The volume is 8 GB (Blaxel's cap on our tier). What is written outside
+  `/root` lives in the sandbox's memory (4 GB) and is gone with the
+  sandbox, after 3 days unused: apt packages are installed again, other
+  programs outside `/root` are not.
 - A conversation's tabs are closed only after it has been idle for the
-  limit, or when the computer stops. A person opening a second Chrome window
-  can leave new tabs out of the tools' reach.
+  limit. A person opening a second Chrome window can leave new tabs out of
+  the tools' reach.
 - When the tab-group extension fails to load, tabs still work, ungrouped, and
   a "close" leaves one stray tab.
-- A machine made by a create that crashed before its id was saved is only
-  found again by its next use or its idle stop.
-- A computer on a pay-as-you-go Orgo account is deleted 7 days after the
-  account's credit runs out, and such an account may make 10 starts and
-  stops a minute. Production needs its own Orgo account with a low-credit
-  alert.
+- Named pointers show the other viewers on the same screen (web sends
+  and shows them, a phone only shows them); the agent's website actions
+  go through Chrome's DevTools and move no pointer.
 
 ### What is left
 
-1. **The view's second pass:** live QA with two people; the phone's view
+1. **Before production (2026-12-09):** done: the image pushed with the
+   look and `slim = false`, and a run of it on Blaxel with a backup and a
+   restore (the machine deleted, rebuilt in 19 s with its file back). Left:
+   `LOR_AGENT_COMPUTER_IMAGE` and `BL_ACCOUNT_ID` on the API, the
+   worker and realtime (the image pushed again for `lor-desktop` waiting on
+   websockify), with `ORGO_API_KEY` kept until the Orgo computers
+   have moved and `LOR_COMPUTER_BACKUP_BUCKET` set, or they come back
+   empty; the first charged hour checked in Autumn; and the price (5
+   credits an hour at 4 GB against Blaxel's $0.17 active).
+2. **The view's second pass:** live QA with two people; the phone's view
    run on real phones; each agent's own state on mobile; opening a
-   computer from a notification.
-2. **A restore a person starts:** on hold; Jacob does not want backups in
+   computer from a notification. Named pointers built 2026-12-09 and run
+   with two viewers (web, and a second viewer's socket), with a control
+   handoff between them.
+3. **Dev boxes on Orgo:** dropped (Jacob, 2026-12-09): Orgo builds a custom
+   image only on its Scale plan ($399 a month), and the workbench image is
+   far too large to install on every new box. Coding sessions stay where
+   they are (`LOR_SANDBOX_PRIMARY`, Blaxel first with Boat for overflow).
+4. **A restore a person starts:** on hold; Jacob does not want backups in
    the UI.
-3. **Later:** usage limits, a person's own machine through the Cua driver, a residential
-   IP (Orgo sells the data), a Git repository of the agent's own, sizes
-   above 8 GB (they need an Orgo plan).
+5. **Later:** usage limits, a person's own machine through the Cua driver, a
+   residential IP, a Git repository of the agent's own, hiding Chrome's
+   `--no-sandbox` bar (a non-root Chrome, or its test flag).
 
 ## A Mac for code sessions (2026-11-27)
 

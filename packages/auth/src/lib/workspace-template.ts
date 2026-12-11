@@ -41,8 +41,11 @@ const STARTUP_CHANNELS: TemplateChannel[] = [
 // A new workspace starts with one agent, in every text channel: a team adds
 // more, or takes it out of a channel, when it wants to
 // (reference/agents-and-chats.md).
-export async function seedWorkspaceTemplate(workspaceId: string) {
-  await db.transaction(async (tx) => {
+// Returns the id of the agent it made.
+export async function seedWorkspaceTemplate(
+  workspaceId: string
+): Promise<string> {
+  return db.transaction(async (tx) => {
     const agent = await createAgent({ workspaceId }, tx)
     const channels = await tx
       .insert(schema.channel)
@@ -66,5 +69,6 @@ export async function seedWorkspaceTemplate(workspaceId: string) {
         tx
       )
     }
+    return agent.id
   })
 }

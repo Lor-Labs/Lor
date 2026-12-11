@@ -115,17 +115,33 @@ const serverSchema = z.object({
   // "boat": new sandboxes go to Boat first (QA, or a Blaxel outage);
   // existing ones stay where they are.
   LOR_SANDBOX_PRIMARY: z.enum(["blaxel", "boat"]).default("blaxel"),
-  // Orgo (orgo.ai): an agent's own computer (reference/agent-computer.md).
-  // Unset: agents have none. Computers are created in the Orgo workspace of
-  // this name, billed by the hour.
+  // Orgo (orgo.ai): agents' computers before the move to Blaxel
+  // (reference/agent-computer.md). Only used to delete an older computer's
+  // Orgo machine once it is rebuilt on Blaxel.
   ORGO_API_KEY: z.preprocess(blankToUndefined, z.string().min(1).optional()),
   LOR_ORGO_WORKSPACE: defaultedString("lor-agent-computers"),
-  // 8 is the largest size Orgo runs by the hour without a plan.
+  // An agent's own computer: a Blaxel sandbox from this image
+  // (packages/lor/computer-image, pushed with `bl push`). Unset: agents have
+  // none.
+  LOR_AGENT_COMPUTER_IMAGE: z.preprocess(
+    blankToUndefined,
+    z.string().min(1).optional()
+  ),
+  // Blaxel gives 2 vCPUs at 4 GB (Jacob, 2026-12-09: start small).
   LOR_AGENT_COMPUTER_MEMORY_GB: z.coerce
     .number()
     .int()
-    .refine((gb) => [4, 8, 16, 32].includes(gb), "must be 4, 8, 16 or 32")
-    .default(8),
+    .refine((gb) => [2, 4, 8, 16, 32].includes(gb), "must be 2, 4, 8, 16 or 32")
+    .default(4),
+  // The computer's Blaxel volume, its /root (files, browser logins). 8 GB is
+  // the most Blaxel allowed one volume on our tier (2026-12-09).
+  LOR_AGENT_COMPUTER_DISK_GB: z.coerce.number().int().min(1).default(8),
+  // A computer unused this long has its sandbox deleted by Blaxel, memory
+  // and all; its volume stays, and the next use boots a new sandbox on it.
+  LOR_AGENT_COMPUTER_ASLEEP_TTL: z
+    .string()
+    .regex(/^\d+[mhd]$/, "must be a duration like 90m, 24h or 3d")
+    .default("3d"),
   // A computer stops this long after its last use. Above the longest single
   // command (5 minutes), so a running command never counts as idle.
   LOR_AGENT_COMPUTER_IDLE_MINUTES: z.coerce.number().int().min(6).default(15),

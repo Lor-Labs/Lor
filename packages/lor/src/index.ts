@@ -4210,11 +4210,12 @@ async function respondImpl(
           await Promise.all([
             loadWorkspaceInstructions(ctx.workspaceId),
             loadMentionRoster(ctx.workspaceId),
-            // A request reads its channel's instructions; the agent's own
-            // conversation reads those of every channel it is in.
+            // A chat's conversation and a request read their channel's
+            // instructions; the agent's own conversation reads those of
+            // every channel it is in.
             loadAgentProfile(
               ctx.agent.agentId,
-              ctx.agent.conversation.kind === "request"
+              ctx.agent.conversation.kind !== "own"
                 ? (ctx.channelId ?? null)
                 : null
             ),

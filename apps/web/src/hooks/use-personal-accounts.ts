@@ -336,6 +336,30 @@ export function useAnswerGithubAccess() {
   })
 }
 
+// Allow or Not now on an agent's plan access card (Embed.planAccess,
+// decision 62). The card itself changes with the chat's embeds broadcast.
+export function useAnswerPlanAccess() {
+  return useMutation({
+    mutationFn: async (json: {
+      messageId: string
+      allow: boolean
+      provider?: "claude" | "chatgpt"
+    }) => {
+      const res = await apiClient.v1["personal-accounts"][
+        "plan-access"
+      ].answer.$post({ json })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          message?: string
+        } | null
+        throw new Error(body?.message ?? "Couldn't save that")
+      }
+      return res.json()
+    },
+    onError: (err) => toast.error(err.message),
+  })
+}
+
 export const githubAgentActivityKey = ["github-agent-activity"] as const
 
 // What agents did on GitHub as you, for Settings → Linked accounts.

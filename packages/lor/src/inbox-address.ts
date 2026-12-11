@@ -16,7 +16,9 @@ const TIMEOUT_MS = 5_000
 // reference/agents-and-chats.md): not calibrated on real traffic.
 export const INBOX_ADDRESSED_MIN = 0.5
 const RECENT_CHARS = 400
-const BRIEF_CHARS = 400
+// The whole brief and the chat's (4,000 each, the API's limit): a team's
+// rule for what wakes its agent at once can sit anywhere in it.
+const BRIEF_CHARS = 8_100
 
 // "bot": an automated post (a webhook, a connector, a Discord bot).
 export type SpeakerKind = "person" | "agent" | "bot"
@@ -74,7 +76,9 @@ function state(input: InboxAddressInput) {
     .map((agent) => {
       const parts = [
         `- ${agent.name}${agent.role ? `, the team's ${agent.role} agent` : ""}.`,
-        agent.brief ? `Looks after: ${short(agent.brief, BRIEF_CHARS)}` : null,
+        agent.brief
+          ? `The team's brief for it: ${short(agent.brief, BRIEF_CHARS)}`
+          : null,
         agent.working.length > 0
           ? `Working on now: ${agent.working.join("; ")}.`
           : null,
@@ -108,7 +112,7 @@ export async function decideInboxAddress(
         type: "boolean" as const,
         instructions: input.session
           ? `Should ${agent.name} step in now, without being asked by name? Yes when the latest message reports something ${agent.name} is waiting on or would act on (work it asked for is finished, checks on its pull request failed, a review asks for changes, the pull request was merged or closed), asks for something that is ${agent.name}'s to do and not the coding agent's, or needs what ${agent.name} knows. No when a person and the coding agent are working it out between themselves, is progress that needs nothing from ${agent.name}, or only mentions ${agent.name} in passing.`
-          : `Is the latest message meant for ${agent.name} to answer or act on now? Yes when it asks for something in ${agent.name}'s role or work, continues an exchange ${agent.name} is part of, answers a question ${agent.name} asked, or is an automated post (an alert, a report, a form) about what ${agent.name} looks after. No when it is people talking to each other, is for someone else, only mentions ${agent.name} or its work in passing, is an update that needs no answer, or closes an exchange (thanks, ok).`,
+          : `Is the latest message meant for ${agent.name} to answer or act on now? Yes when it asks for something in ${agent.name}'s role or work, continues an exchange ${agent.name} is part of, answers a question ${agent.name} asked, or is an automated post (an alert, a report, a form) about what ${agent.name} looks after. No when it is people talking to each other, is for someone else, only mentions ${agent.name} or its work in passing, is an update that needs no answer, or closes an exchange (thanks, ok). When ${agent.name}'s brief says which messages need it at once and which wait for later, the brief decides.`,
       },
     ])
   )

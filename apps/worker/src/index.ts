@@ -5,6 +5,7 @@ import { flushErrorReports } from "@repo/logger"
 import { claimOverdueActWindows } from "@repo/lor/act-runs"
 import {
   backupAgentComputers,
+  provisionAgentComputer,
   sweepAgentComputers,
 } from "@repo/lor/agent-computer"
 import { shutdownAiObservability } from "@repo/lor/ai-observability"
@@ -14,8 +15,10 @@ import type { ServerToClientEvents } from "@repo/realtime-types/events"
 import {
   ACT_FLUSH_JOB,
   type ActFlushJobData,
+  AGENT_COMPUTER_QUEUE,
   AGENT_INBOX_QUEUE,
   AGENT_RUN_STOP_CHANNEL,
+  type AgentComputerJobData,
   ATTACHMENT_INDEX_QUEUE,
   DELETE_SESSION_SANDBOX_JOB,
   type DeleteSessionSandboxJobData,
@@ -139,6 +142,8 @@ async function bootstrap() {
   await stopSubscriber.subscribe(AGENT_RUN_STOP_CHANNEL, (runId) => {
     signalRunStop(runId)
   })
+  // An agent was just made: its computer is made ahead of its first use, in
+  // the background (reference/agent-computer.md).
 
   // BullMQ uses ioredis internally — pass connection options, not an instance
   const redisOpts = parseRedisUrl(env.REDIS_URL)
@@ -223,6 +228,35 @@ async function bootstrap() {
         err: error,
       },
       "Source-ingest worker error"
+    )
+  })
+
+  // A new agent's computer, made ahead of its first use. One at a time:
+  // each holds a connection while the sandbox is made and set up.
+  const agentComputerWorker = new Worker<AgentComputerJobData>(
+    AGENT_COMPUTER_QUEUE,
+    (job) => provisionAgentComputer(job.data.agentId),
+    {
+      connection: { ...redisOpts, maxRetriesPerRequest: null },
+      concurrency: 1,
+    }
+  )
+
+  agentComputerWorker.on("failed", (job, error) => {
+    logger.error(
+      { jobId: job?.id, data: job?.data, err: error },
+      "Agent computer job failed; its first use makes it"
+    )
+  })
+
+  agentComputerWorker.on("error", (error) => {
+    logger.error(
+      {
+        queue: AGENT_COMPUTER_QUEUE,
+        workerId: agentComputerWorker.id,
+        err: error,
+      },
+      "Agent computer worker error"
     )
   })
 
@@ -628,6 +662,7 @@ async function bootstrap() {
     await linkUnfurlWorker.close()
     await attachmentIndexWorker.close()
     await sourceIngestWorker.close()
+    await agentComputerWorker.close()
     await agentInboxWorker.close()
     await lorRespondWorker.close()
     await triggeredRunWorker.close()

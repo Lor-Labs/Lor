@@ -49,7 +49,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { AgentCreature } from "@/components/agent-creature"
 import ComputerScreen, {
   type ComputerScreenRef,
+  type ScreenStage,
 } from "@/components/computer/computer-screen"
+import { ViewerPointers } from "@/components/computer/viewer-pointers"
 import { Avatar } from "@/components/ui/avatar"
 import { triggerHaptic } from "@/components/ui/haptics"
 import { PressableScale } from "@/components/ui/pressable-scale"
@@ -515,6 +517,8 @@ export function ComputerView({
     },
     []
   )
+  const [stage, setStage] = useState<ScreenStage | null>(null)
+  const onStage = useCallback(async (next: ScreenStage) => setStage(next), [])
   const onLost = useCallback(async (id: number) => {
     if (feed.current?.session !== id) return
     if (!retried.current) {
@@ -1084,10 +1088,12 @@ export function ComputerView({
               onLost={onLost}
               onReady={onReady}
               onSend={onSend}
+              onStage={onStage}
               quality={quality}
               ref={screenRef}
               session={session}
             />
+            <ViewerPointers active={live} stage={stage} />
             {live ? null : (
               <Animated.View
                 entering={SWAP_ENTER}

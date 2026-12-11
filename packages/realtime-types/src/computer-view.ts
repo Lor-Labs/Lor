@@ -14,12 +14,25 @@ export const computerViewPayloadSchema = z.object({
   screen: z.string().min(1).max(64).optional(),
 })
 export const computerControlPayloadSchema = z.object({ take: z.boolean() })
+// A viewer's pointer over the screen, as fractions of it, so it lands in the
+// same place in every viewer's own size. `gone`: it left the screen.
+export const computerPointerPayloadSchema = z.union([
+  z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
+  z.object({ gone: z.literal(true) }),
+])
 
 export type ComputerListPayload = z.infer<typeof computerListPayloadSchema>
 export type ComputerViewPayload = z.infer<typeof computerViewPayloadSchema>
 export type ComputerControlPayload = z.infer<
   typeof computerControlPayloadSchema
 >
+export type ComputerPointerPayload = z.infer<
+  typeof computerPointerPayloadSchema
+>
+// Another viewer's pointer on the same screen.
+export type ComputerViewerPointer =
+  | { userId: string; name: string; x: number; y: number }
+  | { userId: string; gone: true }
 
 export type ChatComputerPayload = {
   agentId: string
@@ -77,10 +90,12 @@ export interface ComputerClientEvents {
     payload: ComputerControlPayload,
     ack?: ComputerControlAck
   ) => void
+  "computer:view:pointer": (payload: ComputerPointerPayload) => void
 }
 
 export interface ComputerServerEvents {
   "computer:view:data": (data: ArrayBuffer | Uint8Array) => void
   "computer:view:state": (state: ComputerViewState) => void
   "computer:view:ended": (payload: { reason: ComputerViewEnd }) => void
+  "computer:view:pointer": (pointer: ComputerViewerPointer) => void
 }

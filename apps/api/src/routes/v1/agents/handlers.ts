@@ -1,3 +1,4 @@
+import { enqueueAgentComputer } from "@repo/auth/agent-computer-queue"
 import { db, schema } from "@repo/db"
 import {
   agentChannelIds,
@@ -251,6 +252,9 @@ export const createAgent: AppRouteHandler<CreateAgentRoute> = async (c) => {
       )[0] ?? made)
     : made
   emitAgentsUpdated(workspace.id)
+  // The worker makes its computer ahead of its first use
+  // (reference/agent-computer.md).
+  void enqueueAgentComputer(made.id)
   return c.json(serializeAgent(agent, []), HttpStatusCodes.OK)
 }
 
