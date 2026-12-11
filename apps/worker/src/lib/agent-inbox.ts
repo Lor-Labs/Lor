@@ -6,6 +6,7 @@ import {
   db,
   desc,
   eq,
+  gt,
   inArray,
   isNotNull,
   isNull,
@@ -1419,7 +1420,10 @@ function agentHooks(
       .where(
         and(
           eq(schema.message.channelId, channelId),
-          sql`${schema.message.createdAt} > ${new Date(Date.now() - PLAN_CARD_FRESH_MS)}`,
+          gt(
+            schema.message.createdAt,
+            new Date(Date.now() - PLAN_CARD_FRESH_MS)
+          ),
           // A card still asking counts only when it offers a plan this
           // request can run on; a "not now" counts whatever it offered.
           sql`exists (select 1 from jsonb_array_elements(coalesce(${schema.message.embeds}, '[]'::jsonb)) e where e->'planAccess'->>'userId' = ${needed.userId} and e->'planAccess'->>'agentId' = ${channel.agentId} and (e->'planAccess'->>'state' = 'declined' or (e->'planAccess'->>'state' = 'asking' and exists (select 1 from jsonb_array_elements_text(e->'planAccess'->'providers') offered where offered in (${sql.join(
