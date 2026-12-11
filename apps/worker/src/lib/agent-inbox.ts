@@ -6,6 +6,7 @@ import {
   db,
   desc,
   eq,
+  gt,
   inArray,
   isNotNull,
   isNull,
@@ -22,13 +23,16 @@ import {
   loadConversation,
   recordConversationPost,
   requestAnswerThread,
+  threadConversation,
 } from "@repo/db/queries/agent-conversations"
 import { findAgentSessionByThreadRoot } from "@repo/db/queries/agent-sessions"
 import { workspaceBetaAccess } from "@repo/db/queries/beta-access"
 import { resolveChannelAccess } from "@repo/db/queries/channel-access"
 import {
+  addPlanCardWake,
   channelRequestUserId,
   HarnessAccountLimitError,
+  planAccessFor,
 } from "@repo/db/queries/personal-accounts"
 import { subscribeToThread } from "@repo/db/queries/thread-subscriptions"
 import type { AgentConversation } from "@repo/db/schema"
@@ -62,12 +66,18 @@ import {
 import { openBlock, profileChangeNotes } from "@repo/lor/channel-profile"
 import { CHECK_IN_MINUTES, CHECK_IN_NOTE } from "@repo/lor/check-in"
 import {
+  PLAN_ACCESS_CARD_TEXT,
+  type PlanAsked,
+  type PlanProvider,
+  planAccessAsked,
+} from "@repo/lor/code-session-payer"
+import {
   filesForDiscord,
   postAgentToDiscord,
   showDiscordTyping,
   startDiscordThread,
 } from "@repo/lor/discord"
-import { approvalCard } from "@repo/lor/discord-ui"
+import { approvalCard, planAccessCard } from "@repo/lor/discord-ui"
 import {
   ProposalRefusedError,
   type ProposeChangeExecutor,
@@ -150,6 +160,9 @@ const PAUSED_OUT_OF_CREDITS_MESSAGE =
   "This workspace is out of Lor credits. The approved work will go on once an admin tops up in Settings → Billing."
 // One notice per paused run; a pause that outlives this may say it again.
 const PAUSED_CREDITS_NOTICE_MS = 7 * 24 * 60 * 60_000
+// How long a plan access card (decision 62) stands for its answer: one still
+// asking is not posted again, and a "not now" is not asked again.
+const PLAN_CARD_FRESH_MS = 12 * 60 * 60_000
 const FAILED_MESSAGE =
   "Something went wrong and I stopped before finishing. Mention me to try again."
 const APPROVAL_MESSAGE = "I need an approval before I go on."
@@ -389,7 +402,9 @@ async function createTurnRun(args: {
     const context = await loadAgentContext(args.workspaceId, conversationId)
     notesThrough = context.notesThrough
     const since = context.notesThrough ?? context.compactedAt ?? new Date(0)
-    const request = args.conversation.kind === "request"
+    // A chat's conversation and a request are about one chat; the own
+    // conversation spans them all.
+    const request = args.conversation.kind !== "own"
     const [notes, journal, open, backdrop] = await Promise.all([
       context.system
         ? profileChangeNotes(agentId, request ? args.channel.id : null, since)
@@ -1286,6 +1301,29 @@ async function wakeNotePeople(conversationId: string): Promise<string[]> {
   return people
 }
 
+const PLAN_CARD_LOCK_WAIT_MS = 20_000
+const PLAN_CARD_LOCK_RETRY_MS = 250
+
+// "retry" when the lock stays held past the wait: the payer is resolved
+// again, and the agent told to try later if it still can't ask.
+async function withPlanCardLock<T>(
+  key: string,
+  fn: () => Promise<T>
+): Promise<T | "retry"> {
+  const deadline = Date.now() + PLAN_CARD_LOCK_WAIT_MS
+  for (;;) {
+    const held = await db.transaction(async (tx) => {
+      const locked = await tx.execute<{ locked: boolean }>(
+        sql`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as locked`
+      )
+      return locked[0]?.locked ? { value: await fn() } : null
+    })
+    if (held) return held.value
+    if (Date.now() > deadline) return "retry"
+    await new Promise((resolve) => setTimeout(resolve, PLAN_CARD_LOCK_RETRY_MS))
+  }
+}
+
 function agentHooks(
   deps: AgentDeps,
   execution: RunExecution,
@@ -1320,6 +1358,147 @@ function agentHooks(
   // The person this turn is for: whoever's message woke it, else whoever
   // its wake leads back to (a session report's brief, a wake-up). Null:
   // nobody (a Loop, an event).
+  // A chat's conversation answers in the chat. Once its turn moves into a
+  // thread (startThread, a Discord session card), what it starts from there
+  // (a session, a wake-up) belongs to that thread's own conversation, which
+  // answers in the thread and never waits behind the chat (decision 61).
+  const home = async () => {
+    if (conversation.kind !== "channel" || !channel.id || !turn.threadRootId) {
+      return conversation.id
+    }
+    const thread = await threadConversation({
+      workspaceId: channel.workspaceId,
+      agentId: channel.agentId,
+      channelId: channel.id,
+      rootMessageId: turn.threadRootId,
+      startedById: turn.askerId,
+    })
+    return thread.id
+  }
+  // A card asking the person who asked to let this agent run code sessions
+  // on their own plan (decision 62, Embed.planAccess), where the turn
+  // speaks. One a person: a card still asking is not posted again, and one
+  // they answered "not now" is left alone for the rest of the day.
+  const askPlan = async (needed: {
+    userId: string
+    providers: PlanProvider[]
+  }): Promise<PlanAsked | "declined" | "retry" | null> => {
+    const [asker] = await db
+      .select({ name: schema.user.name })
+      .from(schema.user)
+      .where(eq(schema.user.id, needed.userId))
+    const channelId = channel.id
+    if (!asker || !channelId) return null
+    // One at a time per person, agent and chat: two conversations asking at
+    // once share one card, so its Allow wakes both.
+    return withPlanCardLock(
+      `plan-card:${needed.userId}:${channel.agentId}:${channelId}`,
+      () => askPlanLocked(needed, asker.name, channelId)
+    )
+  }
+  const askPlanLocked = async (
+    needed: { userId: string; providers: PlanProvider[] },
+    askerName: string,
+    channelId: string
+  ): Promise<PlanAsked | "declined" | "retry" | null> => {
+    // Allowed while this waited for the lock (another conversation's card):
+    // the payer is resolved again on the plan they allowed.
+    const allowed = await planAccessFor(needed.userId, channel.agentId)
+    if (allowed && needed.providers.includes(allowed)) return "retry"
+    // This person's card for this agent, in this chat.
+    const card = (field: string) =>
+      sql<
+        string | null
+      >`(select e->'planAccess'->>${field} from jsonb_array_elements(${schema.message.embeds}) e where e->'planAccess'->>'userId' = ${needed.userId} and e->'planAccess'->>'agentId' = ${channel.agentId} limit 1)`
+    const [recent] = await db
+      .select({
+        id: schema.message.id,
+        state: card("state"),
+        decidedAt: card("decidedAt"),
+      })
+      .from(schema.message)
+      .where(
+        and(
+          eq(schema.message.channelId, channelId),
+          gt(
+            schema.message.createdAt,
+            new Date(Date.now() - PLAN_CARD_FRESH_MS)
+          ),
+          // A card still asking counts only when it offers a plan this
+          // request can run on; a "not now" counts whatever it offered.
+          sql`exists (select 1 from jsonb_array_elements(coalesce(${schema.message.embeds}, '[]'::jsonb)) e where e->'planAccess'->>'userId' = ${needed.userId} and e->'planAccess'->>'agentId' = ${channel.agentId} and (e->'planAccess'->>'state' = 'declined' or (e->'planAccess'->>'state' = 'asking' and exists (select 1 from jsonb_array_elements_text(e->'planAccess'->'providers') offered where offered in (${sql.join(
+            needed.providers.map((provider) => sql`${provider}`),
+            sql`, `
+          )})))))`
+        )
+      )
+      .orderBy(desc(schema.message.createdAt))
+      .limit(1)
+    if (recent?.state === "asking") {
+      const registered = await addPlanCardWake(recent.id, {
+        conversationId: conversation.id,
+        threadRootId: turn.threadRootId,
+      })
+      // Answered or deleted since it was read: resolve the payer again.
+      if (registered === "waiting") return planAccessAsked(askerName, true)
+      return registered === "declined" ? "declined" : "retry"
+    }
+    // A "not now" holds until the person asks again: a turn their own new
+    // message woke posts a fresh card.
+    if (recent?.state === "declined") {
+      const [trigger] = turn.triggerMessageId
+        ? await db
+            .select({
+              authorId: schema.message.authorId,
+              createdAt: schema.message.createdAt,
+            })
+            .from(schema.message)
+            .where(eq(schema.message.id, turn.triggerMessageId))
+        : []
+      const askedAgain =
+        trigger?.authorId === needed.userId &&
+        recent.decidedAt !== null &&
+        trigger.createdAt > new Date(recent.decidedAt)
+      if (!askedAgain) return "declined"
+    }
+    const [workspace] = await db
+      .select({ slug: schema.workspace.slug })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, channel.workspaceId))
+    const chatUrl = workspace
+      ? `${env.APP_BASE_URL}/${workspace.slug}/${channelId}`
+      : null
+    const posted = await send({
+      content: PLAN_ACCESS_CARD_TEXT,
+      embeds: [
+        {
+          type: "rich",
+          title: `Let ${channel.agentName} run code sessions on your plan?`,
+          planAccess: {
+            userId: needed.userId,
+            name: askerName,
+            agentId: channel.agentId,
+            agentName: channel.agentName,
+            providers: needed.providers,
+            state: "asking",
+            wake: { kind: "conversation", conversationId: conversation.id },
+          },
+        },
+      ],
+      discordContent: `${PLAN_ACCESS_CARD_TEXT} ${askerName} can allow it in Lor, from the card in this chat.`,
+      // In Discord the card has its own buttons, and a link to this chat.
+      discordCard: (messageId) =>
+        planAccessCard({
+          messageId,
+          name: askerName,
+          agentName: channel.agentName,
+          providers: needed.providers,
+          lorUrl: chatUrl,
+        }),
+    })
+    if ("error" in posted) return null
+    return planAccessAsked(askerName, false)
+  }
   let person: Promise<string | null> | undefined
   const turnPerson = () => {
     person ??= (async () => {
@@ -1343,6 +1522,7 @@ function agentHooks(
     embeds,
     discordContent,
     discordFiles,
+    discordCard,
   }) => {
     const attached = files?.length
       ? await resolveAgentFiles(channel.workspaceId, files)
@@ -1500,6 +1680,7 @@ function agentHooks(
         : said,
       files: [...forDiscord.files, ...(discordFiles ?? [])],
       threadRootId: threadNote ? null : threadRootId,
+      ...(discordCard ? { components: discordCard(posted.messageId) } : {}),
     }).then(
       () => undefined,
       (err: unknown) => {
@@ -1530,6 +1711,8 @@ function agentHooks(
             workspaceId: channel.workspaceId,
             agentId: channel.agentId,
             conversationId: conversation.id,
+            home,
+            askPlan,
             channelId: channel.id,
             channelName: channel.name,
             askerId: turn.askerId,
@@ -1633,6 +1816,7 @@ function agentHooks(
       workspaceId: channel.workspaceId,
       agentId: channel.agentId,
       conversationId: conversation.id,
+      home,
       channelId: channel.id,
       runId: execution.runId,
       askedById: turn.askerId,

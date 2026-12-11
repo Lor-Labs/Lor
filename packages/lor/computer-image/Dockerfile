@@ -8,7 +8,9 @@
 ARG SANDBOX_VERSION=latest
 FROM ghcr.io/blaxel-ai/sandbox:${SANDBOX_VERSION} AS sandbox-api
 
-FROM ubuntu:24.04
+# Canonical's own copy on ECR Public: Docker Hub rate-limits Blaxel's
+# builders (429 on ubuntu:24.04, 2026-12-11).
+FROM public.ecr.aws/ubuntu/ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \

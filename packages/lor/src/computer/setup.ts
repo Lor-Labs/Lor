@@ -453,13 +453,22 @@ LOR_FILE_END
 export const SAVE_PACKAGES_COMMAND =
   "mkdir -p /root/.lor && apt-mark showmanual > /root/.lor/packages.new && mv /root/.lor/packages.new /root/.lor/packages"
 
+// Ends with `not-reinstalled=<names>` when some could not be installed, as
+// a backup's restore does.
 export const REINSTALL_PACKAGES_COMMAND = `[ -s /root/.lor/packages ] || exit 0
 export DEBIAN_FRONTEND=noninteractive
 missing=$(comm -23 <(sort -u /root/.lor/packages) <(apt-mark showmanual | sort -u))
 [ -n "$missing" ] || exit 0
 apt-get update -qq >/dev/null 2>&1
 apt-get install -y -qq $missing >/dev/null 2>&1 && exit 0
-for p in $missing; do apt-get install -y -qq "$p" >/dev/null 2>&1 || echo "$p"; done`
+failed=
+for p in $missing; do apt-get install -y -qq "$p" >/dev/null 2>&1 || failed="$failed $p"; done
+echo "not-reinstalled=$failed"`
+
+export function notReinstalledOf(output: string): string[] {
+  const listed = /not-reinstalled=(.*)$/m.exec(output)?.[1] ?? ""
+  return listed.split(/\s+/).filter(Boolean)
+}
 
 // A driver call with its JSON arguments, which may hold any characters.
 export function cuaCallCommand(

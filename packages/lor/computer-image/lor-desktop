@@ -20,3 +20,16 @@ if ! pgrep -f "websockify.*6080" >/dev/null; then
   (setsid nohup websockify --token-plugin TokenFile --token-source /etc/lor/vnc-tokens \
     0.0.0.0:6080 </dev/null >/var/log/lor/websockify.log 2>&1 &)
 fi
+# Done once it takes connections (up to 15 seconds), also when it was already
+# running (one started a moment ago by another call): a view opened before
+# would fail. Given a second to show up in pgrep before an exit is read.
+for i in $(seq 1 150); do
+  (exec 3<>/dev/tcp/127.0.0.1/6080) 2>/dev/null && exit 0
+  sleep 0.1
+  if [ "$i" -gt 10 ] && ! pgrep -f "websockify.*6080" >/dev/null; then
+    echo "websockify exited: $(tail -c 300 /var/log/lor/websockify.log)" >&2
+    exit 1
+  fi
+done
+echo "websockify did not open port 6080" >&2
+exit 1

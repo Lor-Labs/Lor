@@ -37,11 +37,21 @@ function startNote(started: ComputerStart): string | null {
   if (started === "first") {
     return "Your computer was just made: it has no logins and nothing installed by you yet."
   }
-  if (started === "restarted") {
-    return "Your computer had been turned off after days unused and was started again: your home folder (files, browser logins) and apt packages are there; the apps and commands that were open are not, nor programs installed outside /root and apt."
-  }
   if (started === "lost") {
     return "Your computer was lost and could not be brought back from a backup. This is a new, empty one: no files, no logins and nothing installed by you. Tell the people you work with, since they have to sign in again."
+  }
+  if ("restarted" in started) {
+    const { notReinstalled } = started.restarted
+    return [
+      "Your computer had been turned off after days unused and was started again: your home folder (files, browser logins) and apt packages are there; the apps and commands that were open are not, nor programs installed outside /root and apt.",
+      notReinstalled === null
+        ? "Whether your apt packages were installed again could not be confirmed: check with apt before relying on one."
+        : notReinstalled.length > 0
+          ? `These apt packages could not be installed again: ${notReinstalled.join(", ")}.`
+          : null,
+    ]
+      .filter(Boolean)
+      .join(" ")
   }
   const { from, notReinstalled } = started.rebuilt
   return [

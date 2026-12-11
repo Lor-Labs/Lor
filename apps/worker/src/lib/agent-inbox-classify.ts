@@ -54,10 +54,10 @@ function speakerKind(line: {
 }
 
 // A chat message that named no agent waits in every agent's inbox. This
-// asks Jev which of them it is meant for and wakes those now, each in a
-// request of its own; the rest keep it for their check-in (LOR-171,
-// reference/agents-and-chats.md). The woken agent is told the message did
-// not name it and may stay quiet.
+// asks Jev which of them it is meant for and wakes those now, each in its
+// conversation for the chat (decision 61); the rest keep it for their
+// check-in (LOR-171, reference/agents-and-chats.md). The woken agent is told
+// the message did not name it and may stay quiet.
 export async function classifyInboxMessage(
   deps: Pick<AgentDeps, "queue">,
   data: AgentInboxClassifyJobData

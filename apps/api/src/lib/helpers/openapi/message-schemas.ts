@@ -105,6 +105,30 @@ export const messageEmbedSchema = z.object({
       ]),
     })
     .optional(),
+  planAccess: z
+    .object({
+      userId: z.string(),
+      name: z.string(),
+      agentId: z.string(),
+      agentName: z.string(),
+      providers: z.array(z.enum(["claude", "chatgpt"])),
+      state: z.enum(["asking", "allowed", "declined"]),
+      provider: z.enum(["claude", "chatgpt"]).optional(),
+      decidedAt: z.string().optional(),
+      wake: z.object({
+        kind: z.literal("conversation"),
+        conversationId: z.string(),
+      }),
+      alsoWake: z
+        .array(
+          z.object({
+            conversationId: z.string(),
+            threadRootId: z.string().nullable(),
+          })
+        )
+        .optional(),
+    })
+    .optional(),
 })
 
 // Mirrors LorToolTask in @repo/db/schema.

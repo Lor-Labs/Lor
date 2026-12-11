@@ -1280,11 +1280,12 @@ export async function compactAgentConversation(args: {
     )
     return null
   }
-  // A request picks up from its channel's chat. The own conversation spans
-  // every channel, and its next inbox says what is new in each.
+  // A chat's conversation and a request pick up from their channel's chat.
+  // The own conversation spans every channel, and its next inbox says what
+  // is new in each.
   const conversation = await loadConversation(args.conversationId)
   const chat =
-    conversation?.kind === "request" && conversation.channelId
+    conversation && conversation.kind !== "own" && conversation.channelId
       ? await recentChat(conversation.channelId)
       : ""
   const opening = `${SUMMARY_HEADER}\n\n${summary}${chat ? `\n\nThe latest messages in the chat, word for word:\n${chat}` : ""}`
@@ -1494,7 +1495,7 @@ export async function agentMemoryPass(args: {
 export const readAgentHistoryTool = {
   read_agent_history: tool({
     description:
-      "Read your own earlier work word for word, in this conversation and every other one you have (your own, and each request), including everything from before a conversation was summarized: what woke you, what you sent, the tools you called and what they returned. With `turn` (a turn id from an earlier result), reads that turn in full, a page at a time (`page`, from 0, when the result says there is more). With `query`, finds earlier turns whose text contains it. With neither, lists your recent turns. Each result says where it was. `before` (a date like 2026-11-01) limits results to earlier turns.",
+      "Read your own earlier work word for word, in this conversation and every other one you have (your own, each chat's, and each thread's or session's), including everything from before a conversation was summarized: what woke you, what you sent, the tools you called and what they returned. With `turn` (a turn id from an earlier result), reads that turn in full, a page at a time (`page`, from 0, when the result says there is more). With `query`, finds earlier turns whose text contains it. With neither, lists your recent turns. Each result says where it was. `before` (a date like 2026-11-01) limits results to earlier turns.",
     inputSchema: z.object({
       turn: z.string().uuid().optional().describe("a turn id to read in full"),
       page: z.number().optional().describe("a page of a long turn, from 0"),
@@ -1510,12 +1511,14 @@ export const readAgentHistoryTool = {
       )
       const named = eq(schema.channel.id, schema.agentConversation.channelId)
       const where = (row: {
-        kind: "own" | "request"
+        kind: "own" | "channel" | "request"
         channelName: string | null
       }) =>
         row.kind === "own"
           ? "your own conversation"
-          : `a request in #${row.channelName ?? "a channel"}`
+          : row.kind === "channel"
+            ? `your conversation in #${row.channelName ?? "a channel"}`
+            : `a thread or session in #${row.channelName ?? "a channel"}`
       if (turn) {
         // From the stored messages, not the search text, which clips each
         // tool input and result.

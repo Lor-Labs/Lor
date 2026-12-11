@@ -70,6 +70,9 @@ export function agentWakeUpExecutors(
     agentId: string
     // The conversation that sets the wake-up, which it wakes.
     conversationId: string
+    // A chat's turn that answers in a thread sets it for that thread's
+    // conversation, so the follow-up is said there (decision 61).
+    home?: () => Promise<string>
     channelId: string | null
     runId: string
     askedById: string | null
@@ -82,12 +85,14 @@ export function agentWakeUpExecutors(
         ...(at !== undefined ? { at } : {}),
       })
       if (typeof dueAt === "string") return { ok: false, error: dueAt }
+      const conversationId =
+        (await input.home?.().catch(() => null)) ?? input.conversationId
       const [pending] = await db
         .select({ value: count() })
         .from(schema.agentWakeUp)
         .where(
           and(
-            eq(schema.agentWakeUp.conversationId, input.conversationId),
+            eq(schema.agentWakeUp.conversationId, conversationId),
             eq(schema.agentWakeUp.status, "pending")
           )
         )
@@ -102,7 +107,7 @@ export function agentWakeUpExecutors(
         .values({
           workspaceId: input.workspaceId,
           channelId: input.channelId,
-          conversationId: input.conversationId,
+          conversationId,
           dueAt,
           note: note.trim(),
           runId: input.runId,

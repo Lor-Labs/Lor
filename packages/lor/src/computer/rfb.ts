@@ -205,9 +205,10 @@ const MESSAGE_MAX_BYTES = 1024 * 1024
 // How long the machine has to let the relay in. One that accepts the
 // connection and then says nothing would hold the view open for good.
 const HANDSHAKE_MS = 20_000
-// Reconnects after the stream closed, within RECONNECT_WINDOW_MS: a
-// connection that keeps dropping at once is lost, one closed after a long
-// while (Blaxel's limit) comes back unseen.
+// Reconnects after the stream closed, within RECONNECT_WINDOW_MS, while the
+// browser has had no ServerInit yet. A stream dropped after that ends the
+// view "lost": the browser's decoder may be mid-update and holds the old
+// session's zlib state, so the client reopens with a fresh one.
 const RECONNECTS_MAX = 3
 const RECONNECT_WINDOW_MS = 60_000
 
@@ -237,14 +238,8 @@ export type RfbRelayOptions = {
 export class RfbRelay {
   private upstream: WebSocket
   private upstreamBuffer = Buffer.alloc(0)
-  private upstreamStep:
-    | "version"
-    | "types"
-    | "challenge"
-    | "result"
-    // A reconnect: the new ServerInit, which the client already has.
-    | "serverInit"
-    | "open" = "version"
+  private upstreamStep: "version" | "types" | "challenge" | "result" | "open" =
+    "version"
   private clientBuffer = Buffer.alloc(0)
   private clientStep: "version" | "security" | "init" | "open" = "version"
   // The browser's ClientInit, held until the machine has let the relay in.
@@ -253,9 +248,6 @@ export class RfbRelay {
   private handshake: NodeJS.Timeout
   // Where this viewer last had a mouse button down on the computer.
   private pressed: { x: number; y: number } | null = null
-  // The client's last SetPixelFormat, SetEncodings and
-  // EnableContinuousUpdates, sent again to a reconnected stream.
-  private readonly settings = new Map<number, Buffer>()
   private reconnects: number[] = []
   // Between a dropped stream and its replacement: the old socket's later
   // error or close is the same drop.
@@ -302,7 +294,8 @@ export class RfbRelay {
     if (
       !this.wasOpen ||
       !this.options.reconnect ||
-      this.reconnects.length >= RECONNECTS_MAX
+      this.reconnects.length >= RECONNECTS_MAX ||
+      (this.clientStep === "open" && !this.clientInit)
     ) {
       return this.end("lost")
     }
@@ -407,43 +400,11 @@ export class RfbRelay {
         if (buffer.length < 4) return
         if (buffer.readUInt32BE(0) !== 0) return this.end("lost")
         const rest = buffer.subarray(4)
-        if (this.clientStep === "open" && !this.clientInit) {
-          // A reconnect: the client is past its own handshake.
-          this.upstreamBuffer = rest
-          this.upstreamStep = "serverInit"
-          this.sendUpstream(Buffer.from([1]))
-          continue
-        }
         this.upstreamBuffer = Buffer.alloc(0)
         this.upstreamStep = "open"
         this.wasOpen = true
         clearTimeout(this.handshake)
         this.sendClientInit()
-        if (rest.length > 0) this.options.toClient(rest)
-        return
-      } else if (this.upstreamStep === "serverInit") {
-        if (buffer.length < 24) return
-        const length = 24 + buffer.readUInt32BE(20)
-        if (buffer.length < length) return
-        const width = buffer.readUInt16BE(0)
-        const height = buffer.readUInt16BE(2)
-        const rest = buffer.subarray(length)
-        this.upstreamBuffer = Buffer.alloc(0)
-        this.upstreamStep = "open"
-        clearTimeout(this.handshake)
-        // The client's settings again, then the whole screen: the update it
-        // asked for went with the old stream.
-        for (const type of [0, 2]) {
-          const message = this.settings.get(type)
-          if (message) this.sendUpstream(message)
-        }
-        const full = Buffer.alloc(10)
-        full.writeUInt8(3, 0)
-        full.writeUInt16BE(width, 6)
-        full.writeUInt16BE(height, 8)
-        this.sendUpstream(full)
-        const continuous = this.settings.get(150)
-        if (continuous) this.sendUpstream(continuous)
         if (rest.length > 0) this.options.toClient(rest)
         return
       } else return
@@ -490,9 +451,6 @@ export class RfbRelay {
         this.clientBuffer = buffer.subarray(length)
         const type = message[0] ?? 0
         if (NEVER.has(type)) continue
-        if (type === 0 || type === 2 || type === 150) {
-          this.settings.set(type, Buffer.from(message))
-        }
         if (INPUT.has(type)) {
           if (!this.options.mayInput()) {
             this.letGo()
@@ -507,8 +465,7 @@ export class RfbRelay {
           }
         }
         // Messages sent before the machine let the relay in would arrive
-        // ahead of the ClientInit; a client sends none that early. Those
-        // sent while reconnecting are dropped.
+        // ahead of the ClientInit; a client sends none that early.
         if (this.upstreamStep === "open") this.sendUpstream(message)
       }
     }

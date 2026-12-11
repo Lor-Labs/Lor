@@ -605,16 +605,22 @@ in mouse and keys. Run against Blaxel and the dev database on 2026-12-09
   it is short (one round trip); a longer one is polled, since
   `waitForCompletion` stops at 60 s. Blaxel answers 422 to a waited command
   past its timeout, which reads as killed (-1). Stdout and stderr are kept
-  apart (driver answers are JSON on stdout). Backups and restores stage their
-  archive in `/root/.lor/tmp`, on the volume, not in the sandbox's memory.
+  apart (driver answers are JSON on stdout). Each request to the sandbox is
+  bounded by a deadline and the caller's cancel (the SDK takes no signal),
+  and output that can't be read says so instead of coming back empty.
+  Backups stage their archive in `/root/.lor/tmp`, on the volume, not in the
+  sandbox's memory; a restore streams it twice (read through, then
+  unpacked), since staged on the volume it restores, the archive and its
+  files would need room at once.
 - **The live view:** one private preview of port 6080 (`vnc`), its token in
   the address the relay connects to (`?token=<screen>&bl_preview_token=…`),
   with a VNC password derived from `BETTER_AUTH_SECRET` and the computer's
   name, never stored and never sent to a browser. Blaxel closes long
-  connections, so the relay reconnects by itself (`rfb.ts`): three times a
-  minute at most, a second apart and more, signing in again, dropping the new ServerInit, sending
-  the client's pixel format and encodings again and asking for the whole
-  screen. The picture in the chat is an ImageMagick capture of the boot
+  connections. The relay reconnects by itself (`rfb.ts`) only before the
+  browser has had its ServerInit; after that it ends the view "lost" and
+  the viewer reopens itself quietly with a fresh decoder (2026-12-11): a
+  new stream spliced into a running one would land mid-update and against
+  the old session's zlib state. The picture in the chat is an ImageMagick capture of the boot
   screen.
 - **Charging (Jacob, 2026-12-09):** the seconds the sandbox was active,
   from Blaxel's billing like any sandbox (1.25 credits per GB-hour, 5 an
@@ -623,19 +629,39 @@ in mouse and keys. Run against Blaxel and the dev database on 2026-12-09
   15 minutes Lor still counts it awake (status, tab groups, the view).
   A command keeps it active while it runs (`keepAlive`), and so does a
   person watching, whose view keeps asking for screen updates.
-  `computer_usage` now only says which workspace a computer charges: none
-  before its first use, so one made ahead is not charged for its setup;
-  the nightly backup's minutes are. A blocked team's computer is put to
-  sleep, never has its processes killed like a session sandbox. Blaxel
+  `computer_usage` says which workspace a computer charges and which hours:
+  only those a stretch overlaps, and never the hour its machine was made,
+  since Blaxel reports one total per sandbox and hour and that hour's setup
+  can't be told from its use (2026-12-11). So neither a setup ahead nor the
+  nightly backup of a computer asleep is charged. Computers need
+  `BL_ACCOUNT_ID` (Blaxel's billing) besides the image. A blocked team's
+  awake computers, read from the `computer` table rather than billing, are
+  put to sleep with Lor's running commands killed and the screen's preview
+  removed, never the desktop's own processes; the row is marked stopped
+  only once that worked. Blaxel
   costs $0.0414 per GB-hour active ($0.17 an hour at 4 GB, against 5
   credits charged); asleep costs the snapshot's storage ($0.20/GB-month)
   and the volume ($0.12/GB-month, about $1 at 8 GB).
 - **Computers from Orgo:** a row whose `provider` is not `blaxel` counts as
-  gone on its next use: rebuilt on Blaxel from its newest backup (the
-  Chrome profile keeps Orgo's folder name, so logins survive) and its Orgo
-  machine deleted. The sweep stops one still running on Orgo. Without a
-  backup bucket it comes back empty. `ORGO_API_KEY` is only needed for
-  this cleanup.
+  gone on its next use. Its live Orgo machine is backed up first (started
+  if stopped) and then stopped; a failed backup fails that use and leaves
+  everything as it was. It is rebuilt on Blaxel from that backup (the
+  Chrome profile keeps Orgo's folder name, so logins survive). The Orgo
+  machine's id is kept on the new row (`computer.orgo_machine_id`), so a
+  start that fails after the swap still restores and cleans up on its
+  retry; the machine is deleted, and the column cleared, only once the
+  backup is restored. Otherwise it stays on the row, stopped, for the files
+  to be recovered by hand (deleted with the agent). The sweep stops one
+  still running on Orgo. Without a backup bucket it comes back empty and
+  its Orgo machine is kept. With `ORGO_API_KEY` unset it moves from its
+  newest nightly backup and Orgo is not touched. Each usage stretch records
+  its provider (`computer_usage.provider`, `orgo` for every row from before
+  the push), and Orgo hours the old worker had not charged yet are charged
+  by the new one under the same `cmp-` keys (`orgoComputerUsage`, to be
+  removed once no Orgo computer is left). Both columns need `db:push`
+  before this deploys. A restore whose start or status read goes
+  unanswered keeps its backup pointer and is run again on the next use
+  (which ends the earlier one first), never reported as lost.
 
 ### Measured on Blaxel (2026-12-09, 4 GB, us-pdx-1)
 
@@ -727,8 +753,9 @@ Lor's own servers each figure below is lower.
 1. **Before production (2026-12-09):** done: the image pushed with the
    look and `slim = false`, and a run of it on Blaxel with a backup and a
    restore (the machine deleted, rebuilt in 19 s with its file back). Left:
-   `LOR_AGENT_COMPUTER_IMAGE` on the API, the
-   worker and realtime, with `ORGO_API_KEY` kept until the Orgo computers
+   `LOR_AGENT_COMPUTER_IMAGE` and `BL_ACCOUNT_ID` on the API, the
+   worker and realtime (the image pushed again for `lor-desktop` waiting on
+   websockify), with `ORGO_API_KEY` kept until the Orgo computers
    have moved and `LOR_COMPUTER_BACKUP_BUCKET` set, or they come back
    empty; the first charged hour checked in Autumn; and the price (5
    credits an hour at 4 GB against Blaxel's $0.17 active).

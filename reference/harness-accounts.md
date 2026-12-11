@@ -32,7 +32,17 @@ tried against a live provider. No schema change.
 the harness and payer of each new code session and of an agent's follow-ups
 in one, in this order:
 
-1. **The requester's own plan.** For a direct request only: the person's
+1. **The requester's own plan, once they allowed this agent** (decision 62,
+   2026-12-09, built, not run live, needs `db:push`): an agent spends a
+   person's plan only with a row for the two of them in `agent_plan_access`,
+   on the plan it names. Without one this step is skipped, and when step 2
+   finds nothing the resolver throws `PlanConsentNeededError`: the worker
+   posts the plan access card in the chat (`askPlan`, `Embed.planAccess`),
+   `start_session` returns that it is waiting, and the person's Allow
+   (`POST /v1/personal-accounts/plan-access/answer`) saves the row and wakes
+   the agent to start again. After a "not now", until the person asks again (12 hours at most), it goes on to step
+   3. A session a person starts themselves (no agent) is not gated. For a
+   direct request only: the person's
    preferred agent (Settings → Linked accounts), then the other coding agent,
    using the first one they linked an account for, in their account order and
    fallback. A personal preference of "Lor · API billing" (`pi`) or no linked
@@ -49,7 +59,11 @@ in one, in this order:
    agent to pass on verbatim.
 
 Loops, connector events, check-ins and Act sessions have no requester and start
-at step 2. A Discord place is personal only: step 1 or a refusal.
+at step 2. A Discord place never reaches step 3 (2026-12-09, Jacob; it was
+step 1 or a refusal before): a linked person's own plan, else the agent's own
+Runs accounts, so an agent that was given an account starts sessions there
+with nobody asking (an alert, a check-in) or for a person with no plan; with
+neither, a refusal (`noCredits`). Not run against a live Discord server.
 `start_session` without a repo lists each coding agent with who would pay, marks
 the one the resolver would pick as the default, and returns `unavailable` when
 nothing can pay. Its `runsOn` names the harness and payer it started on.

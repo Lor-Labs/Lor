@@ -86,6 +86,9 @@ export const computer = pgTable(
     // A new machine that replaces a lost one: the backup (computer_backup.id)
     // still to be put on it before its first use.
     restoreBackupId: uuid("restore_backup_id"),
+    // A computer moving off Orgo: its Orgo machine, kept (stopped) until the
+    // backup taken from it is restored here, then deleted and cleared.
+    orgoMachineId: text("orgo_machine_id"),
     // The person driving it from the live view, and their last input: the
     // agent's screen actions wait meanwhile, and control lapses when they
     // go quiet (COMPUTER_CONTROL_IDLE_MS).
@@ -119,6 +122,9 @@ export const computerUsage = pgTable(
       .notNull()
       .references(() => workspace.id, { onDelete: "cascade" }),
     memoryGb: integer("memory_gb").notNull(),
+    // Who ran it then: Orgo's stretches are charged from here (`cmp-`),
+    // Blaxel's from its billing (`agc-`).
+    provider: text("provider").notNull().default("orgo"),
     startedAt: timestamp("started_at").defaultNow().notNull(),
     // Null while it runs.
     stoppedAt: timestamp("stopped_at"),

@@ -1,4 +1,4 @@
-import { and, db, eq, schema } from "@repo/db"
+import { APP_USER_ID, and, db, eq, LOR_USER_ID, schema, sql } from "@repo/db"
 import { env } from "@repo/env/server"
 import {
   agentFaceUrl,
@@ -43,7 +43,11 @@ async function sessionFor(sessionId: string) {
       newBranch: schema.agentSession.newBranch,
       baseBranch: schema.agentSession.baseBranch,
       harness: schema.agentSession.harness,
+      ownerId: schema.agentSession.creatorId,
       ownerName: schema.user.name,
+      ownerIsBot: schema.user.isBot,
+      // The owner's own plan pays: the route of a run of the session.
+      ownersPlan: sql<boolean>`exists (select 1 from agent_run r where r.scope_key = ${schema.agentSession.threadRootId} and r.harness_account->>'userId' = ${schema.agentSession.creatorId}::text)`,
       slug: schema.workspace.slug,
     })
     .from(schema.agentSession)
@@ -65,8 +69,19 @@ const lorUrl = (session: Session) =>
 function view(
   session: Session,
   card: Pick<Card, "state" | "latest" | "branchUrl" | "pullRequestUrl">,
-  face: string | null
+  face: string | null,
+  // Known at the start, before the session has a run to read it from.
+  ownersPlan = session.ownersPlan
 ): SessionCardView {
+  // A session nobody with a Lor account asked for (an alert, a check-in) has
+  // no owner, and one on the agent's own account is not on a person's plan.
+  const owner =
+    session.ownerId &&
+    session.ownerId !== APP_USER_ID &&
+    session.ownerId !== LOR_USER_ID &&
+    !session.ownerIsBot
+      ? session.ownerName
+      : null
   return {
     sessionId: session.id,
     title: session.title || "Code session",
@@ -74,8 +89,8 @@ function view(
     branch: session.newBranch ?? session.baseBranch,
     state: (card.state as SessionCardState) ?? "working",
     latest: card.latest,
-    owner: session.ownerName,
-    harness: HARNESS_PLAN[session.harness] ?? null,
+    owner,
+    harness: ownersPlan ? (HARNESS_PLAN[session.harness] ?? null) : null,
     face,
     lorUrl: lorUrl(session),
     branchUrl: card.branchUrl,
@@ -93,6 +108,8 @@ export async function postSessionCard(input: {
   agentId: string
   threadRootId: string | null
   triggerMessageId: string | null
+  // The person who asked pays for it with their own plan.
+  ownersPlan: boolean
 }): Promise<{ threadRootId: string | null } | null> {
   if (!discordConfigured()) return null
   const link = await discordLinkFor(input.channelId)
@@ -122,7 +139,8 @@ export async function postSessionCard(input: {
           branchUrl: null,
           pullRequestUrl: null,
         },
-        face
+        face,
+        input.ownersPlan
       )
     ),
     threadRootId,

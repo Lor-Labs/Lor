@@ -3,6 +3,7 @@ import {
   and,
   db,
   eq,
+  gt,
   inArray,
   LOR_USER_ID,
   schema,
@@ -248,7 +249,7 @@ async function askingCard(
     .from(schema.message)
     .where(
       and(
-        sql`${schema.message.createdAt} > ${new Date(Date.now() - CARD_FRESH_MS)}`,
+        gt(schema.message.createdAt, new Date(Date.now() - CARD_FRESH_MS)),
         sql`exists (select 1 from jsonb_array_elements(coalesce(${schema.message.embeds}, '[]'::jsonb)) e where e->'githubAccess'->>'userId' = ${userId} and e->'githubAccess'->>'state' = 'asking' and e->'githubAccess'->'wake' = ${JSON.stringify(wake)}::jsonb)`
       )
     )

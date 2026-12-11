@@ -16,7 +16,7 @@ type Reader = Pick<typeof db, "select">
 
 // Every tool source a profile can choose from, with the tools the workspace
 // currently allows. Web needs the deployment's Exa key, and an agent's
-// computer needs Orgo.
+// computer needs Blaxel with its billing and the computer image.
 export async function workspaceProfileToolGroups(
   workspaceId: string,
   reader: Reader = db
@@ -58,8 +58,12 @@ export async function workspaceProfileToolGroups(
     (group) =>
       (group !== "web" || Boolean(env.EXA_API_KEY)) &&
       (group !== "computer" ||
+        // As computerMachinesConfigured (@repo/lor): billing included.
         Boolean(
-          env.BL_API_KEY && env.BL_WORKSPACE && env.LOR_AGENT_COMPUTER_IMAGE
+          env.BL_API_KEY &&
+            env.BL_WORKSPACE &&
+            env.BL_ACCOUNT_ID &&
+            env.LOR_AGENT_COMPUTER_IMAGE
         )) &&
       STANDALONE_TOOLS.some((tool) => tool.group === group)
   ).map((group) => ({

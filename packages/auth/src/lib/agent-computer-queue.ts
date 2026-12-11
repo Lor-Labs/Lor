@@ -7,6 +7,8 @@ import {
 import { Queue } from "bullmq"
 import { logger } from "./logger"
 
+const ENQUEUE_TIMEOUT_MS = 5_000
+
 let queue: Queue<AgentComputerJobData> | null = null
 function getQueue(): Queue<AgentComputerJobData> {
   if (queue) return queue
@@ -20,7 +22,8 @@ function getQueue(): Queue<AgentComputerJobData> {
       password: url.password || undefined,
       tls: url.protocol === "rediss:" ? {} : undefined,
       db: Number.isFinite(dbIndex) ? dbIndex : 0,
-      maxRetriesPerRequest: null,
+      // Producer only: fail fast instead of retrying for good.
+      maxRetriesPerRequest: 1,
     },
     defaultJobOptions: {
       removeOnComplete: { age: 86400, count: 1000 },
@@ -32,12 +35,20 @@ function getQueue(): Queue<AgentComputerJobData> {
 
 // A new agent's computer is made by the worker ahead of its first use
 // (reference/agent-computer.md). Never throws: without it the computer is
-// made on first use.
+// made on first use. Time-bounded: a queue waits for Redis to be ready
+// before sending anything, and workspace creation awaits this.
 export async function enqueueAgentComputer(agentId: string): Promise<void> {
   const job = agentComputerJob({ agentId })
-  await getQueue()
-    .add(job.name, job.data, job.opts)
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Redis did not answer in time")),
+      ENQUEUE_TIMEOUT_MS
+    )
+  })
+  await Promise.race([getQueue().add(job.name, job.data, job.opts), timeout])
     .catch((err: unknown) =>
       logger.warn({ err, agentId }, "Agent computer job not queued")
     )
+    .finally(() => clearTimeout(timer))
 }
