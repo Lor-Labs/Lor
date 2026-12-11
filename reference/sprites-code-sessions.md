@@ -2,7 +2,8 @@
 
 Status: agreed with Jacob 2026-12-10 (LOR-210). Slices 1 to 3 built
 2026-12-11 and run in the app against Fly; slice 4 built 2026-12-11, its
-sweep not yet run against a real idle box; slices 5 and 6 not started. Off
+sweep not yet run against a real idle box; slice 5 built 2026-12-11
+(charging from Fly's usage); slice 6 not started. Off
 until `LOR_CODE_SANDBOX_PROVIDER=sprites`. Trials and measurements are in
 `agent-computer.md` ("Trials, Sprites 2 and NoMac") and below.
 
@@ -301,8 +302,30 @@ nobody opened.
 
 ## Charging
 
-Every way into a box goes through Lor (the worker's exec and bridge, the
-relay), so Lor knows when a box is in use and can clock awake time itself:
+As built 2026-12-11 (option A, Jacob: "a redo to something like B when we
+do a billing overhaul"). The worker's hourly sandbox job reads Fly's usage
+for each closed hour (`spritesSandboxUsage`, one call per hour, grouped by
+Sprite) and charges it with Blaxel's and Boat's (`chargeSandboxUsage`):
+each session Sprite's memory GB-seconds, named `ses-<session id>` so the
+session gives the workspace, with charge keys tagged `sprites` so a session
+that used two providers in one hour is charged for both. Fly's cost (CPU at
+$0.0385 an hour, memory at $0.021875 a GB-hour) is kept beside it. A beta
+team that may no longer run sandboxes has its runs stopped and its Sprite
+suspended (`stopSpritesSandbox`).
+
+Fly bills memory used, not the box's size, and its usage reports the same:
+a session box averaged about 0.4 GB while awake (2026-12-11). At today's
+1.25 credits a GB-hour that is about 0.5 credits an awake hour, and below
+Fly's memory price, before CPU. The agreed price (20 credits an awake
+hour) needs awake time, which Fly's usage doesn't give: option B (Lor's
+own clock, as planned below) or another measure comes with the billing
+overhaul. Decided (Jacob, 2026-12-11): the price is fixed in the billing
+overhaul; until then it stays as built, with Sprites used only by internal
+teams, whose sandbox time is free.
+
+Planned (option B): every way into a box goes through Lor (the worker's
+exec and bridge, the relay), so Lor knows when a box is in use and can
+clock awake time itself:
 
 - An awake stretch starts at the first exec, bridge connection or relayed
   request, and ends 30 s after the last one closes, when Fly suspends it.
@@ -312,11 +335,6 @@ relay), so Lor knows when a box is in use and can clock awake time itself:
 - A daily job reads Fly's usage per box and logs any box whose Fly cost
   doesn't fit the stretches Lor charged, which catches anything that kept a
   box awake without Lor seeing it.
-
-This is our own clock, not Fly's bill: the price is per awake hour, and Fly
-bills memory and CPU used, so its numbers can't say how long a box was
-awake. It needs the billing build's box-hour price (other session); until
-then it charges at today's per-GB-hour rate.
 
 ## Slices
 
@@ -337,8 +355,9 @@ then it charges at today's per-GB-hour rate.
    `deleteIdleSpritesSandboxes` in the worker's hourly job, the limit read
    as a capacity error on create and wake, restore unchanged. Env:
    `LOR_CODE_SANDBOX_TTL` (worker).
-5. **Charging.** Awake stretches and the daily check (`apps/worker`,
-   `packages/billing`).
+5. **Charging** (built 2026-12-11, option A): Fly's usage per closed hour
+   through `chargeSandboxUsage`, blocked teams' Sprites suspended. Option B
+   with the billing overhaul.
 6. **Prebuilds.** `repo_prebuild`, the `prebuild` job, fork-from-prebuild
    in `code-session.ts`'s work-folder setup, the lockfile check, cleanup.
 7. **Later:** people's own apps on public service URLs.
@@ -372,8 +391,7 @@ pieces):
 2. On the API and worker: `SPRITES_TOKEN`,
    `LOR_SPRITES_WORKBENCH=lor-workbench-202612111720:ready`,
    `LOR_PREVIEW_RELAY_URL`, then `LOR_CODE_SANDBOX_PROVIDER=sprites` to
-   send new code sessions there. Not before slice 5: until then nothing
-   charges for Sprites time.
+   send new code sessions there, once the price is settled ("Charging").
 
 ## Open
 

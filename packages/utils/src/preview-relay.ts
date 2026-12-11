@@ -96,6 +96,18 @@ export function sessionSpriteName(sessionId: string): string {
   return `s${BigInt(`0x${hex}`).toString(36).padStart(25, "0")}`
 }
 
+// The session a Sprite named by sessionSpriteName belongs to; null for any
+// other name.
+export function sessionIdOfSpriteName(name: string): string | null {
+  if (!/^s[0-9a-z]{25}$/.test(name)) return null
+  let value = 0n
+  for (const char of name.slice(1))
+    value = value * 36n + BigInt(Number.parseInt(char, 36))
+  const hex = value.toString(16).padStart(32, "0")
+  if (hex.length !== 32) return null
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 // The preview's own origin on the relay: `https://preview.lor.chat` gives
 // `https://<label>.preview.lor.chat`.
 export function previewOrigin(relayUrl: string, label: string): string {

@@ -500,8 +500,11 @@ through Lor's preview relay (`apps/preview-relay`, `LOR_PREVIEW_RELAY_URL`),
 which signs each port's host and adds Fly's org token. A Sprite unused for
 `LOR_CODE_SANDBOX_TTL` (2 days) by Fly's usage records is deleted by the
 worker's hourly sandbox job, and suspended Sprites don't count toward Fly's
-plan limit. Charging and prebuilds are not built yet, so keep the provider
-on `blaxel` in production until charging is.
+plan limit. The same job charges each Sprite's closed hours from Fly's usage
+(memory GB-seconds, as Blaxel's are charged; option A until a billing
+overhaul). Fly bills memory used, so at today's per-GB-hour rate Sprites
+time is charged below Fly's cost: keep the provider on `blaxel` in
+production until the price is settled. Prebuilds are not built yet.
 
 ### Conventions
 

@@ -8,6 +8,7 @@ import {
   previewLabel,
   previewOrigin,
   previewToken,
+  sessionIdOfSpriteName,
   sessionSpriteName,
 } from "@repo/utils/preview-relay"
 import type {
@@ -21,6 +22,7 @@ import {
   WORKSPACE_MOUNT,
   whileSandboxStarts,
 } from "./blaxel"
+import type { SandboxUsageBucket } from "./blaxel-usage"
 
 // Fly Sprites 2 for code sessions (reference/sprites-code-sessions.md).
 // A session's Sprite is a fork of the workbench checkpoint
@@ -334,6 +336,65 @@ export async function deleteIdleSpritesSandboxes(): Promise<number> {
     token = page.next_continuation_token ?? null
   } while (token)
   return deleted
+}
+
+// Fly's rates (Sprites 2 pricing, 2026-12-10), for the cost kept beside a
+// charge; what a team is charged comes from the GB-seconds.
+const CPU_USD_PER_HOUR = 0.0385
+const MEMORY_USD_PER_GB_HOUR = 0.021875
+
+// Each code session Sprite's closed hours from Fly's usage, in the shape
+// Blaxel's billing gives (GB-seconds of memory, which Fly bills on what is
+// used, nothing asleep), so chargeSandboxUsage prices both alike
+// (reference/sprites-code-sessions.md, "Charging"). Named `ses-<session id>`
+// to find the workspace, and tagged `sprites` for its charge keys.
+export async function spritesSandboxUsage(
+  start: Date,
+  end: Date
+): Promise<(SandboxUsageBucket & { provider: string })[]> {
+  if (!spritesConfigured()) return []
+  const buckets: (SandboxUsageBucket & { provider: string })[] = []
+  for (let hour = start.getTime(); hour < end.getTime(); hour += 3_600_000) {
+    const query = new URLSearchParams({
+      start: new Date(hour).toISOString(),
+      end: new Date(Math.min(hour + 3_600_000, end.getTime())).toISOString(),
+      group_by: "sprite",
+    })
+    const body = (await (await api("GET", "/v1/usage", { query })).json()) as {
+      usage?: {
+        sprite_ref?: string
+        cpu_time_sec?: number
+        reserved_memory_byte_sec?: number
+      }[]
+    }
+    for (const u of body.usage ?? []) {
+      const sessionId = sessionIdOfSpriteName(
+        u.sprite_ref?.split("/").pop() ?? ""
+      )
+      const usageGbs = (u.reserved_memory_byte_sec ?? 0) / 2 ** 30
+      if (!sessionId || usageGbs <= 0) continue
+      buckets.push({
+        sandboxName: `ses-${sessionId}`,
+        hourStart: new Date(hour),
+        usageGbs,
+        costUsd:
+          ((u.cpu_time_sec ?? 0) * CPU_USD_PER_HOUR +
+            usageGbs * MEMORY_USD_PER_GB_HOUR) /
+          3600,
+        provider: "sprites",
+      })
+    }
+  }
+  return buckets
+}
+
+// A team that may no longer run sandboxes (out of credits, expired): its
+// Sprite is put to sleep, memory kept, and its lease dropped. Its runs are
+// stopped by the caller.
+export async function stopSpritesSandbox(name: string): Promise<void> {
+  if (!spritesConfigured() || !(await findSpritesSandbox(name))) return
+  await api("DELETE", `${sprite(name)}/keep-awake`).catch(() => {})
+  await drain(await api("POST", `${sprite(name)}/suspend`, { json: {} }))
 }
 
 // Keep-awake leases, one per Sprite however many opens hold it (a turn and

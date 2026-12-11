@@ -11,7 +11,10 @@ import {
   orgoComputerUsage,
 } from "@repo/lor/computer-usage"
 import { blaxelSandboxUsage } from "@repo/lor/sandbox-usage"
-import { deleteIdleSpritesSandboxes } from "@repo/lor/sprites"
+import {
+  deleteIdleSpritesSandboxes,
+  spritesSandboxUsage,
+} from "@repo/lor/sprites"
 import { logger } from "@/lib/logger"
 
 export const SANDBOX_STOP_SWEEP_EVERY_MS = 5 * 60 * 1000
@@ -26,18 +29,23 @@ const CHARGE_HOURS = 2
 const ORGO_CHARGE_HOURS = 6
 
 // Hourly compute from Blaxel's Billing API (agents' computers included, as
-// `agc-` sandboxes) and Boat's per sandbox usage for those that went there
-// when Blaxel was full. A Boat failure never holds up Blaxel's charges: its hours are
-// charged on a later run (each hour has a retry, and charges are idempotent).
+// `agc-` sandboxes), Boat's per sandbox usage for those that went there
+// when Blaxel was full, and Fly's for code sessions on Sprites. A Boat or
+// Sprites failure never holds up Blaxel's charges: its hours are charged on
+// a later run (each hour has a retry, and charges are idempotent).
 async function sandboxesUsage(start: Date, end: Date) {
-  const [blaxel, boat] = await Promise.all([
+  const [blaxel, boat, sprites] = await Promise.all([
     blaxelSandboxUsage(start, end),
     boatSandboxUsage(start, end).catch((err: unknown) => {
       logger.error({ err }, "Boat sandbox usage failed; the next run retries")
       return []
     }),
+    spritesSandboxUsage(start, end).catch((err: unknown) => {
+      logger.error({ err }, "Sprites usage failed; the next run retries")
+      return []
+    }),
   ])
-  return [...blaxel, ...boat]
+  return [...blaxel, ...boat, ...sprites]
 }
 
 // Every 5 minutes: beta teams out of credits, expired or halted get the
