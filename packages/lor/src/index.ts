@@ -5247,16 +5247,18 @@ async function respondImpl(
           ])
           credentialProbe = harnessApi
             ? Promise.resolve("API billing")
-            : sandbox.provider === "boat"
-              ? Promise.resolve("not applicable: Boat uses the token directly")
+            : sandbox.provider !== "blaxel"
+              ? Promise.resolve(
+                  `not applicable: ${sandbox.provider} uses the token directly`
+                )
               : probeClaudeCredential(sandbox.session, abortSignal)
           const input = {
             sessionId: conversationId,
             saved: attemptSaved,
             sandbox: sandbox.session,
-            // Boat has no proxy to fill it in, so the token itself goes.
+            // Only Blaxel has a proxy to fill it in; elsewhere the token goes.
             tokenPlaceholder:
-              sandbox.provider === "boat"
+              sandbox.provider !== "blaxel"
                 ? token
                 : harnessApi
                   ? API_TOKEN_PLACEHOLDER
@@ -5412,9 +5414,9 @@ async function respondImpl(
             sessionId: conversationId,
             saved: attemptSaved,
             sandbox: sandbox.session,
-            // Boat has no proxy to fill it in, so the token itself goes.
+            // Only Blaxel has a proxy to fill it in; elsewhere the token goes.
             tokenPlaceholder:
-              sandbox.provider === "boat"
+              sandbox.provider !== "blaxel"
                 ? token
                 : harnessApi
                   ? API_TOKEN_PLACEHOLDER

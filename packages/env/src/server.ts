@@ -115,6 +115,21 @@ const serverSchema = z.object({
   // "boat": new sandboxes go to Boat first (QA, or a Blaxel outage);
   // existing ones stay where they are.
   LOR_SANDBOX_PRIMARY: z.enum(["blaxel", "boat"]).default("blaxel"),
+  // Fly Sprites 2 for code sessions (reference/planned/sprites-code-sessions.md).
+  // "sprites": new code sessions are forks of the workbench checkpoint,
+  // `<sprite>:<checkpoint>` as build-workbench.ts prints it; existing
+  // sandboxes stay where they are. Chat sessions stay on Blaxel.
+  SPRITES_TOKEN: z.preprocess(blankToUndefined, z.string().min(1).optional()),
+  LOR_SPRITES_WORKBENCH: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.:-]*$/, {
+        message: "must be <sprite>:<checkpoint>, like lor-workbench-1:ready",
+      })
+      .optional()
+  ),
+  LOR_CODE_SANDBOX_PROVIDER: z.enum(["blaxel", "sprites"]).default("blaxel"),
   // Orgo (orgo.ai): agents' computers before the move to Blaxel
   // (reference/agent-computer.md). Only used to delete an older computer's
   // Orgo machine once it is rebuilt on Blaxel.

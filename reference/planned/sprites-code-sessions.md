@@ -45,8 +45,21 @@ sessions and agent computers stay on Blaxel.
   to 16 GB ($0.022/GB-hour), nothing asleep but stored data ($0.02/GB-month).
   Suspend works up to 16 GB of memory. 8 vCPU per Sprite.
 - Open TCP connections drop when a box sleeps, warm or cold; clients
-  reconnect (docs). A suspended box goes cold "if idle long enough", with
-  no number given: measured below.
+  reconnect (docs). A suspended box's memory is saved to storage after a
+  while rather than dropped (the suspend docs); a test box was still
+  suspended, not cold, after 3 hours.
+- One exec runs at most 10 minutes (`timeout_ms` 600000; default 30 s),
+  and an exec session ends 20 to 50 s after its client disconnects,
+  whatever `max_run_after_disconnect` says. A process in a transient
+  systemd unit (`systemd-run`, systemd is the init) survives both, and a
+  suspend, with its PID. So the provider runs commands and the harness
+  bridge in units and follows their output from byte offsets.
+- An exec streams its whole output; the final event repeats it, capped at
+  1 MiB. Fly's file write resets a file's mode to 0644; exec stdin (up to
+  10 MiB) with `cat >` keeps it.
+- A checkpoint on a Sprite that is itself a fork allows 100 live forks
+  (10,000 otherwise), so one prebuild checkpoint serves at most 100 live
+  sessions; a new checkpoint of the same prebuild gives another 100.
 - `GET /v1/usage?group_by=sprite` returns `cpu_time_sec` and
   `reserved_memory_byte_sec` per Sprite with `last_recorded_at`; it gives
   cost, not awake time.
@@ -83,11 +96,12 @@ origin (`<port>--<session>.preview.lor.chat`), so dev servers see a root
 path and their own host. This also ends the browser view's public preview
 (its Safari cookie workaround).
 
-**Turns keep the box awake.** The worker holds the bridge's WebSocket open
-for the whole turn, and an open connection keeps the box awake, so nothing
-guesses how long a turn takes. If a long model wait is measured to let it
-suspend anyway, the turn takes a Fly task and renews it every few minutes
-(it expires on its own within an hour if Lor crashes).
+**Turns keep the box awake.** An open but idle connection does not
+(measured 2026-12-11: a quiet WebSocket through the service URL, and the
+box suspended about 60 s in and dropped it). So a turn holds a keep-awake
+lease from opening its sandbox to closing it: 15 minutes at a time,
+renewed every 5, released at the end, so a crashed worker's lease runs out
+within 15 minutes. Nothing guesses how long a turn takes.
 
 **Credentials.** As on Boat: the harness credential goes in the turn's
 process env, never to disk (`SessionSandbox.provider`). Fly's connectors hold
@@ -231,8 +245,8 @@ then it charges at today's per-GB-hour rate.
    streaming exec, files, services, stop, delete, status. Wired into
    `session-sandbox.ts` as provider `"sprites"` for code sessions when
    `LOR_CODE_SANDBOX_PROVIDER=sprites`. `packages/lor/sandbox-image/sprites/
-   build-workbench.ts`. Env: `SPRITES_TOKEN`, `SPRITES_ORG`,
-   `LOR_SPRITES_WORKBENCH`, `LOR_CODE_SANDBOX_PROVIDER`, `LOR_CODE_SANDBOX_TTL`.
+   build-workbench.ts`. Env: `SPRITES_TOKEN`, `LOR_SPRITES_WORKBENCH`,
+   `LOR_CODE_SANDBOX_PROVIDER` (`LOR_CODE_SANDBOX_TTL` comes with slice 4).
 2. **Gateway and services.** The gateway service, `sandbox-ports.ts`'s
    Sprites branch (`exposePort` returns relay URLs, `ensureProcess` makes a
    service), `repo-setup.ts` services as Sprites services, the bridge
@@ -252,10 +266,8 @@ then it charges at today's per-GB-hour rate.
 
 - Whether the session browser's stream (Selkies) runs through a WebSocket
   relay as well as through Blaxel's preview: checked in slice 3.
-- Whether a long model wait lets a box suspend with the bridge connection
-  open: checked in slice 1; it decides whether turns need a Fly task.
 - What a fork keeps when the prebuild it came from is deleted: checked in
   slice 6; it decides whether a replaced prebuild goes at once or after a
   grace period.
-- How long a suspended box stays warm before Fly drops it to cold: being
-  measured (still warm after 67 minutes on 2026-12-11).
+- How long a suspended box stays warm before Fly drops it to cold: still
+  suspended after 3 hours on 2026-12-11.
