@@ -129,7 +129,7 @@ export const updateGithubAccount = createRoute({
   method: "patch",
   summary: "Let agents act on GitHub as you",
   description:
-    "Switches whether agents may commit, push, open pull requests and comment on GitHub as the current user, with their linked account. Off by default.",
+    "Switches whether agents may commit, push, open and merge pull requests and comment on GitHub as the current user, with their linked account. Off by default.",
   tags: ["Personal Accounts"],
   middleware: [sessionAuthMiddleware] as const,
   request: {

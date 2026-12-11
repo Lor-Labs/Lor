@@ -160,8 +160,8 @@ function AgentAccess({ on }: { on: boolean }) {
           </span>
           <span className="block text-muted-foreground text-xs leading-relaxed">
             For work you ask for and the sessions started for you, they push a
-            code session's own branch, open its pull request and comment, under
-            your name.
+            code session's own branch, open its pull request, merge it when you
+            ask and comment, under your name.
           </span>
         </span>
         <Switch
@@ -176,7 +176,7 @@ function AgentAccess({ on }: { on: boolean }) {
         <div className="space-y-2 pr-4 pb-4 pl-16">
           <div className="flex items-center justify-between gap-3 text-muted-foreground text-xs">
             <span className="font-medium">Recently, as you</span>
-            <span>Main and merges stay yours</span>
+            <span>Never main or a force-push</span>
           </div>
           <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background/60">
             {items.map((item) => (

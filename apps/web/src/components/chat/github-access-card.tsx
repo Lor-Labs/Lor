@@ -14,12 +14,12 @@ type Card = NonNullable<Message["embeds"][number]["githubAccess"]>
 
 const CAN = [
   "Commit and push a session's own branch",
-  "Open its pull request",
+  "Open its pull request, and merge it when you ask",
   "Comment on pull requests and issues",
 ]
 const NEVER = [
   "Pushes to main or another shared branch",
-  "Force-pushes or merges",
+  "Force-pushes or merges past required checks",
   "Sees your GitHub token",
 ]
 
@@ -83,7 +83,7 @@ function AskingCard({ card, messageId }: { card: Card; messageId: string }) {
         </span>
         <div className="min-w-0">
           <p className="font-medium text-sm">
-            Let agents push, open pull requests and comment as you?
+            Let agents push, open and merge pull requests and comment as you?
           </p>
           <p className="text-muted-foreground text-xs">
             {login ? (

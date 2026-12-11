@@ -42,6 +42,7 @@ import {
   type GitSession,
   githubAccessAsked,
   githubAccessCardText,
+  mergePullRequestAs,
   openPullRequestAs,
   parseGithubRef,
   resolveGitActor,
@@ -114,7 +115,8 @@ export type GitTurn = {
 }
 
 const NO_SESSION = "No session you started or were brought into has that id."
-const NOT_CODE = "That session has no repository, so there is nothing to push."
+const NOT_CODE =
+  "That session has no repository, so it has no branch on GitHub."
 const FILES_AWAY =
   "This session's files aren't loaded right now (its sandbox was put away). Send it a message so they come back, then try again when its turn ends."
 
@@ -147,9 +149,9 @@ async function turnRunning(threadRootId: string) {
   return Boolean(run)
 }
 
-// A commit, push, pull request or comment an agent made, as a line where
-// people read it: authored by the person it was done as, naming the agent
-// that did it; by the agent itself when it went out as Lor's app.
+// A commit, push, pull request, merge or comment an agent made, as a line
+// where people read it: authored by the person it was done as, naming the
+// agent that did it; by the agent itself when it went out as Lor's app.
 async function postGitEvent(
   deps: LorMessageDeps,
   place: {
@@ -162,7 +164,7 @@ async function postGitEvent(
     | { eventType: "session_committed"; eventPayload: SessionCommittedPayload }
     | { eventType: "session_pushed"; eventPayload: SessionPushedPayload }
     | {
-        eventType: "session_pr_opened"
+        eventType: "session_pr_opened" | "session_pr_merged"
         eventPayload: SessionPullRequestPayload
       }
     | { eventType: "github_commented"; eventPayload: GithubCommentedPayload },
@@ -288,7 +290,8 @@ export function sessionGitExecutors(
         content,
         embed: {
           type: "rich",
-          title: "Let agents push, open pull requests and comment as you?",
+          title:
+            "Let agents push, open and merge pull requests and comment as you?",
           githubAccess: {
             userId: consent.userId,
             name: consent.name,
@@ -378,14 +381,15 @@ export function sessionGitExecutors(
     ...(turn.agentId ? { agentId: turn.agentId } : {}),
     ...(actor.asLor ? { asLor: true } : {}),
   })
-  // One "opened a pull request" line per pull request. GitHub's
-  // pull_request.opened webhook posts the same line when it gets here first
-  // (announcePullRequest): that line then gains which agent opened it.
-  const announceOpened = async (
+  // One "opened" or "merged" line per pull request. GitHub's
+  // pull_request.opened and .closed webhooks post the same line when they get
+  // here first (announcePullRequest): that line then gains the agent.
+  const announcePullRequestLine = async (
+    eventType: "session_pr_opened" | "session_pr_merged",
     session: AgentSession,
     git: GitSession,
     actor: GitActor,
-    opened: {
+    pr: {
       url: string
       number: number
       title: string
@@ -395,8 +399,8 @@ export function sessionGitExecutors(
   ) => {
     const theLine = and(
       eq(schema.message.threadRootId, session.threadRootId),
-      eq(schema.message.eventType, "session_pr_opened"),
-      sql`${schema.message.eventPayload}->>'pullRequestUrl' = ${opened.url}`
+      eq(schema.message.eventType, eventType),
+      sql`${schema.message.eventPayload}->>'pullRequestUrl' = ${pr.url}`
     )
     const addAgent = () =>
       db
@@ -417,11 +421,11 @@ export function sessionGitExecutors(
     const eventPayload = {
       sessionId: session.id,
       repoFullName: git.repoFullName,
-      pullRequestNumber: opened.number,
-      pullRequestUrl: opened.url,
-      title: opened.title,
-      headBranch: opened.headBranch,
-      baseBranch: opened.baseBranch,
+      pullRequestNumber: pr.number,
+      pullRequestUrl: pr.url,
+      title: pr.title,
+      headBranch: pr.headBranch,
+      baseBranch: pr.baseBranch,
       githubLogin: actor.login.replace(/\[bot\]$/, ""),
       ...byAgent(actor),
     }
@@ -429,15 +433,15 @@ export function sessionGitExecutors(
       deps,
       git,
       actor,
-      { eventType: "session_pr_opened", eventPayload },
+      { eventType, eventPayload },
       channelEventContent({
-        eventType: "session_pr_opened",
+        eventType,
         actorName: actor.name,
         ...eventPayload,
       }),
       // The webhook's key (announcePullRequest): when it posts as the same
       // person at the same moment, only one line lands.
-      `session_pr_opened:${session.threadRootId}:${opened.url}`
+      `${eventType}:${session.threadRootId}:${pr.url}`
     )
     // The webhook's line landed in between: it gains the agent too.
     if (!written) await addAgent()
@@ -651,9 +655,13 @@ export function sessionGitExecutors(
       if (!opened.existing) {
         // The pull request exists by now: its line in the session is best
         // effort and never fails the call.
-        await announceOpened(session, git, actor, opened).catch(
-          logFailure("Pull request event failed", session.id)
-        )
+        await announcePullRequestLine(
+          "session_pr_opened",
+          session,
+          git,
+          actor,
+          opened
+        ).catch(logFailure("Pull request event failed", session.id))
       }
       return {
         ok: true,
@@ -668,6 +676,45 @@ export function sessionGitExecutors(
               note: "A pull request was open from this branch already; this is it. Nothing new was opened.",
             }
           : {}),
+      }
+    },
+
+    merge: async ({ sessionId, method }) => {
+      const session = await sessionFor(sessionId)
+      if (typeof session === "string") return { error: session }
+      const git = gitSession(session)
+      if (!git) return { error: NOT_CODE }
+      const acting = await actorFor(session, git.repoFullName)
+      if (!("actor" in acting)) return acting
+      const { actor } = acting
+      const merged = await mergePullRequestAs(git, actor, {
+        ...(method ? { method } : {}),
+      }).catch((err: unknown) => {
+        logger.error({ err, sessionId: session.id }, "Agent merge failed")
+        return {
+          ok: false as const,
+          error:
+            "GitHub didn't answer. Check whether the pull request merged before trying again.",
+        }
+      })
+      if (!merged.ok) return { error: merged.error }
+      // Merged on GitHub by now: the line is best effort.
+      await announcePullRequestLine(
+        "session_pr_merged",
+        session,
+        git,
+        actor,
+        merged
+      ).catch(logFailure("Merge event failed", session.id))
+      return {
+        ok: true,
+        ...wentOutAs(acting),
+        url: merged.url,
+        number: merged.number,
+        into: merged.baseBranch,
+        from: merged.headBranch,
+        method: merged.method,
+        sha: merged.sha.slice(0, 7),
       }
     },
 

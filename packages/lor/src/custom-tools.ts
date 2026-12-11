@@ -26,6 +26,7 @@ export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "suggest_session_setup",
   "push_changes",
   "open_pull_request",
+  "merge_pull_request",
   "comment_github",
   "share_preview",
   "list_listeners",

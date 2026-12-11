@@ -230,9 +230,10 @@ export async function prepareCodeWorkFolder(input: {
 // Per-session inputs only, so the system prompt stays byte-stable. `linear`
 // is set when update_linear_issue is bound: Lor keeps the issue it works on
 // in step with the work, In Progress to Done (LOR-140).
-// `git` says who pushes (LOR-201): "tools", this turn has push_changes and
-// open_pull_request (as a person who opted in, else as Lor's app); "agent",
-// the chat's agent that started the session does it; null, only people do.
+// `git` says who pushes (LOR-201): "tools", this turn has push_changes,
+// open_pull_request and merge_pull_request (as a person who opted in, else
+// as Lor's app); "agent", the chat's agent that started the session does
+// it; null, only people do.
 export function codeSessionPromptSection(
   code: RunCodeContext,
   harness: "pi" | "claude_code" | "codex" = "pi",
@@ -241,9 +242,9 @@ export function codeSessionPromptSection(
 ): string {
   const uncommitted =
     git === "tools"
-      ? `Leave your changes uncommitted on the checked-out branch. The people in this session review them in its Changes panel, and usually commit and push there themselves. When a person asks you to push, or to open a pull request, call push_changes (it commits what is uncommitted and pushes this session's branch) and then open_pull_request. Both go out as that person, with their own GitHub account, once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub); otherwise as Lor's GitHub app, when the workspace switched that on. When neither is on, the tool puts a card here asking them and says so: follow what it says (your next turn starts when they allow it), and never answer that you can't push. Don't push or open a pull request unasked, and never run git commit, git push, or create or switch branches yourself.`
+      ? `Leave your changes uncommitted on the checked-out branch. The people in this session review them in its Changes panel, and usually commit and push there themselves. When a person asks you to push, or to open a pull request, call push_changes (it commits what is uncommitted and pushes this session's branch) and then open_pull_request. Both go out as that person, with their own GitHub account, once they have allowed it (in Lor: Settings → Linked accounts → "${AGENT_GITHUB_ACCESS_LABEL}" under GitHub); otherwise as Lor's GitHub app, when the workspace switched that on. When neither is on, the tool puts a card here asking them and says so: follow what it says (your next turn starts when they allow it), and never answer that you can't push. Don't push or open a pull request unasked, and never run git commit, git push, or create or switch branches yourself. merge_pull_request merges this session's open pull request the same way. Merging lands the work on a shared branch, so unless the person plainly asked you to merge (now, or once something they named is done), ask them first and wait for their yes. It refuses until GitHub shows the required checks and reviews passed. Never merge with git or the gh CLI.`
       : git === "agent"
-        ? "Leave your changes uncommitted on the checked-out branch, and never commit, push, or create or switch branches yourself. The agent that started this session pushes the branch and opens the pull request when a person asks it to: say in your reply when the work is ready for that."
+        ? "Leave your changes uncommitted on the checked-out branch, and never commit, push, or create or switch branches yourself. The agent that started this session pushes the branch, opens the pull request and merges it when a person asks it to: say in your reply when the work is ready for that."
         : "Leave your changes uncommitted on the checked-out branch. The people in this session review your changes, commit them and push from the session's Changes panel, so never commit, push, or create or switch branches yourself."
   const preview = code.previewUrl
     ? git === "tools"
