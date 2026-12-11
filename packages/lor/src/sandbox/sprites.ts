@@ -45,7 +45,7 @@ const STDIN_WRITE_BYTES = 8 * 1024 * 1024
 // A crashed worker's lease runs out on its own. A Sprite has one lease and
 // a new one replaces it, so the preview relay's shorter one for a viewer
 // can stand in for a turn's: renewed every minute, the turn's comes back.
-const LEASE_MS = 15 * 60_000
+const LEASE_MS = 5 * 60_000
 const LEASE_RENEW_MS = 60_000
 
 export function spritesConfigured(): boolean {

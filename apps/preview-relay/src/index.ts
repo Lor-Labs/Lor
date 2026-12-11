@@ -46,11 +46,13 @@ const API_HEADERS = {
   Authorization: `Bearer ${SPRITES_TOKEN}`,
   "Sprites-Api-Beta": "2026-12-01",
 }
-// A viewer's lease: short, renewed while a WebSocket is open, and left to
-// run out rather than released, since a Sprite has one lease and a turn's
-// may be the one in place (the worker renews its own every minute).
-const VIEW_LEASE_MS = 3 * 60_000
-const VIEW_LEASE_RENEW_MS = 60_000
+// A viewer's lease: renewed while a WebSocket is open, then left to run out,
+// so the box sleeps about a minute after the last viewer goes (Jacob,
+// 2026-12-11). Not released: a Sprite has one lease and a turn's may be the
+// one in place (the worker renews its own every minute). Renewed well
+// inside Fly's 30 s idle timeout.
+const VIEW_LEASE_MS = 60_000
+const VIEW_LEASE_RENEW_MS = 20_000
 const UPSTREAM_TTL_MS = 10 * 60_000
 
 const HOP_BY_HOP = new Set([

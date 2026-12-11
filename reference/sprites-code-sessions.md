@@ -157,13 +157,17 @@ through, since Fly reads the token there.
 **Turns keep the box awake.** An open but idle connection does not
 (measured 2026-12-11: a quiet WebSocket through the service URL, and the
 box suspended about 60 s in and dropped it). So a turn holds a keep-awake
-lease from opening its sandbox to closing it: 15 minutes at a time,
+lease from opening its sandbox to closing it: 5 minutes at a time,
 renewed every minute, released at the end, so a crashed worker's lease runs
-out within 15 minutes. Nothing guesses how long a turn takes. A Sprite has
-one lease and a new one replaces it: the relay holds a 3-minute one,
-renewed every minute, while a viewer's WebSocket is open (a quiet
-terminal), and never releases it, so a turn's lease comes back within a
-minute of a viewer's replacing it.
+out within 5 minutes (Jacob, 2026-12-11). Nothing guesses how long a turn
+takes. A Sprite has one lease and a new one replaces it: the relay holds a
+1-minute one, renewed every 20 s, while a viewer's WebSocket is open (a
+quiet terminal), and lets it run out, so the box sleeps about a minute
+after the last viewer goes; a turn's lease comes back within a minute of a
+viewer's replacing it. Fly's idle timeout stays at its default, 30 s.
+Otherwise the box is awake only while a command runs or requests flow; a
+process left running in the background doesn't keep it awake and freezes
+with it.
 
 **Credentials.** As on Boat: the harness credential goes in the turn's
 process env, never to disk (`SessionSandbox.provider`). Fly's connectors hold
