@@ -885,7 +885,16 @@ export async function openSessionSandbox(
 ): Promise<SessionSandbox> {
   const name = sessionSandboxName(owner)
   await guardSandbox(name)
-  const sprite = options.code ? await existingSpritesSandbox(name) : null
+  // Fly down doesn't stop a session still on Blaxel or Boat from opening;
+  // its error is thrown only before a new sandbox would be made, so none
+  // replaces a Sprite Fly couldn't answer for.
+  let spritesError: unknown = null
+  const sprite = options.code
+    ? await existingSpritesSandbox(name).catch((err: unknown) => {
+        spritesError = err
+        return null
+      })
+    : null
   if (sprite) {
     // Exec wakes a suspended or stopped Sprite. As for Boat, only one that
     // answers unhealthy is replaced.
@@ -998,6 +1007,7 @@ export async function openSessionSandbox(
     await SandboxInstance.delete(name)
   }
 
+  if (spritesError) throw spritesError
   return createSessionSandbox(
     name,
     options.code ?? false,
