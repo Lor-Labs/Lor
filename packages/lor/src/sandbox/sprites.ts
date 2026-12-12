@@ -263,16 +263,25 @@ const retryFork = (err: unknown) =>
 
 // A fork of the workbench, sized before its first start (a size set then
 // applies at that boot). A name already taken is another create of the same
-// session that got there first (a restore and a turn at once).
+// session that got there first (a restore and a turn at once): `forked` is
+// false, as it may not come from `from`.
 export async function createSpritesSandbox(
   name: string,
   memoryMb: number,
   abortSignal?: AbortSignal,
   from?: Workbench
-): Promise<SpritesSandbox> {
+): Promise<SpritesSandbox & { forked: boolean }> {
   const origin = from ?? (await currentWorkbench())
   if (!origin) throw new Error("No Sprites workbench is marked current")
   const { source, checkpoint } = origin
+  const size = async () =>
+    drain(
+      await api("PUT", sprite(name), {
+        json: {
+          config: { max_ram_gb: Math.max(1, Math.ceil(memoryMb / 1024)) },
+        },
+      })
+    )
   try {
     await whileSandboxStarts(
       async () =>
@@ -287,13 +296,23 @@ export async function createSpritesSandbox(
   } catch (err) {
     if (spritesStatus(err) !== 409 || !(await findSpritesSandbox(name)))
       throw err
-    return { name }
+    // The other create may have failed to size it; the same size again is
+    // harmless.
+    await size()
+    return { name, forked: false }
   }
-  await drain(
-    await api("PUT", sprite(name), {
-      json: { config: { max_ram_gb: Math.max(1, Math.ceil(memoryMb / 1024)) } },
-    })
-  )
+  try {
+    await size()
+  } catch (err) {
+    // This create made the fork: an unsized one is removed, not attached.
+    await deleteSpritesSandbox(name).catch((cleanup: unknown) =>
+      logger.warn(
+        { err: cleanup, sandbox: name },
+        "Unsized Sprite delete failed"
+      )
+    )
+    throw err
+  }
   logger.info(
     {
       sandbox: name,
@@ -301,7 +320,7 @@ export async function createSpritesSandbox(
     },
     "Sandbox: session sandbox created on Sprites"
   )
-  return { name }
+  return { name, forked: true }
 }
 
 // A prebuild's checkpoint, then a cold stop: only its files are kept.
@@ -360,15 +379,35 @@ export async function deleteSpritesSandbox(name: string): Promise<boolean> {
   return true
 }
 
+async function spriteAwake(name: string): Promise<boolean> {
+  try {
+    const box = (await (await api("GET", sprite(name))).json()) as {
+      status?: string
+    }
+    return box.status === "running"
+  } catch (err) {
+    if (spritesStatus(err) === 404) return false
+    // Unsure: keep it for the next sweep.
+    return true
+  }
+}
+
 // Session Sprites (sessionSpriteName): `s` and 25 base36 characters.
 const SESSION_SPRITE = /^s[0-9a-z]{25}$/
 
 // Deletes code session Sprites unused for LOR_CODE_SANDBOX_TTL. Fly keeps no
 // last-use time on a Sprite, but its usage records any awake time (a turn,
 // the terminal, a preview), so a Sprite with none since the cutoff is idle.
-// A running one is never deleted.
+// A running one is never deleted. Its work comes back on the next turn only
+// from a checkpoint, so without Code Storage nothing is deleted.
 export async function deleteIdleSpritesSandboxes(): Promise<number> {
   if (!spritesConfigured()) return 0
+  // Lazy: code-checkpoints imports the sandbox modules.
+  const { checkpointsEnabled } = await import("../code-checkpoints")
+  if (!checkpointsEnabled()) {
+    logger.warn("Idle Sprites kept: Code Storage is off, so no checkpoints")
+    return 0
+  }
   const ttl = env.LOR_CODE_SANDBOX_TTL
   const unit = ttl.endsWith("d") ? 86_400_000 : 3_600_000
   const cutoff = Date.now() - Number(ttl.slice(0, -1)) * unit
@@ -409,6 +448,9 @@ export async function deleteIdleSpritesSandboxes(): Promise<number> {
       if (!SESSION_SPRITE.test(box.name) || used.has(box.name)) continue
       if (box.status === "running" || (box.created_at_ms ?? 0) > cutoff)
         continue
+      // Fly has no conditional delete: look again right before, so one woken
+      // since the usage read (a turn, a viewer) is kept.
+      if (awakeLeases.has(box.name) || (await spriteAwake(box.name))) continue
       await api("DELETE", `/v1/sprites/${box.name}`)
         .then(() => {
           deleted += 1
@@ -498,24 +540,26 @@ function renewLease(name: string) {
 }
 
 export function holdAwake(name: string): () => void {
-  const lease = awakeLeases.get(name)
+  let lease = awakeLeases.get(name)
   if (lease) {
     lease.holders += 1
   } else {
     void renewLease(name)
     const timer = setInterval(() => void renewLease(name), LEASE_RENEW_MS)
     timer.unref?.()
-    awakeLeases.set(name, { holders: 1, timer })
+    lease = { holders: 1, timer }
+    awakeLeases.set(name, lease)
   }
+  const held = lease
   let released = false
   return () => {
     if (released) return
     released = true
-    const current = awakeLeases.get(name)
-    if (!current) return
-    current.holders -= 1
-    if (current.holders > 0) return
-    clearInterval(current.timer)
+    // A lease replaced since (the Sprite deleted and made again) isn't ours.
+    if (awakeLeases.get(name) !== held) return
+    held.holders -= 1
+    if (held.holders > 0) return
+    clearInterval(held.timer)
     awakeLeases.delete(name)
     void api("DELETE", `${sprite(name)}/keep-awake`)
       // An open that took the lease again meanwhile must not lose it.
@@ -679,6 +723,7 @@ function execStream(
   let sessionId: string | null = null
   let socket: WebSocket | null = null
   let settled = false
+  let reattach: ReturnType<typeof setTimeout> | null = null
 
   const kill = async () => {
     if (!sessionId) {
@@ -696,6 +741,7 @@ function execStream(
       if (settled) return
       settled = true
       clearTimeout(timer)
+      if (reattach) clearTimeout(reattach)
       input.abortSignal?.removeEventListener("abort", onAbort)
       socket?.close()
       if (result) resolve(result)
@@ -725,6 +771,8 @@ function execStream(
     }
 
     const connect = (tries: number) => {
+      reattach = null
+      if (settled) return
       const url = sessionId ? `${base}?id=${sessionId}` : `${base}?${query}`
       // Node's WebSocket takes headers, which the DOM type doesn't list.
       const ws = new WebSocket(url, {
@@ -768,7 +816,7 @@ function execStream(
           finish(new Error(`Sandbox command ${label} lost its connection`))
           return
         }
-        setTimeout(() => connect(tries + 1), REATTACH_PAUSE_MS)
+        reattach = setTimeout(() => connect(tries + 1), REATTACH_PAUSE_MS)
       }
     }
     connect(0)
@@ -1139,6 +1187,25 @@ async function startBridge(
     ),
     { private: true }
   )
+  try {
+    await launchBridge(sandbox, input, id, envFile)
+  } catch (err) {
+    // Not launched: the credential file mustn't stay behind.
+    await spritesExec(sandbox, {
+      label: `rm-bridge-env-${id}`,
+      command: `rm -f ${shellQuote(envFile)}`,
+      timeoutSec: 30,
+    }).catch(() => {})
+    throw err
+  }
+}
+
+async function launchBridge(
+  sandbox: SpritesSandbox,
+  input: { command: string; cwd?: string },
+  id: string,
+  envFile: string
+): Promise<void> {
   const running = await getService(sandbox, BRIDGE)
   if (running?.runtime?.running) await controlService(sandbox, BRIDGE, "stop")
   await putService(sandbox, BRIDGE, {
@@ -1170,6 +1237,8 @@ function bridgeOutput(
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
   const controller = new AbortController()
+  // The reader cancelled: the stream is closed already.
+  let cancelled = false
   ready.signal.addEventListener("abort", () => controller.abort(), {
     once: true,
   })
@@ -1193,7 +1262,7 @@ function bridgeOutput(
             event.stream === "stdout" && text.includes(`lor-bridge-start ${id}`)
           continue
         }
-        if (event.stream !== kind) continue
+        if (event.stream !== kind || cancelled) continue
         seen += text
         stream.enqueue(encoder.encode(text))
         if (kind === "stdout" && seen.includes('"bridge-ready"')) {
@@ -1201,8 +1270,9 @@ function bridgeOutput(
           break
         }
       }
-      stream.close()
+      if (!cancelled) stream.close()
     } catch (err) {
+      if (cancelled) return
       if (controller.signal.aborted) stream.close()
       else stream.error(err)
     } finally {
@@ -1214,6 +1284,7 @@ function bridgeOutput(
       void pump(stream)
     },
     cancel() {
+      cancelled = true
       controller.abort()
     },
   })

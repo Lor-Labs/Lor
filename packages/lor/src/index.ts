@@ -5418,7 +5418,14 @@ async function respondImpl(
         const refresher = setInterval(() => {
           regrant = regrant
             .then(async () => {
-              if (harnessApi || !accountRoute?.accountId) return
+              // Only Blaxel's proxy can hand a running turn a new token;
+              // Boat and Sprites turns keep the one they started with.
+              if (
+                harnessApi ||
+                !accountRoute?.accountId ||
+                sandbox.provider !== "blaxel"
+              )
+                return
               const fresh = await chatgptCredential(
                 codex.userId,
                 accountRoute.accountId,

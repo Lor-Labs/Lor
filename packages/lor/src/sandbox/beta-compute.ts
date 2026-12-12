@@ -66,8 +66,13 @@ export async function stopBlockedSandboxes(
       // Not on Blaxel: a Boat sandbox, which has no standby, so it stops,
       // or a Sprite, which is put to sleep.
       if (!response.data) {
-        await stopBoatSandbox(sandboxName)
-        await stopSpritesSandbox(sandboxName)
+        // Each provider is tried even when the other fails.
+        const stops = await Promise.allSettled([
+          stopBoatSandbox(sandboxName),
+          stopSpritesSandbox(sandboxName),
+        ])
+        const failed = stops.find((stop) => stop.status === "rejected")
+        if (failed) throw failed.reason
         continue
       }
       if (response.data.state !== "RUNNING") continue

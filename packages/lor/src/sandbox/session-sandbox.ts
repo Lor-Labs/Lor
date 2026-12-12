@@ -592,6 +592,7 @@ function boatSessionSandbox(
   bridgeRunning?: boolean
 ): SessionSandbox {
   boatNames.add(boat.name)
+  spritesNames.delete(boat.name)
   return {
     session: boatSandboxSession(boat, {
       bridgeEnv: (bridge) => (bridge === "claude-code" ? CLAUDE_CODE_ENV : {}),
@@ -608,9 +609,10 @@ function blaxelSessionSandbox(
   fresh: boolean,
   bridgeRunning?: boolean
 ): SessionSandbox {
-  // A Boat sandbox replaced by this one (a new size) was deleted in another
-  // process: a harness turn here needs the proxy's credential rule again.
+  // A Boat sandbox or Sprite replaced by this one (a new size) was deleted in
+  // another process: a harness turn here needs the proxy's credential rule.
   boatNames.delete(sandbox.metadata.name ?? "")
+  spritesNames.delete(sandbox.metadata.name ?? "")
   return {
     session: blaxelSandboxSession(sandbox),
     provider: "blaxel",
@@ -655,29 +657,33 @@ function spritesSessionSandbox(
   }
 }
 
-// The session's Sprite, when Sprites is set up and it has one. A failed
-// lookup counts as none, as for Boat.
+// The session's Sprite, when Sprites is set up and Fly confirms it has one.
+// A failed lookup throws when the session may be on Sprites (known here, or
+// code sessions go there), so no new sandbox replaces a Sprite Fly couldn't
+// answer for; otherwise it counts as none, as for Boat.
 async function existingSpritesSandbox(
   name: string
 ): Promise<SpritesSandbox | null> {
   if (!spritesConfigured()) return null
-  const sandbox = await findSpritesSandbox(name).catch((err: unknown) => {
+  try {
+    const sandbox = await findSpritesSandbox(name)
+    if (sandbox) spritesNames.add(name)
+    else spritesNames.delete(name)
+    return sandbox
+  } catch (err) {
     logger.error({ err, sandbox: name }, "Sandbox: Sprites lookup failed")
+    if (spritesNames.has(name) || spritesForCode()) throw err
     return null
-  })
-  if (sandbox) spritesNames.add(name)
-  return sandbox
+  }
 }
 
-// For calls that don't know whether the session is a code session: the
-// cached answer, else a lookup.
+// For calls that don't know whether the session is a code session. Only
+// sessions have Sprites.
 async function spritesSandboxOf(
   owner: HarnessOwner
 ): Promise<SpritesSandbox | null> {
-  const name = sessionSandboxName(owner)
-  if (spritesNames.has(name)) return { name }
   if (!("sessionId" in owner)) return null
-  return existingSpritesSandbox(name)
+  return existingSpritesSandbox(sessionSandboxName(owner))
 }
 
 // Fly's plan limits (Sprites running or warm at once, a spend limit).
@@ -739,7 +745,7 @@ async function createSessionSandbox(
         }
       )
     let used = prebuild
-    const sprite = prebuild
+    const made = prebuild
       ? await create(prebuild).catch(async (err: unknown) => {
           if (err instanceof SandboxCapacityError) throw err
           logger.warn(
@@ -751,9 +757,12 @@ async function createSessionSandbox(
           return create()
         })
       : await create()
+    const { forked, ...sprite } = made
     return spritesSessionSandbox(sprite, true, {
       holdAwake: forTurn,
-      ...(used ? { prebuild: { id: used.id, setupHash: used.setupHash } } : {}),
+      ...(used && forked
+        ? { prebuild: { id: used.id, setupHash: used.setupHash } }
+        : {}),
     })
   }
   const onBoatInstead = async (cause: unknown) => {
@@ -1027,7 +1036,7 @@ export async function attachOrCreateSessionSandbox(
   const existing = await attachSessionSandbox(owner)
   if (
     existing ||
-    (!blaxelConfigured() && !boatConfigured() && !spritesConfigured())
+    (!blaxelConfigured() && !boatConfigured() && !spritesForCode())
   )
     return existing
   return createSessionSandbox(sessionSandboxName(owner), true, await memoryMb())
@@ -1076,8 +1085,16 @@ export async function sessionSandboxExists(
   owner: HarnessOwner
 ): Promise<boolean> {
   const name = sessionSandboxName(owner)
+  // Fly down doesn't stop Blaxel and Boat from answering; its error is
+  // thrown only when neither has the sandbox.
+  let spritesError: unknown = null
   if (spritesConfigured() && "sessionId" in owner) {
-    if (await findSpritesSandbox(name)) return true
+    try {
+      if (await findSpritesSandbox(name)) return true
+    } catch (err) {
+      logger.error({ err, sandbox: name }, "Sandbox: Sprites lookup failed")
+      spritesError = err
+    }
   }
   if (blaxelConfigured()) {
     const sandbox = await SandboxInstance.get(name).catch((err: unknown) => {
@@ -1089,7 +1106,9 @@ export async function sessionSandboxExists(
       return true
     }
   }
-  return boatSandboxExists(name)
+  if (await boatSandboxExists(name)) return true
+  if (spritesError) throw spritesError
+  return false
 }
 
 // The conversation's files go with it; Pi's saved state and shared files

@@ -112,8 +112,9 @@ async function readInstructions(
 const NO_PREBUILD_CLONE = 7
 const PREBUILD_REPORT = "@@lor-prebuild"
 
-// Moves a prebuild's clone (PREBUILD_DIR) into the work folder and checks
-// out the base branch, fetched with GIT_TOKEN. A failed fetch leaves no work
+// Moves a prebuild's clone (PREBUILD_DIR) into the work folder, linked back
+// from where it was installed, and checks out the base branch, fetched with
+// GIT_TOKEN. A failed fetch leaves no work
 // folder, as a failed clone does; no clone to move exits NO_PREBUILD_CLONE.
 function prebuildCheckoutCommand(
   workDir: string,
@@ -124,10 +125,13 @@ function prebuildCheckoutCommand(
   const refspec = `+refs/heads/${base}:refs/remotes/origin/${base}`
   const undo = `{ rc=$?; cd /; rm -rf ${q(workDir)}; exit "$rc"; }`
   return [
-    `{ [ -d ${q(`${PREBUILD_DIR}/.git`)} ] && [ ! -e ${q(workDir)} ] && mv ${q(PREBUILD_DIR)} ${q(workDir)}; } || exit ${NO_PREBUILD_CLONE}`,
+    // The link keeps paths the install wrote (virtualenvs, absolute links)
+    // working from the work folder.
+    `{ [ -d ${q(`${PREBUILD_DIR}/.git`)} ] && [ ! -e ${q(workDir)} ] && mv ${q(PREBUILD_DIR)} ${q(workDir)} && ln -sfn ${q(workDir)} ${q(PREBUILD_DIR)}; } || exit ${NO_PREBUILD_CLONE}`,
     `cd ${q(workDir)}`,
     `git fetch --quiet --depth 1 "https://x-access-token:$GIT_TOKEN@github.com/${code.repoFullName}.git" ${q(refspec)} || ${undo}`,
-    `{ git checkout --quiet -B ${q(base)} ${q(`refs/remotes/origin/${base}`)} && git branch --quiet --set-upstream-to=${q(`origin/${base}`)} && git config remote.origin.fetch ${q(refspec)}; } || ${undo}`,
+    // The refspec first: git only tracks an upstream its fetch refspec covers.
+    `{ git checkout --quiet -B ${q(base)} ${q(`refs/remotes/origin/${base}`)} && git config remote.origin.fetch ${q(refspec)} && git branch --quiet --set-upstream-to=${q(`origin/${base}`)}; } || ${undo}`,
   ].join("\n")
 }
 
@@ -274,13 +278,14 @@ export async function prepareCodeWorkFolder(input: {
   try {
     if (input.sprites?.prebuild) {
       // The prebuild's clone becomes the work folder and fetches the base
-      // branch on top. With none there, the session clones.
+      // branch on top. With none there, or a fetch or checkout that failed
+      // (its folder removed), the session clones.
       clone = await sandbox.run({
         command: `${prebuildCheckoutCommand(workDir, code)}${newBranch}${report}`,
         env: { GIT_TOKEN: token },
         ...(abortSignal ? { abortSignal } : {}),
       })
-      fromPrebuild = clone.exitCode !== NO_PREBUILD_CLONE
+      fromPrebuild = clone.exitCode === 0
     }
     if (!fromPrebuild) {
       clone = await sandbox.run({

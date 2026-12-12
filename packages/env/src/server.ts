@@ -137,7 +137,17 @@ const serverSchema = z.object({
   // locally). Unset: Sprites sessions have no previews.
   LOR_PREVIEW_RELAY_URL: z.preprocess(
     blankToUndefined,
-    z.string().url().optional()
+    z
+      .string()
+      .url()
+      .refine(
+        (value) => {
+          const url = new URL(value)
+          return /^https?:$/.test(url.protocol) && url.hostname.length > 0
+        },
+        { message: "must be an http(s) URL with a host" }
+      )
+      .optional()
   ),
   // Orgo (orgo.ai): agents' computers before the move to Blaxel
   // (reference/agent-computer.md). Only used to delete an older computer's
@@ -297,6 +307,14 @@ const serverSchema = z.object({
 })
 
 const refinedServerSchema = serverSchema.superRefine((val, ctx) => {
+  if (val.LOR_CODE_SANDBOX_PROVIDER === "sprites" && !val.SPRITES_TOKEN) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "SPRITES_TOKEN is required when LOR_CODE_SANDBOX_PROVIDER=sprites",
+      path: ["SPRITES_TOKEN"],
+    })
+  }
   if (Boolean(val.BL_API_KEY) !== Boolean(val.BL_WORKSPACE)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

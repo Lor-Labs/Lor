@@ -695,9 +695,15 @@ export function sessionGitExecutors(
           ok: false as const,
           error:
             "GitHub didn't answer. Check whether the pull request merged before trying again.",
+          // It may have merged: a retried step replays this, not a merge.
+          outcome: "unknown" as const,
         }
       })
-      if (!merged.ok) return { error: merged.error }
+      if (!merged.ok)
+        return {
+          error: merged.error,
+          ...("outcome" in merged ? { outcome: merged.outcome } : {}),
+        }
       // Merged on GitHub by now: the line is best effort.
       await announcePullRequestLine(
         "session_pr_merged",

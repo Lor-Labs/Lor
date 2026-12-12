@@ -144,15 +144,28 @@ function resolve(
   }
 }
 
+// The fixed hop-by-hop headers plus those a Connection header nominates.
+function hopByHop(headers: IncomingHttpHeaders): Set<string> {
+  const names = new Set(HOP_BY_HOP)
+  const connection = headers.connection
+  for (const value of Array.isArray(connection) ? connection : [connection]) {
+    for (const name of value?.split(",") ?? []) {
+      const trimmed = name.trim().toLowerCase()
+      if (trimmed) names.add(trimmed)
+    }
+  }
+  return names
+}
+
 function forwardHeaders(
   headers: IncomingHttpHeaders,
   upstream: string,
   original: string
 ): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {}
+  const skip = hopByHop(headers)
   for (const [name, value] of Object.entries(headers)) {
-    if (value === undefined || HOP_BY_HOP.has(name) || name === "cookie")
-      continue
+    if (value === undefined || skip.has(name) || name === "cookie") continue
     out[name] = value
   }
   const cookies = appCookies(headers.cookie)
@@ -225,8 +238,9 @@ async function onRequest(req: IncomingMessage, res: ServerResponse) {
     },
     (reply) => {
       const headers: Record<string, string | string[]> = {}
+      const skip = hopByHop(reply.headers)
       for (const [name, value] of Object.entries(reply.headers)) {
-        if (value === undefined || HOP_BY_HOP.has(name)) continue
+        if (value === undefined || skip.has(name)) continue
         headers[name] = value
       }
       // A redirect to the Sprite's own host comes back to the relay's.
@@ -237,10 +251,25 @@ async function onRequest(req: IncomingMessage, res: ServerResponse) {
           `${RELAY.protocol}//${original}`
         )
       res.writeHead(reply.statusCode ?? 502, headers)
+      reply.on("error", (err) => {
+        logger.warn(
+          { err, session: target.sessionId, port: target.port },
+          "Preview upstream response failed"
+        )
+        res.destroy()
+      })
       reply.pipe(res)
     }
   )
+  // A viewer gone before the response finished (a closed tab, an event
+  // stream) frees the upstream request and its response.
+  res.on("close", () => {
+    if (res.writableFinished) return
+    upstream.destroy()
+  })
   upstream.on("error", (err) => {
+    // Our own cleanup after the viewer left.
+    if (res.destroyed) return
     logger.warn(
       { err, session: target.sessionId, port: target.port },
       "Preview upstream failed"
@@ -300,7 +329,11 @@ async function onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     return refuse(resolved.status, "Refused")
   }
   const { target, url } = resolved
+  // The viewer can drop while the upstream is looked up.
+  const early = () => socket.destroy()
+  socket.on("error", early)
   const host = await upstreamHost(target).catch(() => null)
+  if (socket.destroyed) return
   if (!host) return refuse(502, "Bad Gateway")
   const original = req.headers.host ?? ""
   const headers = forwardHeaders(req.headers, host, original)

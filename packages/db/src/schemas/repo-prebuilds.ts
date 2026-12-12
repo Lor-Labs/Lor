@@ -50,6 +50,9 @@ export const repoPrebuild = pgTable(
     commitSha: text("commit_sha"),
     setupHash: text("setup_hash"),
     builtAt: timestamp("built_at"),
+    // When the build in progress started: one stuck past BUILD_STUCK_MS (its
+    // worker went mid-build) is built again.
+    buildingAt: timestamp("building_at"),
     // Builds that failed in a row, and the setup hash they failed on: three
     // on the same hash stop retries until it changes.
     failures: integer("failures").notNull().default(0),

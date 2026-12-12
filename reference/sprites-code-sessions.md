@@ -201,7 +201,9 @@ one or one made since. Fly keeps no last-use time on a Sprite
 (`last_running_at` is null), and Lor's own session activity counts only
 messages, while Fly's usage records any awake time: a turn, the terminal, a
 preview. Measured: boxes idle for an hour showed zero CPU and memory in
-that hour, used ones didn't. Archived sessions' boxes go 10 minutes after
+that hour, used ones didn't. Each is checked again just before its delete
+(Fly has no conditional delete), and with Code Storage off none is
+deleted, since only a checkpoint brings the work back. Archived sessions' boxes go 10 minutes after
 archive, as on Blaxel (`deleteSessionSandbox`). The next turn forks a new
 box and restores the work folder from the session's Code Storage
 checkpoint (`prepareCodeWorkFolder`, unchanged); edits made only in the
@@ -242,7 +244,8 @@ whether it is the default branch, sessions seen from it, Sprite name, Fly
 checkpoint id, workbench, commit, setup hash (the root lockfiles and
 `environment.json`), state (`pending`, `building`, `ready`, `failed`),
 failures in a row and the hash they failed on, error, built and last used
-times.
+times, and when a build started (`building_at`: one stuck building for two
+hours, its worker gone, is built again).
 
 **As built** (2026-12-11, `packages/lor/src/sandbox/prebuilds.ts`):
 - A new code session's Sprite forks its branch's ready prebuild, else the

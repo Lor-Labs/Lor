@@ -31,6 +31,7 @@ const CHECKPOINT = "prebuild"
 const STALE_MS = 7 * 86_400_000
 const UNUSED_MS = 30 * 86_400_000
 const MAX_FAILURES = 3
+const BUILD_STUCK_MS = 2 * 3_600_000
 // A build Sprite not yet in a row (a build still running, or one that
 // died) is left alone this long before cleanup deletes it.
 const ORPHAN_MS = 2 * 3_600_000
@@ -178,7 +179,10 @@ export async function notePrebuildSession(input: {
   const givenUp =
     row.failures >= MAX_FAILURES &&
     (input.setupHash === null || row.failedHash === input.setupHash)
-  if (!wantsOne || fits || givenUp || row.state === "building") return
+  const building =
+    row.state === "building" &&
+    (row.buildingAt?.getTime() ?? 0) > Date.now() - BUILD_STUCK_MS
+  if (!wantsOne || fits || givenUp || building) return
   wanted?.({
     workspaceId: input.workspaceId,
     repoFullName: repo,
@@ -201,7 +205,10 @@ export async function buildPrebuild(job: PrebuildJobData): Promise<void> {
   )
   const [row] = await db.select().from(p).where(where)
   if (!row) return
-  await db.update(p).set({ state: "building" }).where(eq(p.id, row.id))
+  await db
+    .update(p)
+    .set({ state: "building", buildingAt: new Date() })
+    .where(eq(p.id, row.id))
   const name = `pb-${createHash("sha256")
     .update(`${job.workspaceId}/${job.repoFullName}/${job.branch}`)
     .digest("hex")

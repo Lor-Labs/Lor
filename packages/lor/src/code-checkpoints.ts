@@ -59,6 +59,11 @@ function codeStorage(): GitStorage | null {
   return cachedStore
 }
 
+// Whether checkpoints can be written (Code Storage set and its key valid).
+export function checkpointsEnabled(): boolean {
+  return codeStorage() !== null
+}
+
 export function checkpointRepoId(workspaceId: string, repoFullName: string) {
   return `${workspaceId}/${repoFullName.toLowerCase()}`
 }

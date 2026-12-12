@@ -62,17 +62,24 @@ type Located =
   | { provider: "sprites"; sandbox: SpritesSandbox; sessionId: string }
 
 // The session's sandbox as it is; never creates one. Null when it is gone.
+// Fly unavailable doesn't stop the Blaxel and Boat lookups, but when neither
+// has it the Sprites error is thrown: unknown is not gone.
 async function existingSandbox(owner: HarnessOwner): Promise<Located | null> {
   const name = sessionSandboxName(owner)
   await guardSandbox(name)
+  let spritesError: unknown = null
   if ("sessionId" in owner && spritesConfigured()) {
-    const sprite = await findSpritesSandbox(name)
-    if (sprite)
-      return {
-        provider: "sprites",
-        sandbox: sprite,
-        sessionId: owner.sessionId,
-      }
+    try {
+      const sprite = await findSpritesSandbox(name)
+      if (sprite)
+        return {
+          provider: "sprites",
+          sandbox: sprite,
+          sessionId: owner.sessionId,
+        }
+    } catch (err) {
+      spritesError = err
+    }
   }
   if (blaxelConfigured()) {
     const sandbox = await SandboxInstance.get(name).catch((err: unknown) => {
@@ -82,7 +89,9 @@ async function existingSandbox(owner: HarnessOwner): Promise<Located | null> {
     if (sandbox) return { provider: "blaxel", sandbox }
   }
   const boat = await findBoatSandbox(name).catch(() => null)
-  return boat ? { provider: "boat", sandbox: boat } : null
+  if (boat) return { provider: "boat", sandbox: boat }
+  if (spritesError) throw spritesError
+  return null
 }
 
 // `name` is stable per use (`preview-3000`, `terminal`), so the URL stays the

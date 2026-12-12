@@ -137,6 +137,8 @@ function runSetup(name: string): Promise<number> {
 
 const CURRENT_LABEL = "lor-current"
 const CHECKPOINT_LABEL = "lor-checkpoint:"
+// sprites.ts currentWorkbench only looks at Sprites named like this.
+const WORKBENCH_PREFIX = "lor-workbench-"
 
 // Moves `lor-current` to this workbench and records its checkpoint
 // (sprites.ts currentWorkbench reads both). Without one given, it keeps the
@@ -144,7 +146,7 @@ const CHECKPOINT_LABEL = "lor-checkpoint:"
 async function promote(name: string, checkpoint?: string) {
   const res = await api(
     "GET",
-    "/v1/sprites?prefix=lor-workbench-&max_results=500"
+    `/v1/sprites?prefix=${WORKBENCH_PREFIX}&max_results=500`
   )
   const { sprites = [] } = (await res.json()) as {
     sprites?: { name: string; labels?: string[] }[]
@@ -182,9 +184,12 @@ async function main() {
     return
   }
   if (!process.env.SPRITES_TOKEN) throw new Error("SPRITES_TOKEN is not set")
+  // A retry builds on a kept workbench only, never another Sprite.
+  if (process.argv[2] && !process.argv[2].startsWith(WORKBENCH_PREFIX))
+    throw new Error(`${process.argv[2]} is not a ${WORKBENCH_PREFIX}* Sprite`)
   const name =
     process.argv[2] ??
-    `lor-workbench-${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}`
+    `${WORKBENCH_PREFIX}${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}`
   if (!process.argv[2]) {
     await api("POST", "/v1/sprites", {
       json: {
