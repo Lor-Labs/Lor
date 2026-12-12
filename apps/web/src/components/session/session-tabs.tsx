@@ -314,7 +314,7 @@ export function SessionTabView({
             <TabStageCheckbox
               sessionId={sessionId}
               file={file}
-              locked={ready.lorWorking}
+              locked={ready.lorWorking || Boolean(ready.savedAt)}
             />
           </>
         )
@@ -326,7 +326,7 @@ export function SessionTabView({
             sessionId={sessionId}
             file={file}
             version={changes.dataUpdatedAt}
-            locked={ready?.lorWorking ?? true}
+            locked={ready ? ready.lorWorking || Boolean(ready.savedAt) : true}
           />
         ) : (
           <PanelNote>
@@ -436,7 +436,7 @@ function AllChangesTab({
             sessionId={sessionId}
             file={file}
             version={changes.dataUpdatedAt}
-            locked={ready.lorWorking}
+            locked={ready.lorWorking || Boolean(ready.savedAt)}
             focused={focused === file.path}
             onOpenFile={() => onOpen(fileTabId(file.path))}
           />

@@ -16,6 +16,10 @@ export type SandboxUsage = {
   hourStart: Date
   usageGbs: number
   costUsd: number
+  // Set for providers after Blaxel and Boat (`sprites`), whose charge keys
+  // name it: a session that used two providers in one hour is charged for
+  // both. Unset keeps the keys Blaxel's hours were charged under.
+  provider?: string
 }
 
 // Session sandboxes are `ses-<session id>`, voice calls `call-<call id>`,
@@ -166,7 +170,7 @@ export async function chargeSandboxUsage(buckets: SandboxUsage[]) {
     const status = await trackSandboxUsage(
       workspaceId,
       bucket.usageGbs / 3600,
-      `sandbox:${bucket.sandboxName}:${bucket.hourStart.toISOString()}`,
+      `sandbox:${bucket.provider ? `${bucket.provider}:` : ""}${bucket.sandboxName}:${bucket.hourStart.toISOString()}`,
       beta.get(workspaceId) ? "cap" : "overflow"
     )
     if (status === "fail_open")

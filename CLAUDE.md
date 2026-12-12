@@ -385,8 +385,9 @@ Agents act on GitHub as a person who opted in (decision 58, LOR-201, built
 2026-12-04, live run owed): the person's own switch on their linked GitHub
 account (`personal_account.agent_access`, Settings → Linked accounts; needs
 `db:push`) lets a coding agent in its session, or the chat's agent for a
-session it runs, commit and push the session's own branch, open its pull
-request and comment (`push_changes`, `open_pull_request`, `comment_github`:
+session it runs, commit and push the session's own branch, open and merge
+its pull request and comment (`push_changes`, `open_pull_request`,
+`merge_pull_request` (2026-12-11), `comment_github`:
 `packages/lor/src/session-git.ts`, `apps/worker/src/lib/session-git.ts`),
 with the person's token on the server and never in the sandbox. Without
 it the worker asks the person with an Allow card in the chat
@@ -479,6 +480,38 @@ has the same view (2026-12-06, built, not yet run on a phone): the
 picture in a chat's details opens it, noVNC runs in a page inside the app
 fed from the app's socket, and touches and the phone's keyboard are sent
 as mouse and keys (`apps/mobile/src/components/computer/`).
+
+### Code sessions on Fly Sprites
+
+LOR-210, slices 1 to 3 built 2026-12-11, not deployed; decisions, facts
+measured against Fly, deploy steps and what is left are in
+`reference/sprites-code-sessions.md`. With `LOR_CODE_SANDBOX_PROVIDER=sprites`
+a new code session's sandbox is a fork of the current workbench (built by
+`packages/lor/sandbox-image/sprites/build-workbench.ts`, which labels it
+`lor-current` on Fly, so a new one needs no deploy; `LOR_SPRITES_WORKBENCH`
+only pins one) on Fly Sprites 2
+(`packages/lor/src/sandbox/sprites.ts`); chat sessions and agent computers
+stay on Blaxel, and existing sandboxes stay where they are. Fly is used as it
+is meant to be (Jacob, 2026-12-11): Lor works as the Sprite's own `sprite`
+user, commands run on Fly's WebSocket exec held open for as long as they
+run, and the harness bridge, dev servers, the terminal and the session
+browser are Fly services, so a request to a sleeping box waits for them. A
+Sprite suspends when idle with its memory, so a turn holds a keep-awake
+lease until it closes its sandbox. People's browsers reach its ports
+through Lor's preview relay (`apps/preview-relay`, `LOR_PREVIEW_RELAY_URL`),
+which signs each port's host and adds Fly's org token. A Sprite unused for
+`LOR_CODE_SANDBOX_TTL` (2 days) by Fly's usage records is deleted by the
+worker's hourly sandbox job, and suspended Sprites don't count toward Fly's
+plan limit. The same job charges each Sprite's closed hours from Fly's usage
+(memory GB-seconds, as Blaxel's are charged; option A until a billing
+overhaul). Fly bills memory used, so at today's per-GB-hour rate Sprites
+time is charged below Fly's cost: keep the provider on `blaxel` in
+production until the price is settled. A new code session forks its repo's
+prebuild when there is one (`packages/lor/src/sandbox/prebuilds.ts`,
+`repo_prebuild`, needs `db:push`): a Sprite with the branch cloned and its
+install run, built by the worker's `prebuild` job after a session on the
+repo's default branch, or the second on another branch. It's only a cache:
+without one the session clones as before.
 
 ### Conventions
 

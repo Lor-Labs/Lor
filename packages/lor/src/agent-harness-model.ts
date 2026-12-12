@@ -114,7 +114,7 @@ export function agentHarnessModel(args: {
     })
     const box = await sandbox
     const placeholder =
-      box.provider === "boat"
+      box.provider !== "blaxel"
         ? token
         : args.api
           ? API_TOKEN_PLACEHOLDER

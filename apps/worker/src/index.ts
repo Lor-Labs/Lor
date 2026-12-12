@@ -11,6 +11,7 @@ import {
 import { shutdownAiObservability } from "@repo/lor/ai-observability"
 import { sweepCheckpointStorage } from "@repo/lor/code-checkpoints"
 import { setRepoCacheStore } from "@repo/lor/github"
+import { buildPrebuild, onPrebuildWanted } from "@repo/lor/prebuilds"
 import type { ServerToClientEvents } from "@repo/realtime-types/events"
 import {
   ACT_FLUSH_JOB,
@@ -27,8 +28,11 @@ import {
   LOR_RESPOND_QUEUE,
   type LoopRunJobData,
   type LorRespondJobData,
+  PREBUILD_QUEUE,
   PROJECT_ARCHIVE_QUEUE,
+  type PrebuildJobData,
   type ProjectArchiveJobData,
+  prebuildJob,
   SOURCE_INGEST_QUEUE,
   type SourceIngestJobData,
   TRIGGERED_RUN_QUEUE,
@@ -257,6 +261,41 @@ async function bootstrap() {
         err: error,
       },
       "Agent computer worker error"
+    )
+  })
+
+  // Code session prebuilds on Fly Sprites, queued by sessions that start
+  // without a fitting one (reference/sprites-code-sessions.md). Two at once:
+  // each holds a building Sprite for minutes.
+  const prebuildQueue = new Queue<PrebuildJobData>(PREBUILD_QUEUE, {
+    connection: { ...redisOpts, maxRetriesPerRequest: null },
+  })
+  onPrebuildWanted((data) => {
+    const job = prebuildJob(data)
+    void prebuildQueue
+      .add(job.name, job.data, job.opts)
+      .catch((err: unknown) =>
+        logger.warn({ err, data }, "Prebuild job not queued")
+      )
+  })
+  const prebuildWorker = new Worker<PrebuildJobData>(
+    PREBUILD_QUEUE,
+    (job) => buildPrebuild(job.data),
+    {
+      connection: { ...redisOpts, maxRetriesPerRequest: null },
+      concurrency: 2,
+    }
+  )
+  prebuildWorker.on("failed", (job, error) => {
+    logger.warn(
+      { jobId: job?.id, data: job?.data, err: error },
+      "Prebuild failed; sessions clone as before"
+    )
+  })
+  prebuildWorker.on("error", (error) => {
+    logger.error(
+      { queue: PREBUILD_QUEUE, workerId: prebuildWorker.id, err: error },
+      "Prebuild worker error"
     )
   })
 
@@ -663,6 +702,8 @@ async function bootstrap() {
     await attachmentIndexWorker.close()
     await sourceIngestWorker.close()
     await agentComputerWorker.close()
+    await prebuildWorker.close()
+    await prebuildQueue.close()
     await agentInboxWorker.close()
     await lorRespondWorker.close()
     await triggeredRunWorker.close()

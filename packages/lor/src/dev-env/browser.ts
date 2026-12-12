@@ -131,6 +131,7 @@ async function startBrowser(
   const started = await ensureProcess(owner(sessionId), {
     name: PROCESS,
     command: "exec lor-browser-start",
+    port: BROWSER_VIEW_PORT,
     env: { HOME: "/root", LOR_BROWSER_DIR: BROWSER_DIR },
   })
   if (!started) return null

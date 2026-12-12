@@ -10,7 +10,12 @@ import {
   computerOfUsageName,
   orgoComputerUsage,
 } from "@repo/lor/computer-usage"
+import { deleteUnusedPrebuilds } from "@repo/lor/prebuilds"
 import { blaxelSandboxUsage } from "@repo/lor/sandbox-usage"
+import {
+  deleteIdleSpritesSandboxes,
+  spritesSandboxUsage,
+} from "@repo/lor/sprites"
 import { logger } from "@/lib/logger"
 
 export const SANDBOX_STOP_SWEEP_EVERY_MS = 5 * 60 * 1000
@@ -25,18 +30,23 @@ const CHARGE_HOURS = 2
 const ORGO_CHARGE_HOURS = 6
 
 // Hourly compute from Blaxel's Billing API (agents' computers included, as
-// `agc-` sandboxes) and Boat's per sandbox usage for those that went there
-// when Blaxel was full. A Boat failure never holds up Blaxel's charges: its hours are
-// charged on a later run (each hour has a retry, and charges are idempotent).
+// `agc-` sandboxes), Boat's per sandbox usage for those that went there
+// when Blaxel was full, and Fly's for code sessions on Sprites. A Boat or
+// Sprites failure never holds up Blaxel's charges: its hours are charged on
+// a later run (each hour has a retry, and charges are idempotent).
 async function sandboxesUsage(start: Date, end: Date) {
-  const [blaxel, boat] = await Promise.all([
+  const [blaxel, boat, sprites] = await Promise.all([
     blaxelSandboxUsage(start, end),
     boatSandboxUsage(start, end).catch((err: unknown) => {
       logger.error({ err }, "Boat sandbox usage failed; the next run retries")
       return []
     }),
+    spritesSandboxUsage(start, end).catch((err: unknown) => {
+      logger.error({ err }, "Sprites usage failed; the next run retries")
+      return []
+    }),
   ])
-  return [...blaxel, ...boat]
+  return [...blaxel, ...boat, ...sprites]
 }
 
 // Every 5 minutes: beta teams out of credits, expired or halted get the
@@ -70,7 +80,8 @@ export async function sweepBlockedSandboxes() {
 }
 
 // Hourly: charge closed sandbox-hours to the credit pool, and delete Boat
-// sandboxes stopped longer than the idle TTL (Blaxel deletes its own).
+// sandboxes and code session Sprites idle past their TTL (Blaxel deletes
+// its own).
 export async function chargeClosedSandboxHours() {
   const settledBefore = Math.floor((Date.now() - SETTLE_MS) / HOUR_MS) * HOUR_MS
   const end = new Date(settledBefore)
@@ -87,5 +98,11 @@ export async function chargeClosedSandboxHours() {
   await chargeSandboxUsage([...sandboxes, ...orgo])
   await deleteIdleBoatSandboxes().catch((err: unknown) =>
     logger.error({ err }, "Deleting idle Boat sandboxes failed")
+  )
+  await deleteIdleSpritesSandboxes().catch((err: unknown) =>
+    logger.error({ err }, "Deleting idle Sprites failed")
+  )
+  await deleteUnusedPrebuilds().catch((err: unknown) =>
+    logger.error({ err }, "Deleting unused prebuilds failed")
   )
 }

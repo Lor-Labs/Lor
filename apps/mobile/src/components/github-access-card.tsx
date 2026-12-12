@@ -72,11 +72,11 @@ export function GithubAccessCard({
     <View className="mt-one max-w-[480px] overflow-hidden rounded-lor-sm border border-border bg-surface-secondary">
       <View className="gap-one p-three">
         <Text className="text-sm font-semibold text-foreground">
-          Let agents push, open pull requests and comment as you?
+          Let agents push, open and merge pull requests and comment as you?
         </Text>
         <Text className="text-[13px] leading-[18px] text-muted">
           {card.login
-            ? `As @${card.login} on GitHub, for work you ask for and the sessions started for you. An agent commits and pushes a session's own branch, opens its pull request and comments. It never pushes to main, force-pushes or merges.`
+            ? `As @${card.login} on GitHub, for work you ask for and the sessions started for you. An agent commits and pushes a session's own branch, opens its pull request, merges it when you ask and comments. It never pushes to main, force-pushes or merges past required checks.`
             : "Your GitHub account isn't linked yet. Link it in Lor on the web or desktop, under Settings → Linked accounts, then allow it here."}
         </Text>
       </View>

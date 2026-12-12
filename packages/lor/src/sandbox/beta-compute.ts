@@ -7,6 +7,7 @@ import {
 import { logger } from "../logger"
 import { closeConnection } from "./blaxel"
 import { stopBoatSandbox } from "./boat"
+import { stopSpritesSandbox } from "./sprites"
 
 // The guard runs on every file read and command, so an allowed answer is
 // reused briefly. A sandbox's workspace never changes.
@@ -62,9 +63,16 @@ export async function stopBlockedSandboxes(
     try {
       // The control-plane read does not wake a VM in standby.
       const response = await getSandbox({ path: { sandboxName } })
-      // Not on Blaxel: a Boat sandbox, which has no standby, so it stops.
+      // Not on Blaxel: a Boat sandbox, which has no standby, so it stops,
+      // or a Sprite, which is put to sleep.
       if (!response.data) {
-        await stopBoatSandbox(sandboxName)
+        // Each provider is tried even when the other fails.
+        const stops = await Promise.allSettled([
+          stopBoatSandbox(sandboxName),
+          stopSpritesSandbox(sandboxName),
+        ])
+        const failed = stops.find((stop) => stop.status === "rejected")
+        if (failed) throw failed.reason
         continue
       }
       if (response.data.state !== "RUNNING") continue

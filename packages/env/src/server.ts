@@ -115,6 +115,40 @@ const serverSchema = z.object({
   // "boat": new sandboxes go to Boat first (QA, or a Blaxel outage);
   // existing ones stay where they are.
   LOR_SANDBOX_PRIMARY: z.enum(["blaxel", "boat"]).default("blaxel"),
+  // Fly Sprites 2 for code sessions (reference/sprites-code-sessions.md).
+  // "sprites": new code sessions are forks of the current workbench, the one
+  // build-workbench.ts labels `lor-current` on Fly; existing sandboxes stay
+  // where they are. Chat sessions stay on Blaxel. LOR_SPRITES_WORKBENCH
+  // (`<sprite>:<checkpoint>`) pins one instead.
+  SPRITES_TOKEN: z.preprocess(blankToUndefined, z.string().min(1).optional()),
+  LOR_SPRITES_WORKBENCH: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.:-]*$/, {
+        message: "must be <sprite>:<checkpoint>, like lor-workbench-1:ready",
+      })
+      .optional()
+  ),
+  LOR_CODE_SANDBOX_PROVIDER: z.enum(["blaxel", "sprites"]).default("blaxel"),
+  // Lor's preview relay (apps/preview-relay): a Sprite's previews, terminal
+  // and session browser are served at `<label>.<its host>`, so it needs a
+  // wildcard domain, like https://preview.lor.chat (http://localhost:4180
+  // locally). Unset: Sprites sessions have no previews.
+  LOR_PREVIEW_RELAY_URL: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .url()
+      .refine(
+        (value) => {
+          const url = new URL(value)
+          return /^https?:$/.test(url.protocol) && url.hostname.length > 0
+        },
+        { message: "must be an http(s) URL with a host" }
+      )
+      .optional()
+  ),
   // Orgo (orgo.ai): agents' computers before the move to Blaxel
   // (reference/agent-computer.md). Only used to delete an older computer's
   // Orgo machine once it is rebuilt on Blaxel.
@@ -170,6 +204,12 @@ const serverSchema = z.object({
     .string()
     .regex(/^\d+[hdw]$/, "must be a duration like 24h, 7d, or 2w")
     .default("7d"),
+  // A code session's Sprite unused this long is deleted (decided
+  // 2026-12-10); its work comes back from its checkpoints on the next turn.
+  LOR_CODE_SANDBOX_TTL: z
+    .string()
+    .regex(/^\d+[hd]$/, "must be a duration like 48h or 2d")
+    .default("2d"),
   LOR_EMBED_MODEL: defaultedString("alibaba/qwen3-embedding-4b"),
   LOR_EMBED_DIMENSIONS: z.coerce.number().int().positive().default(2560),
   // Reranks retrieval candidates; on by default, "false" turns it off.
@@ -267,6 +307,14 @@ const serverSchema = z.object({
 })
 
 const refinedServerSchema = serverSchema.superRefine((val, ctx) => {
+  if (val.LOR_CODE_SANDBOX_PROVIDER === "sprites" && !val.SPRITES_TOKEN) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "SPRITES_TOKEN is required when LOR_CODE_SANDBOX_PROVIDER=sprites",
+      path: ["SPRITES_TOKEN"],
+    })
+  }
   if (Boolean(val.BL_API_KEY) !== Boolean(val.BL_WORKSPACE)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

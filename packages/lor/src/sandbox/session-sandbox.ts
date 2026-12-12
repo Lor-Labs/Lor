@@ -37,6 +37,22 @@ import {
   hostBoatPort,
   stopBoatLeftovers,
 } from "./boat"
+import type { PrebuildSource } from "./prebuilds"
+import {
+  createSpritesSandbox,
+  deleteSpritesSandbox,
+  findSpritesSandbox,
+  holdAwake,
+  SpritesRequestError,
+  type SpritesSandbox,
+  spritesBridgeEndpoint,
+  spritesConfigured,
+  spritesForCode,
+  spritesHealthy,
+  spritesSandboxSession,
+  stopSpritesBridges,
+  stopSpritesLeftovers,
+} from "./sprites"
 
 // Every agent run gets its conversation's sandbox: one per Lor session or
 // voice call, created on the first run and reused after, with standby in
@@ -124,8 +140,8 @@ export type HarnessAccess =
   | { chatgptToken: string }
   | { apiToken: string; baseUrl: string }
 
-// Boat has no proxy: a turn on a Boat sandbox passes the credential itself in
-// place of the placeholder (SessionSandbox.provider), so these do nothing.
+// Boat and Sprites have no proxy: a turn there passes the credential itself
+// in place of the placeholder (SessionSandbox.provider), so these do nothing.
 export async function grantHarnessAccess(
   owner: HarnessOwner,
   access: HarnessAccess
@@ -136,7 +152,7 @@ export async function grantHarnessAccess(
       : "claudeToken" in access
         ? [CLAUDE_API_HOST, { claude: access.claudeToken }]
         : [CHATGPT_HOST, { chatgpt: access.chatgptToken }]
-  if (await onBoat(owner)) return
+  if ((await onBoat(owner)) || onSprites(owner)) return
   await SandboxInstance.updateNetwork(sessionSandboxName(owner), {
     network: {
       // The session's own open filter, unchanged for the turn: the routing
@@ -252,7 +268,7 @@ export async function probeClaudeCredential(
 }
 
 export async function revokeHarnessAccess(owner: HarnessOwner): Promise<void> {
-  if (await onBoat(owner)) return
+  if ((await onBoat(owner)) || onSprites(owner)) return
   await SandboxInstance.updateNetwork(sessionSandboxName(owner), {
     network: SESSION_NETWORK,
   })
@@ -331,6 +347,13 @@ export async function harnessBridge(
   owner: HarnessOwner
 ): Promise<HarnessBridge> {
   await guardSandbox(sessionSandboxName(owner))
+  const onSprite = await spritesSandboxOf(owner)
+  if (onSprite) {
+    return {
+      port: HARNESS_BRIDGE_PORT,
+      endpoint: await spritesBridgeEndpoint(onSprite, HARNESS_BRIDGE_PORT),
+    }
+  }
   const sandbox = await blaxelSandboxOrNull(sessionSandboxName(owner))
   if (!sandbox) {
     const boat = await findBoatSandbox(sessionSandboxName(owner))
@@ -370,7 +393,7 @@ export async function harnessBridge(
 // that way for hours, across turns and standby (after a turn's socket dropped
 // at Blaxel's 15-minute limit, 2026-11-11 and 2026-11-18): every later turn
 // failed its WebSocket handshake. Moves the bridge to the next port with a
-// new preview, which later turns use. Blaxel only; null for Boat.
+// new preview, which later turns use. Blaxel only; null for Boat and Sprites.
 export async function moveHarnessBridge(
   owner: HarnessOwner,
   from: number
@@ -531,18 +554,28 @@ export function sessionSandboxName(owner: HarnessOwner): string {
       : `run-${owner.agentRunId}`
 }
 
+type PrebuildFor = {
+  workspaceId: string
+  repoFullName: string
+  branch: string
+}
+
 export type SessionSandbox = {
   session: SandboxSession
-  // Boat has no credential proxy: a harness turn there passes the credential
-  // in place of the placeholder (grantHarnessAccess).
-  provider: "blaxel" | "boat"
+  // Boat and Sprites have no credential proxy: a harness turn there passes
+  // the credential in place of the placeholder (grantHarnessAccess).
+  provider: "blaxel" | "boat" | "sprites"
   // Created on this run: the conversation's first run, or its sandbox was
   // missing or unhealthy. When earlier turns are saved, the caller tells the
   // model and the session that earlier files are gone.
   fresh: boolean
   // With keepBridges: a Claude Code bridge still runs, holding a paused turn.
   bridgeRunning?: boolean
-  // Ends our connection so Blaxel can put the sandbox in standby.
+  // A new Sprite forked from a prebuild: its clone waits in PREBUILD_DIR
+  // for the work folder (prepareCodeWorkFolder).
+  prebuild?: { id: string; setupHash: string | null }
+  // Ends our connection so Blaxel can put the sandbox in standby; on
+  // Sprites, releases the turn's keep-awake lease.
   close(): void
 }
 
@@ -559,6 +592,7 @@ function boatSessionSandbox(
   bridgeRunning?: boolean
 ): SessionSandbox {
   boatNames.add(boat.name)
+  spritesNames.delete(boat.name)
   return {
     session: boatSandboxSession(boat, {
       bridgeEnv: (bridge) => (bridge === "claude-code" ? CLAUDE_CODE_ENV : {}),
@@ -575,9 +609,10 @@ function blaxelSessionSandbox(
   fresh: boolean,
   bridgeRunning?: boolean
 ): SessionSandbox {
-  // A Boat sandbox replaced by this one (a new size) was deleted in another
-  // process: a harness turn here needs the proxy's credential rule again.
+  // A Boat sandbox or Sprite replaced by this one (a new size) was deleted in
+  // another process: a harness turn here needs the proxy's credential rule.
   boatNames.delete(sandbox.metadata.name ?? "")
+  spritesNames.delete(sandbox.metadata.name ?? "")
   return {
     session: blaxelSandboxSession(sandbox),
     provider: "blaxel",
@@ -585,6 +620,79 @@ function blaxelSessionSandbox(
     ...(bridgeRunning !== undefined ? { bridgeRunning } : {}),
     close: () => closeConnection(sandbox),
   }
+}
+
+// Sandboxes this process found or made on Sprites (code sessions).
+const spritesNames = new Set<string>()
+
+function onSprites(owner: HarnessOwner): boolean {
+  return spritesNames.has(sessionSandboxName(owner))
+}
+
+// `holdAwake`: a turn's open. An idle connection does not keep a Sprite
+// awake, so the turn holds a lease until close() (sprites.ts).
+function spritesSessionSandbox(
+  sandbox: SpritesSandbox,
+  fresh: boolean,
+  options: {
+    bridgeRunning?: boolean
+    holdAwake?: boolean
+    prebuild?: { id: string; setupHash: string | null }
+  } = {}
+): SessionSandbox {
+  spritesNames.add(sandbox.name)
+  boatNames.delete(sandbox.name)
+  const release = options.holdAwake ? holdAwake(sandbox.name) : () => {}
+  return {
+    session: spritesSandboxSession(sandbox, {
+      bridgeEnv: (bridge) => (bridge === "claude-code" ? CLAUDE_CODE_ENV : {}),
+    }),
+    provider: "sprites",
+    fresh,
+    ...(options.bridgeRunning !== undefined
+      ? { bridgeRunning: options.bridgeRunning }
+      : {}),
+    ...(options.prebuild ? { prebuild: options.prebuild } : {}),
+    close: release,
+  }
+}
+
+// The session's Sprite, when Sprites is set up and Fly confirms it has one.
+// A failed lookup throws when the session may be on Sprites (known here, or
+// code sessions go there), so no new sandbox replaces a Sprite Fly couldn't
+// answer for; otherwise it counts as none, as for Boat.
+async function existingSpritesSandbox(
+  name: string
+): Promise<SpritesSandbox | null> {
+  if (!spritesConfigured()) return null
+  try {
+    const sandbox = await findSpritesSandbox(name)
+    if (sandbox) spritesNames.add(name)
+    else spritesNames.delete(name)
+    return sandbox
+  } catch (err) {
+    logger.error({ err, sandbox: name }, "Sandbox: Sprites lookup failed")
+    if (spritesNames.has(name) || spritesForCode()) throw err
+    return null
+  }
+}
+
+// For calls that don't know whether the session is a code session. Only
+// sessions have Sprites.
+async function spritesSandboxOf(
+  owner: HarnessOwner
+): Promise<SpritesSandbox | null> {
+  if (!("sessionId" in owner)) return null
+  return existingSpritesSandbox(sessionSandboxName(owner))
+}
+
+// Fly's plan limits (Sprites running or warm at once, a spend limit).
+function spritesCapacityError(err: unknown): boolean {
+  return (
+    err instanceof SpritesRequestError &&
+    (err.status === 402 ||
+      (err.code !== null && /limit/.test(err.code) && !/rate/.test(err.code)))
+  )
 }
 
 // The session's Boat sandbox, when it has one and Blaxel has none.
@@ -608,12 +716,55 @@ async function createSessionSandbox(
   name: string,
   code: boolean,
   memoryMb: number | null,
-  abortSignal?: AbortSignal
+  abortSignal?: AbortSignal,
+  forTurn = false,
+  prebuildFor?: PrebuildFor
 ): Promise<SessionSandbox> {
   await guardSandbox(name)
   const size = code
     ? (memoryMb ?? env.LOR_CODE_SANDBOX_MEMORY_MB)
     : env.LOR_WORKBENCH_MEMORY_MB
+  // Code sessions on Sprites have no fallback (decided 2026-12-10). A
+  // prebuild is only a cache: one that can't be found or forked leaves the
+  // workbench.
+  if (code && spritesForCode()) {
+    // Loaded here: prebuilds reaches the preview code, which needs this
+    // module's constants when it loads.
+    const { findPrebuild, forgetPrebuild } = await import("./prebuilds")
+    const prebuild = prebuildFor
+      ? await findPrebuild(prebuildFor).catch((err: unknown) => {
+          logger.warn({ err, sandbox: name }, "Sandbox: prebuild lookup failed")
+          return null
+        })
+      : null
+    const create = (from?: PrebuildSource) =>
+      createSpritesSandbox(name, size, abortSignal, from).catch(
+        (err: unknown) => {
+          if (spritesCapacityError(err)) throw new SandboxCapacityError(err)
+          throw err
+        }
+      )
+    let used = prebuild
+    const made = prebuild
+      ? await create(prebuild).catch(async (err: unknown) => {
+          if (err instanceof SandboxCapacityError) throw err
+          logger.warn(
+            { err, sandbox: name, prebuild: prebuild.source },
+            "Sandbox: prebuild fork failed; forking the workbench"
+          )
+          used = null
+          await forgetPrebuild(prebuild.id).catch(() => {})
+          return create()
+        })
+      : await create()
+    const { forked, ...sprite } = made
+    return spritesSessionSandbox(sprite, true, {
+      holdAwake: forTurn,
+      ...(used && forked
+        ? { prebuild: { id: used.id, setupHash: used.setupHash } }
+        : {}),
+    })
+  }
   const onBoatInstead = async (cause: unknown) => {
     const boat = await createBoatSandbox(name, size, abortSignal).catch(
       (err: unknown) => {
@@ -728,10 +879,44 @@ export async function openSessionSandbox(
     memoryMb?: number | null
     abortSignal?: AbortSignal
     beforeFencing?: () => Promise<void>
+    // A code session's repo and base branch: a new Sprite forks its prebuild.
+    prebuildFor?: PrebuildFor
   } = {}
 ): Promise<SessionSandbox> {
   const name = sessionSandboxName(owner)
   await guardSandbox(name)
+  const sprite = options.code ? await existingSpritesSandbox(name) : null
+  if (sprite) {
+    // Exec wakes a suspended or stopped Sprite. As for Boat, only one that
+    // answers unhealthy is replaced.
+    // Suspended Sprites don't count toward Fly's limits; waking one past
+    // the plan's limit on Sprites running at once is refused.
+    const healthy = await spritesHealthy(sprite, options.abortSignal).catch(
+      (err: unknown) => {
+        if (spritesCapacityError(err)) throw new SandboxCapacityError(err)
+        throw err
+      }
+    )
+    options.abortSignal?.throwIfAborted()
+    if (healthy) {
+      await options.beforeFencing?.()
+      options.abortSignal?.throwIfAborted()
+      const bridgeRunning = await stopSpritesLeftovers(
+        sprite,
+        options.keepBridges ?? false
+      )
+      return spritesSessionSandbox(sprite, false, {
+        bridgeRunning,
+        holdAwake: true,
+      })
+    }
+    logger.warn(
+      { sandbox: name },
+      "Sandbox: Sprites sandbox unhealthy; replacing it"
+    )
+    spritesNames.delete(name)
+    await deleteSpritesSandbox(name)
+  }
   const existing = await findBlaxelSandbox(name)
   const boat = existing ? null : await existingBoatSandbox(name)
   if (boat) {
@@ -817,23 +1002,36 @@ export async function openSessionSandbox(
     name,
     options.code ?? false,
     options.memoryMb ?? null,
-    options.abortSignal
+    options.abortSignal,
+    true,
+    options.prebuildFor
   )
 }
 
 // People's actions on a session's files (the Changes panel) use the sandbox
 // as it is: never create one, and never stop a run's commands. Null when it
-// is gone.
+// is gone. Fly unavailable doesn't stop the Blaxel and Boat lookups; its
+// error is thrown only when neither has the sandbox, so no caller reads an
+// unanswered lookup as gone.
 export async function attachSessionSandbox(
   owner: HarnessOwner
 ): Promise<SessionSandbox | null> {
   const name = sessionSandboxName(owner)
-  if (!blaxelConfigured() && !boatConfigured()) return null
+  if (!blaxelConfigured() && !boatConfigured() && !spritesConfigured())
+    return null
   await guardSandbox(name)
+  let spritesError: unknown = null
+  const sprite = await spritesSandboxOf(owner).catch((err: unknown) => {
+    spritesError = err
+    return null
+  })
+  if (sprite) return spritesSessionSandbox(sprite, false)
   const existing = await findBlaxelSandbox(name)
   if (existing) return blaxelSessionSandbox(existing, false)
   const boat = await existingBoatSandbox(name)
-  return boat ? boatSessionSandbox(boat, false) : null
+  if (boat) return boatSessionSandbox(boat, false)
+  if (spritesError) throw spritesError
+  return null
 }
 
 // A code session's restore from the Changes panel: the sandbox as it is, or a
@@ -844,7 +1042,11 @@ export async function attachOrCreateSessionSandbox(
   memoryMb: () => Promise<number | null>
 ): Promise<SessionSandbox | null> {
   const existing = await attachSessionSandbox(owner)
-  if (existing || (!blaxelConfigured() && !boatConfigured())) return existing
+  if (
+    existing ||
+    (!blaxelConfigured() && !boatConfigured() && !spritesForCode())
+  )
+    return existing
   return createSessionSandbox(sessionSandboxName(owner), true, await memoryMb())
 }
 
@@ -854,6 +1056,8 @@ export async function attachOrCreateSessionSandbox(
 // turn with a note. Never creates a sandbox. Returns how many were stopped.
 export async function stopParkedBridges(owner: HarnessOwner): Promise<number> {
   const name = sessionSandboxName(owner)
+  const sprite = await spritesSandboxOf(owner)
+  if (sprite) return stopSpritesBridges(sprite)
   const sandbox = blaxelConfigured()
     ? await SandboxInstance.get(name).catch((err: unknown) => {
         if (isNotFound(err)) return null
@@ -889,6 +1093,17 @@ export async function sessionSandboxExists(
   owner: HarnessOwner
 ): Promise<boolean> {
   const name = sessionSandboxName(owner)
+  // Fly down doesn't stop Blaxel and Boat from answering; its error is
+  // thrown only when neither has the sandbox.
+  let spritesError: unknown = null
+  if (spritesConfigured() && "sessionId" in owner) {
+    try {
+      if (await findSpritesSandbox(name)) return true
+    } catch (err) {
+      logger.error({ err, sandbox: name }, "Sandbox: Sprites lookup failed")
+      spritesError = err
+    }
+  }
   if (blaxelConfigured()) {
     const sandbox = await SandboxInstance.get(name).catch((err: unknown) => {
       if (isNotFound(err)) return null
@@ -899,25 +1114,34 @@ export async function sessionSandboxExists(
       return true
     }
   }
-  return boatSandboxExists(name)
+  if (await boatSandboxExists(name)) return true
+  if (spritesError) throw spritesError
+  return false
 }
 
 // The conversation's files go with it; Pi's saved state and shared files
 // live in Postgres and R2. A sandbox that is already gone counts as deleted.
-// `strict`: a Boat delete failure throws after the Blaxel delete (a resize
-// must not report a replaced sandbox that is still there).
+// `strict`: a Boat or Sprites delete failure throws after the Blaxel delete
+// (a resize must not report a replaced sandbox that is still there).
 export async function deleteSessionSandbox(
   owner: HarnessOwner,
   { strict = false }: { strict?: boolean } = {}
 ): Promise<void> {
   const name = sessionSandboxName(owner)
   boatNames.delete(name)
-  // A Boat error never blocks deleting the Blaxel sandbox.
+  spritesNames.delete(name)
+  // A Boat or Sprites error never blocks deleting the Blaxel sandbox.
   let boatError: unknown = null
   await deleteBoatSandbox(name).catch((err: unknown) => {
     logger.error({ err, sandbox: name }, "Sandbox: Boat delete failed")
     boatError = err
   })
+  if ("sessionId" in owner) {
+    await deleteSpritesSandbox(name).catch((err: unknown) => {
+      logger.error({ err, sandbox: name }, "Sandbox: Sprites delete failed")
+      boatError ??= err
+    })
+  }
   if (blaxelConfigured()) {
     await SandboxInstance.delete(name).catch((err: unknown) => {
       if (!isNotFound(err)) throw err

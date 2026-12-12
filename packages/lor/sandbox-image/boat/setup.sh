@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# The Lor workbench on a Boat VM (Ubuntu), the same tools as ../Dockerfile:
-# run as root by build-template.ts with the image folder copied to
-# /tmp/lor-image, then saved as the Boat template.
+# The Lor workbench on a Boat VM or a Sprite (Ubuntu), the same tools as
+# ../Dockerfile: run as root by build-template.ts or
+# sprites/build-workbench.ts with the image folder copied to /tmp/lor-image.
+# LOR_USER and LOR_HOME: who works in it, root by default; a Sprite's is
+# Fly's own `sprite` user.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 SRC=/tmp/lor-image
+H="${LOR_HOME:-/root}"
 cd /tmp
 
 . /etc/os-release
@@ -29,14 +32,14 @@ pip3 install --quiet --break-system-packages pandas matplotlib openpyxl pdfplumb
 
 # Claude Code and Codex bridges, bootstrapped ahead (Dockerfile, chunks 7-8).
 for harness in claude-code codex; do
-  dir="/root/.ai-sdk-harness/.harness-bootstrap/$harness"
+  dir="$H/.ai-sdk-harness/.harness-bootstrap/$harness"
   mkdir -p "$dir"
   cp -a "$SRC/$harness/." "$dir/"
   (cd "$dir" && pnpm install --frozen-lockfile --store-dir .pnpm-store >/dev/null)
 done
-/root/.ai-sdk-harness/.harness-bootstrap/claude-code/node_modules/.bin/claude --version
-mkdir -p /root/.codex
-cp "$SRC/codex-config.toml" /root/.codex/config.toml
+"$H/.ai-sdk-harness/.harness-bootstrap/claude-code/node_modules/.bin/claude" --version
+mkdir -p "$H/.codex"
+cp "$SRC/codex-config.toml" "$H/.codex/config.toml"
 
 # Terminal tab: ttyd, starship.
 case "$arch" in amd64) ttyd_arch=x86_64 ;; arm64) ttyd_arch=aarch64 ;; esac
@@ -48,8 +51,8 @@ rm -f "ttyd.${ttyd_arch}" ttyd.sums
 curl -fsSL -o starship-install.sh https://starship.rs/install.sh
 sh starship-install.sh --yes --version v1.27.0 >/dev/null
 rm -f starship-install.sh
-cp "$SRC/terminal/tmux.conf" /root/.tmux.conf
-cp "$SRC/terminal/zshrc" /root/.zshrc
+cp "$SRC/terminal/tmux.conf" "$H/.tmux.conf"
+cp "$SRC/terminal/zshrc" "$H/.zshrc"
 
 # Bun and Yarn (Corepack), as in the image.
 case "$arch" in amd64) bun_target=linux-x64-baseline ;; arm64) bun_target=linux-aarch64 ;; esac
@@ -88,7 +91,15 @@ install -m 755 "$SRC/browser/lor-browser-start" "$SRC/browser/lor-browser" /usr/
 install -m 644 "$SRC/browser/gateway.mjs" "$SRC/browser/gateway-collab.mjs" \
   "$SRC/browser/bridge.js" "$SRC/browser/version" /opt/lor-browser/
 
-mkdir -p /workspace/in /workspace/out /workspace/.pi-sessions /root/.pi/agent
+mkdir -p /workspace/in /workspace/out /workspace/.pi-sessions "$H/.pi/agent"
+if [ -n "${LOR_USER:-}" ]; then
+  # The terminal tab rewrites these on each start (dev-env/terminal.ts).
+  touch /usr/local/bin/lor-terminal-attach /usr/local/bin/lor-terminal \
+    /usr/local/share/lor-terminal.zsh
+  chown "$LOR_USER:$LOR_USER" /usr/local/bin/lor-terminal-attach \
+    /usr/local/bin/lor-terminal /usr/local/share/lor-terminal.zsh
+  chown -R "$LOR_USER:$LOR_USER" "$H" /workspace
+fi
 rm -rf "$SRC"
 apt-get clean
 echo "lor-workbench ready"

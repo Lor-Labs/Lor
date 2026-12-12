@@ -125,6 +125,16 @@ async function readRepoSetup(
   return parseRepoSetup(result.stdout)
 }
 
+// The repo's install command from its run setup, for a prebuild
+// (sandbox/prebuilds.ts); null when there is none or the file is invalid.
+export async function repoInstallCommand(
+  session: SandboxSession,
+  workDir: string
+): Promise<string | null> {
+  const parsed = await readRepoSetup(session, workDir)
+  return parsed?.status === "ready" ? (parsed.setup.install ?? null) : null
+}
+
 const serviceLog = (name: string) => `${LOG_DIR}/${name}.log`
 
 // `stat(pid)` for a `node -e` script: a process's state, process group and

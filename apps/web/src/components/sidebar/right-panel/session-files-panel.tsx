@@ -108,17 +108,24 @@ export function SessionFilesPanel({ view }: { view: SessionFilesSidebarView }) {
   ) : tree.data.state !== "ready" ? (
     <FolderGapNote gap={tree.data.state} onRetry={() => void tree.refetch()} />
   ) : (
-    <FileTree
-      key={view.revealFolder?.id ?? view.sessionId}
-      workspaceSlug={view.workspaceSlug}
-      sessionId={view.sessionId}
-      paths={tree.data.paths}
-      truncated={tree.data.truncated}
-      statusByPath={statusByPath}
-      activeTab={tabs.active}
-      folderPath={view.revealFolder?.path}
-      onOpen={(path, preview) => tabs.open(fileTabId(path), { preview })}
-    />
+    <>
+      {tree.data.savedAt && (
+        <p className="shrink-0 border-border/70 border-b bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
+          This session is archived. These are its files from its last turn.
+        </p>
+      )}
+      <FileTree
+        key={view.revealFolder?.id ?? view.sessionId}
+        workspaceSlug={view.workspaceSlug}
+        sessionId={view.sessionId}
+        paths={tree.data.paths}
+        truncated={tree.data.truncated}
+        statusByPath={statusByPath}
+        activeTab={tabs.active}
+        folderPath={view.revealFolder?.path}
+        onOpen={(path, preview) => tabs.open(fileTabId(path), { preview })}
+      />
+    </>
   )
 
   return (

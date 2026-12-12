@@ -811,8 +811,8 @@ export type RespondContext = {
   code?: RunCodeContext
   // Set on a session's turn: GitHub done as the person who asked, when they
   // opted in, else as Lor's app when the workspace allows it (LOR-201). A
-  // code session gets push_changes, open_pull_request and share_preview; any
-  // session comment_github. Never bound for a helper.
+  // code session gets push_changes, open_pull_request, merge_pull_request and
+  // share_preview; any session comment_github. Never bound for a helper.
   git?: AgentGitExecutors
   // The person those act as, saved with the request so a run that continues
   // the paused turn (triggered by Lor's own message) still knows.
@@ -1946,6 +1946,10 @@ export function toolLabel(toolName: string, input: unknown): string {
       const base = field("base")
       return `Opening a pull request${title ? ` “${title}”` : ""}${base ? ` into ${base}` : ""}`
     }
+    case "merge_pull_request": {
+      const method = field("method")
+      return `Merging the pull request${method ? ` (${method})` : ""}`
+    }
     case "comment_github": {
       const ref = field("ref")
       return ref ? `Commenting on ${ref}` : "Commenting on GitHub"
@@ -2193,7 +2197,8 @@ function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.trim() ? v.trim() : undefined
 }
 
-// What push_changes, open_pull_request and comment_github did.
+// What push_changes, open_pull_request, merge_pull_request and
+// comment_github did.
 function gitResultDetail(
   toolName: string,
   rec: Record<string, unknown> | null
@@ -2222,6 +2227,20 @@ function gitResultDetail(
         status: "ok",
         detail: {
           summary: `${rec?.note ? "Found" : "Opened"} pull request${number ? ` #${number}` : ""}${into ? ` into ${into}` : ""}`,
+          ...(url
+            ? { items: [{ title: `Pull request #${number ?? ""}`, url }] }
+            : {}),
+        },
+      }
+    }
+    case "merge_pull_request": {
+      const url = asString(rec?.url)
+      const number = typeof rec?.number === "number" ? rec.number : null
+      const into = asString(rec?.into)
+      return {
+        status: "ok",
+        detail: {
+          summary: `Merged pull request${number ? ` #${number}` : ""}${into ? ` into ${into}` : ""}`,
           ...(url
             ? { items: [{ title: `Pull request #${number ?? ""}`, url }] }
             : {}),
@@ -2508,6 +2527,7 @@ export function toolDetail(
     }
     case "push_changes":
     case "open_pull_request":
+    case "merge_pull_request":
     case "comment_github":
       // Waiting on the person's consent: nothing was done yet.
       if (asString(rec?.waitingFor)) {
@@ -3740,6 +3760,7 @@ async function respondImpl(
         ? {
             push_changes: { git },
             open_pull_request: { git },
+            merge_pull_request: { git },
             share_preview: { git },
             comment_github: { git },
           }
@@ -4474,6 +4495,11 @@ async function respondImpl(
         ? {
             beforeFencing: () =>
               waitForCheckpoints(conversationIdOf(harness.owner)),
+            prebuildFor: {
+              workspaceId: ctx.workspaceId,
+              repoFullName: ctx.code.repoFullName,
+              branch: ctx.code.baseBranch,
+            },
           }
         : {}),
     })
@@ -4505,6 +4531,9 @@ async function respondImpl(
             sessionId: conversationId,
             workspaceId: ctx.workspaceId,
             code: ctx.code,
+            ...(sandbox.provider === "sprites"
+              ? { sprites: { prebuild: sandbox.prebuild ?? null } }
+              : {}),
             ...(run.abortSignal ? { abortSignal: run.abortSignal } : {}),
           })
         : null
@@ -5248,16 +5277,18 @@ async function respondImpl(
           ])
           credentialProbe = harnessApi
             ? Promise.resolve("API billing")
-            : sandbox.provider === "boat"
-              ? Promise.resolve("not applicable: Boat uses the token directly")
+            : sandbox.provider !== "blaxel"
+              ? Promise.resolve(
+                  `not applicable: ${sandbox.provider} uses the token directly`
+                )
               : probeClaudeCredential(sandbox.session, abortSignal)
           const input = {
             sessionId: conversationId,
             saved: attemptSaved,
             sandbox: sandbox.session,
-            // Boat has no proxy to fill it in, so the token itself goes.
+            // Only Blaxel has a proxy to fill it in; elsewhere the token goes.
             tokenPlaceholder:
-              sandbox.provider === "boat"
+              sandbox.provider !== "blaxel"
                 ? token
                 : harnessApi
                   ? API_TOKEN_PLACEHOLDER
@@ -5387,7 +5418,14 @@ async function respondImpl(
         const refresher = setInterval(() => {
           regrant = regrant
             .then(async () => {
-              if (harnessApi || !accountRoute?.accountId) return
+              // Only Blaxel's proxy can hand a running turn a new token;
+              // Boat and Sprites turns keep the one they started with.
+              if (
+                harnessApi ||
+                !accountRoute?.accountId ||
+                sandbox.provider !== "blaxel"
+              )
+                return
               const fresh = await chatgptCredential(
                 codex.userId,
                 accountRoute.accountId,
@@ -5413,9 +5451,9 @@ async function respondImpl(
             sessionId: conversationId,
             saved: attemptSaved,
             sandbox: sandbox.session,
-            // Boat has no proxy to fill it in, so the token itself goes.
+            // Only Blaxel has a proxy to fill it in; elsewhere the token goes.
             tokenPlaceholder:
-              sandbox.provider === "boat"
+              sandbox.provider !== "blaxel"
                 ? token
                 : harnessApi
                   ? API_TOKEN_PLACEHOLDER

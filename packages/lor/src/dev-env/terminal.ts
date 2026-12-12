@@ -171,6 +171,7 @@ export async function openTerminal(
   const started = await ensureProcess(owner, {
     name: PROCESS,
     command: terminalCommand(),
+    port: TERMINAL_PORT,
     env: {
       HOME: "/root",
       TERM: "xterm-256color",
