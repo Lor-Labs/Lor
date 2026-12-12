@@ -728,9 +728,12 @@ function execStream(
   let socket: WebSocket | null = null
   let settled = false
   let reattach: ReturnType<typeof setTimeout> | null = null
+  let cancel = () => {}
 
   const kill = async () => {
     if (!sessionId) {
+      // Not started, or not yet named: stop any retry from sending it.
+      cancel()
       await killMarked(sandbox, (marked) => marked === label).catch(() => 0)
       return
     }
@@ -751,16 +754,17 @@ function execStream(
       if (result) resolve(result)
       else reject(error)
     }
+    cancel = () => finish(new Error(`Sandbox command ${label} was killed`))
     const timer = setTimeout(
       () => {
-        void kill()
         finish(new Error(`Sandbox command ${label} did not finish in time`))
+        void kill()
       },
       (input.timeoutSec ?? RUN_TIMEOUT_SEC) * 1000
     )
     const onAbort = () => {
-      void kill()
       finish(input.abortSignal?.reason ?? new Error("Aborted"))
+      void kill()
     }
     if (input.abortSignal?.aborted) return onAbort()
     input.abortSignal?.addEventListener("abort", onAbort, { once: true })
@@ -837,6 +841,7 @@ function execStream(
       ws.onopen = () => {
         opened = true
         if (sessionId) return
+        if (settled) return ws.close()
         const message = new Uint8Array(script.length + 1)
         message.set(script, 1)
         ws.send(message)
