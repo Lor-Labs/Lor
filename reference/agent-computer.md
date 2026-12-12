@@ -914,11 +914,13 @@ deleted afterwards. About $0.12 of NoMac credit and under a cent of Sprites.
 - Billed per minute with a one-minute minimum; a start holds a little
   credit until it ends.
 
-Next: Jacob opens a NoMac account, adds `NOMAC_API_KEY` to the code
-session's environment and asks NoMac for a higher limit and about the
-licence. Then a spike of about a dollar: start a Mac through the API, sync
-a sample iOS app or `apps/mobile`, build and run it in the simulator,
-screenshot it, embed the screen in the Browser tab and time the start.
+Next (Jacob, 2026-12-12): on hold until code sessions on Sprites are
+merged and proven in production (`sprites-code-sessions.md`). US Macs
+aren't required. Then: ask NoMac for a higher limit, about the licence and
+about keeping a Mac's state between sessions, and a spike of about a
+dollar: start a Mac through the API, sync a sample iOS app or
+`apps/mobile`, build and run it in the simulator, screenshot it, embed the
+screen in the Preview tab and time the start.
 
 ## Provider facts
 
