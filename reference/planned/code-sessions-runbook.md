@@ -966,6 +966,15 @@ may lag web), a Lor-offered "Continue in Code" card.
   Decided with Jacob 2026-10-26 (adapter `@ai-sdk/harness-codex@1.0.160`,
   read the same day; it matches our harness 1.0.158 and bundles Codex CLI
   0.160.1):
+  - **Codex CLI 0.177.3** (2026-12-12, live QA owed): Lor's adapter patch
+    pins the bridge's `@openai/codex` (its `package.json` and lockfile)
+    past the adapter's 0.160.1, since GPT-6.3 Astra on a ChatGPT plan needs
+    0.177.1 or later and the newest adapter only bundles 0.172.0. Codex's
+    model list is its bundled catalog, so a CLI bump is what adds models.
+    App-server methods, config keys and rollout lookup the bridge relies on
+    were read unchanged in 0.177.3's source. Rebuild the images
+    (`harness-bootstrap.ts`, `bl push`, the Sprites workbench); until then
+    each new sandbox reinstalls the bridge on its first Codex turn.
   - **Billing: Lor credits for now** (superseded 2026-11-09 by 8f: each
     person's own ChatGPT plan). Codex turns went through the AI Gateway
     on Lor's key, which the sandbox proxy injects (the key never enters the
