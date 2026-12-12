@@ -104,8 +104,15 @@ folder copied in, `setup.sh` run as root for the `sprite` user
 (`LOR_USER`, `LOR_HOME=/home/sprite`: git, Node, pnpm, Pi, Claude Code,
 Codex, the bridge, ttyd, tmux, zsh, the session browser) on a WebSocket
 exec held open, then a Fly checkpoint. The Sprite (`lor-workbench-<version>`) is kept cold and its
-checkpoint is `LOR_SPRITES_WORKBENCH`. No image or registry: a new version is
-the script run again. `setup.sh` runs on Fly's Ubuntu 26.04 as is. It defines an endpoint-only
+checkpoint is the one new sessions fork. No image or registry: a new version
+is the script run again. **Which workbench is current** (decided
+2026-12-11): the one Fly labels `lor-current`, its checkpoint in a
+`lor-checkpoint:<id>` label. The script moves the label when a build
+finishes, and Lor reads it (cached 5 minutes, `currentWorkbench`), so a new
+workbench needs no env change or deploy; `--promote <sprite>` moves it back.
+Old workbenches stay, cold. `LOR_SPRITES_WORKBENCH` pins one instead. A
+separate Sprites org for testing comes later, so a test build can't become
+production's. `setup.sh` runs on Fly's Ubuntu 26.04 as is. It defines an endpoint-only
 `bridge` service on 8790 that forks inherit. A code session is a fork of its
 repo's prebuild (below), or of the workbench when there is none, sized from
 its environment before its first boot.
@@ -366,7 +373,8 @@ clock awake time itself:
    wired into `session-sandbox.ts` as provider `"sprites"` for new code
    sessions when `LOR_CODE_SANDBOX_PROVIDER=sprites`; existing sandboxes stay
    where they are. `packages/lor/sandbox-image/sprites/build-workbench.ts`.
-   Env: `SPRITES_TOKEN`, `LOR_SPRITES_WORKBENCH`, `LOR_CODE_SANDBOX_PROVIDER`.
+   Env: `SPRITES_TOKEN`, `LOR_CODE_SANDBOX_PROVIDER` (`LOR_SPRITES_WORKBENCH`
+   only to pin a workbench).
 2. **Processes and ports** (built 2026-12-11, moved onto Fly services the
    same day). `sandbox-ports.ts`'s Sprites branch: named processes as Fly
    services (`ensureProcess` takes the port a process serves), `exposePort`
@@ -413,9 +421,9 @@ pieces):
    `BETTER_AUTH_SECRET`, `SPRITES_TOKEN` and `LOR_PREVIEW_RELAY_URL`, and a
    wildcard custom domain (`*.preview.lor.chat`) plus the bare one for
    `/healthz`.
-2. On the API and worker: `SPRITES_TOKEN`,
-   `LOR_SPRITES_WORKBENCH=lor-workbench-202612111720:ready`,
-   `LOR_PREVIEW_RELAY_URL`, then `LOR_CODE_SANDBOX_PROVIDER=sprites` to
+2. On the API and worker: `SPRITES_TOKEN` and `LOR_PREVIEW_RELAY_URL`
+   (the workbench is the one labelled current on Fly,
+   `lor-workbench-202612111720`), then `LOR_CODE_SANDBOX_PROVIDER=sprites` to
    send new code sessions there, once the price is settled ("Charging").
 
 ## Open

@@ -485,9 +485,10 @@ as mouse and keys (`apps/mobile/src/components/computer/`).
 LOR-210, slices 1 to 3 built 2026-12-11, not deployed; decisions, facts
 measured against Fly, deploy steps and what is left are in
 `reference/sprites-code-sessions.md`. With `LOR_CODE_SANDBOX_PROVIDER=sprites`
-a new code session's sandbox is a fork of the workbench checkpoint
-(`LOR_SPRITES_WORKBENCH`, built by
-`packages/lor/sandbox-image/sprites/build-workbench.ts`) on Fly Sprites 2
+a new code session's sandbox is a fork of the current workbench (built by
+`packages/lor/sandbox-image/sprites/build-workbench.ts`, which labels it
+`lor-current` on Fly, so a new one needs no deploy; `LOR_SPRITES_WORKBENCH`
+only pins one) on Fly Sprites 2
 (`packages/lor/src/sandbox/sprites.ts`); chat sessions and agent computers
 stay on Blaxel, and existing sandboxes stay where they are. Fly is used as it
 is meant to be (Jacob, 2026-12-11): Lor works as the Sprite's own `sprite`

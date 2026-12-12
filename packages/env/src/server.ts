@@ -116,9 +116,10 @@ const serverSchema = z.object({
   // existing ones stay where they are.
   LOR_SANDBOX_PRIMARY: z.enum(["blaxel", "boat"]).default("blaxel"),
   // Fly Sprites 2 for code sessions (reference/sprites-code-sessions.md).
-  // "sprites": new code sessions are forks of the workbench checkpoint,
-  // `<sprite>:<checkpoint>` as build-workbench.ts prints it; existing
-  // sandboxes stay where they are. Chat sessions stay on Blaxel.
+  // "sprites": new code sessions are forks of the current workbench, the one
+  // build-workbench.ts labels `lor-current` on Fly; existing sandboxes stay
+  // where they are. Chat sessions stay on Blaxel. LOR_SPRITES_WORKBENCH
+  // (`<sprite>:<checkpoint>`) pins one instead.
   SPRITES_TOKEN: z.preprocess(blankToUndefined, z.string().min(1).optional()),
   LOR_SPRITES_WORKBENCH: z.preprocess(
     blankToUndefined,

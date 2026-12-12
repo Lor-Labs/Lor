@@ -25,8 +25,8 @@ import {
 import type { SandboxUsageBucket } from "./blaxel-usage"
 
 // Fly Sprites 2 for code sessions (reference/sprites-code-sessions.md).
-// A session's Sprite is a fork of the workbench checkpoint
-// (LOR_SPRITES_WORKBENCH, sandbox-image/sprites/build-workbench.ts) and
+// A session's Sprite is a fork of the current workbench
+// (currentWorkbench, sandbox-image/sprites/build-workbench.ts) and
 // suspends when idle with its memory kept. It is used as Fly means it to be:
 // commands on exec sessions, long-lived processes (the harness bridge, dev
 // servers, the terminal) as services, and a keep-awake lease while a turn
@@ -51,7 +51,7 @@ const LEASE_MS = 5 * 60_000
 const LEASE_RENEW_MS = 60_000
 
 export function spritesConfigured(): boolean {
-  return Boolean(env.SPRITES_TOKEN && env.LOR_SPRITES_WORKBENCH)
+  return Boolean(env.SPRITES_TOKEN)
 }
 
 // New code sessions go to Sprites.
@@ -209,11 +209,52 @@ export async function findSpritesSandbox(
   return status && status !== "deleting" ? { name } : null
 }
 
-function workbench(): { source: string; checkpoint: string } {
-  const value = env.LOR_SPRITES_WORKBENCH ?? ""
-  const split = value.indexOf(":")
-  return { source: value.slice(0, split), checkpoint: value.slice(split + 1) }
+export type Workbench = { source: string; checkpoint: string }
+
+// The workbench new code sessions fork: the `lor-workbench-*` Sprite Fly
+// labels `lor-current`, with its checkpoint in a `lor-checkpoint:<id>` label.
+// build-workbench.ts moves the label when a build is done, so a new
+// workbench needs no deploy, and moving it back rolls one back (decided
+// 2026-12-11). LOR_SPRITES_WORKBENCH, when set, pins one instead.
+export const CURRENT_LABEL = "lor-current"
+export const CHECKPOINT_LABEL = "lor-checkpoint:"
+const WORKBENCH_PREFIX = "lor-workbench-"
+const WORKBENCH_CACHE_MS = 5 * 60_000
+let cachedWorkbench: { value: Workbench | null; at: number } | null = null
+
+export async function currentWorkbench(): Promise<Workbench | null> {
+  const pinned = env.LOR_SPRITES_WORKBENCH
+  if (pinned) {
+    const split = pinned.indexOf(":")
+    return {
+      source: pinned.slice(0, split),
+      checkpoint: pinned.slice(split + 1),
+    }
+  }
+  if (cachedWorkbench && Date.now() - cachedWorkbench.at < WORKBENCH_CACHE_MS)
+    return cachedWorkbench.value
+  const query = new URLSearchParams({
+    prefix: WORKBENCH_PREFIX,
+    max_results: "500",
+  })
+  const page = (await (await api("GET", "/v1/sprites", { query })).json()) as {
+    sprites?: { name: string; labels?: string[] }[]
+  }
+  const current = (page.sprites ?? []).find((box) =>
+    box.labels?.includes(CURRENT_LABEL)
+  )
+  const checkpoint = current?.labels
+    ?.find((label) => label.startsWith(CHECKPOINT_LABEL))
+    ?.slice(CHECKPOINT_LABEL.length)
+  const value = current
+    ? { source: current.name, checkpoint: checkpoint || "ready" }
+    : null
+  cachedWorkbench = { value, at: Date.now() }
+  return value
 }
+
+export const workbenchRef = (workbench: Workbench) =>
+  `${workbench.source}:${workbench.checkpoint}`
 
 // Fly limits forks to 30 a minute per source and answers 429 past it; a
 // busy host answers 503 storage_busy. Neither made the Sprite.
@@ -227,9 +268,11 @@ export async function createSpritesSandbox(
   name: string,
   memoryMb: number,
   abortSignal?: AbortSignal,
-  from?: { source: string; checkpoint: string }
+  from?: Workbench
 ): Promise<SpritesSandbox> {
-  const { source, checkpoint } = from ?? workbench()
+  const origin = from ?? (await currentWorkbench())
+  if (!origin) throw new Error("No Sprites workbench is marked current")
+  const { source, checkpoint } = origin
   try {
     await whileSandboxStarts(
       async () =>
@@ -254,9 +297,7 @@ export async function createSpritesSandbox(
   logger.info(
     {
       sandbox: name,
-      from: from
-        ? `${from.source}:${from.checkpoint}`
-        : env.LOR_SPRITES_WORKBENCH,
+      from: workbenchRef(origin),
     },
     "Sandbox: session sandbox created on Sprites"
   )

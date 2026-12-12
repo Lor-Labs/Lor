@@ -5,7 +5,10 @@
 // fills claude-code/ and codex/), from packages/lor:
 //   pnpm --filter @repo/lor exec tsx sandbox-image/sprites/build-workbench.ts [sprite]
 // With a Sprite name, it builds on that one instead (a kept build retries).
-// Prints the LOR_SPRITES_WORKBENCH value to set.
+// A finished build becomes current: the `lor-current` label moves to it, and
+// new sessions fork it within minutes, no deploy. To go back to an earlier
+// workbench:
+//   pnpm --filter @repo/lor exec tsx sandbox-image/sprites/build-workbench.ts --promote <sprite>
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -132,7 +135,52 @@ function runSetup(name: string): Promise<number> {
   })
 }
 
+const CURRENT_LABEL = "lor-current"
+const CHECKPOINT_LABEL = "lor-checkpoint:"
+
+// Moves `lor-current` to this workbench and records its checkpoint
+// (sprites.ts currentWorkbench reads both). Without one given, it keeps the
+// checkpoint its label names.
+async function promote(name: string, checkpoint?: string) {
+  const res = await api(
+    "GET",
+    "/v1/sprites?prefix=lor-workbench-&max_results=500"
+  )
+  const { sprites = [] } = (await res.json()) as {
+    sprites?: { name: string; labels?: string[] }[]
+  }
+  const target = sprites.find((box) => box.name === name)
+  if (!target) throw new Error(`No workbench named ${name}`)
+  const kept = (target.labels ?? []).filter(
+    (label) => label !== CURRENT_LABEL && !label.startsWith(CHECKPOINT_LABEL)
+  )
+  const id =
+    checkpoint ??
+    target.labels
+      ?.find((label) => label.startsWith(CHECKPOINT_LABEL))
+      ?.slice(CHECKPOINT_LABEL.length) ??
+    CHECKPOINT
+  await api("PUT", `/v1/sprites/${name}`, {
+    json: { labels: [...kept, CURRENT_LABEL, `${CHECKPOINT_LABEL}${id}`] },
+  })
+  for (const box of sprites) {
+    if (box.name === name || !box.labels?.includes(CURRENT_LABEL)) continue
+    await api("PUT", `/v1/sprites/${box.name}`, {
+      json: { labels: box.labels.filter((label) => label !== CURRENT_LABEL) },
+    })
+  }
+  console.log(
+    `\nCurrent workbench: ${name}:${id} (new sessions use it within 5 minutes)`
+  )
+}
+
 async function main() {
+  if (process.argv[2] === "--promote") {
+    const name = process.argv[3]
+    if (!name) throw new Error("--promote needs a workbench Sprite's name")
+    await promote(name)
+    return
+  }
   if (!process.env.SPRITES_TOKEN) throw new Error("SPRITES_TOKEN is not set")
   const name =
     process.argv[2] ??
@@ -174,7 +222,7 @@ async function main() {
     await drain(
       await api("POST", `/v1/sprites/${name}/stop`, { json: { cold: true } })
     )
-    console.log(`\nLOR_SPRITES_WORKBENCH=${name}:${checkpoint}`)
+    await promote(name, checkpoint)
   } catch (err) {
     console.error(`Sprite ${name} kept for a retry`)
     throw err

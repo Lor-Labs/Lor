@@ -11,10 +11,12 @@ import { WORKSPACE_MOUNT } from "./blaxel"
 import {
   checkpointAndStop,
   createSpritesSandbox,
+  currentWorkbench,
   deleteSpritesSandbox,
   listPrebuildSprites,
   spritesConfigured,
   spritesSandboxSession,
+  workbenchRef,
 } from "./sprites"
 
 // Prebuilds for code sessions on Fly Sprites (reference/sprites-code-sessions.md,
@@ -61,6 +63,12 @@ export function defaultBranchCommand(repoFullName: string): string {
   return `git ls-remote --symref "https://x-access-token:$GIT_TOKEN@github.com/${repoFullName}.git" HEAD 2>/dev/null | sed -n 's#^ref: refs/heads/\\(.*\\)\\tHEAD$#\\1#p'`
 }
 
+// Prebuilds are only used when made from the current workbench.
+async function currentWorkbenchRef(): Promise<string> {
+  const current = await currentWorkbench()
+  return current ? workbenchRef(current) : ""
+}
+
 type Wanted = (job: PrebuildJobData) => void
 let wanted: Wanted | null = null
 
@@ -95,7 +103,7 @@ export async function findPrebuild(input: {
         eq(p.repoFullName, input.repoFullName.toLowerCase()),
         or(eq(p.branch, input.branch), eq(p.isDefault, true)),
         eq(p.state, "ready"),
-        eq(p.workbench, env.LOR_SPRITES_WORKBENCH ?? "")
+        eq(p.workbench, await currentWorkbenchRef())
       )
     )
   const row =
@@ -164,7 +172,7 @@ export async function notePrebuildSession(input: {
   const wantsOne = row.isDefault || row.sessions >= 2
   const fits =
     row.state === "ready" &&
-    row.workbench === env.LOR_SPRITES_WORKBENCH &&
+    row.workbench === (await currentWorkbenchRef()) &&
     (input.setupHash === null || row.setupHash === input.setupHash) &&
     (row.builtAt?.getTime() ?? 0) > Date.now() - STALE_MS
   const givenUp =
@@ -199,6 +207,7 @@ export async function buildPrebuild(job: PrebuildJobData): Promise<void> {
     .digest("hex")
     .slice(0, 10)}-${Date.now().toString(36)}`
   let made = false
+  let workbench: string | null = null
   try {
     const repoName = job.repoFullName.split("/")[1]
     const installationId = await activeGithubInstallation(job.workspaceId)
@@ -210,7 +219,15 @@ export async function buildPrebuild(job: PrebuildJobData): Promise<void> {
           })
         : null
     if (!token) throw new Error("couldn't authenticate with GitHub")
-    const box = await createSpritesSandbox(name, env.LOR_CODE_SANDBOX_MEMORY_MB)
+    const origin = await currentWorkbench()
+    if (!origin) throw new Error("no Sprites workbench is marked current")
+    const box = await createSpritesSandbox(
+      name,
+      env.LOR_CODE_SANDBOX_MEMORY_MB,
+      undefined,
+      origin
+    )
+    workbench = workbenchRef(origin)
     made = true
     const session = spritesSandboxSession(box)
     const q = shellQuote
@@ -257,7 +274,7 @@ export async function buildPrebuild(job: PrebuildJobData): Promise<void> {
         state: "ready",
         spriteName: name,
         checkpointId: CHECKPOINT,
-        workbench: env.LOR_SPRITES_WORKBENCH ?? null,
+        workbench,
         commitSha: commitSha || null,
         setupHash: setupHash || null,
         builtAt: new Date(),
