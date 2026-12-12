@@ -660,6 +660,9 @@ export const sessionChangesResponseSchema = z.discriminatedUnion("state", [
     truncated: z.boolean(),
     // A pull's merge waits for its conflicts to be fixed and committed.
     merging: z.boolean(),
+    // An archived session with no sandbox: its newest checkpoint, read-only,
+    // saved at this time.
+    savedAt: z.string().optional(),
   }),
   // The sandbox or its repository folder no longer exists.
   z.object({ state: z.literal("gone") }),
@@ -760,6 +763,8 @@ export const repoTreeResponseSchema = z.discriminatedUnion("state", [
     // Tracked and untracked files, without ignored ones.
     paths: z.array(z.string()),
     truncated: z.boolean(),
+    // An archived session with no sandbox: its newest checkpoint's files.
+    savedAt: z.string().optional(),
   }),
   z.object({ state: z.literal("gone") }),
   // A new session's first turn is still cloning the repo.

@@ -3,8 +3,20 @@ import { shellQuote } from "@ai-sdk/harness/utils"
 import { GitStorage, OP_NO_FORCE_PUSH, OP_NO_PUSH } from "@pierre/storage"
 import { and, db, desc, eq, inArray, schema, sql } from "@repo/db"
 import { env } from "@repo/env/server"
+import {
+  imageMimeForPath,
+  MAX_IMAGE_PREVIEW_BYTES,
+} from "@repo/utils/file-preview"
 import type { Experimental_SandboxSession as SandboxSession } from "ai"
-import { type CodeSandbox, codeSandboxIn } from "./code-changes"
+import {
+  type ChangedFile,
+  type CodeChanges,
+  type CodeSandbox,
+  codeSandboxIn,
+  type FileDiff,
+  type RepoFile,
+  type RepoTree,
+} from "./code-changes"
 import { sessionSandboxMemoryMb } from "./dev-env/environments"
 import { normalizePrivateKey } from "./providers/github"
 import {
@@ -620,4 +632,172 @@ async function deleteStorageRepo(store: GitStorage, repoId: string) {
   if (!res.ok && res.status !== 404 && res.status !== 409) {
     throw new Error(`Code Storage repo delete failed: ${res.status}`)
   }
+}
+
+// ── An archived session's files, from its newest checkpoint ─────
+// (Jacob, 2026-12-12) The Changes and Files tabs of an archived session whose
+// sandbox is gone read Code Storage instead of making a sandbox to restore
+// into: read-only, as of the session's last turn. Null when storage is off
+// or the session has no checkpoint.
+
+const SNAPSHOT_MAX_FILES = 1_000
+const SNAPSHOT_MAX_TREE_PATHS = 20_000
+const SNAPSHOT_MAX_FILE_BYTES = 1_000_000
+const SNAPSHOT_MAX_PATCH_BYTES = 1_000_000
+
+async function snapshotOf(sessionId: string) {
+  const store = codeStorage()
+  if (!store) return null
+  const checkpoint = await newestCheckpoint(db, sessionId)
+  if (!checkpoint) return null
+  return { checkpoint, repo: store.repo({ id: checkpoint.storageRepo }) }
+}
+
+const SNAPSHOT_STATUS: Record<string, ChangedFile["status"]> = {
+  added: "added",
+  modified: "modified",
+  deleted: "deleted",
+  renamed: "renamed",
+  copied: "added",
+  type_changed: "typechange",
+  unmerged: "conflicted",
+}
+
+export async function snapshotChanges(
+  sessionId: string
+): Promise<(CodeChanges & { savedAt: Date }) | null> {
+  const snapshot = await snapshotOf(sessionId)
+  if (!snapshot) return null
+  const { checkpoint, repo } = snapshot
+  const diff = await repo.getCommitDiff({
+    sha: checkpoint.sha,
+    baseSha: checkpoint.headSha,
+  })
+  const counted = diff.files.map((file) => ({
+    path: file.path,
+    oldPath: file.oldPath ?? null,
+    status: SNAPSHOT_STATUS[file.state] ?? ("modified" as const),
+    staged: false,
+    unstaged: true,
+    additions: file.additions,
+    deletions: file.deletions,
+  }))
+  const filtered = diff.filteredFiles.map((file) => ({
+    path: file.path,
+    oldPath: file.oldPath ?? null,
+    status: SNAPSHOT_STATUS[file.state] ?? ("modified" as const),
+    staged: false,
+    unstaged: true,
+    additions: null,
+    deletions: null,
+  }))
+  const files = [...counted, ...filtered]
+  return {
+    branch: checkpoint.branch,
+    commits: [],
+    files: files.slice(0, SNAPSHOT_MAX_FILES),
+    truncated: files.length > SNAPSHOT_MAX_FILES,
+    merging: false,
+    savedAt: checkpoint.createdAt,
+  }
+}
+
+export async function snapshotFileDiff(
+  sessionId: string,
+  file: { path: string; oldPath: string | null }
+): Promise<FileDiff | null> {
+  const snapshot = await snapshotOf(sessionId)
+  if (!snapshot) return null
+  const { checkpoint, repo } = snapshot
+  const paths = [file.path, ...(file.oldPath ? [file.oldPath] : [])]
+  const diff = await repo.getCommitDiff({
+    sha: checkpoint.sha,
+    baseSha: checkpoint.headSha,
+    paths,
+  })
+  const found = diff.files.find((f) => f.path === file.path)
+  if (found) {
+    return found.raw.length > SNAPSHOT_MAX_PATCH_BYTES
+      ? { kind: "too_large" }
+      : { kind: "patch", patch: found.raw }
+  }
+  const filtered = diff.filteredFiles.find((f) => f.path === file.path)
+  if (filtered) {
+    return filtered.bytes > SNAPSHOT_MAX_PATCH_BYTES / 2
+      ? { kind: "too_large" }
+      : { kind: "binary" }
+  }
+  return { kind: "patch", patch: "" }
+}
+
+export async function snapshotTree(
+  sessionId: string
+): Promise<(RepoTree & { savedAt: Date }) | null> {
+  const snapshot = await snapshotOf(sessionId)
+  if (!snapshot) return null
+  const { checkpoint, repo } = snapshot
+  const paths: string[] = []
+  let cursor: string | undefined
+  do {
+    const page = await repo.listFiles({
+      ref: checkpoint.sha,
+      recursive: true,
+      limit: 5_000,
+      ...(cursor ? { cursor } : {}),
+    })
+    paths.push(...page.paths)
+    cursor = page.hasMore ? page.nextCursor : undefined
+  } while (cursor && paths.length <= SNAPSHOT_MAX_TREE_PATHS)
+  return {
+    paths: paths.slice(0, SNAPSHOT_MAX_TREE_PATHS),
+    truncated: paths.length > SNAPSHOT_MAX_TREE_PATHS || Boolean(cursor),
+    savedAt: checkpoint.createdAt,
+  }
+}
+
+async function snapshotBytes(
+  sessionId: string,
+  path: string,
+  maxBytes: number
+): Promise<Uint8Array | "missing" | "too_large" | null> {
+  const snapshot = await snapshotOf(sessionId)
+  if (!snapshot) return null
+  const { checkpoint, repo } = snapshot
+  const res = await repo.getFileStream({ path, ref: checkpoint.sha })
+  if (res.status === 404) return "missing"
+  if (!res.ok) throw new Error(`Code Storage file read failed (${res.status})`)
+  const size = Number(res.headers.get("content-length") ?? "0")
+  if (size > maxBytes) {
+    await res.body?.cancel()
+    return "too_large"
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  return bytes.byteLength > maxBytes ? "too_large" : bytes
+}
+
+export async function snapshotFile(
+  sessionId: string,
+  path: string
+): Promise<RepoFile | null> {
+  const mime = imageMimeForPath(path)
+  const bytes = await snapshotBytes(
+    sessionId,
+    path,
+    mime ? MAX_IMAGE_PREVIEW_BYTES : SNAPSHOT_MAX_FILE_BYTES
+  )
+  if (bytes === null) return null
+  if (bytes === "missing" || bytes === "too_large") return { kind: bytes }
+  if (mime) return { kind: "image", mime, size: bytes.byteLength }
+  // Binary as git counts it: a NUL in the first 8 KB.
+  if (bytes.subarray(0, 8000).includes(0)) return { kind: "binary" }
+  return { kind: "text", content: new TextDecoder().decode(bytes) }
+}
+
+export async function snapshotImage(sessionId: string, path: string) {
+  const mime = imageMimeForPath(path)
+  if (!mime) return { kind: "binary" as const }
+  const bytes = await snapshotBytes(sessionId, path, MAX_IMAGE_PREVIEW_BYTES)
+  if (bytes === null) return null
+  if (bytes === "missing" || bytes === "too_large") return { kind: bytes }
+  return { kind: "image" as const, mime, bytes }
 }

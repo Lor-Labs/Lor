@@ -216,7 +216,9 @@ function ChangesView({
 }) {
   const stage = useStageChanges(sessionId)
   const tabs = useSessionTabs(sessionId)
-  const locked = changes.lorWorking
+  // An archived session with no sandbox: its last turn's files, read-only.
+  const archived = Boolean(changes.savedAt)
+  const locked = changes.lorWorking || archived
   const tracked = changes.files.filter((file) => file.status !== "untracked")
   const untracked = changes.files.filter((file) => file.status === "untracked")
   const allStaged =
@@ -262,21 +264,30 @@ function ChangesView({
             >
               View all
             </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={locked}
-              onClick={() => stage.mutate({ all: true, staged: !allStaged })}
-            >
-              {allStaged ? "Unstage all" : "Stage all"}
-            </Button>
+            {!archived && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={locked}
+                onClick={() => stage.mutate({ all: true, staged: !allStaged })}
+              >
+                {allStaged ? "Unstage all" : "Stage all"}
+              </Button>
+            )}
           </>
         )}
       </div>
-      {locked && (
-        <p className="shrink-0 border-border/70 border-b bg-agent/5 px-3 py-2 text-agent text-xs">
-          Lor is working. Staging waits until it finishes.
+      {archived ? (
+        <p className="shrink-0 border-border/70 border-b bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
+          This session is archived. These are its files from its last turn,
+          read-only. Unarchive it to work on them.
         </p>
+      ) : (
+        locked && (
+          <p className="shrink-0 border-border/70 border-b bg-agent/5 px-3 py-2 text-agent text-xs">
+            Lor is working. Staging waits until it finishes.
+          </p>
+        )
       )}
       {changes.merging && (
         <p className="shrink-0 border-border/70 border-b bg-warning/5 px-3 py-2 text-warning text-xs">
@@ -301,11 +312,13 @@ function ChangesView({
           </>
         )}
       </div>
-      <CommitBox
-        sessionId={sessionId}
-        stagedCount={stagedCount}
-        changes={changes}
-      />
+      {!archived && (
+        <CommitBox
+          sessionId={sessionId}
+          stagedCount={stagedCount}
+          changes={changes}
+        />
+      )}
     </div>
   )
 }

@@ -49,6 +49,11 @@ import {
   restoreSessionFiles,
   rewindWorkFolder,
   type SessionCheckpointRow,
+  snapshotChanges,
+  snapshotFile,
+  snapshotFileDiff,
+  snapshotImage,
+  snapshotTree,
   withCheckpointLock,
   writeCheckpoint,
 } from "@repo/lor/code-checkpoints"
@@ -1031,9 +1036,13 @@ function startRewindFiles(
   broadcastChangesUpdated(session, "", { filesChanged: true })
 }
 
+// `snapshot`: an archived session's read from its newest checkpoint in Code
+// Storage, used when its sandbox is gone instead of making one to restore
+// into (Jacob, 2026-12-12).
 async function withCodeSandbox<T>(
   session: CodeSession,
-  use: (sandbox: CodeSandbox) => Promise<T>
+  use: (sandbox: CodeSandbox) => Promise<T>,
+  snapshot?: () => Promise<T | null>
 ): Promise<T | FolderGap> {
   // The live folder is about to be replaced (a rewind, or a restore this
   // process started).
@@ -1048,6 +1057,7 @@ async function withCodeSandbox<T>(
       sandbox.close()
     }
   }
+  if (session.archivedAt && snapshot) return (await snapshot()) ?? "gone"
   return startRestore(session)
 }
 
@@ -1104,8 +1114,22 @@ export const getSessionChanges: AppRouteHandler<
   const { sessionId } = c.req.valid("param")
   const session = await findCodeSession(sessionId, c.var.user.id)
   if (!session) return c.json(codeSessionNotFound, HttpStatusCodes.NOT_FOUND)
-  const body = await withCodeSandbox(session, (sandbox) =>
-    changesBody(session, sandbox)
+  const body = await withCodeSandbox(
+    session,
+    (sandbox) => changesBody(session, sandbox),
+    async () => {
+      const changes = await snapshotChanges(session.id)
+      return changes
+        ? {
+            state: "ready" as const,
+            repoFullName: session.repoFullName,
+            baseBranch: session.baseBranch,
+            lorWorking: false,
+            ...changes,
+            savedAt: changes.savedAt.toISOString(),
+          }
+        : null
+    }
   )
   return c.json(isGap(body) ? { state: body } : body, HttpStatusCodes.OK)
 }
@@ -1117,12 +1141,11 @@ export const getSessionChangeDiff: AppRouteHandler<
   const query = c.req.valid("query")
   const session = await findCodeSession(sessionId, c.var.user.id)
   if (!session) return c.json(codeSessionNotFound, HttpStatusCodes.NOT_FOUND)
-  const diff = await withCodeSandbox(session, (sandbox) =>
-    readFileDiff(
-      sandbox,
-      { path: query.path, oldPath: query.oldPath ?? null },
-      query.untracked === "true"
-    )
+  const file = { path: query.path, oldPath: query.oldPath ?? null }
+  const diff = await withCodeSandbox(
+    session,
+    (sandbox) => readFileDiff(sandbox, file, query.untracked === "true"),
+    () => snapshotFileDiff(session.id, file)
   )
   return c.json(isGap(diff) ? { kind: diff } : diff, HttpStatusCodes.OK)
 }
@@ -1466,7 +1489,12 @@ export const getRepoTree: AppRouteHandler<GetRepoTreeRoute> = async (c) => {
   const { sessionId } = c.req.valid("param")
   const session = await findCodeSession(sessionId, c.var.user.id)
   if (!session) return c.json(codeSessionNotFound, HttpStatusCodes.NOT_FOUND)
-  const tree = await withCodeSandbox(session, readRepoTree)
+  const tree = await withCodeSandbox(session, readRepoTree, async () => {
+    const snapshot = await snapshotTree(session.id)
+    return snapshot
+      ? { ...snapshot, savedAt: snapshot.savedAt.toISOString() }
+      : null
+  })
   return c.json(
     isGap(tree) ? { state: tree } : { state: "ready" as const, ...tree },
     HttpStatusCodes.OK
@@ -1478,8 +1506,10 @@ export const getRepoFile: AppRouteHandler<GetRepoFileRoute> = async (c) => {
   const { path } = c.req.valid("query")
   const session = await findCodeSession(sessionId, c.var.user.id)
   if (!session) return c.json(codeSessionNotFound, HttpStatusCodes.NOT_FOUND)
-  const file = await withCodeSandbox(session, (sandbox) =>
-    readRepoFile(sandbox, path)
+  const file = await withCodeSandbox(
+    session,
+    (sandbox) => readRepoFile(sandbox, path),
+    () => snapshotFile(session.id, path)
   )
   return c.json(isGap(file) ? { kind: file } : file, HttpStatusCodes.OK)
 }
@@ -1490,8 +1520,10 @@ export const getRepoImage: AppRouteHandler<GetRepoImageRoute> = async (c) => {
   const { path } = c.req.valid("query")
   const session = await findCodeSession(sessionId, c.var.user.id)
   if (!session) return c.json(codeSessionNotFound, HttpStatusCodes.NOT_FOUND)
-  const image = await withCodeSandbox(session, (sandbox) =>
-    readRepoImage(sandbox, path)
+  const image = await withCodeSandbox(
+    session,
+    (sandbox) => readRepoImage(sandbox, path),
+    () => snapshotImage(session.id, path)
   )
   if (isGap(image)) {
     return c.json(

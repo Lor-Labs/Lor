@@ -207,6 +207,16 @@ box and restores the work folder from the session's Code Storage
 checkpoint (`prepareCodeWorkFolder`, unchanged); edits made only in the
 terminal since the last turn's checkpoint are not kept.
 
+An archived session's Changes and Files tabs make no box (Jacob,
+2026-12-12): with the session archived they read its newest checkpoint from
+Code Storage instead (`snapshotChanges`, `snapshotTree`, `snapshotFile` in
+`code-checkpoints.ts`; the API's `withCodeSandbox` snapshot argument), and
+the response carries `savedAt`, which the panel shows as read-only: no
+staging, no commit box, a note to unarchive. It shows no commits. Staging,
+commit and pull still restore a box; the web hides them so nobody does by
+accident. With Code Storage off or no checkpoint, they say the files are
+gone, still without a box.
+
 ## Prebuilds
 
 A prebuild is one repo, for one workspace, ready to work in: the workbench
