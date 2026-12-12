@@ -481,10 +481,13 @@ export async function spritesSandboxUsage(
 ): Promise<(SandboxUsageBucket & { provider: string })[]> {
   if (!spritesConfigured()) return []
   const buckets: (SandboxUsageBucket & { provider: string })[] = []
-  for (let hour = start.getTime(); hour < end.getTime(); hour += 3_600_000) {
+  // Fly rejects an end in the future (400 invalid_time_range), which the
+  // 5-minute blocked sweep asks for (the current hour): read up to now.
+  const until = Math.min(end.getTime(), Math.floor(Date.now() / 1000) * 1000)
+  for (let hour = start.getTime(); hour < until; hour += 3_600_000) {
     const query = new URLSearchParams({
       start: new Date(hour).toISOString(),
-      end: new Date(Math.min(hour + 3_600_000, end.getTime())).toISOString(),
+      end: new Date(Math.min(hour + 3_600_000, until)).toISOString(),
       group_by: "sprite",
     })
     const body = (await (await api("GET", "/v1/usage", { query })).json()) as {
@@ -587,7 +590,7 @@ async function killMarked(
     sessions?: { id: string; command?: string }[]
   }
   const marked = (sessions ?? []).filter((session) => {
-    const label = new RegExp(`${MARKER} (\\S+)`).exec(
+    const label = new RegExp(`${MARKER} ([^\\s;]+)`).exec(
       session.command ?? ""
     )?.[1]
     return label !== undefined && match(label)
@@ -686,10 +689,11 @@ async function execDirect(
 const STDOUT = 1
 const STDERR = 2
 const EXIT = 3
-// After a dropped connection a session keeps running about 30 s, and a
-// reattach gets its whole output again (measured 2026-12-11).
-const REATTACH_TRIES = 5
-const REATTACH_PAUSE_MS = 1000
+// After a dropped connection a session keeps running 20 to 90 s, and a
+// reattach gets its whole output again (measured 2026-12-11). Retries back
+// off over about 30 s, and the count resets once a connection delivers.
+const REATTACH_TRIES = 8
+const reattachPauseMs = (tries: number) => Math.min(1000 * (tries + 1), 5000)
 
 type ExecStream = {
   done: Promise<ExecResult>
@@ -724,9 +728,12 @@ function execStream(
   let socket: WebSocket | null = null
   let settled = false
   let reattach: ReturnType<typeof setTimeout> | null = null
+  let cancel = () => {}
 
   const kill = async () => {
     if (!sessionId) {
+      // Not started, or not yet named: stop any retry from sending it.
+      cancel()
       await killMarked(sandbox, (marked) => marked === label).catch(() => 0)
       return
     }
@@ -747,16 +754,17 @@ function execStream(
       if (result) resolve(result)
       else reject(error)
     }
+    cancel = () => finish(new Error(`Sandbox command ${label} was killed`))
     const timer = setTimeout(
       () => {
-        void kill()
         finish(new Error(`Sandbox command ${label} did not finish in time`))
+        void kill()
       },
       (input.timeoutSec ?? RUN_TIMEOUT_SEC) * 1000
     )
     const onAbort = () => {
-      void kill()
       finish(input.abortSignal?.reason ?? new Error("Aborted"))
+      void kill()
     }
     if (input.abortSignal?.aborted) return onAbort()
     input.abortSignal?.addEventListener("abort", onAbort, { once: true })
@@ -770,9 +778,57 @@ function execStream(
       input.onOutput?.(kind, decoders[kind].decode(fresh, { stream: true }))
     }
 
+    const retry = (tries: number, why: string) => {
+      if (tries >= REATTACH_TRIES) {
+        finish(
+          new Error(`Sandbox command ${label} lost its connection (${why})`)
+        )
+        return
+      }
+      reattach = setTimeout(() => connect(tries + 1), reattachPauseMs(tries))
+    }
+
+    // Script sent but no session id yet: find the session by its marker.
+    const findSession = async () => {
+      const res = await api("GET", `${sprite(sandbox.name)}/exec`)
+      const { sessions } = (await res.json()) as {
+        sessions?: { id: string; command?: string }[]
+      }
+      return (
+        (sessions ?? []).find((session) =>
+          (session.command ?? "").includes(`${MARKER} ${label};`)
+        )?.id ?? null
+      )
+    }
+
+    const locate = (tries: number, why: string) => {
+      findSession()
+        .then((id) => {
+          if (settled) return
+          if (!id)
+            return finish(
+              new Error(`Sandbox command ${label} lost its connection (${why})`)
+            )
+          sessionId = id
+          connect(tries + 1)
+        })
+        .catch(() => {
+          if (settled) return
+          if (tries >= REATTACH_TRIES)
+            return finish(
+              new Error(`Sandbox command ${label} lost its connection (${why})`)
+            )
+          reattach = setTimeout(
+            () => locate(tries + 1, why),
+            reattachPauseMs(tries)
+          )
+        })
+    }
+
     const connect = (tries: number) => {
       reattach = null
       if (settled) return
+      let opened = false
       const url = sessionId ? `${base}?id=${sessionId}` : `${base}?${query}`
       // Node's WebSocket takes headers, which the DOM type doesn't list.
       const ws = new WebSocket(url, {
@@ -781,8 +837,11 @@ function execStream(
       socket = ws
       ws.binaryType = "arraybuffer"
       const seen = { stdout: 0, stderr: 0 }
+      const before = read.stdout + read.stderr
       ws.onopen = () => {
+        opened = true
         if (sessionId) return
+        if (settled) return ws.close()
         const message = new Uint8Array(script.length + 1)
         message.set(script, 1)
         ws.send(message)
@@ -809,14 +868,18 @@ function execStream(
           })
         }
       }
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (settled) return
-        // Not started yet: it may never have run, so nothing is replayed.
-        if (!sessionId || tries >= REATTACH_TRIES) {
-          finish(new Error(`Sandbox command ${label} lost its connection`))
-          return
-        }
-        reattach = setTimeout(() => connect(tries + 1), REATTACH_PAUSE_MS)
+        const why = `code ${event.code}${event.reason ? `: ${event.reason}` : ""}`
+        // A connection that brought new output was healthy: count afresh.
+        const next = read.stdout + read.stderr > before ? 0 : tries
+        if (sessionId) return retry(next, why)
+        // Never opened (a waking box, a failed handshake): the script was
+        // never sent, so starting it again can't run it twice.
+        if (!opened) return retry(next, why)
+        // Sent before Fly named the session: reattach only if it is listed,
+        // never start it a second time.
+        locate(next, why)
       }
     }
     connect(0)
