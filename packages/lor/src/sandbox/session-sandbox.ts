@@ -1010,7 +1010,9 @@ export async function openSessionSandbox(
 
 // People's actions on a session's files (the Changes panel) use the sandbox
 // as it is: never create one, and never stop a run's commands. Null when it
-// is gone.
+// is gone. Fly unavailable doesn't stop the Blaxel and Boat lookups; its
+// error is thrown only when neither has the sandbox, so no caller reads an
+// unanswered lookup as gone.
 export async function attachSessionSandbox(
   owner: HarnessOwner
 ): Promise<SessionSandbox | null> {
@@ -1018,12 +1020,18 @@ export async function attachSessionSandbox(
   if (!blaxelConfigured() && !boatConfigured() && !spritesConfigured())
     return null
   await guardSandbox(name)
-  const sprite = await spritesSandboxOf(owner)
+  let spritesError: unknown = null
+  const sprite = await spritesSandboxOf(owner).catch((err: unknown) => {
+    spritesError = err
+    return null
+  })
   if (sprite) return spritesSessionSandbox(sprite, false)
   const existing = await findBlaxelSandbox(name)
   if (existing) return blaxelSessionSandbox(existing, false)
   const boat = await existingBoatSandbox(name)
-  return boat ? boatSessionSandbox(boat, false) : null
+  if (boat) return boatSessionSandbox(boat, false)
+  if (spritesError) throw spritesError
+  return null
 }
 
 // A code session's restore from the Changes panel: the sandbox as it is, or a

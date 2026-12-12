@@ -596,7 +596,7 @@ export async function openPullRequestAs(
 
 export type AgentMergeResult =
   | Exclude<MergedPullRequest, { ok: false }>
-  | { ok: false; error: string }
+  | { ok: false; error: string; outcome?: "unknown" }
 
 // Merges the pull request open from the session's own branch as the person
 // (or Lor's app), once GitHub shows the base branch's rules are met.
@@ -617,7 +617,12 @@ export async function mergePullRequestAs(
     head: session.newBranch,
     ...(input.method ? { method: input.method } : {}),
   })
-  return merged.ok ? merged : { ok: false, error: merged.detail }
+  if (merged.ok) return merged
+  return {
+    ok: false,
+    error: merged.detail,
+    ...(merged.outcome ? { outcome: merged.outcome } : {}),
+  }
 }
 
 const REF = /^([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)#(\d+)$/

@@ -17,6 +17,7 @@ import {
   type ChannelSession,
   channelSessionsKey,
 } from "@/hooks/use-channel-sessions"
+import { repoTreeKey, sessionChangesKey } from "@/hooks/use-session-changes"
 import { prefetchThread } from "@/hooks/use-thread-messages"
 import {
   type ThreadSubscriber,
@@ -392,7 +393,22 @@ export function useUpdateAgentSession() {
       }
       toast.error(err.message)
     },
-    onSettled: (_data, _err, { workspaceId, channelId }) => {
+    onSettled: (
+      _data,
+      _err,
+      { sessionId, workspaceId, channelId, archived }
+    ) => {
+      // An archived session's files are a read-only snapshot; unarchived,
+      // they come from its sandbox again.
+      if (archived === false) {
+        for (const queryKey of [
+          sessionChangesKey(sessionId),
+          repoTreeKey(sessionId),
+          ["repo-file", sessionId],
+          ["session-change-diff", sessionId],
+        ])
+          void queryClient.invalidateQueries({ queryKey })
+      }
       settleSidebarSessions(queryClient, workspaceId)
       void queryClient.invalidateQueries({
         queryKey: channelSessionsKey(channelId),

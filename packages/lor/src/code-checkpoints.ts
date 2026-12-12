@@ -674,9 +674,12 @@ export async function snapshotChanges(
   const snapshot = await snapshotOf(sessionId)
   if (!snapshot) return null
   const { checkpoint, repo } = snapshot
+  // Whitespace-only changes too, as the live view shows them (the default
+  // suppresses them for review).
   const diff = await repo.getCommitDiff({
     sha: checkpoint.sha,
     baseSha: checkpoint.headSha,
+    gitApplyCompatible: true,
   })
   const counted = diff.files.map((file) => ({
     path: file.path,
@@ -718,11 +721,12 @@ export async function snapshotFileDiff(
   const diff = await repo.getCommitDiff({
     sha: checkpoint.sha,
     baseSha: checkpoint.headSha,
+    gitApplyCompatible: true,
     paths,
   })
   const found = diff.files.find((f) => f.path === file.path)
   if (found) {
-    return found.raw.length > SNAPSHOT_MAX_PATCH_BYTES
+    return Buffer.byteLength(found.raw) > SNAPSHOT_MAX_PATCH_BYTES
       ? { kind: "too_large" }
       : { kind: "patch", patch: found.raw }
   }
@@ -776,8 +780,23 @@ async function snapshotBytes(
     await res.body?.cancel()
     return "too_large"
   }
-  const bytes = new Uint8Array(await res.arrayBuffer())
-  return bytes.byteLength > maxBytes ? "too_large" : bytes
+  // Counted while read: a response without Content-Length isn't buffered
+  // past the limit.
+  if (!res.body) return new Uint8Array()
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel()
+      return "too_large"
+    }
+    chunks.push(value)
+  }
+  return new Uint8Array(Buffer.concat(chunks))
 }
 
 export async function snapshotFile(

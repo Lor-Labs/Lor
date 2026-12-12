@@ -374,7 +374,9 @@ export type MergedPullRequest =
       method: MergeMethod
       sha: string
     }
-  | { ok: false; detail: string }
+  // outcome "unknown": it may have merged (GitHub failed after the merge was
+  // sent), so a retried step replays this rather than merging again.
+  | { ok: false; detail: string; outcome?: "unknown" }
 
 // mergeable_state values meaning the base branch's rules (required checks,
 // reviews, up to date) aren't met. A repository admin's token merges through
@@ -423,6 +425,9 @@ export async function mergePullRequest(input: {
     mergeable: boolean | null
     mergeable_state: string
   }
+  // Set once the merge itself is sent: a server error after it may have
+  // merged.
+  let sent = false
   try {
     const head = encodeURIComponent(`${owner}:${input.head}`)
     const openPulls = await github<PullRequest[]>(
@@ -466,6 +471,7 @@ export async function mergePullRequest(input: {
       }
     }
     const method = input.method ?? (await defaultMergeMethod(input.token, repo))
+    sent = true
     const merged = await github<{
       merged: boolean
       sha: string
@@ -501,6 +507,13 @@ export async function mergePullRequest(input: {
       },
       "GitHub refused a session merge"
     )
+    if (sent && err.status >= 500) {
+      return {
+        ok: false,
+        detail: `GitHub answered with an error (${err.status}) while merging. Check whether the pull request merged before trying again`,
+        outcome: "unknown",
+      }
+    }
     if (err.status === 409) {
       return {
         ok: false,

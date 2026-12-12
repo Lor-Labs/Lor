@@ -702,7 +702,7 @@ export function sessionGitExecutors(
       if (!merged.ok)
         return {
           error: merged.error,
-          ...("outcome" in merged ? { outcome: merged.outcome } : {}),
+          ...(merged.outcome ? { outcome: merged.outcome } : {}),
         }
       // Merged on GitHub by now: the line is best effort.
       await announcePullRequestLine(
