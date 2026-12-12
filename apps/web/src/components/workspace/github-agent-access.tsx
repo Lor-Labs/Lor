@@ -47,7 +47,7 @@ export function GithubAgentAccess({
   return (
     <SettingsSection
       title="Agents on GitHub"
-      caption="Never main or another shared branch, a force-push or a merge. Someone who links their own GitHub and allows it in Settings → Linked accounts keeps these under their name."
+      caption="Never a push to main or another shared branch, a force-push or a merge nobody asked for. Someone who links their own GitHub and allows it in Settings → Linked accounts keeps these under their name."
     >
       <label
         htmlFor={id}
@@ -59,9 +59,9 @@ export function GithubAgentAccess({
             {LOR_GITHUB_ACCESS_LABEL}
           </span>
           <span className="block text-xs leading-relaxed text-muted-foreground">
-            They push a code session's own branch, open its pull request and
-            comment as Lor's GitHub app, whenever it isn't done under a person's
-            own account.
+            They push a code session's own branch, open and merge its pull
+            request and comment as Lor's GitHub app, whenever it isn't done
+            under a person's own account.
           </span>
         </span>
         <Switch

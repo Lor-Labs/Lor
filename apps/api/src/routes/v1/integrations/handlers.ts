@@ -1832,8 +1832,8 @@ export const updateIntegrationTools: AppRouteHandler<
   return c.json({ success: true as const }, HttpStatusCodes.OK)
 }
 
-// GitHub only: whether agents push, open pull requests and comment as Lor's
-// own app when no person's account is used (LOR-201).
+// GitHub only: whether agents push, open and merge pull requests and comment
+// as Lor's own app when no person's account is used (LOR-201).
 export const updateIntegrationAgentAccess: AppRouteHandler<
   UpdateIntegrationAgentAccessRoute
 > = async (c) => {

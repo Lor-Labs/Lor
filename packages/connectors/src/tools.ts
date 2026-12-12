@@ -1028,8 +1028,8 @@ export const AGENT_LISTENER_GATE_TOOLS = [
   },
 ] as const
 
-// GitHub done by an agent (LOR-201): a code session's push and pull request,
-// and comments, as a person who opted in or as Lor's own app. The person's
+// GitHub done by an agent (LOR-201): a code session's push, pull request and
+// merge, and comments, as a person who opted in or as Lor's own app. The person's
 // switch (Settings → Linked accounts) or the workspace's (the GitHub
 // connector) is what allows them; they are in no profile tool group, so they
 // are listed here only as gate targets for a workspace that also wants an
@@ -1052,6 +1052,13 @@ export const AGENT_GITHUB_GATE_TOOLS = [
     label: "Open a pull request",
     description:
       "An agent opens the pull request from a code session's branch, as a person who allowed it or as Lor's GitHub app.",
+    readOnlyHint: false,
+  },
+  {
+    name: "merge_pull_request",
+    label: "Merge a pull request",
+    description:
+      "An agent merges a code session's pull request once GitHub shows its required checks and reviews passed, as a person who allowed it or as Lor's GitHub app.",
     readOnlyHint: false,
   },
   {
